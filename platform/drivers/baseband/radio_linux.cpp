@@ -68,3 +68,20 @@ enum opstatus radio_getStatus()
 {
     return OFF;
 }
+
+#ifdef CONFIG_SPECTRUM
+/* Emulator: a flat noise floor, enough to show the spectrum view */
+void radio_spectrumStart()
+{
+}
+
+rssi_t radio_spectrumRssi(uint32_t hz)
+{
+    (void)hz;
+    return radio_getRssi();
+}
+
+void radio_spectrumStop()
+{
+}
+#endif
