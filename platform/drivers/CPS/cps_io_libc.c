@@ -23,6 +23,9 @@ const char *default_descr = "Codeplug description.";
  */
 int _readHeader(cps_header_t *header)
 {
+    // ui_init() can ask for channels before cps_open() (openrtx.c)
+    if(cps_file == NULL)
+        return -1;
     fseek(cps_file, 0L, SEEK_SET);
     fread(header, sizeof(cps_header_t), 1, cps_file);
     // Validate magic number
