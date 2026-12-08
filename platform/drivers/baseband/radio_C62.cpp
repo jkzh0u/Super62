@@ -598,37 +598,155 @@ void radio_bcastSignal(uint8_t *rssi, uint8_t *snr, bool *railed)
 #ifdef CONFIG_SPECTRUM
 /*
  * Spectrum view: retune and read REG_67, as the UV-K5's spectrum mod does.
- * The RSSI needs a moment on the new frequency once the synthesizer has
- * locked.
+ * After the retune and rx_on restart the RSSI needs SETTLE_US, asleep.
+ * Measured on the C62 (quiet band, nor30=0): 1.5 ms reads -147 dBm, 5 ms
+ * -122, 12 ms -107, 20 ms -102, 40 ms -101 (the floor; receive -104).
+ * Tuning knobs for the real radio.
  */
-#define SPECTRUM_SETTLE_US 1500
+#define SPECTRUM_LNA_SETTLE_US 1000 /* Extra, after switching the LNA */
+#if defined(C62_REMOTE)
+/* Live knobs for the remote's sk command (c62_remote.c), same defaults */
+extern "C" {
+volatile int32_t c62_spSettleUs = 20000;
+volatile int32_t c62_spGainIdx = -1;
+volatile int32_t c62_spReg43 = 0;
+volatile int32_t c62_spLnaMode = 0;
+volatile int32_t c62_spNoR30 = 0;
+}
+#define SPECTRUM_SETTLE_US c62_spSettleUs
+#define SPECTRUM_FIXED_GAIN_IDX c62_spGainIdx
+#define SPECTRUM_REG43 c62_spReg43
+#define SPECTRUM_LNA_MODE c62_spLnaMode
+#define SPECTRUM_NO_R30 c62_spNoR30
+#else
+#define SPECTRUM_SETTLE_US 20000
+/* AGC gain index 0..3 (REG_7E<14:12>) fixed while sweeping, -1 automatic
+ * as in receive: a fixed max gain overloads on strong carriers (spurs) */
+#ifndef SPECTRUM_FIXED_GAIN_IDX
+#define SPECTRUM_FIXED_GAIN_IDX -1
+#endif
+#define SPECTRUM_REG43 0    /* REG_43 for every point, 0: spectrumReg43() */
+#define SPECTRUM_LNA_MODE 0 /* 0 per band, 1 both LNAs on, 2 both off */
+#define SPECTRUM_NO_R30 0   /* 1: retune with REG_38/39 only, no rx_on */
+#endif
 
-static bool spectrumVhf; /* LNA in use for the spectrum */
+static int8_t spectrumLna;   /* LNA state: 0 UHF, 1 VHF, 2 both, 3 none,
+                              -1 unknown */
+static uint16_t spectrumR43; /* REG_43 (RX filters) of FM receive */
+static uint16_t spectrumBw = 0x7f08; /* REG_43 for the sweep's step */
+static uint32_t spectrumLastHz;      /* Previous point, 0 for none */
+static uint16_t spectrumR7E;         /* REG_7E (AGC mode) of FM receive */
+static bool spectrumGainFixed;       /* REG_7E changed by this sweep */
+
+/*
+ * @return REG_43, whole, for points step Hz apart: RF and weak-signal
+ * filters about as wide as the step, as egzumer's UV-K5 spectrum
+ * (scanStepBWRegValues).
+ */
+static uint16_t spectrumReg43(uint32_t step)
+{
+    if (step <= 2500)
+        return 0x0058;
+    if (step <= 5000)
+        return 0x2458;
+    if (step <= 6250)
+        return 0x4858;
+    if (step <= 10000)
+        return 0x6c48;
+    if (step < 25000)
+        return 0x7f08;
+    return 0x3628;
+}
 
 void radio_spectrumStart()
 {
     BK4819_SetAF(&c62_bk4819, 0);
     bk4819_disable_ctdcss(&c62_bk4819);
-    bk4819_SetFilterBandwidth(&c62_bk4819, BW_12_5);
-    spectrumVhf = rxVhf;
+    /* The last sweep's filters until two points give the step */
+    spectrumR43 = BK4819_readReg(&c62_bk4819, BK4819_REG_43);
+    BK4819_writeReg(&c62_bk4819, BK4819_REG_43, spectrumBw);
+    spectrumLastHz = 0;
+    int32_t gain = SPECTRUM_FIXED_GAIN_IDX;
+    spectrumGainFixed = gain >= 0;
+    if (spectrumGainFixed) {
+        spectrumR7E = BK4819_readReg(&c62_bk4819, BK4819_REG_7E);
+        BK4819_writeReg(&c62_bk4819, BK4819_REG_7E,
+                        (spectrumR7E & ~0xf000) | 0x8000 | ((gain & 3) << 12));
+    }
+    /* LNA set on the first point, whatever receive left on */
+    spectrumLna = -1;
+    /*
+     * Not receiving: an rtx reconfiguration meanwhile must not retune to
+     * the rx frequency (radio_updateConfiguration()). The FM mode calls
+     * radio_enableRx() again after the sweep.
+     */
+    radioStatus = OFF;
+}
+
+/* @return one RSSI read, dBm, or SPECTRUM_NONE for an empty/railed one */
+static rssi_t spectrumRead()
+{
+    uint16_t raw = BK4819_readReg(&c62_bk4819, BK4819_REG_67) & 0x1ff;
+    if (raw == 0 || raw == 0x1ff)
+        return -160;
+    return (raw / 2) - 160;
 }
 
 rssi_t radio_spectrumRssi(uint32_t hz)
 {
-    bool vhf = vhfLna(hz);
-    if (vhf != spectrumVhf) {
-        gpioDev_clear(&c62_bk4819_gpio,
-                      vhf ? GPIO_UHF_RX_LNA : GPIO_VHF_RX_LNA);
-        gpioDev_set(&c62_bk4819_gpio, vhf ? GPIO_VHF_RX_LNA : GPIO_UHF_RX_LNA);
-        spectrumVhf = vhf;
+    int32_t lnaMode = SPECTRUM_LNA_MODE;
+    int8_t lna = lnaMode == 1 ? 2 : (lnaMode == 2 ? 3 : (vhfLna(hz) ? 1 : 0));
+    if (lna != spectrumLna) {
+        bool vhf = lna == 1 || lna == 2;
+        bool uhf = lna == 0 || lna == 2;
+        if (!vhf)
+            gpioDev_clear(&c62_bk4819_gpio, GPIO_VHF_RX_LNA);
+        if (!uhf)
+            gpioDev_clear(&c62_bk4819_gpio, GPIO_UHF_RX_LNA);
+        if (vhf)
+            gpioDev_set(&c62_bk4819_gpio, GPIO_VHF_RX_LNA);
+        if (uhf)
+            gpioDev_set(&c62_bk4819_gpio, GPIO_UHF_RX_LNA);
+        /* Also on the first point: receive may have left the other LNA on,
+         * or none (1 ms a sweep) */
+        delayUs(SPECTRUM_LNA_SETTLE_US);
+        spectrumLna = lna;
     }
-    bk4819_set_freq(&c62_bk4819, hz + rxOffset);
-    delayUs(SPECTRUM_SETTLE_US);
-    return bk4819_get_rssi(&c62_bk4819);
+    /*
+     * Filters for the step, written on a change only.
+     * ponytail: step inferred from consecutive points (radio.h does not
+     * pass it), so a view jump mid-sweep can mis-set one point; pass the
+     * step to radio_spectrumStart() if that shows.
+     */
+    int32_t reg43 = SPECTRUM_REG43;
+    if (reg43 != 0 || (spectrumLastHz != 0 && hz > spectrumLastHz)) {
+        uint16_t bw = reg43 != 0 ? (uint16_t)reg43 :
+                                   spectrumReg43(hz - spectrumLastHz);
+        if (bw != spectrumBw) {
+            spectrumBw = bw;
+            BK4819_writeReg(&c62_bk4819, BK4819_REG_43, bw);
+        }
+    }
+    spectrumLastHz = hz;
+    if (SPECTRUM_NO_R30) {
+        /* Synthesizer only: bk4819_set_freq() without bk4819_rx_on() */
+        uint32_t f = (hz + rxOffset) / 10;
+        BK4819_writeReg(&c62_bk4819, BK4819_REG_39, (f >> 16) & 0xffff);
+        BK4819_writeReg(&c62_bk4819, BK4819_REG_38, f & 0xffff);
+    } else {
+        bk4819_set_freq(&c62_bk4819, hz + rxOffset);
+    }
+    /* Asleep, not delayUs()'s busy wait: the UI runs meanwhile */
+    k_usleep(SPECTRUM_SETTLE_US);
+
+    return spectrumRead();
 }
 
 void radio_spectrumStop()
 {
+    BK4819_writeReg(&c62_bk4819, BK4819_REG_43, spectrumR43);
+    if (spectrumGainFixed)
+        BK4819_writeReg(&c62_bk4819, BK4819_REG_7E, spectrumR7E);
     gpioDev_clear(&c62_bk4819_gpio, GPIO_VHF_RX_LNA);
     gpioDev_clear(&c62_bk4819_gpio, GPIO_UHF_RX_LNA);
 }
