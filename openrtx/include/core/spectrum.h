@@ -18,16 +18,28 @@ extern "C" {
  * Spectrum view (CONFIG_SPECTRUM): the signal strength across a band, as
  * the Quansheng UV-K5's spectrum mod draws it. The UI starts it, moves it
  * and stops it; the FM mode sweeps on the rtx thread, retuning the radio to
- * each point and reading its RSSI (radio.h, radio_spectrum...()). Nothing
- * is heard while it runs.
+ * each point and reading its RSSI (radio.h, radio_spectrum...()). Between
+ * sweeps, and while the squelch is open, the radio listens at the rx
+ * frequency (the cursor).
  */
 
 /** Points across the screen */
 #define SPECTRUM_BINS 80
-/** Points measured on each update of the FM mode */
-#define SPECTRUM_BINS_PER_RUN 40
+/**
+ * Time measuring on each update of the FM mode, ms; at least one point
+ * (C62: ~20 ms each, nearly all of it asleep), so that the UI keeps running
+ */
+#define SPECTRUM_RUN_MS 6
 /** Reading of a point not measured (outside the radio's range), dBm */
 #define SPECTRUM_NONE (-160)
+/** Sweeps kept for the waterfall */
+#define SPECTRUM_WF_ROWS 60
+/**
+ * While the scope is open, an RF squelch at or under this level, dBm, counts
+ * as closed: noise would hold it open (C62 floor -101..-104 dBm) and no sweep
+ * would finish. Squelch 0-6 sweep silently, 7 (-97 dBm) and up listen.
+ */
+#define SPECTRUM_SQL_FLOOR_DBM (-100)
 
 /**
  * Frequency of a point.
@@ -71,14 +83,56 @@ bool spectrum_requested(void);
 /** Copy the last complete sweep (UI). count is 0 before the first. */
 void spectrum_get(struct spectrumSweep *out);
 
+/** Listen at the rx frequency for ms, no sweeping (UI, after a retune). */
+void spectrum_hold(uint32_t ms);
+
+/**
+ * A sweep of the waterfall (UI).
+ *
+ * @param age: 0 for the newest complete sweep, up to SPECTRUM_WF_ROWS - 1.
+ * @param out: SPECTRUM_BINS levels, dBm, or SPECTRUM_NONE.
+ * @return false if there is no such sweep yet (cleared on start and when
+ * the view moves).
+ */
+bool spectrum_waterfallRow(unsigned age, int16_t *out);
+
+/** @return true while the sweep waits, listening to a signal (squelch open)
+ * at the rx frequency (UI). */
+bool spectrum_listening(void);
+
 /**
  * For the FM mode, on each update: sweeps a part of the band while the
- * view is open.
+ * view is open, and listens at the rx frequency after each sweep.
  *
+ * @param sqlOpen: the squelch is open at the rx frequency; no sweep until
+ * it closes (and LISTEN_MS after).
  * @return true while the spectrum view has the radio: the mode does
  * nothing else, and receives again normally once it returns false.
  */
-bool spectrum_run(void);
+bool spectrum_run(bool sqlOpen);
+
+/** The sweep's state and counters, for tests (spectrum_debug()) */
+struct spectrumDebug {
+    bool requested, running, listening;
+    bool sqlOpen;        /**< At the last spectrum_run() */
+    unsigned pos;        /**< Next point of the sweep */
+    unsigned wfCount;    /**< Waterfall rows */
+    uint32_t count;      /**< Of the last complete sweep */
+    uint32_t workCenter; /**< Sweep being measured, Hz */
+    uint32_t workStep;
+    uint32_t viewCenter; /**< Asked by the UI, Hz */
+    uint32_t viewStep;
+    int32_t listenMs;    /**< Left listening (< 0: past), ms */
+    int32_t holdMs;      /**< Left holding after a move (< 0: past), ms */
+    uint32_t runs;       /**< spectrum_run() calls */
+    uint32_t sqlHolds;   /**< Of them, no sweep: squelch open */
+    uint32_t timerHolds; /**< Of them, no sweep: listening or holding */
+    uint32_t sweeps;     /**< Sweeps completed since boot */
+    uint32_t lastRun;    /**< Since the last spectrum_run(), ms */
+};
+
+/** Copy the sweep's state and counters (any thread, unlocked). */
+void spectrum_debug(struct spectrumDebug *out);
 
 #ifdef __cplusplus
 }

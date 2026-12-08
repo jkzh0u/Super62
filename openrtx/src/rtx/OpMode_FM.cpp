@@ -257,12 +257,18 @@ void OpMode_FM::update(rtxStatus_t *const status, const bool newCfg)
     // transmission
     static bool borrowed;
     bool borrow = false;
+    unsigned int borrowSleepMs = 10;
     #ifdef CONFIG_FAST_COPY
     borrow = fastCopy_run(getTick());
     #endif
     #ifdef CONFIG_SPECTRUM
     if(!borrow)
-        borrow = spectrum_run();
+    {
+        borrow = spectrum_run(sqlOpen);
+        // The sweep sleeps through each point's settle time already: only
+        // a short yield here, not another 10 ms per point
+        borrowSleepMs = 1;
+    }
     #endif
     if(borrow)
     {
@@ -274,7 +280,10 @@ void OpMode_FM::update(rtxStatus_t *const status, const bool newCfg)
         }
         sqlOpen = false;
         borrowed = true;
-        sleepFor(0u, 10u);
+        // Not receiving: the rtx RSSI filter skips the swept points and
+        // starts again from a fresh reading at the rx frequency
+        status->opStatus = OFF;
+        sleepFor(0u, borrowSleepMs);
         return;
     }
     if(borrowed)
@@ -308,6 +317,12 @@ void OpMode_FM::update(rtxStatus_t *const status, const bool newCfg)
 
         // Local flags for current RF and tone squelch status
         bool rfSql   = ((status->rxToneEn == 0) && (rfSqlOpen == true));
+        #ifdef CONFIG_SPECTRUM
+        // A squelch at the noise floor is always open: the scope sweeps on,
+        // silent, rather than holding on noise for good
+        if((squelch <= SPECTRUM_SQL_FLOOR_DBM) && spectrum_requested())
+            rfSql = false;
+        #endif
         bool toneSql = ((status->rxToneEn == 1) && radio_checkRxDigitalSquelch());
         chanOpen = rfSql || toneSql;
     }

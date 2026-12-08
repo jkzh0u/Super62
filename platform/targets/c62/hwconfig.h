@@ -96,6 +96,8 @@ extern "C" {
 /* The screen's drawing calls for the PC link (graphics.c), in PSRAM */
 #define CONFIG_GFX_DISPLAY_LIST
 #define CONFIG_GFX_DL_SECTION ".psram_section"
+/* The band scope's waterfall (spectrum.c), in PSRAM */
+#define CONFIG_SPECTRUM_SECTION ".psram_section"
 
 /* Battery type */
 #define CONFIG_BAT_LIION
