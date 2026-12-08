@@ -829,100 +829,316 @@ static void _ui_specHz(char *buf, size_t len, uint32_t hz)
                  (unsigned long)(hz % 1000 / 10));
 }
 
-/* Bottom and top of the graph's scale, dBm */
-#define SPEC_FLOOR (-130)
-#define SPEC_TOP (-40)
+/*
+ * Scale of the graph and the waterfall, tracked across sweeps so it holds
+ * still: the noise floor (a low percentile of each sweep) drops fast and
+ * rises slowly, the top jumps up to a new peak and sinks slowly. Levels
+ * within SPEC_GATE of the floor are noise: the background in the waterfall.
+ */
+#define SPEC_SPAN 30 /* Least dB from the floor to the top */
+#define SPEC_GATE 6  /* dB above the floor still drawn as background */
+#define SPEC_LONE 6  /* dB above the gate a lone waterfall pixel needs */
+#define SPEC_BASE 2  /* dB under the floor at the bottom of the graph */
+#define SPEC_RISE 16 /* Floor rise and top fall: 1/n of the way a sweep */
+#define SPEC_DROP 2  /* Floor drop: 1/n of the way a sweep */
+
+static int32_t specFloor = -125 * 16;             /* dBm * 16 */
+static int32_t specTop = (-125 + SPEC_SPAN) * 16; /* dBm * 16 */
+static int16_t specBar[SPECTRUM_BINS];            /* Graph levels, dBm * 4 */
+
+/** Follow a new sweep: the scale, and the graph (reset: a new view) */
+static void _ui_specTrack(const int16_t *v, bool reset)
+{
+    int16_t sorted[SPECTRUM_BINS];
+    int n = 0;
+
+    for (int i = 0; i < SPECTRUM_BINS; i++) {
+        if (v[i] == SPECTRUM_NONE)
+            continue;
+        int j = n++;
+        for (; j > 0 && sorted[j - 1] > v[i]; j--)
+            sorted[j] = sorted[j - 1];
+        sorted[j] = v[i];
+    }
+    if (n == 0)
+        return;
+
+    int32_t f = sorted[n / 3] * 16;
+    if (reset)
+        specFloor = f;
+    else
+        specFloor += (f - specFloor)
+                   / ((f < specFloor) ? SPEC_DROP : SPEC_RISE);
+
+    int32_t t = sorted[n - 1] * 16;
+    if (t < specFloor + SPEC_SPAN * 16)
+        t = specFloor + SPEC_SPAN * 16;
+    if (reset || t > specTop)
+        specTop = t;
+    else
+        specTop += (t - specTop) / SPEC_RISE;
+
+    /* The graph: up at once to a signal, otherwise halfway a sweep, which
+     * also averages the noise into an even low field */
+    int16_t gate = (int16_t)(specFloor / 16 + SPEC_GATE);
+    for (int i = 0; i < SPECTRUM_BINS; i++) {
+        int16_t x = (int16_t)(((v[i] == SPECTRUM_NONE) ? -160 : v[i]) * 4);
+        if (reset || (v[i] > gate && x > specBar[i]))
+            specBar[i] = x;
+        else
+            specBar[i] += (x - specBar[i]) / 2;
+    }
+}
+
+/* Waterfall colours: the background (noise), then from the gate to the top
+ * dark blue, blue, cyan, green, yellow, orange, red; white above the top */
+static const color_t wfColours[16] = {
+    { 0, 0, 0, 255 },       { 0, 0, 110, 255 },   { 0, 0, 170, 255 },
+    { 0, 40, 230, 255 },    { 0, 110, 255, 255 }, { 0, 180, 255, 255 },
+    { 0, 240, 240, 255 },   { 0, 255, 150, 255 }, { 0, 255, 60, 255 },
+    { 170, 255, 0, 255 },   { 255, 220, 0, 255 }, { 255, 150, 0, 255 },
+    { 255, 70, 0, 255 },    { 255, 0, 0, 255 },   { 255, 128, 128, 255 },
+    { 255, 255, 255, 255 },
+};
 
 /**
- * Spectrum view: the frequency in the middle and the width above, a bar
- * for each point, the edges below and the strongest signal at the bottom.
- * From side key + 0 in FM.
+ * Colours of a waterfall row. A level over the gate with nothing over it
+ * beside it in frequency, nor in time on both sides (newer, older: the
+ * sweeps either side, or NULL; each row holds the max of two sweeps, so a
+ * lone spike is in two rows), is a noise spike unless SPEC_LONE stronger:
+ * background.
+ */
+static void _ui_wfRow(const int16_t *newer, const int16_t *row,
+                      const int16_t *older, uint8_t *out)
+{
+    int16_t gate = (int16_t)(specFloor / 16 + SPEC_GATE);
+    int16_t span = (int16_t)(specTop / 16 - gate);
+
+    for (int i = 0; i < SPECTRUM_BINS; i++) {
+        int16_t v = row[i];
+        out[i] = 0;
+        if (v <= gate)
+            continue;
+        if (v < gate + SPEC_LONE && !(i > 0 && row[i - 1] > gate)
+            && !(i < SPECTRUM_BINS - 1 && row[i + 1] > gate)
+            && !((newer || older) && (!newer || newer[i] > gate)
+                 && (!older || older[i] > gate)))
+            continue;
+        int k = 1 + (v - gate) * 13 / span;
+        out[i] = (k > 15) ? 15 : (uint8_t)k;
+    }
+}
+
+/**
+ * Spectrum view: the cursor's frequency and signal above, a bar for each
+ * point, the waterfall of the last sweeps (newest at the top), the edges
+ * below, and a line at the cursor. From side key + 0 in FM.
  */
 void _ui_drawSpectrum(ui_state_t *ui_state)
 {
     static struct spectrumSweep s;
     uint32_t step = _ui_spectrumStep(ui_state->spec_zoom);
-    char text[32], freq[16], width[12];
+    uint32_t half = step * (SPECTRUM_BINS / 2);
+    char freq[16], text[12];
 
     spectrum_get(&s);
     gfx_clearScreen();
 
-    /* The view asked for: the frequency in the middle, then its width */
-    _ui_mdFreq(freq, sizeof(freq), ui_state->spec_center);
-    point_t pos = { 0, 11 };
-    gfx_print(pos, FONT_SIZE_8PT, TEXT_ALIGN_CENTER, color_white, "%s", freq);
-    _ui_specHz(text, sizeof(text), step);
-    _ui_specHz(width, sizeof(width), step * SPECTRUM_BINS);
-    pos.y = 20;
-    gfx_print(pos, FONT_SIZE_5PT, TEXT_ALIGN_CENTER, mdMuted,
-              "%s wide  step %s", width, text);
+    /* The cursor, and what the radio hears there */
+    _ui_mdFreq(freq, sizeof(freq), ui_state->spec_cursor);
+    point_t pos = { 1, 8 };
+    gfx_print(pos, FONT_SIZE_6PT, TEXT_ALIGN_LEFT, color_white, "%s", freq);
+    pos.x = 0;
+    gfx_print(pos, FONT_SIZE_6PT, TEXT_ALIGN_RIGHT, mdMuted, "%d dBm",
+              (int)last_state.rssi);
+    /* The sweep waits: something heard at the cursor */
+    if (spectrum_listening())
+        gfx_print(pos, FONT_SIZE_6PT, TEXT_ALIGN_CENTER, mdVoice, "RX");
 
     /* The graph, two pixels a point */
-    const uint16_t top = 24, bottom = 101;
+    const uint16_t top = 10, bottom = 50, wfTop = 56;
     const uint16_t barW = CONFIG_SCREEN_WIDTH / SPECTRUM_BINS;
     const uint16_t left = (CONFIG_SCREEN_WIDTH - barW * SPECTRUM_BINS) / 2;
-    int peak = _ui_spectrumPeak(&s);
     rssi_t sql = -127 + (last_state.settings.sqlLevel * 66) / 15;
     bool current = (s.count > 0) && (s.center == ui_state->spec_center)
                 && (s.step == step);
 
-    for (uint16_t y = top; y < bottom; y += 18) {
-        point_t a = { left, y };
-        point_t b = { (uint16_t)(CONFIG_SCREEN_WIDTH - left - 1), y };
-        gfx_drawLine(a, b, mdTrack);
+    /* Follow each new sweep of this view once (the screen redraws more
+     * often than it sweeps); a new view, or the view opened again (the
+     * count starts over), starts the scale and graph over; the last bars
+     * stay, moved to their frequencies, until a sweep of the new view
+     * replaces them; none after a zoom */
+    static uint32_t seen, seenCenter, seenStep;
+    static bool have; /* Bars of a sweep since the view opened */
+    if (s.count == 0)
+        have = false;
+    if (current && s.count != seen) {
+        _ui_specTrack(s.rssi, s.center != seenCenter || s.step != seenStep
+                                  || s.count < seen || s.count == 1);
+        seen = s.count;
+        seenCenter = s.center;
+        seenStep = s.step;
+        have = true;
     }
-    point_t ca = { (uint16_t)(left + barW * (SPECTRUM_BINS / 2)), top };
-    for (uint16_t y = top; y < bottom; y += 4) {
-        point_t a = { ca.x, y };
-        point_t b = { ca.x, (uint16_t)(y + 1) };
-        gfx_drawLine(a, b, yellow_fab413);
+    int32_t moved = (int32_t)(seenCenter - ui_state->spec_center);
+    bool bars = have && (seenStep == step) && (moved % (int32_t)step == 0);
+    int32_t shift = moved / (int32_t)step; /* Bins, old to new */
+    if (!bars) {
+        point_t wait = { 0, (uint16_t)((top + bottom) / 2 + 3) };
+        gfx_print(wait, FONT_SIZE_5PT, TEXT_ALIGN_CENTER, mdMuted,
+                  "Scanning...");
     }
 
-    for (int i = 0; current && i < SPECTRUM_BINS; i++) {
-        int16_t v = s.rssi[i];
-        if (v == SPECTRUM_NONE || v <= SPEC_FLOOR)
+    /* The graph, from a little under the noise floor to the top */
+    int32_t lo4 = (specFloor / 16 - SPEC_BASE) * 4;
+    int32_t span4 = specTop / 4 - lo4;
+    for (int i = 0; bars && i < SPECTRUM_BINS; i++) {
+        int32_t x = i + shift;
+        if (x < 0 || x >= SPECTRUM_BINS)
             continue;
-        if (v > SPEC_TOP)
-            v = SPEC_TOP;
-        uint16_t h = (uint16_t)((v - SPEC_FLOOR) * (bottom - top)
-                                / (SPEC_TOP - SPEC_FLOOR));
+        int32_t d = specBar[i] - lo4;
+        if (d <= 0)
+            continue;
+        if (d > span4)
+            d = span4;
+        uint16_t h = (uint16_t)(d * (bottom - top) / span4);
         if (h == 0)
             continue;
-        color_t c = (i == peak)       ? color_white :
-                    (s.rssi[i] > sql) ? mdVoice :
-                                        mdGroup;
-        point_t bar = { (uint16_t)(left + barW * i), (uint16_t)(bottom - h) };
+        color_t c = (specBar[i] / 4 > sql) ? mdVoice : mdGroup;
+        point_t bar = { (uint16_t)(left + barW * x), (uint16_t)(bottom - h) };
         gfx_drawRect(bar, barW, h, c, true);
     }
+
+    /* The axis, a tick at each quarter */
     point_t base = { left, bottom };
     gfx_drawRect(base, (uint16_t)(barW * SPECTRUM_BINS), 1, mdMuted, true);
+    for (int i = 0; i <= SPECTRUM_BINS; i += SPECTRUM_BINS / 4) {
+        uint16_t x = left + barW * ((i < SPECTRUM_BINS) ? i : i - 1);
+        point_t t = { x, (uint16_t)(bottom + 1) };
+        gfx_drawRect(t, 1, (i == SPECTRUM_BINS / 2) ? 4 : 2, mdMuted, true);
+    }
 
-    /* The edges */
-    uint32_t half = step * (SPECTRUM_BINS / 2);
-    uint32_t lo = ui_state->spec_center - half;
-    uint32_t hi = ui_state->spec_center + half;
-    pos.y = 110;
+    /* The waterfall, a pixel a sweep, on the graph's scale; each row with
+     * the sweeps either side of it to tell noise spikes from signals, and a
+     * rectangle for each run of a colour (black is the background) to keep
+     * the display list short */
+    static int16_t rows[3][SPECTRUM_BINS];
+    int16_t *newer = NULL, *row = rows[0], *older = rows[1];
+    uint8_t colour[SPECTRUM_BINS];
+    bool more = spectrum_waterfallRow(0, row);
+    for (unsigned age = 0; more && age < SPECTRUM_WF_ROWS; age++) {
+        more = spectrum_waterfallRow(age + 1, older);
+        _ui_wfRow(newer, row, more ? older : NULL, colour);
+        int run = 0;
+        uint8_t runC = colour[0];
+        for (int i = 1; i <= SPECTRUM_BINS; i++) {
+            uint8_t c = (i < SPECTRUM_BINS) ? colour[i] : 0xff;
+            if (c == runC)
+                continue;
+            if (runC != 0) {
+                point_t r = { (uint16_t)(left + barW * run),
+                              (uint16_t)(wfTop + age) };
+                gfx_drawRect(r, (uint16_t)(barW * (i - run)), 1,
+                             wfColours[runC], true);
+            }
+            run = i;
+            runC = c;
+        }
+        int16_t *spare = newer ? newer : rows[2];
+        newer = row;
+        row = older;
+        older = spare;
+    }
+
+    /* The cursor, through the graph and the waterfall */
+    uint32_t cur =
+        (ui_state->spec_cursor - (ui_state->spec_center - half) + step / 2)
+        / step;
+    if (cur >= SPECTRUM_BINS)
+        cur = SPECTRUM_BINS - 1;
+    point_t ca = { (uint16_t)(left + barW * cur), top };
+    point_t cb = { ca.x, (uint16_t)(wfTop + SPECTRUM_WF_ROWS - 1) };
+    gfx_drawLine(ca, cb, yellow_fab413);
+
+    /* The first and last points, and the distance between the points */
+    uint32_t fLo = spectrum_binHz(ui_state->spec_center, step, 0);
+    uint32_t fHi = spectrum_binHz(ui_state->spec_center, step,
+                                  SPECTRUM_BINS - 1);
+    pos.y = 126;
     pos.x = 1;
     gfx_print(pos, FONT_SIZE_5PT, TEXT_ALIGN_LEFT, mdMuted, "%lu.%03lu",
-              (unsigned long)(lo / 1000000),
-              (unsigned long)(lo % 1000000 / 1000));
+              (unsigned long)(fLo / 1000000),
+              (unsigned long)(fLo % 1000000 / 1000));
     pos.x = 0;
     gfx_print(pos, FONT_SIZE_5PT, TEXT_ALIGN_RIGHT, mdMuted, "%lu.%03lu",
-              (unsigned long)(hi / 1000000),
-              (unsigned long)(hi % 1000000 / 1000));
+              (unsigned long)(fHi / 1000000),
+              (unsigned long)(fHi % 1000000 / 1000));
+    _ui_specHz(text, sizeof(text), step);
+    gfx_print(pos, FONT_SIZE_5PT, TEXT_ALIGN_CENTER, mdMuted, "%s", text);
+}
 
-    /* The strongest signal, which green tunes to */
-    pos.x = 0;
-    pos.y = 124;
-    if (!current || peak < 0) {
-        gfx_print(pos, FONT_SIZE_6PT, TEXT_ALIGN_CENTER, mdMuted,
-                  "sweeping...");
-        return;
+extern void _ui_drawMenuListValue(
+    ui_state_t *ui_state, uint8_t selected,
+    int (*getCurrentEntry)(char *buf, uint8_t max_len, uint8_t index),
+    int (*getCurrentValue)(char *buf, uint8_t max_len, uint8_t index));
+
+/* Menu > Band scope: what the spectrum view shows, then Start */
+static const char *specItems[] = { "Center", "Bandwidth", "Step", "Start" };
+static const ui_state_t *specUi; /* Set by _ui_drawSpectrumMenu() */
+
+static int _ui_specItem(char *buf, uint8_t len, uint8_t index)
+{
+    if (index >= 4)
+        return -1;
+    snprintf(buf, len, "%s", specItems[index]);
+    return 0;
+}
+
+static int _ui_specValue(char *buf, uint8_t len, uint8_t index)
+{
+    const ui_state_t *ui = specUi;
+    uint32_t place = 100000000; /* First digit typed: 100 MHz */
+    uint8_t n = 0;
+
+    switch (index) {
+        case 0:
+            if (!ui->edit_mode || ui->menu_selected != 0) {
+                _ui_mdFreq(buf, len, ui->spec_center);
+                return 0;
+            }
+            /* Being typed: the digits so far, _ for the rest */
+            for (uint8_t i = 1; i <= FREQ_DIGITS; i++, place /= 10) {
+                if (i == 4)
+                    buf[n++] = '.';
+                buf[n++] = (i <= ui->input_position) ?
+                               (char)('0' + ui->new_rx_frequency / place % 10) :
+                               '_';
+            }
+            buf[n] = '\0';
+            return 0;
+        case 1:
+            _ui_specHz(buf, len,
+                       _ui_spectrumStep(ui->spec_zoom) * SPECTRUM_BINS);
+            return 0;
+        case 2:
+            _ui_specHz(buf, len, freq_steps[ui->spec_step_index]);
+            return 0;
+        case 3:
+            snprintf(buf, len, "%s",
+                     (last_state.channel.mode == OPMODE_FM) ? "" : "FM only");
+            return 0;
     }
-    _ui_mdFreq(freq, sizeof(freq), spectrum_binHz(s.center, s.step, peak));
-    bool strong = s.rssi[peak] > sql;
-    gfx_print(pos, FONT_SIZE_6PT, TEXT_ALIGN_CENTER, strong ? mdVoice : mdMuted,
-              "%s  %d dBm", freq, (int)s.rssi[peak]);
+    return -1;
+}
+
+void _ui_drawSpectrumMenu(ui_state_t *ui_state)
+{
+    specUi = ui_state;
+    gfx_clearScreen();
+    gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER, color_white,
+              "Band scope");
+    _ui_drawMenuListValue(ui_state, ui_state->menu_selected, _ui_specItem,
+                          _ui_specValue);
 }
 #endif
 

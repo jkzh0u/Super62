@@ -79,7 +79,8 @@ enum uiScreen
     CALL_HISTORY_DETAIL,
     CALLS_MENU,
     SETTINGS_NXDN,
-    SETTINGS_REPEATER
+    SETTINGS_REPEATER,
+    SPECTRUM_MENU
 };
 
 /* The call history (0 on the main screens): the calls saved on the radio,
@@ -119,6 +120,9 @@ enum menuItems
 #endif
 #ifdef CONFIG_BCAST_FM
     M_BCAST,
+#endif
+#ifdef CONFIG_SPECTRUM
+    M_SPECTRUM,
 #endif
 #ifdef CONFIG_TETRA
     M_MESSAGES,
@@ -479,9 +483,16 @@ typedef struct ui_state_t
     long long bcast_note_tick;
 #endif
 #ifdef CONFIG_SPECTRUM
-    // Spectrum view: the frequency in the middle and the zoom
+    // Spectrum view: the frequency in the middle and the zoom; Band scope:
+    // the pan step (freq_steps[]) and whether it opened the view; the
+    // frequency listened to, and the one to give back on leaving
     uint32_t spec_center;
+    uint32_t spec_cursor;
+    freq_t spec_rx;
+    freq_t spec_tx;
     uint8_t spec_zoom;
+    uint8_t spec_step_index;
+    bool spec_from_menu;
 #endif
 #if defined(CONFIG_UI_NO_KEYBOARD)
     uint8_t macro_menu_selected;

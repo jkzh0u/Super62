@@ -173,6 +173,9 @@ const char *menu_items[] =
 #ifdef CONFIG_BCAST_FM
     "FM radio",
 #endif
+#ifdef CONFIG_SPECTRUM
+    "Band scope",
+#endif
 #ifdef CONFIG_TETRA
     "Messages",
     "Activity",
@@ -2564,49 +2567,105 @@ static void _ui_scanTick(long long now, bool *sync_rtx)
 #ifdef CONFIG_SPECTRUM
 /* In ui_modes.c */
 extern void _ui_drawSpectrum(ui_state_t *ui_state);
+extern void _ui_drawSpectrumMenu(ui_state_t *ui_state);
 
 #define SPECTRUM_MIN_HZ 136000000u
 #define SPECTRUM_MAX_HZ 600000000u
 
+/* The view kept inside the radio's range, and the cursor inside the view */
 static void _ui_spectrumView(void)
 {
-    uint32_t half = _ui_spectrumStep(ui_state.spec_zoom) * (SPECTRUM_BINS / 2);
+    uint32_t step = _ui_spectrumStep(ui_state.spec_zoom);
+    uint32_t half = step * (SPECTRUM_BINS / 2);
 
     if(ui_state.spec_center < SPECTRUM_MIN_HZ + half)
         ui_state.spec_center = SPECTRUM_MIN_HZ + half;
     if(ui_state.spec_center > SPECTRUM_MAX_HZ - half)
         ui_state.spec_center = SPECTRUM_MAX_HZ - half;
-    spectrum_setView(ui_state.spec_center,
-                     _ui_spectrumStep(ui_state.spec_zoom));
+    spectrum_setView(ui_state.spec_center, step);
+
+    if(ui_state.spec_cursor < ui_state.spec_center - half)
+        ui_state.spec_cursor = ui_state.spec_center - half;
+    if(ui_state.spec_cursor > ui_state.spec_center + half - step)
+        ui_state.spec_cursor = ui_state.spec_center + half - step;
+}
+
+/* The radio to the cursor, heard a while before the sweep goes on */
+static void _ui_spectrumListen(bool *sync_rtx)
+{
+    if(!_ui_freq_check_limits(ui_state.spec_cursor))
+        return;
+    state.channel.rx_frequency = ui_state.spec_cursor;
+    state.channel.tx_frequency = ui_state.spec_cursor;
+    *sync_rtx = true;
+    spectrum_hold(250);
+}
+
+/* Open the view around spec_center, the cursor in the middle */
+static void _ui_spectrumStart(bool *sync_rtx)
+{
+    ui_state.spec_rx = state.channel.rx_frequency;
+    ui_state.spec_tx = state.channel.tx_frequency;
+    ui_state.spec_cursor = ui_state.spec_center;
+    _ui_spectrumView();
+    spectrum_start(ui_state.spec_center,
+                   _ui_spectrumStep(ui_state.spec_zoom));
+    if(ui_state.spec_cursor != state.channel.rx_frequency)
+        _ui_spectrumListen(sync_rtx);
+    state.ui_screen = SPECTRUM;
+}
+
+/* Close the view: the radio back to the frequency it was on */
+static void _ui_spectrumLeave(bool *sync_rtx)
+{
+    spectrum_stop();
+    state.channel.rx_frequency = ui_state.spec_rx;
+    state.channel.tx_frequency = ui_state.spec_tx;
+    *sync_rtx = true;
 }
 
 /**
  * Side key + 0 in FM, on the main screens: the spectrum view, around the
  * frequency in use.
  */
-static void _ui_spectrumOpen(void)
+static void _ui_spectrumOpen(bool *sync_rtx)
 {
     ui_state.last_main_state = state.ui_screen;
     ui_state.spec_center = state.channel.rx_frequency;
     ui_state.spec_zoom = SPECTRUM_ZOOM_START;
-    _ui_spectrumView();
-    spectrum_start(ui_state.spec_center,
-                   _ui_spectrumStep(ui_state.spec_zoom));
-    state.ui_screen = SPECTRUM;
+    ui_state.spec_from_menu = false;
+    _ui_spectrumStart(sync_rtx);
 }
 
 /**
- * Green in the spectrum view: the VFO to the strongest signal.
+ * Move the cursor; past an edge of the view, the view moves half its
+ * width (or onto the cursor, for a step wider than that).
+ */
+static void _ui_spectrumMove(uint32_t delta, bool *sync_rtx)
+{
+    uint32_t half = _ui_spectrumStep(ui_state.spec_zoom) * (SPECTRUM_BINS / 2);
+    uint32_t hz = ui_state.spec_cursor + delta;
+
+    if(!_ui_freq_check_limits(hz))
+        return;
+    ui_state.spec_cursor = hz;
+    if(hz >= ui_state.spec_center + half)
+        ui_state.spec_center += half;
+    else if(hz < ui_state.spec_center - half)
+        ui_state.spec_center -= half;
+    if((hz >= ui_state.spec_center + half)
+       || (hz < ui_state.spec_center - half))
+        ui_state.spec_center = hz;
+    _ui_spectrumView();
+    _ui_spectrumListen(sync_rtx);
+}
+
+/**
+ * Green in the spectrum view: the VFO to the cursor.
  */
 static void _ui_spectrumTune(bool *sync_rtx)
 {
-    struct spectrumSweep s;
-    spectrum_get(&s);
-    int peak = _ui_spectrumPeak(&s);
-    if(peak < 0)
-        return;
-
-    freq_t hz = spectrum_binHz(s.center, s.step, (unsigned)peak);
+    freq_t hz = ui_state.spec_cursor;
     if(!_ui_freq_check_limits(hz))
         return;
 
@@ -2621,27 +2680,25 @@ static void _ui_spectrumTune(bool *sync_rtx)
 }
 
 /**
- * Keys of the spectrum view: up and down move it a quarter of its width,
- * * and # zoom in and out, green tunes the VFO to the strongest signal,
- * red goes back.
+ * Keys of the spectrum view: the view stays put, up and down move the
+ * cursor (and the radio) by the Band scope step, * and # zoom in and out,
+ * green tunes the VFO to the cursor, red goes back.
  */
 static void _ui_spectrumKey(kbd_msg_t msg, bool *sync_rtx)
 {
-    uint32_t quarter = _ui_spectrumStep(ui_state.spec_zoom)
-                     * (SPECTRUM_BINS / 4);
+    uint32_t pan = freq_steps[ui_state.spec_step_index];
+    uint32_t was = ui_state.spec_cursor;
 
     if(msg.keys == 0)
         return;
 
     if(msg.keys & (KEY_UP | KNOB_RIGHT))
     {
-        ui_state.spec_center += quarter;
-        _ui_spectrumView();
+        _ui_spectrumMove(pan, sync_rtx);
     }
     else if(msg.keys & (KEY_DOWN | KNOB_LEFT))
     {
-        ui_state.spec_center -= quarter;
-        _ui_spectrumView();
+        _ui_spectrumMove(-pan, sync_rtx);
     }
     else if(msg.long_press)
     {
@@ -2652,12 +2709,16 @@ static void _ui_spectrumKey(kbd_msg_t msg, bool *sync_rtx)
         if(ui_state.spec_zoom > 0)
             ui_state.spec_zoom--;
         _ui_spectrumView();
+        if(ui_state.spec_cursor != was)
+            _ui_spectrumListen(sync_rtx);
     }
     else if(msg.keys & KEY_HASH)
     {
         if(ui_state.spec_zoom + 1 < SPECTRUM_ZOOMS)
             ui_state.spec_zoom++;
         _ui_spectrumView();
+        if(ui_state.spec_cursor != was)
+            _ui_spectrumListen(sync_rtx);
     }
     else if(msg.keys & KEY_ENTER)
     {
@@ -2667,8 +2728,9 @@ static void _ui_spectrumKey(kbd_msg_t msg, bool *sync_rtx)
     }
     else if(msg.keys & KEY_ESC)
     {
-        spectrum_stop();
-        state.ui_screen = ui_state.last_main_state;
+        _ui_spectrumLeave(sync_rtx);
+        state.ui_screen = ui_state.spec_from_menu ? SPECTRUM_MENU
+                                                  : ui_state.last_main_state;
     }
 }
 #endif
@@ -3770,7 +3832,7 @@ static void _ui_cycleMode(bool *sync_rtx, enum vpQueueFlags queueFlags)
     // that memory mode stays memory mode
     if(state.ui_screen == SPECTRUM)
     {
-        spectrum_stop();
+        _ui_spectrumLeave(sync_rtx);
         state.ui_screen = ui_state.last_main_state;
     }
     #endif
@@ -4236,7 +4298,7 @@ static void _ui_fsm_menuMacro(kbd_msg_t msg, bool *sync_rtx)
     {
         macro_latched = false;
         macro_menu = false;
-        _ui_spectrumOpen();
+        _ui_spectrumOpen(sync_rtx);
         return;
     }
 #endif
@@ -4498,6 +4560,11 @@ void ui_init()
     // This syntax is called compound literal
     // https://stackoverflow.com/questions/6891720/initialize-reset-struct-to-zero-null
     ui_state = (const struct ui_state_t){ 0 };
+#ifdef CONFIG_SPECTRUM
+    // Spectrum view: the zoom it starts on, pans of 100 kHz
+    ui_state.spec_zoom = SPECTRUM_ZOOM_START;
+    ui_state.spec_step_index = n_freq_steps - 1;
+#endif
 
 #ifdef CONFIG_TETRA
     // TETRA settings, and the talkgroup filter of the last power off
@@ -5732,6 +5799,65 @@ void ui_updateFSM(bool *sync_rtx)
             case SPECTRUM:
                 _ui_spectrumKey(msg, sync_rtx);
                 break;
+            // Band scope: Center typed, Bandwidth and Step cycled, Start
+            case SPECTRUM_MENU:
+                if(msg.long_press)
+                    break;
+                if(ui_state.edit_mode && (ui_state.menu_selected == 0))
+                {
+                    if(input_isNumberPressed(msg)
+                       && (ui_state.input_position < FREQ_DIGITS))
+                    {
+                        ui_state.input_position++;
+                        ui_state.new_rx_frequency = _ui_freq_add_digit(
+                            ui_state.new_rx_frequency, ui_state.input_position,
+                            input_getPressedNumber(msg));
+                    }
+                    else if((msg.keys & KEY_ENTER)
+                            && _ui_freq_check_limits(ui_state.new_rx_frequency))
+                    {
+                        ui_state.spec_center = ui_state.new_rx_frequency;
+                        ui_state.edit_mode = false;
+                    }
+                    else if(msg.keys & KEY_ESC)
+                        ui_state.edit_mode = false;
+                }
+                else if(ui_state.edit_mode)
+                {
+                    int d = (msg.keys & (KEY_UP | KEY_RIGHT | KNOB_RIGHT)) ? 1
+                          : (msg.keys & (KEY_DOWN | KEY_LEFT | KNOB_LEFT)) ? -1
+                          : 0;
+                    int n = (int)n_freq_steps;
+                    if(ui_state.menu_selected == 1)
+                        ui_state.spec_zoom = (ui_state.spec_zoom
+                                              + SPECTRUM_ZOOMS + d)
+                                             % SPECTRUM_ZOOMS;
+                    else
+                        ui_state.spec_step_index = (ui_state.spec_step_index
+                                                    + n + d) % n;
+                    if(msg.keys & (KEY_ENTER | KEY_ESC))
+                        ui_state.edit_mode = false;
+                }
+                else if(msg.keys & KEY_UP || msg.keys & KNOB_LEFT)
+                    _ui_menuUp(4);
+                else if(msg.keys & KEY_DOWN || msg.keys & KNOB_RIGHT)
+                    _ui_menuDown(4);
+                else if((msg.keys & KEY_ENTER) && (ui_state.menu_selected == 3))
+                {
+                    if(state.channel.mode != OPMODE_FM)
+                        break;
+                    ui_state.spec_from_menu = true;
+                    _ui_spectrumStart(sync_rtx);
+                }
+                else if(msg.keys & KEY_ENTER)
+                {
+                    ui_state.edit_mode = true;
+                    ui_state.input_position = 0;
+                    ui_state.new_rx_frequency = 0;
+                }
+                else if(msg.keys & KEY_ESC)
+                    _ui_menuBack(MENU_TOP);
+                break;
             #endif
             #ifdef CONFIG_FAST_COPY
             // Fast copy: green copies what was found, red stops
@@ -5816,6 +5942,14 @@ void ui_updateFSM(bool *sync_rtx)
 #ifdef CONFIG_BCAST_FM
                         case M_BCAST:
                             _ui_bcastOpen(sync_rtx);
+                            break;
+#endif
+#ifdef CONFIG_SPECTRUM
+                        case M_SPECTRUM:
+                            // The first time, around the frequency in use
+                            if(ui_state.spec_center == 0)
+                                ui_state.spec_center = state.channel.rx_frequency;
+                            state.ui_screen = SPECTRUM_MENU;
                             break;
 #endif
 #ifdef CONFIG_TETRA
@@ -7031,6 +7165,9 @@ bool ui_updateGUI()
 #ifdef CONFIG_SPECTRUM
         case SPECTRUM:
             _ui_drawSpectrum(&ui_state);
+            break;
+        case SPECTRUM_MENU:
+            _ui_drawSpectrumMenu(&ui_state);
             break;
 #endif
         // Flash backup and restore screen
