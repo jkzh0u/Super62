@@ -38,6 +38,14 @@
  *   afc [0|1]            read or set the TETRA frequency correction (a
  *                        setting, saved like one); also shows the stored
  *                        correction
+ *   sp                   the last spectrum sweep: "sp n= c= st= min= med=
+ *                        max=" (count, center and step Hz, dBm), then
+ *                        "sp0".."sp3", 20 points each, dBm
+ *   sk                   list the spectrum sweep knobs (radio_C62.cpp)
+ *   sk <name> <value>    set one: settle (us), gain (-1 auto, 0-3), r43
+ *                        (REG_43, 0: per step), lna (0 per band, 1 both
+ *                        on, 2 both off), nor30 (1: retune without rx_on)
+ *   ss                   the scope's state, one line (see scopeState())
  */
 
 #include <stdarg.h>
@@ -61,6 +69,9 @@
 #include "protocols/TETRA/TetraDemod.h"
 #include "protocols/TETRA/TetraSpeech.h"
 #include "protocols/TETRA/TetraStatus.h"
+#endif
+#ifdef CONFIG_SPECTRUM
+#include "core/spectrum.h"
 #endif
 
 /* Raw DesignWare UART registers, as in the baseband dump */
@@ -221,6 +232,87 @@ static void printParam(const char *name, float v)
 }
 #endif
 
+#ifdef CONFIG_SPECTRUM
+/* Sweep knobs, defined in radio_C62.cpp */
+extern volatile int32_t c62_spSettleUs, c62_spGainIdx, c62_spReg43,
+    c62_spLnaMode, c62_spNoR30;
+
+static const struct {
+    const char *name;
+    volatile int32_t *value;
+    int32_t min, max;
+} knobs[] = {
+    { "settle", &c62_spSettleUs, 0, 100000 }, { "gain", &c62_spGainIdx, -1, 3 },
+    { "r43", &c62_spReg43, 0, 0xffff },       { "lna", &c62_spLnaMode, 0, 2 },
+    { "nor30", &c62_spNoR30, 0, 1 },
+};
+
+static void printKnobs(void)
+{
+    char text[CTRL_TEXT_MAX];
+    int n = snprintf(text, sizeof(text), "sk");
+    for (size_t i = 0; i < ARRAY_SIZE(knobs); i++)
+        n += snprintf(text + n, sizeof(text) - n, " %s=%ld", knobs[i].name,
+                      (long)*knobs[i].value);
+    baseband_dump_send_text(text, n);
+}
+
+static int compareRssi(const void *a, const void *b)
+{
+    return *(const int16_t *)a - *(const int16_t *)b;
+}
+
+static void spectrumDump(void)
+{
+    struct spectrumSweep sw;
+    int16_t sorted[SPECTRUM_BINS];
+    spectrum_get(&sw);
+    memcpy(sorted, sw.rssi, sizeof(sorted));
+    qsort(sorted, SPECTRUM_BINS, sizeof(sorted[0]), compareRssi);
+    reply("sp n=%lu c=%lu st=%lu min=%d med=%d max=%d", (unsigned long)sw.count,
+          (unsigned long)sw.center, (unsigned long)sw.step, sorted[0],
+          sorted[SPECTRUM_BINS / 2], sorted[SPECTRUM_BINS - 1]);
+    /* 20 points a line: at most 3 + 20 * 5 characters */
+    for (unsigned part = 0; part < SPECTRUM_BINS / 20; part++) {
+        char text[CTRL_TEXT_MAX];
+        int n = snprintf(text, sizeof(text), "sp%u", part);
+        for (unsigned i = part * 20; i < (part + 1) * 20; i++)
+            n += snprintf(text + n, sizeof(text) - n, " %d", sw.rssi[i]);
+        baseband_dump_send_text(text, n);
+    }
+}
+
+/**
+ * Why sweeps do or do not complete. Two calls apart: t moves but c does not,
+ * the rtx thread is stuck (or out of the FM mode); c moves but sw does not,
+ * sqh (squelch open) or tmh (listen/hold timers) says what holds the sweep.
+ *
+ * t uptime ms; rq ru li: requested, has the radio, listening; pos next
+ * point; n count of the last sweep; wc ws, vc vs: sweep being measured and
+ * view asked, Hz; lu hu: ms left on listenUntil, holdUntil (< 0: past); wf
+ * waterfall rows; c spectrum_run() calls; sqh tmh: of them held by the
+ * squelch, by the timers; sw sweeps done; sq sqlOpen at the last call; age
+ * ms since it; sl rtx squelch level; rssi dBm; op rtx opStatus; om opMode.
+ */
+static void scopeState(void)
+{
+    struct spectrumDebug d;
+    spectrum_debug(&d);
+    rtxStatus_t rs = rtx_getCurrentStatus();
+    reply("ss t=%lu rq=%d ru=%d li=%d pos=%u n=%lu wc=%lu ws=%lu vc=%lu "
+          "vs=%lu lu=%ld hu=%ld wf=%u c=%lu sqh=%lu tmh=%lu sw=%lu sq=%d "
+          "age=%lu sl=%u rssi=%d op=%u om=%u",
+          (unsigned long)k_uptime_get_32(), d.requested, d.running, d.listening,
+          d.pos, (unsigned long)d.count, (unsigned long)d.workCenter,
+          (unsigned long)d.workStep, (unsigned long)d.viewCenter,
+          (unsigned long)d.viewStep, (long)d.listenMs, (long)d.holdMs,
+          d.wfCount, (unsigned long)d.runs, (unsigned long)d.sqlHolds,
+          (unsigned long)d.timerHolds, (unsigned long)d.sweeps, d.sqlOpen,
+          (unsigned long)d.lastRun, rs.sqlLevel, (int)rtx_getRssi(),
+          rs.opStatus, rs.opMode);
+}
+#endif
+
 static void setChannel(int mode, uint32_t freq)
 {
     pthread_mutex_lock(&state_mutex);
@@ -357,6 +449,26 @@ static void execute(char *cmd)
         }
         reply("afc %d stored=%d", !state.settings.tetraAfcOff,
               (int)state.settings.tetraAfcOffset);
+#endif
+#ifdef CONFIG_SPECTRUM
+    } else if (!strcmp(argv[0], "sp")) {
+        spectrumDump();
+    } else if (!strcmp(argv[0], "ss")) {
+        scopeState();
+    } else if (!strcmp(argv[0], "sk") && (argc == 1 || argc == 3)) {
+        if (argc == 3) {
+            size_t i = 0;
+            while (i < ARRAY_SIZE(knobs) && strcmp(argv[1], knobs[i].name))
+                i++;
+            long v = strtol(argv[2], NULL, 0);
+            if (i == ARRAY_SIZE(knobs) || v < knobs[i].min
+                || v > knobs[i].max) {
+                reply("E sk name or range");
+                return;
+            }
+            *knobs[i].value = v;
+        }
+        printKnobs();
 #endif
     } else if (!strcmp(argv[0], "d") && argc == 2) {
         baseband_dump_pause(argv[1][0] == '0');
