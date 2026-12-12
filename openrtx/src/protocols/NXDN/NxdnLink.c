@@ -149,7 +149,7 @@ static void sacchQuarter(struct nxdnLink *l, const uint8_t sacch[4])
 }
 
 static void voice(struct nxdnLink *l, const uint8_t *soft, unsigned at,
-                  unsigned frames, bool checked)
+                  unsigned frames, bool checked, uint8_t pos)
 {
     /*
      * A call starts only on a frame whose SACCH or FACCH1 passed its CRC:
@@ -175,6 +175,9 @@ static void voice(struct nxdnLink *l, const uint8_t *soft, unsigned at,
     ev.u.voice.soft = &soft[at];
     ev.u.voice.frames = (uint8_t)frames;
     ev.u.voice.encrypted = l->call.ids && l->call.cipher != NXDN_CIPHER_NONE;
+    ev.u.voice.cipher = l->call.ids ? l->call.cipher : NXDN_CIPHER_NONE;
+    ev.u.voice.keyId = l->call.keyId;
+    ev.u.voice.pos = pos;
     emit(l, &ev);
 }
 
@@ -234,21 +237,32 @@ void nxdnLink_frame(void *link, const struct nxdnFrame *f)
         decoded = l->locked || sacchOk;
         uint8_t msg[10];
         bool f1;
+        /*
+         * The scrambler keystream runs over the superframe's 16 VCH slots,
+         * so the first voice frame's slot is the SACCH quarter (0 to 3, from
+         * its structure field) times 4 plus its VCH index, stepping over any
+         * slot stolen by a FACCH1. Unknown without the SACCH: 0xFF, left
+         * unscrambled.
+         */
+        uint8_t quarter = sacchOk ? (uint8_t)(3 - (sacch[0] >> 6)) : 0xFF;
+        uint8_t posNone = quarter == 0xFF ? 0xFF : (uint8_t)(quarter * 4);
+        uint8_t posSecondHalf = quarter == 0xFF ? 0xFF :
+                                                  (uint8_t)(quarter * 4 + 2);
         switch (option) {
             case NXDN_STEAL_NONE:
-                voice(l, soft, NXDN_PAYLOAD_AT, 4, sacchOk);
+                voice(l, soft, NXDN_PAYLOAD_AT, 4, sacchOk, posNone);
                 break;
             case NXDN_STEAL_FACCH1_1:
                 f1 = nxdn_facch1(l->bits, soft, NXDN_PAYLOAD_AT, msg);
                 if (f1)
                     message(l, msg);
                 voice(l, soft, NXDN_PAYLOAD_AT + NXDN_FACCH1_BITS, 2,
-                      sacchOk || f1);
+                      sacchOk || f1, posSecondHalf);
                 break;
             case NXDN_STEAL_FACCH1_2:
                 f1 = nxdn_facch1(l->bits, soft,
                                  NXDN_PAYLOAD_AT + NXDN_FACCH1_BITS, msg);
-                voice(l, soft, NXDN_PAYLOAD_AT, 2, sacchOk || f1);
+                voice(l, soft, NXDN_PAYLOAD_AT, 2, sacchOk || f1, posNone);
                 if (f1)
                     message(l, msg);
                 break;

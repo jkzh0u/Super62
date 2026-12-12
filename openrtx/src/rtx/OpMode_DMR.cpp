@@ -42,6 +42,10 @@
 #include "core/replay.h"
 #ifdef CONFIG_CHLIST
 #include "core/chlist.h"
+#include "core/keyring.h"
+#ifdef PLATFORM_C62
+#include "c62_keys.h"
+#endif
 #endif
 #include "rtx/OpMode_DMR.hpp"
 #ifdef CONFIG_TETRA_LOG
@@ -358,10 +362,23 @@ static void onEvent(void *user, const struct dmrEvent *ev)
             bool keyed = channelKey(rxHz, key, &keyId);
             logPrivacy(ev, keyed);
             if (ev->u.voice.miKnown && (ev->u.voice.alg & 0x07) == 0x01
-                && keyed)
+                && keyed) {
                 dmrSpeech_burstCrypt(ev->u.voice.slot, ev->u.voice.bits,
                                      ev->u.voice.soft, key, ev->u.voice.mi,
                                      ev->u.voice.pos);
+            } else if (!ev->u.voice.miKnown) {
+                /* Privacy flagged but no PI header: not RC4/AES Enhanced
+                 * Privacy (those send a PI header), so Basic Privacy (a
+                 * scrambler). Descramble with the keyring's DMR key (id 0:
+                 * Basic Privacy has no key ID over the air). FID is Motorola
+                 * (0x10) on Capacity Plus but 0x00 on a conventional call, so
+                 * it is not required. An absent key leaves the call silent */
+                const struct keyringEntry *e = keyring_lookup(KEYRING_PROTO_DMR,
+                                                              0);
+                if (e != NULL && e->alg == KEYRING_ALG_MOTO_BP)
+                    dmrSpeech_burstBp(ev->u.voice.slot, ev->u.voice.bits,
+                                      ev->u.voice.soft, e->key[0]);
+            }
             break;
         }
         case DMR_EV_DATA:
@@ -407,6 +424,9 @@ void OpMode_DMR::enable()
 
     if (!initialised) {
         dmrLink_init(&receiver, onEvent, NULL);
+#ifdef PLATFORM_C62
+        keyring_loadText(c62KeysText);
+#endif
         initialised = true;
     }
     freq = 0;

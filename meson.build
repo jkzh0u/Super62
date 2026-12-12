@@ -1430,6 +1430,22 @@ p25_rx_test = executable('p25_rx_test',
                                     'tests/unit/p25_rx.cpp'],
                          kwargs  : unit_test_opts)
 
+# Descrambler cores and the shared keyring (privacy scrambling, not crypto)
+nxdn_crypt_test = executable('nxdn_crypt_test',
+                             sources : ['openrtx/src/protocols/NXDN/NxdnCrypt.c',
+                                        'tests/unit/nxdn_crypt.cpp'],
+                             kwargs  : unit_test_opts)
+
+dmr_bp_test = executable('dmr_bp_test',
+                         sources : ['openrtx/src/protocols/DMR/DmrCrypt.c',
+                                    'tests/unit/dmr_bp.cpp'],
+                         kwargs  : unit_test_opts)
+
+keyring_test = executable('keyring_test',
+                          sources : ['openrtx/src/core/keyring.c',
+                                     'tests/unit/keyring.cpp'],
+                          kwargs  : unit_test_opts)
+
 # Fast copy in DMR, NXDN and P25: the codes and call read, and kept
 fast_copy_ids_test = executable('fast_copy_ids_test',
                                 sources : ['openrtx/src/protocols/DMR/DmrStatus.c',
@@ -1498,6 +1514,9 @@ test('DMR Receive Test',     dmr_rx_test)
 test('NXDN Receive Test',    nxdn_rx_test)
 test('P25 Receive Test',     p25_rx_test)
 test('Fast Copy IDs Test',  fast_copy_ids_test)
+test('NXDN Scrambler Test',  nxdn_crypt_test)
+test('DMR Basic Privacy Test', dmr_bp_test)
+test('Keyring Test',         keyring_test)
 test('M17 Baseband Replay Test', m17_replay_test, timeout : 120) # ~40 s in CI with coverage
 
 # TETRA receive chain on a synthetic cell: libtetra's signal generator,

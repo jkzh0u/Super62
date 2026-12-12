@@ -75,6 +75,36 @@ void dmrSpeech_burstCrypt(uint8_t slot, const uint8_t *bits,
 void dmrSpeech_frames(const uint8_t *bits, const uint8_t *soft, unsigned n);
 
 /**
+ * NXDN voice frames descrambled with the NXDN scrambler (cipher type 1,
+ * NxdnCrypt.h) before they are played: not encryption, a keyed bit XOR. A
+ * key of 0 (unknown) passes the frames through unmodified, as
+ * dmrSpeech_frames().
+ *
+ * @param bits: n frames of 72 bits, one after the other, one bit per byte.
+ * @param soft: each bit's reliability, or NULL.
+ * @param n: number of frames.
+ * @param scrambleKey: the 15-bit scrambler key, 1 to 32767; 0 for none.
+ * @param basePos: the first frame's position in the superframe (frame * 4 +
+ * VCH, 0 to 15); later frames follow in order.
+ */
+void dmrSpeech_framesScrambled(const uint8_t *bits, const uint8_t *soft,
+                               unsigned n, uint16_t scrambleKey,
+                               uint8_t basePos);
+
+/**
+ * A DMR voice burst descrambled with Motorola Basic Privacy (DmrCrypt.h)
+ * before it is played: not encryption, a keyed bit XOR. A key index of 0
+ * (unknown) passes the burst through unmodified, as dmrSpeech_burst().
+ *
+ * @param slot: timeslot 1 or 2, 0 for a single transmitter.
+ * @param bits: the burst, 264 bits, one bit per byte, polarity applied.
+ * @param soft: each bit's reliability, or NULL.
+ * @param keyIndex: the Basic Privacy key index, 1 to 255; 0 for none.
+ */
+void dmrSpeech_burstBp(uint8_t slot, const uint8_t *bits, const uint8_t *soft,
+                       uint8_t keyIndex);
+
+/**
  * Queue one P25 Phase 1 voice frame: IMBE, 144 bits with their FEC
  * (P25Link.h), decoded by mbelib-neo's IMBE decoder. Not saved as a call.
  *

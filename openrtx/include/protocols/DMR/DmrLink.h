@@ -121,6 +121,7 @@ struct dmrEvent {
             uint8_t alg;         /**< Encryption algorithm (PI header) */
             uint8_t keyId;       /**< Its key ID */
             uint32_t mi;         /**< This superframe's MI */
+            uint8_t fid;         /**< The call's feature set ID (LC FID) */
         } voice;
     } u;
 };

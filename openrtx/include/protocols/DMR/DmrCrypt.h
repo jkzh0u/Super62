@@ -30,6 +30,16 @@ extern "C" {
 #define DMR_CRYPT_FRAMES 18    /**< AMBE+2 frames in a superframe */
 #define DMR_CRYPT_DROP 256     /**< Keystream bytes dropped */
 
+/*
+ * Motorola Basic Privacy (MOTOTRBO): not encryption but a scrambler, one of
+ * 255 fixed 16-bit keys chosen by index (1 to 255) and XORed over the
+ * vocoder bits, defeated by its 255-value key space. The key index is set
+ * by the user, not carried over the air (the PI/flags only mark a call as
+ * private). Key table and keystream from DSD-FME (lwvmobile/dsd-fme,
+ * include/bp.h and src/dsd_mbe.c); the key values are not secret.
+ */
+#define DMR_CRYPT_BP_KEYS 255 /**< Key indices 1 to 255 */
+
 /**
  * RC4 keystream.
  *
@@ -58,6 +68,16 @@ uint32_t dmrCrypt_nextMi(uint32_t mi);
  */
 void dmrCrypt_frame(const uint8_t key[DMR_CRYPT_KEY_BYTES], uint32_t mi,
                     unsigned frame, char ambeD[49]);
+
+/**
+ * Scramble or descramble (the same) one AMBE+2 frame's 49 bits with
+ * Motorola Basic Privacy. An index of 0 or above DMR_CRYPT_BP_KEYS leaves
+ * the bits untouched (an unknown key passes the call through unmodified).
+ *
+ * @param keyIndex: the Basic Privacy key index, 1 to 255.
+ * @param ambeD: the 49 bits, one per char, XORed in place.
+ */
+void dmrCrypt_bpFrame(uint8_t keyIndex, char ambeD[49]);
 
 /**
  * A key from text: hex digits, at most 10; fewer are taken as the low

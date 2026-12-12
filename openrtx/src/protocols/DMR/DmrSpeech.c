@@ -21,6 +21,7 @@
 #include "interfaces/delays.h"
 #include "interfaces/platform.h"
 #include "protocols/DMR/DmrCrypt.h"
+#include "protocols/NXDN/NxdnCrypt.h"
 #include "protocols/DMR/DmrVoice.h"
 #ifdef CONFIG_TETRA_CALLREC
 #include "protocols/TETRA/TetraCallRec.h"
@@ -63,22 +64,36 @@ void mbe_openrtxReset(void);
 
 /* Queue from the rtx thread to the playback thread */
 static pthread_mutex_t queueMutex = PTHREAD_MUTEX_INITIALIZER;
-/* A frame, and how to decrypt it (Enhanced Privacy) if it is encrypted */
+/*
+ * How a frame's 49 vocoder bits are descrambled after FEC, before the
+ * vocoder: nothing, DMR Enhanced Privacy (RC4, key[] and the frame's mi),
+ * the NXDN scrambler (nxdnKey and the frame's superframe position in idx) or
+ * Motorola Basic Privacy (bpIndex, the same keystream every frame). The key
+ * material is per call, held in the statics below, as the queue is short.
+ */
+#define FRAME_ALG_NONE 0
+#define FRAME_ALG_EP 1        /* DMR Enhanced Privacy */
+#define FRAME_ALG_SCRAMBLER 2 /* NXDN scrambler */
+#define FRAME_ALG_BP 3        /* Motorola Basic Privacy */
+
+/* A frame, and how to descramble it */
 struct frame {
     union {
         dmrAmbeSoftFrame f;      /* With each bit's reliability */
         mbe_soft_bit p25[8][23]; /* A P25 frame (isImbe) */
     };
     bool isImbe;
-    bool enc;
-    uint8_t idx;       /* In the superframe, 0 to 17 */
+    uint8_t algo;      /* FRAME_ALG_x */
+    uint8_t idx;       /* In the superframe: DMR 0-17, NXDN position 0-15 */
     uint32_t mi;
     uint32_t queuedAt; /* Tick it was queued, ms */
 };
 static struct frame queue[QUEUE_FRAMES] LARGE;
 _Static_assert(sizeof(dmrSoftBit) == sizeof(mbe_soft_bit),
                "dmrSoftBit is laid out as mbe_soft_bit");
-static uint8_t key[DMR_CRYPT_KEY_BYTES]; /* Of the encrypted frames queued */
+static uint8_t key[DMR_CRYPT_KEY_BYTES]; /* Enhanced Privacy key, queued calls */
+static uint16_t nxdnKey; /* NXDN scrambler key of the queued frames */
+static uint8_t bpIndex;  /* Basic Privacy key index of the queued frames */
 static unsigned queueHead;
 static unsigned queueCount;
 
@@ -229,11 +244,23 @@ static void decode(struct frame *fr, stream_sample_t *out)
         char imbeD[88];
         errs = mbe_processImbe7200x4400SoftFramef(
             aout, &result, fr->p25, imbeD, &curMp, &prevMp, &prevMpEnhanced);
-    } else if (fr->enc) {
-        /* The FEC first, then the 49 bits decrypted, then the speech */
+    } else if (fr->algo != FRAME_ALG_NONE) {
+        /* The FEC first, then the 49 bits descrambled, then the speech */
         memset(&result, 0, sizeof(result));
         mbe_decodeAmbe3600x2450SoftFrame(soft, ambeD, &result);
-        dmrCrypt_frame(key, fr->mi, fr->idx, ambeD);
+        switch (fr->algo) {
+            case FRAME_ALG_EP:
+                dmrCrypt_frame(key, fr->mi, fr->idx, ambeD);
+                break;
+            case FRAME_ALG_SCRAMBLER:
+                nxdnCrypt_frame(nxdnKey, fr->idx, ambeD);
+                break;
+            case FRAME_ALG_BP:
+                dmrCrypt_bpFrame(bpIndex, ambeD);
+                break;
+            default:
+                break;
+        }
         errs = mbe_processAmbe2450Dataf(aout, &result, ambeD, &curMp, &prevMp,
                                         &prevMpEnhanced);
     } else {
@@ -609,7 +636,8 @@ static bool follow(uint8_t slot)
 }
 
 /** Queue a frame; on overflow the oldest goes. Queue mutex held. */
-static void push(const dmrAmbeSoftFrame f, bool enc, uint8_t idx, uint32_t mi)
+static void push(const dmrAmbeSoftFrame f, uint8_t algo, uint8_t idx,
+                 uint32_t mi)
 {
     if (queueCount == QUEUE_FRAMES) {
         queueHead = (queueHead + 1) % QUEUE_FRAMES;
@@ -620,14 +648,15 @@ static void push(const dmrAmbeSoftFrame f, bool enc, uint8_t idx, uint32_t mi)
     memcpy(q->f, f, sizeof(dmrAmbeSoftFrame));
     q->isImbe = false;
     q->queuedAt = (uint32_t)getTick();
-    q->enc = enc;
+    q->algo = algo;
     q->idx = idx;
     q->mi = mi;
     queueCount++;
     statFrames++;
 }
 
-void dmrSpeech_frames(const uint8_t *bits, const uint8_t *soft, unsigned n)
+static void framesPush(const uint8_t *bits, const uint8_t *soft, unsigned n,
+                       uint8_t algo, uint8_t basePos)
 {
     if (!running || !follow(0))
         return;
@@ -638,9 +667,27 @@ void dmrSpeech_frames(const uint8_t *bits, const uint8_t *soft, unsigned n)
             &bits[i * DMR_VOICE_FRAME_BITS],
             (soft != NULL) ? &soft[i * DMR_VOICE_FRAME_BITS] : NULL, f);
         pthread_mutex_lock(&queueMutex);
-        push(f, false, 0, 0);
+        push(f, algo, (uint8_t)(basePos + i), 0);
         pthread_mutex_unlock(&queueMutex);
     }
+}
+
+void dmrSpeech_frames(const uint8_t *bits, const uint8_t *soft, unsigned n)
+{
+    framesPush(bits, soft, n, FRAME_ALG_NONE, 0);
+}
+
+void dmrSpeech_framesScrambled(const uint8_t *bits, const uint8_t *soft,
+                               unsigned n, uint16_t scrambleKey,
+                               uint8_t basePos)
+{
+    /* An unknown or zero key passes the frames through unmodified */
+    if (scrambleKey == 0) {
+        framesPush(bits, soft, n, FRAME_ALG_NONE, 0);
+        return;
+    }
+    nxdnKey = scrambleKey;
+    framesPush(bits, soft, n, FRAME_ALG_SCRAMBLER, basePos);
 }
 
 void dmrSpeech_setMode(uint8_t mode)
@@ -675,7 +722,7 @@ void dmrSpeech_imbe(const uint8_t *bits, const uint8_t *soft)
         }
     }
     q->isImbe = true;
-    q->enc = false;
+    q->algo = FRAME_ALG_NONE;
     q->idx = 0;
     q->mi = 0;
     q->queuedAt = (uint32_t)getTick();
@@ -706,8 +753,30 @@ void dmrSpeech_burstCrypt(uint8_t slot, const uint8_t *bits,
     if (cryptKey != NULL)
         memcpy(key, cryptKey, sizeof(key));
     for (int i = 0; i < DMR_VOICE_FRAMES; i++)
-        push(frames[i], cryptKey != NULL, (uint8_t)(pos * DMR_VOICE_FRAMES + i),
-             mi);
+        push(frames[i], cryptKey != NULL ? FRAME_ALG_EP : FRAME_ALG_NONE,
+             (uint8_t)(pos * DMR_VOICE_FRAMES + i), mi);
+    pthread_mutex_unlock(&queueMutex);
+}
+
+void dmrSpeech_burstBp(uint8_t slot, const uint8_t *bits, const uint8_t *soft,
+                       uint8_t keyIndex)
+{
+    if (!running || !follow(slot))
+        return;
+
+    /* An unknown or zero key index passes the burst through unmodified */
+    if (keyIndex == 0) {
+        dmrSpeech_burst(slot, bits, soft);
+        return;
+    }
+
+    dmrAmbeSoftFrame frames[DMR_VOICE_FRAMES];
+    dmrVoice_softFrames(bits, soft, frames);
+
+    pthread_mutex_lock(&queueMutex);
+    bpIndex = keyIndex;
+    for (int i = 0; i < DMR_VOICE_FRAMES; i++)
+        push(frames[i], FRAME_ALG_BP, 0, 0);
     pthread_mutex_unlock(&queueMutex);
 }
 
@@ -809,6 +878,26 @@ void dmrSpeech_frames(const uint8_t *bits, const uint8_t *soft, unsigned n)
     (void)bits;
     (void)soft;
     (void)n;
+}
+
+void dmrSpeech_framesScrambled(const uint8_t *bits, const uint8_t *soft,
+                               unsigned n, uint16_t scrambleKey,
+                               uint8_t basePos)
+{
+    (void)bits;
+    (void)soft;
+    (void)n;
+    (void)scrambleKey;
+    (void)basePos;
+}
+
+void dmrSpeech_burstBp(uint8_t slot, const uint8_t *bits, const uint8_t *soft,
+                       uint8_t keyIndex)
+{
+    (void)slot;
+    (void)bits;
+    (void)soft;
+    (void)keyIndex;
 }
 
 void dmrSpeech_setMode(uint8_t mode)

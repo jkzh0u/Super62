@@ -84,6 +84,10 @@ struct nxdnEvent {
             const uint8_t *soft; /**< Each bit's reliability */
             uint8_t frames;      /**< 2 or 4 */
             bool encrypted;      /**< The call's cipher is known and set */
+            uint8_t cipher;      /**< The call's cipher, NXDN_CIPHER_x */
+            uint8_t keyId;       /**< The call's key ID */
+            uint8_t pos;         /**< First frame's superframe position (frame
+                                      * 4 + VCH, 0 to 15); 0xFF unknown */
         } voice;
         struct {
             const uint8_t *msg; /**< The message, packed, its type in the

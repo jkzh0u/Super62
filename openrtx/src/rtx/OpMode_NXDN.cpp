@@ -19,6 +19,10 @@
 #include "protocols/NXDN/NxdnTrunk.h"
 #ifdef CONFIG_CHLIST
 #include "core/chlist.h"
+#include "core/keyring.h"
+#ifdef PLATFORM_C62
+#include "c62_keys.h"
+#endif
 #endif
 #if defined(CONFIG_CHLIST) && defined(CONFIG_TETRA)
 #include "protocols/TETRA/TetraIds.h"
@@ -385,7 +389,32 @@ static void onEvent(void *user, const struct nxdnEvent *ev)
                 callSeen(ev);
             break;
         case NXDN_EV_VOICE:
-            /* Encrypted speech would be noise: not played */
+            if (ev->u.voice.cipher == NXDN_CIPHER_SCRAMBLER) {
+                /* Scrambler (not encryption): descramble with the keyring's
+                 * key, or play unmodified if the key ID is unknown */
+                const struct keyringEntry *e =
+                    keyring_lookup(KEYRING_PROTO_NXDN, ev->u.voice.keyId);
+                if (e != NULL && e->alg == KEYRING_ALG_NXDN_SCRAMBLER
+                    && ev->u.voice.pos != 0xFF) {
+                    uint16_t k = (uint16_t)(e->key[0]
+                                            | ((uint16_t)e->key[1] << 8));
+                    dmrSpeech_framesScrambled(ev->u.voice.bits,
+                                              ev->u.voice.soft,
+                                              ev->u.voice.frames, k,
+                                              ev->u.voice.pos);
+                } else {
+#ifdef CONFIG_TETRA_LOG
+                    if (!encryptedLogged && e == NULL)
+                        NLOG("nxdn scrambler key %u unknown: played scrambled",
+                             ev->u.voice.keyId);
+                    encryptedLogged = true;
+#endif
+                    dmrSpeech_frames(ev->u.voice.bits, ev->u.voice.soft,
+                                     ev->u.voice.frames);
+                }
+                break;
+            }
+            /* DES or AES encryption would be noise: not played */
             if (ev->u.voice.encrypted) {
 #ifdef CONFIG_TETRA_LOG
                 if (!encryptedLogged)
@@ -808,6 +837,9 @@ void OpMode_NXDN::enable()
 
     if (!initialised) {
         nxdnLink_init(&receiver, onEvent, NULL);
+#ifdef PLATFORM_C62
+        keyring_loadText(c62KeysText);
+#endif
         initialised = true;
     }
     freq = 0;

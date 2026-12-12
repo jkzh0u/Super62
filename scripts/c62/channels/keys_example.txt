@@ -1,0 +1,21 @@
+# SPDX-FileCopyrightText: Copyright 2020-2026 OpenRTX Contributors
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# Descrambler keyring for the C62 (core/keyring.h), compiled in with the
+# C62_KEYS build option. These keys hide meaning from a casual listener but
+# are not secret: tiny key spaces, kept as plain text. Keep your own local
+# copy (e.g. keys.txt), out of git, and point C62_KEYS at it.
+#
+# One entry per line: <proto> <algorithm> <id> <key>
+#   proto      dmr | nxdn | p25
+#   algorithm  scrambler (NXDN cipher type 1, key 1..32767, decimal or 0x hex)
+#              bp        (Motorola Basic Privacy, key = index 1..255)
+#              ep        (DMR Enhanced Privacy, key = up to 10 hex digits)
+#   id         the key ID the call advertises (NXDN), 0..255
+#
+# NXDN scrambler, key ID 1, seed 4096:
+# nxdn scrambler 1 4096
+# NXDN scrambler, key ID 2, seed 0x1a2b:
+# nxdn scrambler 2 0x1a2b
+# Motorola Basic Privacy, key index 7 (DMR):
+# dmr bp 0 7

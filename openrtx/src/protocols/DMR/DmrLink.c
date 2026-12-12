@@ -479,6 +479,7 @@ static void voiceEvent(struct dmrLink *l, const struct dmrBurst *b,
     ev.u.voice.alg = s->alg;
     ev.u.voice.keyId = s->keyId;
     ev.u.voice.mi = s->mi;
+    ev.u.voice.fid = (s->active && s->call.ids) ? s->call.fid : 0;
     emit(l, &ev);
 }
 

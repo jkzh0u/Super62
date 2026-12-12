@@ -344,6 +344,8 @@ if(C62_DMR)
     ${OPENRTX_ROOT}/openrtx/src/protocols/DMR/DmrVoice.c
     ${OPENRTX_ROOT}/openrtx/src/protocols/DMR/DmrSpeech.c
     ${OPENRTX_ROOT}/openrtx/src/protocols/DMR/DmrCrypt.c
+    ${OPENRTX_ROOT}/openrtx/src/protocols/NXDN/NxdnCrypt.c
+    ${OPENRTX_ROOT}/openrtx/src/core/keyring.c
     ${OPENRTX_ROOT}/openrtx/src/rtx/OpMode_DMR.cpp)
   target_compile_definitions(app PRIVATE CONFIG_DMR_RX)
   if(C62_NXDN)
@@ -499,6 +501,23 @@ if(C62_CHANNELS)
     COMMENT "Channel list image channels.bin")
   add_custom_target(c62_channels ALL DEPENDS ${C62_CHANNELS_BIN})
 endif()
+
+# C62_KEYS: a plain-text descrambler keyring (core/keyring.h), compiled into
+# the firmware and loaded when a digital mode starts. Personal and local, like
+# the channel list; unset means an empty keyring (every call passes through).
+if(C62_KEYS)
+  get_filename_component(C62_KEYS_FILE ${C62_KEYS} ABSOLUTE
+                         BASE_DIR ${OPENRTX_ROOT})
+  if(NOT EXISTS ${C62_KEYS_FILE})
+    message(FATAL_ERROR "C62_KEYS: ${C62_KEYS_FILE} not found")
+  endif()
+  file(READ ${C62_KEYS_FILE} C62_KEYS_CONTENT)
+else()
+  set(C62_KEYS_CONTENT "")
+endif()
+configure_file(${OPENRTX_ROOT}/platform/targets/c62/c62_keys_gen.cpp.in
+               ${CMAKE_CURRENT_BINARY_DIR}/c62_keys_gen.cpp @ONLY)
+target_sources(app PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/c62_keys_gen.cpp)
 
 message(STATUS "C62: wide RX ${C62_WIDE_RX}, DMR ${C62_DMR} "
                "(voice ${C62_DMR_VOICE}, tx ${C62_DMR_TX}), NXDN ${C62_NXDN} "
