@@ -39,7 +39,8 @@ extern "C" {
  *    28  u32 offset of the string table from the start of the image
  *   then the records, in that order:
  *     channel 20 bytes: u32 rx Hz, u32 tx Hz, u32 name, u8 mode, u8
- *       bandwidth (enum bandwidth), u8 flags (bit 0: receive only), u8 rx
+ *       bandwidth (enum bandwidth), u8 flags (bit 0: receive only, 1:
+ *       control channel, 2: traffic channel), u8 rx
  *       tone, u8 tx tone (bit 7: enabled, bits 6-0: CTCSS index), 3 x u8 0
  *     filter 4 bytes: u32 name (filter 1 onwards; 0 is "All")
  *     identity 12 bytes: u32 SSI (bits 0-23) and priority (bits 24-31),
@@ -61,12 +62,27 @@ extern "C" {
  *     8  u32 extension size, header included
  *    12  u32 CRC-32 (IEEE) of the bytes after the extension header
  *    16  u16 keys, u16 reserved (0)
- *   then the contacts, 8 bytes each, by ID: u32 ID (bits 0-23), u32 name
+ *   then the contacts, 8 bytes each, by ID: u32 ID (bits 0-23; bit 24 for
+ *     an NXDN name; bit 25 for a P25 talkgroup, its priority in bits 26-29,
+ *     bit 30 not followed, bit 31 encrypted), u32 name
  *   then the keys, 8 bytes each: u16 channel (index, 0 the first), u8 key
  *     ID, 5 bytes of key (DMR Enhanced Privacy, protocols/DMR/DmrCrypt.h)
  *   then their strings, each ending with a NUL; names are offsets into them.
  *
  * A damaged or missing extension leaves the image in use, without contacts.
+ *
+ * The filters NXDN and P25 talkgroups belong to (the third argument of
+ * NXDN_ID, TF() among P25_TG's flags) follow the DMR extension, at its end
+ * rounded up to 4, so that firmware without them reads the rest as before:
+ *
+ *   talkgroup filters header, 16 bytes:
+ *     0  magic "TGFM"
+ *     4  u16 version (1), u16 entries
+ *     8  u32 size, header included
+ *    12  u32 CRC-32 (IEEE) of the bytes after the header
+ *   then the entries, 8 bytes each, by key: u32 key (the ID with
+ *     CHLIST_NXDN_NAME or CHLIST_P25_NAME, as in the DMR extension), u32
+ *     filter mask (bit n for filter n of the image's filters)
  *
  * Filter masks: bit n for filter n, bit 0 for an alarm talkgroup, bit 31
  * unused. Priorities: 0 none, 1 (lowest) to 15. A range's
@@ -82,6 +98,10 @@ extern "C" {
 #define CHLIST_MAX_FILTERS 30
 
 #define CHLIST_RX_ONLY 0x01
+/* NXDN: a trunked system's control channel (NXDN_CHANNEL ... CC), one of its
+ * traffic channels (TRUNK). Firmware before them reads only bit 0 */
+#define CHLIST_CONTROL 0x02
+#define CHLIST_TRAFFIC 0x04
 
 struct chlistChannel {
     uint32_t rxHz;
@@ -198,6 +218,54 @@ const char *chlist_dmrName(uint32_t id);
  * @return the name, or NULL if the list has none for it.
  */
 const char *chlist_nxdnName(uint32_t id);
+
+/* P25 talkgroups (P25_TG) are kept with the DMR names, this bit set in the
+ * ID, their flags above it */
+#define CHLIST_P25_NAME 0x02000000u
+#define CHLIST_P25_PRIO_SHIFT 26
+#define CHLIST_P25_SKIP 0x40000000u
+#define CHLIST_P25_ENC 0x80000000u
+
+/**
+ * A P25 talkgroup of the list (P25_TG).
+ *
+ * @param tg: the talkgroup.
+ * @param name: its name, or NULL if not wanted.
+ * @param priority: its priority (0 none, 1 to 15), or NULL.
+ * @param skip: not to be followed, or NULL.
+ * @param encrypted: known encrypted, or NULL.
+ * @return false if it is not listed.
+ */
+bool chlist_p25Talkgroup(uint32_t tg, const char **name, uint8_t *priority,
+                         bool *skip, bool *encrypted);
+
+/**
+ * The filters an NXDN talkgroup or a P25 talkgroup belongs to.
+ *
+ * @param id: talkgroup, 1 to 65535.
+ * @return the filter mask, bit n for filter n; 0 if it is in none.
+ */
+uint32_t chlist_nxdnFilters(uint32_t id);
+uint32_t chlist_p25Filters(uint32_t tg);
+
+/**
+ * Whether a filter applies to a mode: some talkgroup of the mode is in it.
+ *
+ * @param mode: CHLIST_NXDN_NAME or CHLIST_P25_NAME.
+ * @param filter: filter number, 1 onwards (0, "All", never applies).
+ */
+bool chlist_filterUsed(uint32_t mode, size_t filter);
+
+/**
+ * Whether a talkgroup's calls pass a filter: always for "All" (0) and for a
+ * filter that does not apply to the mode, else only if the talkgroup is in
+ * it (an unlisted one is not).
+ *
+ * @param mode: CHLIST_NXDN_NAME or CHLIST_P25_NAME.
+ * @param id: talkgroup, 1 to 65535.
+ * @param filter: filter number.
+ */
+bool chlist_tgPasses(uint32_t mode, uint32_t id, size_t filter);
 
 /**
  * CRC-32 (IEEE 802.3, as zlib's crc32()).

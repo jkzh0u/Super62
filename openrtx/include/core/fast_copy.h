@@ -20,6 +20,10 @@ extern "C" {
  * into the VFO, as the Quansheng UV-K5's frequency scan does. The UI starts
  * and stops it; the FM mode runs it on the rtx thread with the radio's
  * frequency and tone scanners (radio.h, radio_fastCopy...()).
+ *
+ * The frequency reading works on any signal, so DMR, NXDN and P25 use it
+ * too: the UI receives in FM while it measures, and the result goes into
+ * the digital mode's VFO. Those have no tone to look for.
  */
 
 /** No stable frequency within this time: given up, ms */
@@ -45,6 +49,8 @@ struct fastCopyResult {
     uint16_t tone;  /**< In the rtx encoding: CTCSS in tenths of Hz, or a
                           DCS code with RTX_TONE_DCS (core/cps.h) */
     bool timedOut;  /**< FAST_COPY_FREQ: nothing found for a long time */
+    uint8_t mode;   /**< Mode the copy is for (rtx.h OPMODE_...): FM looks
+                          for a tone, the others do not */
 };
 
 /**
@@ -64,8 +70,13 @@ static inline uint32_t fastCopy_channel(uint32_t hz)
     return (eb < ea) ? b : a;
 }
 
-/** Start reading a nearby radio (UI). */
-void fastCopy_start(void);
+/**
+ * Start reading a nearby radio (UI).
+ *
+ * @param mode: the mode the copy is for (OPMODE_FM, _DMR, _NXDN, _P25):
+ * only FM looks for a tone once the frequency is known.
+ */
+void fastCopy_start(uint8_t mode);
 
 /** Stop, and give the radio back to normal reception (UI). */
 void fastCopy_stop(void);

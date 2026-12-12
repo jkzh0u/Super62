@@ -202,3 +202,163 @@ TEST_CASE("DMR contacts follow the channel list image", "[chlist]")
     chlist_close();
     REQUIRE(chlist_dmrCount() == 0);
 }
+
+/** A names-only extension (no keys) of the given records: id word, name */
+static std::vector<uint8_t>
+namesExtension(const std::vector<std::pair<uint32_t, std::string>> &recs)
+{
+    auto put32 = [](std::vector<uint8_t> &v, uint32_t x) {
+        for (int i = 0; i < 4; i++)
+            v.push_back((uint8_t)(x >> (8 * i)));
+    };
+    std::vector<uint8_t> rest, names;
+    for (const auto &r : recs) {
+        put32(rest, r.first);
+        put32(rest, (uint32_t)names.size());
+        names.insert(names.end(), r.second.begin(), r.second.end());
+        names.push_back(0);
+    }
+    rest.insert(rest.end(), names.begin(), names.end());
+    std::vector<uint8_t> ext = { 'D', 'M', 'R', 'C', 2, 0, 0, 0 };
+    ext[6] = (uint8_t)recs.size();
+    put32(ext, (uint32_t)(20 + rest.size()));
+    put32(ext, chlist_crc32(rest.data(), rest.size()));
+    for (int i = 0; i < 4; i++)
+        ext.push_back(0); /* No keys */
+    ext.insert(ext.end(), rest.begin(), rest.end());
+    return ext;
+}
+
+TEST_CASE("P25 talkgroups share the names with their flags", "[chlist]")
+{
+    std::vector<uint8_t> image = load();
+    image.resize((image.size() + 3) & ~(size_t)3, 0);
+    std::vector<uint8_t> ext = namesExtension({
+        { 4321, "Radio" },
+        { 105 | CHLIST_NXDN_NAME, "NXDN 105" },
+        { 105 | CHLIST_P25_NAME, "Events" },
+        { 114 | CHLIST_P25_NAME | (15u << CHLIST_P25_PRIO_SHIFT), "Alarm" },
+        { 303 | CHLIST_P25_NAME | CHLIST_P25_ENC, "Secure" },
+        { 7 | CHLIST_P25_NAME | CHLIST_P25_SKIP, "Skipped" },
+    });
+    image.insert(image.end(), ext.begin(), ext.end());
+    REQUIRE(chlist_open(image.data(), image.size()) == 0);
+
+    const char *name = nullptr;
+    uint8_t prio = 99;
+    bool skip = true, enc = true;
+    REQUIRE(chlist_p25Talkgroup(105, &name, &prio, &skip, &enc));
+    REQUIRE(std::strcmp(name, "Events") == 0);
+    REQUIRE(prio == 0);
+    REQUIRE_FALSE(skip);
+    REQUIRE_FALSE(enc);
+    REQUIRE(chlist_p25Talkgroup(114, &name, &prio, nullptr, nullptr));
+    REQUIRE(std::strcmp(name, "Alarm") == 0);
+    REQUIRE(prio == 15);
+    REQUIRE(chlist_p25Talkgroup(303, nullptr, nullptr, &skip, &enc));
+    REQUIRE(enc);
+    REQUIRE_FALSE(skip);
+    REQUIRE(chlist_p25Talkgroup(7, nullptr, nullptr, &skip, &enc));
+    REQUIRE(skip);
+    // Not a P25 talkgroup: neither the DMR ID nor the NXDN name
+    REQUIRE_FALSE(
+        chlist_p25Talkgroup(4321, nullptr, nullptr, nullptr, nullptr));
+    REQUIRE_FALSE(chlist_p25Talkgroup(106, nullptr, nullptr, nullptr, nullptr));
+    // The others keep theirs; P25 names are not DMR contacts
+    REQUIRE(std::strcmp(chlist_nxdnName(105), "NXDN 105") == 0);
+    REQUIRE(std::strcmp(chlist_dmrName(4321), "Radio") == 0);
+    uint32_t id = 0;
+    REQUIRE(chlist_dmrContact(0, &id, &name));
+    REQUIRE(id == 4321);
+    REQUIRE_FALSE(chlist_dmrContact(1, &id, &name));
+    chlist_close();
+}
+
+/** A talkgroup filters extension of the given entries: key, filter mask */
+static std::vector<uint8_t>
+filtersExtension(const std::vector<std::pair<uint32_t, uint32_t>> &recs)
+{
+    auto put32 = [](std::vector<uint8_t> &v, uint32_t x) {
+        for (int i = 0; i < 4; i++)
+            v.push_back((uint8_t)(x >> (8 * i)));
+    };
+    std::vector<uint8_t> body;
+    for (const auto &r : recs) {
+        put32(body, r.first);
+        put32(body, r.second);
+    }
+    std::vector<uint8_t> ext = { 'T', 'G', 'F', 'M', 1, 0, 0, 0 };
+    ext[6] = (uint8_t)recs.size();
+    put32(ext, (uint32_t)(16 + body.size()));
+    put32(ext, chlist_crc32(body.data(), body.size()));
+    ext.insert(ext.end(), body.begin(), body.end());
+    return ext;
+}
+
+TEST_CASE("NXDN and P25 talkgroups belong to filters", "[chlist]")
+{
+    std::vector<uint8_t> good = load();
+    good.resize((good.size() + 3) & ~(size_t)3, 0);
+    std::vector<uint8_t> names = namesExtension({
+        { 100 | CHLIST_NXDN_NAME, "Yard" },
+        { 200 | CHLIST_NXDN_NAME, "Depot" },
+        { 300 | CHLIST_P25_NAME, "Fire" },
+    });
+    good.insert(good.end(), names.begin(), names.end());
+    std::vector<uint8_t> image = good;
+    image.resize((image.size() + 3) & ~(size_t)3, 0);
+    size_t tgfAt = image.size();
+    std::vector<uint8_t> ext = filtersExtension({
+        { 100 | CHLIST_NXDN_NAME, 1u << 2 },
+        { 300 | CHLIST_P25_NAME, (1u << 1) | (1u << 2) },
+        { 400 | CHLIST_NXDN_NAME, 0x7ffffffeu },
+    });
+    image.insert(image.end(), ext.begin(), ext.end());
+    REQUIRE(chlist_open(image.data(), image.size()) == 0);
+
+    REQUIRE(chlist_nxdnFilters(100) == 1u << 2);
+    REQUIRE(chlist_nxdnFilters(200) == 0);
+    REQUIRE(chlist_p25Filters(300) == ((1u << 1) | (1u << 2)));
+    // Same number, other mode: not the NXDN talkgroup's
+    REQUIRE(chlist_p25Filters(100) == 0);
+
+    // Filter 2 has NXDN talkgroups: only those pass
+    REQUIRE(chlist_filterUsed(CHLIST_NXDN_NAME, 2));
+    REQUIRE(chlist_tgPasses(CHLIST_NXDN_NAME, 100, 2));
+    REQUIRE_FALSE(chlist_tgPasses(CHLIST_NXDN_NAME, 200, 2));
+    REQUIRE_FALSE(chlist_tgPasses(CHLIST_NXDN_NAME, 999, 2));
+    // Filter 1 has none: it does not apply to NXDN, all pass
+    REQUIRE_FALSE(chlist_filterUsed(CHLIST_NXDN_NAME, 1));
+    REQUIRE(chlist_tgPasses(CHLIST_NXDN_NAME, 200, 1));
+    // In every filter (TF_EVERY): passes them all, and makes none NXDN's
+    REQUIRE(chlist_tgPasses(CHLIST_NXDN_NAME, 400, 2));
+    REQUIRE_FALSE(chlist_filterUsed(CHLIST_NXDN_NAME, 3));
+    REQUIRE_FALSE(chlist_filterUsed(CHLIST_NXDN_NAME, 30));
+    // "All" always
+    REQUIRE_FALSE(chlist_filterUsed(CHLIST_NXDN_NAME, 0));
+    REQUIRE(chlist_tgPasses(CHLIST_NXDN_NAME, 999, 0));
+    // P25: in both filters, another talkgroup in neither
+    REQUIRE(chlist_tgPasses(CHLIST_P25_NAME, 300, 1));
+    REQUIRE(chlist_tgPasses(CHLIST_P25_NAME, 300, 2));
+    REQUIRE_FALSE(chlist_tgPasses(CHLIST_P25_NAME, 301, 1));
+    // The names are still read
+    REQUIRE(std::strcmp(chlist_nxdnName(100), "Yard") == 0);
+
+    // Without the filters: names only, every call passes
+    REQUIRE(chlist_open(good.data(), good.size()) == 0);
+    REQUIRE(std::strcmp(chlist_nxdnName(100), "Yard") == 0);
+    REQUIRE(chlist_nxdnFilters(100) == 0);
+    REQUIRE(chlist_tgPasses(CHLIST_NXDN_NAME, 200, 2));
+
+    // Damaged: left out, the rest used
+    image[tgfAt + 16] ^= 1;
+    REQUIRE(chlist_open(image.data(), image.size()) == 0);
+    REQUIRE(chlist_nxdnFilters(100) == 0);
+    REQUIRE(std::strcmp(chlist_nxdnName(100), "Yard") == 0);
+    image[tgfAt + 16] ^= 1;
+
+    // Closing forgets them
+    REQUIRE(chlist_open(image.data(), image.size()) == 0);
+    chlist_close();
+    REQUIRE(chlist_nxdnFilters(100) == 0);
+}

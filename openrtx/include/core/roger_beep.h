@@ -102,6 +102,14 @@ const char *talkPermit_name(uint8_t style);
  */
 size_t talkPermit_render(uint8_t style, int16_t *out, size_t max);
 
+/**
+ * Play a talk permit tone in the radio's own speaker, blocking until it
+ * ends: before the transmitter keys up.
+ *
+ * @param style: 0 (nothing) to TALK_PERMIT_STYLES - 1.
+ */
+void talkPermit_playLocal(uint8_t style);
+
 #ifdef __cplusplus
 }
 #endif

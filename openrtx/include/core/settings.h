@@ -150,6 +150,14 @@ typedef struct
     uint8_t  nxdnTxRan;           // RAN sent + 1, 0 for RAN 1
     uint16_t nxdnTxTg;            // Talkgroup called, 0 for 1
     uint16_t nxdnTxId;            // This radio's unit ID, 0 for 1
+    /* P25, zero as before they were added */
+    uint8_t  p25NoFollow   : 1,   // Trunked: stay on the control channel
+             p25HideEnc    : 1,   // Encrypted calls not shown or played
+             p25Listed     : 1,   // Trunked: only listed talkgroups followed
+             _p25Reserved  : 5;
+    /* Modes turned off, zero (all on) as before it was added */
+    uint8_t  modesOff;            // Bit (1 << mode): long 5, scan and the
+                                  // saved calls pass over it (not FM)
 }
 __attribute__((packed)) settings_t;
 
@@ -237,6 +245,10 @@ static const settings_t default_settings =
     0,                            // NXDN RAN 1 sent
     0,                            // NXDN talkgroup 1 called
     0,                            // NXDN unit ID 1
+    0,                            // P25 trunked calls followed
+    0,                            // P25 encrypted calls shown
+    0,                            // not used
+    0,                            // All modes on
 };
 
 #endif /* SETTINGS_H */

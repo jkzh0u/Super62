@@ -16,6 +16,11 @@
 #define DMR_VERSION 2
 #define DMR_SIZE 8
 #define DMR_KEY_SIZE 8
+#define TGF_HEADER_SIZE 16
+#define TGF_VERSION 1
+#define TGF_SIZE 8
+/* A talkgroup in every filter, as TF_EVERY in scripts/chlist.py */
+#define TGF_EVERY 0x7ffffffeu
 
 /* The image in use, NULL if none */
 static const uint8_t *img;
@@ -24,6 +29,8 @@ static uint16_t nChannels, nFilters, nIds, nLas, nRanges;
 static uint32_t channelsAt, filtersAt, idsAt, lasAt, rangesAt;
 static const uint8_t *dmrImg; /* The DMR contacts extension, NULL if none */
 static uint16_t nDmr, nDmrKeys;
+static const uint8_t *tgfImg; /* The talkgroup filters, NULL if none */
+static uint16_t nTgf;
 
 static uint16_t rd16(const uint8_t *p)
 {
@@ -118,6 +125,31 @@ static void openDmr(const uint8_t *ext, size_t room)
     nDmrKeys = nk;
 }
 
+/**
+ * Use the talkgroup filters after the DMR extension, if valid ones are
+ * there.
+ *
+ * @param ext: where they would start.
+ * @param room: bytes readable from ext.
+ */
+static void openTgf(const uint8_t *ext, size_t room)
+{
+    tgfImg = NULL;
+    nTgf = 0;
+    if (room < TGF_HEADER_SIZE || memcmp(ext, "TGFM", 4) != 0
+        || rd16(ext + 4) != TGF_VERSION)
+        return;
+    uint16_t n = rd16(ext + 6);
+    uint32_t size = rd32(ext + 8);
+    if (size > room || size != TGF_HEADER_SIZE + (uint32_t)n * TGF_SIZE)
+        return;
+    if (chlist_crc32(ext + TGF_HEADER_SIZE, size - TGF_HEADER_SIZE)
+        != rd32(ext + 12))
+        return;
+    tgfImg = ext;
+    nTgf = n;
+}
+
 int chlist_open(const void *image, size_t maxSize)
 {
     const uint8_t *p = image;
@@ -189,6 +221,12 @@ int chlist_open(const void *image, size_t maxSize)
     uint32_t extAt = (size + 3u) & ~3u;
     if (extAt < maxSize)
         openDmr(p + extAt, maxSize - extAt);
+    if (dmrImg != NULL) {
+        /* The talkgroup filters follow the DMR extension */
+        uint32_t tgfAt = extAt + ((rd32(dmrImg + 8) + 3u) & ~3u);
+        if (tgfAt < maxSize)
+            openTgf(p + tgfAt, maxSize - tgfAt);
+    }
 
     return 0;
 }
@@ -199,6 +237,8 @@ void chlist_close(void)
     nChannels = nFilters = nIds = nLas = nRanges = 0;
     dmrImg = NULL;
     nDmr = nDmrKeys = 0;
+    tgfImg = NULL;
+    nTgf = 0;
 }
 
 bool chlist_valid(void)
@@ -362,4 +402,77 @@ const char *chlist_dmrName(uint32_t id)
 const char *chlist_nxdnName(uint32_t id)
 {
     return nameOf((id & 0xffff) | CHLIST_NXDN_NAME);
+}
+
+bool chlist_p25Talkgroup(uint32_t tg, const char **name, uint8_t *priority,
+                         bool *skip, bool *encrypted)
+{
+    uint32_t strAt = DMR_HEADER_SIZE + (uint32_t)nDmr * DMR_SIZE
+                   + (uint32_t)nDmrKeys * DMR_KEY_SIZE;
+    uint32_t key = (tg & 0xffffff) | CHLIST_P25_NAME;
+    for (unsigned i = 0; i < nDmr; i++) {
+        const uint8_t *r = dmrImg + DMR_HEADER_SIZE + i * DMR_SIZE;
+        uint32_t v = rd32(r);
+        if ((v & 0x03ffffffu) != key)
+            continue;
+        if (name != NULL)
+            *name = (const char *)dmrImg + strAt + rd32(r + 4);
+        if (priority != NULL)
+            *priority = (uint8_t)((v >> CHLIST_P25_PRIO_SHIFT) & 15);
+        if (skip != NULL)
+            *skip = (v & CHLIST_P25_SKIP) != 0;
+        if (encrypted != NULL)
+            *encrypted = (v & CHLIST_P25_ENC) != 0;
+        return true;
+    }
+    return false;
+}
+
+/* The filter mask of a talkgroup filters entry, by its key: the ID and its
+ * mode's bit, as in the DMR extension */
+static uint32_t tgFilters(uint32_t key)
+{
+    for (unsigned i = 0; i < nTgf; i++) {
+        const uint8_t *r = tgfImg + TGF_HEADER_SIZE + i * TGF_SIZE;
+        if (rd32(r) == key)
+            return rd32(r + 4);
+    }
+    return 0;
+}
+
+uint32_t chlist_nxdnFilters(uint32_t id)
+{
+    return tgFilters((id & 0xffff) | CHLIST_NXDN_NAME);
+}
+
+uint32_t chlist_p25Filters(uint32_t tg)
+{
+    return tgFilters((tg & 0xffff) | CHLIST_P25_NAME);
+}
+
+bool chlist_tgPasses(uint32_t mode, uint32_t id, size_t filter)
+{
+    if (filter == 0 || filter > CHLIST_MAX_FILTERS)
+        return true;
+    /* A filter none of the mode's talkgroups is in does not apply to it */
+    if (!chlist_filterUsed(mode, filter))
+        return true;
+    return (tgFilters((id & 0xffff) | mode) & (1u << filter)) != 0;
+}
+
+bool chlist_filterUsed(uint32_t mode, size_t filter)
+{
+    if (filter == 0 || filter > CHLIST_MAX_FILTERS)
+        return false;
+    for (unsigned i = 0; i < nTgf; i++) {
+        const uint8_t *r = tgfImg + TGF_HEADER_SIZE + i * TGF_SIZE;
+        uint32_t mask = rd32(r + 4);
+        /* In every filter (TF_EVERY): that does not make a filter the
+         * mode's, else the other modes' filters would all be */
+        if ((mask & TGF_EVERY) == TGF_EVERY)
+            continue;
+        if ((rd32(r) & 0xff000000u) == mode && (mask & (1u << filter)) != 0)
+            return true;
+    }
+    return false;
 }

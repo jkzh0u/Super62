@@ -5,7 +5,11 @@
  */
 
 #include <stddef.h>
+#include <string.h>
+#include "core/audio_path.h"
+#include "core/audio_stream.h"
 #include "core/roger_beep.h"
+#include "hwconfig.h"
 #include "interfaces/delays.h"
 
 /* A tone (or silence, hz 0) for a time */
@@ -307,4 +311,46 @@ void rogerBeep_play(uint8_t style, rogerBeepTone tone)
     }
 
     tone(0);
+}
+
+#ifdef CONFIG_DMR_SECTION
+static int16_t permitSound[TALK_PERMIT_MAX_SAMPLES]
+    __attribute__((section(CONFIG_DMR_SECTION)));
+#else
+static int16_t permitSound[TALK_PERMIT_MAX_SAMPLES];
+#endif
+
+void talkPermit_playLocal(uint8_t style)
+{
+    static stream_sample_t buf[2 * 240]; /* Two halves of 30 ms */
+    const size_t half = sizeof(buf) / sizeof(buf[0]) / 2;
+
+    size_t n = talkPermit_render(style, permitSound, TALK_PERMIT_MAX_SAMPLES);
+    if (n == 0)
+        return;
+
+    pathId path = audioPath_request(SOURCE_MCU, SINK_SPK, PRIO_PROMPT);
+    if (audioPath_getStatus(path) != PATH_OPEN) {
+        audioPath_release(path);
+        return;
+    }
+    memset(buf, 0, sizeof(buf));
+    streamId stream = audioStream_start(path, buf, 2 * half, TALK_PERMIT_RATE,
+                                        STREAM_OUTPUT | BUF_CIRC_DOUBLE);
+    if (stream < 0) {
+        audioPath_release(path);
+        return;
+    }
+    outputStream_sync(stream, false);
+    /* The sound, then two halves of silence so that all of it plays */
+    for (size_t pos = 0; pos < n + 2 * half; pos += half) {
+        stream_sample_t *out = outputStream_getIdleBuffer(stream);
+        if (out == NULL)
+            break;
+        for (size_t i = 0; i < half; i++)
+            out[i] = (pos + i < n) ? permitSound[pos + i] : 0;
+        outputStream_sync(stream, true);
+    }
+    audioStream_stop(stream);
+    audioPath_release(path);
 }

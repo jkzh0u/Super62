@@ -25,8 +25,10 @@
 /*
  * The TETRA mode decodes in the rtx thread: libtetra needs up to about 1.5
  * KB (Viterbi, MAC, SDS), plus the event callback and newlib's snprintf.
+ * Measured on the radio (debug console "th"): 3552 of 4096 bytes used after
+ * a few minutes on a busy network. The stack is malloc'd, without a guard.
  */
-#define RTX_THREAD_STKSIZE    4096
+#define RTX_THREAD_STKSIZE    6144
 #elif defined(PLATFORM_C62)
 #define RTX_THREAD_STKSIZE    1024
 #else

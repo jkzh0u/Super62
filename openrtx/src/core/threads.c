@@ -98,8 +98,8 @@ void *ui_threadFunc(void *arg)
 
         vp_tick();                           // continue playing voice prompts in progress if any.
 
-#ifdef C62_REMOTE
-        // The remote control changed the channel
+#if defined(C62_REMOTE) || defined(C62_PCLINK_DEBUG)
+        // The remote control or the debug console changed the channel
         extern volatile bool ui_rtxSyncRequest;
         if(ui_rtxSyncRequest)
         {

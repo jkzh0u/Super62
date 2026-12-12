@@ -11,7 +11,7 @@ platform/drivers/CPS/cps_io_builtin.c and
 openrtx/include/protocols/TETRA/TetraIds.h:
 
     CPS_CHANNEL("Name", frequency_hz, OPMODE_FM | OPMODE_M17 | OPMODE_TETRA
-                                      | OPMODE_DMR | OPMODE_NXDN)
+                                      | OPMODE_DMR | OPMODE_NXDN | OPMODE_P25)
     FM_CHANNEL("Name", rx_hz, tx_hz, width_hz, rx_tone, tx_tone)
     TETRA_FILTER(ID, "Name")
     TETRA_ID(ssi, "Name", TF(ID) | TF(OTHER))      # or 0, TF_EVERY; also
@@ -23,8 +23,16 @@ openrtx/include/protocols/TETRA/TetraIds.h:
     DMR_CHANNEL("Name", frequency_hz, "key")       # "" for no key; then
                                                    # RX_ONLY to not transmit
     NXDN_CHANNEL("Name", frequency_hz)             # NXDN48, receive only;
-                                                   # then TX to transmit
-    NXDN_ID(id, "Name")                            # an NXDN group or unit
+                                                   # then TX to transmit, or
+                                                   # CC / TRUNK: a trunked
+                                                   # control / traffic channel
+    NXDN_ID(id, "Name")                            # an NXDN group or unit;
+                                                   # then TF(ID) | ... for
+                                                   # its filters
+    P25_CHANNEL("Name", frequency_hz)              # P25 Phase 1, receive only
+    P25_TG(tg, "Name")                             # a P25 talkgroup; also
+                                                   # P25_SKIP | P25_ENC |
+                                                   # P25_PRIORITY(n) | TF(ID)
 
 with C comments. CPS_CHANNEL channels are receive only, 25 kHz, without
 tones. FM_CHANNEL is an FM channel with all its settings: tx_hz the
@@ -39,9 +47,25 @@ that transmits; with a key (1 to 10 hex digits, fewer taken as the low
 digits: "12345678" is 0012345678), its calls are encrypted and decrypted
 with Motorola's Enhanced Privacy (RC4, key ID 1); RX_ONLY after the key
 makes it receive only. NXDN_CHANNEL is an NXDN48 channel, 12.5 kHz filter,
-for N mode, receive only unless TX follows the frequency. NXDN_ID names
+for N mode, receive only unless TX follows the frequency. CC after the
+frequency marks a trunked system's control channel, TRUNK one of its
+traffic channels (both receive only): N mode roams between the control
+channels (to the strongest site, and long 0 searches), looks for the calls
+on the traffic channels, and its scan passes over both. NXDN_ID names
 an NXDN talkgroup or unit (1 to 65535), as DMR_ID does for DMR: kept with
-the DMR names, apart from them (bit 24 set). The image
+the DMR names, apart from them (bit 24 set). P25_CHANNEL is a P25 Phase 1
+channel (a conventional one, or a trunked system's control channel),
+12.5 kHz filter, for P mode, receive only. P25_TG names a P25 talkgroup
+(1 to 65535) for P mode's screens and log; its flags: P25_SKIP not
+followed on a trunked system, P25_ENC known encrypted (as when its grants
+say so), P25_PRIORITY(n) from 1 (lowest) to 15: a call to it is followed
+from a call of a lower one when a Phase 2 voice channel announces it. With
+Settings > P25 > Talkgroups: Listed, only the talkgroups listed (and not
+skipped) are followed. Kept with the DMR names (bit 25 set). The
+TETRA_FILTER filters serve N and P mode too: TF(ID) puts an NXDN or P25
+talkgroup in one (# and * step through the filters on those screens), and
+a filter none of a mode's talkgroups is in lets all its calls through. The
+image
 (openrtx/include/core/chlist.h) is flashed apart
 from the firmware, so one firmware serves everyone:
 
@@ -61,7 +85,7 @@ READ_VERSIONS = (1, 2)  # 1: no priorities
 HEADER_SIZE = 32
 MAX_FILTERS = 30
 OPMODES = {"OPMODE_FM": 1, "OPMODE_DMR": 2, "OPMODE_M17": 3,
-           "OPMODE_TETRA": 4, "OPMODE_NXDN": 5}
+           "OPMODE_TETRA": 4, "OPMODE_NXDN": 5, "OPMODE_P25": 6}
 MODE_NAMES = {v: k[7:] for k, v in OPMODES.items()}
 BW_12_5 = 0
 BW_25 = 1
@@ -87,6 +111,8 @@ CTCSS = (670, 693, 719, 744, 770, 797, 825, 854, 885, 915, 948, 974, 1000,
          1862, 1899, 1928, 1966, 1995, 2035, 2065, 2107, 2181, 2257, 2291,
          2336, 2418, 2503, 2541)
 RX_ONLY = 0x01
+CONTROL = 0x02  # NXDN_CHANNEL CC: a trunked system's control channel
+TRAFFIC = 0x04  # NXDN_CHANNEL TRUNK: one of its traffic channels
 TF_ALARM = 1
 TF_SAVE = 0x80000000  # Calls saved with Save calls set to Marked
 MAX_PRIORITY = 15
@@ -94,13 +120,21 @@ SSI_MASK = 0xFFFFFF  # SSIs are 24-bit: priority in bits 24-31
 TF_EVERY = 0x7FFFFFFE
 MACROS = ("CPS_CHANNEL", "FM_CHANNEL", "TETRA_FILTER", "TETRA_ID",
           "TETRA_LA", "TETRA_ID_RANGE", "DMR_ID", "DMR_CHANNEL",
-          "NXDN_CHANNEL", "NXDN_ID")
+          "NXDN_CHANNEL", "NXDN_ID", "P25_CHANNEL", "P25_TG")
 # NXDN names sit with the DMR ones, marked in the ID's top byte
 NXDN_NAME_FLAG = 1 << 24
+# P25 talkgroups too: bit 25, then their flags above (core/chlist.h)
+P25_NAME_FLAG = 1 << 25
+P25_PRIO_SHIFT = 26
+P25_SKIP = 1 << 30
+P25_ENC = 1 << 31
 # DMR contacts: an extension after the image (core/chlist.h)
 DMR_MAGIC = b"DMRC"
 DMR_VERSION = 2
 DMR_HEADER_SIZE = 20
+TGF_MAGIC = b"TGFM"
+TGF_VERSION = 1
+TGF_HEADER_SIZE = 16
 DMR_KEY_ID = 1
 FORMAT_RE = re.compile(r"%(%|[0-]*\d{0,2}u|.?)")
 
@@ -257,6 +291,36 @@ def number(arg, line, filters=None):
     return ev(tree)
 
 
+def p25_tg_flags(arg, line, filters):
+    """A P25 talkgroup's flags: P25_SKIP, P25_ENC, P25_PRIORITY(n), TF(ID),
+    TF_EVERY, joined with |, or 0. Returns the flags and the filter mask."""
+    v = 0
+    mask = 0
+    for part in arg.split("|"):
+        part = part.strip()
+        if re.fullmatch(r"TF\s*\(\s*[A-Za-z_]\w*\s*\)|TF_EVERY", part):
+            mask |= number(part, line, filters)
+            continue
+        m = re.fullmatch(r"P25_PRIORITY\s*\(\s*(\w+)\s*\)", part)
+        if m:
+            try:
+                n = int(m.group(1), 0)
+            except ValueError:
+                n = 0
+            if not 1 <= n <= MAX_PRIORITY:
+                raise ListError(f"line {line}: {part}: priority 1 to "
+                                f"{MAX_PRIORITY}")
+            v |= n << P25_PRIO_SHIFT
+        elif part == "P25_SKIP":
+            v |= P25_SKIP
+        elif part == "P25_ENC":
+            v |= P25_ENC
+        elif part != "0":
+            raise ListError(f"line {line}: {part!r}: P25_SKIP, P25_ENC, "
+                            f"P25_PRIORITY(n) or TF(filter)")
+    return v, mask
+
+
 def tone(arg, line):
     """A tone as the image keeps it: (byte, DCS, inverted). CTCSS in tenths
     of Hz, a DCS code as D023N or D023I, or 0 for none."""
@@ -287,6 +351,7 @@ def ssi(arg, line):
 def parse(text):
     channels, filters, ids, las, ranges, dmr = [], {}, [], [], [], {}
     keys = []  # (channel index, key bytes)
+    tgf = {}  # NXDN and P25 talkgroup filter masks, by key
     filter_names = []
     items = list(entries(text))
 
@@ -308,13 +373,27 @@ def parse(text):
         want = {"CPS_CHANNEL": 3, "FM_CHANNEL": 6, "TETRA_FILTER": 2,
                 "TETRA_ID": 3, "TETRA_LA": 2, "TETRA_ID_RANGE": 5,
                 "DMR_ID": 2, "DMR_CHANNEL": 3, "NXDN_CHANNEL": 2,
-                "NXDN_ID": 2}[name]
+                "NXDN_ID": 2, "P25_CHANNEL": 2, "P25_TG": 2}[name]
         # DMR and NXDN channels: TX or RX_ONLY may follow
         tx_word = None
+        p25_flags = 0
+        tg_mask = 0
+        if name == "P25_TG" and len(args) == want + 1:
+            p25_flags, tg_mask = p25_tg_flags(args[-1], line, filters)
+            args = args[:-1]
+        if name == "NXDN_ID" and len(args) == want + 1:
+            tg_mask = number(args[-1], line, filters)
+            if tg_mask & ~TF_EVERY:
+                raise ListError(f"line {line}: an NXDN talkgroup takes only "
+                                f"filters, TF(ID) or TF_EVERY")
+            args = args[:-1]
         if name in ("DMR_CHANNEL", "NXDN_CHANNEL") and len(args) == want + 1:
             tx_word = args[-1].strip()
-            if tx_word not in ("TX", "RX_ONLY"):
-                raise ListError(f"line {line}: {tx_word!r}: TX or RX_ONLY")
+            words = ("TX", "RX_ONLY", "CC", "TRUNK") \
+                if name == "NXDN_CHANNEL" else ("TX", "RX_ONLY")
+            if tx_word not in words:
+                raise ListError(f"line {line}: {tx_word!r}: "
+                                + ", ".join(words[:-1]) + " or " + words[-1])
             args = args[:-1]
         if len(args) != want:
             raise ListError(f"line {line}: {name} takes {want} arguments")
@@ -383,7 +462,16 @@ def parse(text):
                 raise ListError(f"line {line}: bad frequency {args[1]}")
             channels.append((freq, freq, string(args[0], line),
                              OPMODES["OPMODE_NXDN"], BW_12_5,
-                             0 if tx_word == "TX" else RX_ONLY, 0, 0, 0))
+                             0 if tx_word == "TX" else
+                             RX_ONLY | CONTROL if tx_word == "CC" else
+                             RX_ONLY | TRAFFIC if tx_word == "TRUNK" else
+                             RX_ONLY, 0, 0, 0))
+        elif name == "P25_CHANNEL":
+            freq = number(args[1], line)
+            if not 1 <= freq < 1 << 32:
+                raise ListError(f"line {line}: bad frequency {args[1]}")
+            channels.append((freq, freq, string(args[0], line),
+                             OPMODES["OPMODE_P25"], BW_12_5, RX_ONLY, 0, 0, 0))
         elif name == "DMR_ID":
             ident = number(args[0], line)
             if not 1 <= ident < 1 << 24:
@@ -399,8 +487,21 @@ def parse(text):
             if ident | NXDN_NAME_FLAG in dmr:
                 raise ListError(f"line {line}: NXDN ID {ident} twice")
             dmr[ident | NXDN_NAME_FLAG] = string(args[1], line)
+            if tg_mask:
+                tgf[ident | NXDN_NAME_FLAG] = tg_mask
+        elif name == "P25_TG":
+            ident = number(args[0], line)
+            if not 1 <= ident < 1 << 16:
+                raise ListError(f"line {line}: P25 talkgroup {args[0]}: 1 to "
+                                f"65535")
+            if any(k & (P25_NAME_FLAG | 0x00FFFFFF | NXDN_NAME_FLAG)
+                   == ident | P25_NAME_FLAG for k in dmr):
+                raise ListError(f"line {line}: P25 talkgroup {ident} twice")
+            dmr[ident | P25_NAME_FLAG | p25_flags] = string(args[1], line)
+            if tg_mask:
+                tgf[ident | P25_NAME_FLAG] = tg_mask
 
-    return channels, filter_names, ids, las, ranges, (dmr, keys)
+    return channels, filter_names, ids, las, ranges, (dmr, keys, tgf)
 
 
 def build_dmr(dmr, keys):
@@ -424,8 +525,18 @@ def build_dmr(dmr, keys):
                        zlib.crc32(rest) & 0xFFFFFFFF, len(keys), 0) + rest
 
 
+def build_tgf(tgf):
+    """The NXDN and P25 talkgroup filters extension; empty without any."""
+    if not tgf:
+        return b""
+    body = b"".join(struct.pack("<II", k, tgf[k]) for k in sorted(tgf))
+    return struct.pack("<4sHHII", TGF_MAGIC, TGF_VERSION, len(tgf),
+                       TGF_HEADER_SIZE + len(body),
+                       zlib.crc32(body) & 0xFFFFFFFF) + body
+
+
 def build(lists):
-    channels, filter_names, ids, las, ranges, (dmr, keys) = lists
+    channels, filter_names, ids, las, ranges, (dmr, keys, tgf) = lists
     strings, offsets = bytearray(), {}
 
     def ref(s):
@@ -461,6 +572,11 @@ def build(lists):
     ext = build_dmr(dmr, keys)
     if ext:
         image += b"\0" * (-len(image) % 4) + ext
+        # The talkgroup filters follow the DMR extension, which holds the
+        # talkgroups they name
+        tgf_ext = build_tgf(tgf)
+        if tgf_ext:
+            image += b"\0" * (-len(image) % 4) + tgf_ext
     return image
 
 
@@ -505,8 +621,13 @@ def show(data):
                 extra += " RX only"
             elif tx != rx:
                 extra += f" TX {tx / 1e6:.5f}"
-        elif mode in (OPMODES["OPMODE_DMR"], OPMODES["OPMODE_NXDN"]):
+        elif mode in (OPMODES["OPMODE_DMR"], OPMODES["OPMODE_NXDN"],
+                      OPMODES["OPMODE_P25"]):
             extra = " RX only" if flags & RX_ONLY else " TX"
+            if flags & CONTROL:
+                extra += " control"
+            if flags & TRAFFIC:
+                extra += " traffic"
         print(f"  {i + 1:3}. {s(name):16} {rx / 1e6:11.5f} "
               f"{MODE_NAMES.get(mode, mode)}{extra}")
     for i in range(nf):
@@ -545,6 +666,18 @@ def show(data):
             print("  DMR contacts: damaged, not used")
             return
         names = ext + DMR_HEADER_SIZE + 8 * n + 8 * nk
+        tgf_masks = {}
+        tgf_at = ext + esize + (-esize % 4)
+        if data[tgf_at:tgf_at + 4] == TGF_MAGIC:
+            _, tver, tn, tsize, tcrc = struct.unpack_from("<4sHHII", data,
+                                                          tgf_at)
+            body = data[tgf_at + TGF_HEADER_SIZE:tgf_at + tsize]
+            if tver == TGF_VERSION and zlib.crc32(body) & 0xFFFFFFFF == tcrc:
+                for i in range(tn):
+                    k, m = struct.unpack_from("<II", body, 8 * i)
+                    tgf_masks[k] = m
+            else:
+                print("  talkgroup filters: damaged, not used")
         for i in range(nk):
             channel, kid, key = struct.unpack_from(
                 "<HB5s", data, ext + DMR_HEADER_SIZE + 8 * n + 8 * i)
@@ -555,7 +688,19 @@ def show(data):
             ident, ref = struct.unpack_from("<II", data,
                                             ext + DMR_HEADER_SIZE + 8 * i)
             end = data.index(b"\0", names + ref)
-            print(f"  {ident & SSI_MASK:>9} {data[names + ref:end].decode()}")
+            extra = ""
+            if ident & P25_NAME_FLAG:
+                prio = (ident >> P25_PRIO_SHIFT) & 15
+                extra = "  P25" + (" skip" if ident & P25_SKIP else "") + \
+                    (" encrypted" if ident & P25_ENC else "") + \
+                    (f" priority {prio}" if prio else "")
+            elif ident & NXDN_NAME_FLAG:
+                extra = "  NXDN"
+            key = ident & (0xFFFF | NXDN_NAME_FLAG | P25_NAME_FLAG)
+            if key in tgf_masks:
+                extra += "  " + masks(tgf_masks[key], 0)
+            print(f"  {ident & SSI_MASK:>9} {data[names + ref:end].decode()}"
+                  f"{extra}")
 
 
 def main():

@@ -15,6 +15,7 @@
 /* Asked by the UI: a new session number each start */
 static volatile bool requested;
 static volatile uint8_t session;
+static volatile uint8_t forMode;
 
 /* The rtx thread's state */
 static uint8_t running; /* Session being run, 0 for none */
@@ -25,8 +26,9 @@ static uint16_t lastTone;
 static uint8_t toneHits;
 static struct fastCopyResult result;
 
-void fastCopy_start(void)
+void fastCopy_start(uint8_t mode)
 {
+    forMode = mode;
     uint8_t s = (uint8_t)(session + 1);
     session = (s == 0) ? 1 : s;
     requested = true;
@@ -69,6 +71,7 @@ bool fastCopy_run(long long now)
         running = session;
         memset(&result, 0, sizeof(result));
         result.state = FAST_COPY_FREQ;
+        result.mode = forMode;
         hits = 0;
         lastHz = 0;
         since = now;
@@ -94,6 +97,12 @@ bool fastCopy_run(long long now)
                 break;
             }
             result.hz = hz;
+            /* Digital modes: no tone to read */
+            if (result.mode != OPMODE_FM) {
+                result.state = FAST_COPY_FOUND;
+                radio_fastCopyStop();
+                break;
+            }
             result.state = FAST_COPY_TONE;
             since = now;
             toneHits = 0;

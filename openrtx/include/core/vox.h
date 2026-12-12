@@ -56,6 +56,64 @@ static inline uint32_t vox_hangMs(uint8_t delay)
     return hang[(delay < VOX_DELAYS) ? delay : 1];
 }
 
+/** VOX's state, for vox_update() */
+struct voxState {
+    bool keyed;      /**< VOX has the transmitter keyed */
+    bool waitQuiet;  /**< After VOX_MAX_MS: not again until quiet */
+    long long loud;  /**< Last time the microphone was loud enough */
+    long long start; /**< When VOX keyed up */
+    long long busy;  /**< Last time a signal was heard */
+};
+
+/**
+ * VOX: keys up when the microphone reaches the level's threshold, not
+ * while a signal is heard nor VOX_RX_GUARD_MS after, and unkeys after the
+ * hang time without speech or after VOX_MAX_MS. The caller keeps the
+ * microphone captured while level != 0.
+ *
+ * @param level: VOX level, 0 off.
+ * @param delay: hang time choice (vox_hangMs()).
+ * @param mic: the microphone's level, 0 to 255.
+ * @param busy: a signal is being received.
+ * @param idle: not transmitting otherwise (keying up is allowed).
+ * @param now: tick, ms.
+ * @return true while VOX wants the transmitter keyed.
+ */
+static inline bool vox_update(struct voxState *v, uint8_t level, uint8_t delay,
+                              uint8_t mic, bool busy, bool idle, long long now)
+{
+    if (level == 0) {
+        v->keyed = false;
+        v->waitQuiet = false;
+        return false;
+    }
+    if (busy)
+        v->busy = now;
+    bool loud = mic >= vox_threshold(level);
+    if (v->keyed) {
+        if (loud)
+            v->loud = now;
+        if ((now - v->loud) > (long long)vox_hangMs(delay)) {
+            v->keyed = false;
+        } else if ((now - v->start) > VOX_MAX_MS) {
+            v->keyed = false;
+            v->waitQuiet = true;
+        }
+        return v->keyed;
+    }
+    if (v->waitQuiet) {
+        if (!loud)
+            v->waitQuiet = false;
+        return false;
+    }
+    if (loud && idle && !busy && ((now - v->busy) > VOX_RX_GUARD_MS)) {
+        v->keyed = true;
+        v->loud = now;
+        v->start = now;
+    }
+    return v->keyed;
+}
+
 #ifdef __cplusplus
 }
 #endif

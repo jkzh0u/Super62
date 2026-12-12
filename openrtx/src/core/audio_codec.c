@@ -20,6 +20,10 @@
 #include <errno.h>
 #include "core/dsp.h"
 #include "hwconfig.h"
+#ifdef CONFIG_ROGER_BEEP
+#include <math.h>
+#include "core/roger_beep.h"
+#endif
 #ifdef CONFIG_REPLAY
 #include "core/replay.h"
 #include "rtx/rtx.h"
@@ -129,8 +133,13 @@ int codec_popFrame(uint8_t *frame, const bool blocking)
 
     // Blocking call: wait until some data is pushed
     pthread_mutex_lock(&data_mutex);
-    while (numElements == 0) {
+    while ((numElements == 0) && running) {
         pthread_cond_wait(&wakeup_cond, &data_mutex);
+    }
+    if (numElements == 0) {
+        // The encoder stopped while this waited
+        pthread_mutex_unlock(&data_mutex);
+        return -EPERM;
     }
 
     element = dataBuffer[readPos];
@@ -174,6 +183,89 @@ int codec_pushFrame(const uint8_t *frame, const bool blocking)
     return 0;
 }
 
+#ifdef CONFIG_ROGER_BEEP
+/* Tones encoded in place of the microphone, a 20 ms frame each
+ * (codec_sendTones()) */
+static uint16_t tones[ROGER_BEEP_MAX_FRAMES];
+static volatile size_t tonesN;
+static volatile size_t tonesAt;
+
+void codec_sendTones(const uint16_t *hz, size_t n)
+{
+    if (n > ROGER_BEEP_MAX_FRAMES)
+        n = ROGER_BEEP_MAX_FRAMES;
+    pthread_mutex_lock(&data_mutex);
+    memcpy(tones, hz, n * sizeof(hz[0]));
+    tonesAt = 0;
+    tonesN = n;
+    pthread_mutex_unlock(&data_mutex);
+}
+
+bool codec_tonesDone(void)
+{
+    /* No encoder, nothing will take them */
+    return !running || (tonesAt >= tonesN);
+}
+
+/** The next tone frame over the microphone's samples, if one is due */
+static void toneFrame(int16_t *pcm, size_t n)
+{
+    static float phase;
+    pthread_mutex_lock(&data_mutex);
+    bool due = tonesAt < tonesN;
+    uint16_t hz = due ? tones[tonesAt++] : 0;
+    pthread_mutex_unlock(&data_mutex);
+    if (!due)
+        return;
+    /* About a third of full scale, as loud as speech after the gain */
+    for (size_t i = 0; i < n; i++) {
+        pcm[i] = (hz == 0) ? 0 : (int16_t)(10000.0f * sinf(phase));
+        phase += 2.0f * 3.14159265f * (float)hz / 8000.0f;
+        if (phase > 2.0f * 3.14159265f)
+            phase -= 2.0f * 3.14159265f;
+    }
+}
+#endif
+
+/*
+ * Codec2's state at 3200 bit/s takes about 31 kB, 35 kB at the first frame,
+ * in blocks of up to 5.4 kB. codec2_create() asserts, halting the radio,
+ * when an allocation inside it fails: check there is room first, in pieces
+ * of that size (one block of all of it may not be free even when there is
+ * room), and run without voice if not.
+ */
+#define CODEC2_PROBE_BLOCK (6 * 1024)
+#define CODEC2_PROBE_BLOCKS 6
+
+static struct CODEC2 *createCodec(void)
+{
+    void *probe[CODEC2_PROBE_BLOCKS];
+    int got = 0;
+    while (got < CODEC2_PROBE_BLOCKS) {
+        probe[got] = malloc(CODEC2_PROBE_BLOCK);
+        if (probe[got] == NULL)
+            break;
+        got++;
+    }
+    for (int i = 0; i < got; i++)
+        free(probe[i]);
+    if (got < CODEC2_PROBE_BLOCKS) {
+        printf("codec2: not enough memory to start (%d kB free)\n",
+               got * CODEC2_PROBE_BLOCK / 1024);
+        return NULL;
+    }
+    return codec2_create(CODEC2_MODE_3200);
+}
+
+/** The encoder or decoder stopped: wake a codec_popFrame() waiting */
+static void codecStopped(void)
+{
+    pthread_mutex_lock(&data_mutex);
+    running = false;
+    pthread_cond_broadcast(&wakeup_cond);
+    pthread_mutex_unlock(&data_mutex);
+}
+
 static void *encodeFunc(void *arg)
 {
     streamId iStream;
@@ -198,7 +290,11 @@ static void *encodeFunc(void *arg)
 
     dsp_resetState(dcBlock);
     dsp_resetState(decimator);
-    codec2 = codec2_create(CODEC2_MODE_3200);
+    codec2 = createCodec();
+    if (codec2 == NULL) {
+        audioStream_terminate(iStream);
+        goto exit;
+    }
 
     while (reqStop == false) {
         // Invalid audio path, quit
@@ -231,6 +327,9 @@ static void *encodeFunc(void *arg)
         // first half and then the second one, sequentially.
         // Data ready flag is rised once all the 16 bytes contain new data.
         uint64_t frame = 0;
+#ifdef CONFIG_ROGER_BEEP
+        toneFrame((int16_t *)audio.data, outIdx);
+#endif
         codec2_encode(codec2, ((uint8_t *)&frame), audio.data);
 
         pthread_mutex_lock(&data_mutex);
@@ -263,7 +362,7 @@ exit:
     if (reqStop == false)
         pthread_detach(pthread_self());
 
-    running = false;
+    codecStopped();
     return NULL;
 }
 
@@ -284,7 +383,13 @@ static void *decodeFunc(void *arg)
         return NULL;
     }
 
-    codec2 = codec2_create(CODEC2_MODE_3200);
+    codec2 = createCodec();
+    if (codec2 == NULL) {
+        audioStream_stop(oStream);
+        pthread_detach(pthread_self());
+        running = false;
+        return NULL;
+    }
 
     // Ensure that thread start is correctly synchronized with the output
     // stream to avoid having the decode function writing in a memory area

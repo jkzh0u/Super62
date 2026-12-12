@@ -81,7 +81,12 @@ bool spectrum_run(void)
         }
 
         uint32_t hz = spectrum_binHz(work.center, work.step, pos);
-        if (hz >= RX_MIN_HZ && hz <= RX_MAX_HZ)
+        bool tuned = (hz >= RX_MIN_HZ && hz <= RX_MAX_HZ);
+#ifdef CONFIG_RX_EXTRA_MIN_HZ
+        tuned = tuned
+             || (hz >= CONFIG_RX_EXTRA_MIN_HZ && hz <= CONFIG_RX_EXTRA_MAX_HZ);
+#endif
+        if (tuned)
             work.rssi[pos] = radio_spectrumRssi(hz);
         else
             work.rssi[pos] = SPECTRUM_NONE;
