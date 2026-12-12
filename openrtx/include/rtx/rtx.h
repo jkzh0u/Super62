@@ -75,7 +75,8 @@ enum opmode
     OPMODE_DMR  = 2,        /**< DMR                */
     OPMODE_M17  = 3,        /**< M17                */
     OPMODE_TETRA = 4,       /**< TETRA (receive)    */
-    OPMODE_NXDN = 5         /**< NXDN48 (receive)   */
+    OPMODE_NXDN = 5,        /**< NXDN48 (receive)   */
+    OPMODE_P25  = 6         /**< P25 Phase 1 (receive) */
 };
 
 /**

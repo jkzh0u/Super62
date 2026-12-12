@@ -17,6 +17,12 @@
 #include "protocols/NXDN/NxdnLink.h"
 #include "protocols/NXDN/NxdnStatus.h"
 #include "protocols/NXDN/NxdnTrunk.h"
+#ifdef CONFIG_CHLIST
+#include "core/chlist.h"
+#endif
+#if defined(CONFIG_CHLIST) && defined(CONFIG_TETRA)
+#include "protocols/TETRA/TetraIds.h"
+#endif
 #include "interfaces/cps_io.h"
 #ifdef C62_BASEBAND_DUMP_TRIGGER
 #include "drivers/audio/baseband_dump_c62.h"
@@ -27,6 +33,7 @@
 #endif
 #include "core/replay.h"
 #include "rtx/OpMode_NXDN.hpp"
+#include "interfaces/nvmem.h"
 #ifdef CONFIG_NXDN_TX
 #include "core/audio_path.h"
 #include "core/audio_stream.h"
@@ -41,6 +48,9 @@
 #endif
 #ifdef CONFIG_TETRA_LOG
 #include "protocols/TETRA/TetraLog.h"
+#endif
+#ifdef CONFIG_NXDN_ROAM
+#include "protocols/TETRA/TetraRoam.h"
 #endif
 
 /* 30 ms per half buffer */
@@ -91,10 +101,33 @@ static bool measureRequest; /* Measure the candidates for the call */
 static enum nxdnTrunkAction namedAction; /* Of a call named on the traffic
                                             channel */
 static bool leaveRequest;                /* The followed call is encrypted */
-static bool trafficVoice;    /* Voice on the traffic channel since the last
+static bool trafficVoice; /* Voice on the traffic channel since the last
                                look */
 static uint32_t stopsSeen;
-static bool trunkCleared;    /* The PSRAM state cleared once */
+static bool trunkCleared; /* The PSRAM state cleared once */
+#ifdef CONFIG_NXDN_ROAM
+/*
+ * Roaming between the sites of a trunked system, as TETRA moves between
+ * cells and P25 between control channels (TetraRoam.h): the carriers are
+ * the control channels of the list (NXDN_CHANNEL ... CC). A carrier counts
+ * as locked while its control channel messages decode, so a traffic
+ * channel's carrier is never taken for a site. Started by the first control
+ * channel heard, with a search for the strongest; long 0 searches again.
+ */
+#ifdef CONFIG_DMR_SECTION
+static struct tetraRoam roam __attribute__((section(CONFIG_DMR_SECTION)));
+#else
+static struct tetraRoam roam;
+#endif
+static bool roamCleared;
+static bool roamActive;        /* A control channel heard, the list has some */
+static bool roamStarted;       /* The first search made */
+static uint8_t searchRequests; /* nxdnStatus_searchRequests() handled */
+static long long lastCacAt;    /* A control channel message decoded */
+static long long roamTunedAt;  /* The last move */
+/* A control channel message within this: locked to the site, ms */
+#define ROAM_LOCK_MS 1500
+#endif
 #if defined(__ZEPHYR__) && defined(CONFIG_TETRA_LOG)
 static uint32_t busyCycles;  /* Spent in the receiver since the last log */
 static uint32_t busySamples; /* Samples it processed meanwhile */
@@ -189,9 +222,28 @@ static const char *mhz(uint32_t hz)
 }
 #endif
 
+#if defined(CONFIG_CHLIST) && defined(CONFIG_TETRA)
+/**
+ * The talkgroup filter picked with # and * (the list's filters, shared
+ * with T mode): whether a talkgroup's calls pass. A TETRA talkgroup held
+ * counts as "All".
+ */
+static bool tgPasses(uint32_t tg)
+{
+    size_t f = tetraIds_selectedFilter();
+    if (f >= tetraIds_filterCount())
+        f = 0;
+    return chlist_tgPasses(CHLIST_NXDN_NAME, tg, f);
+}
+#endif
+
 /** A control channel message: to the follower, and the log */
 static void controlMessage(const struct nxdnEvent *ev)
 {
+#ifdef CONFIG_NXDN_ROAM
+    if (!trunk.away && !trunk.hunting)
+        lastCacAt = getTick();
+#endif
     struct nxdnCcMsg m;
     if (!nxdnTrunk_parse(ev->u.control.msg, trunk.dfa, &m))
         return;
@@ -199,7 +251,8 @@ static void controlMessage(const struct nxdnEvent *ev)
     uint8_t ranShown = nxdnStatus_ranFilter();
     if ((m.type == NXDN_MSG_VCALL_ASSGN || m.type == NXDN_MSG_VCALL_ASSGN_DUP)
         && (!nxdnStatus_follow()
-            || (ranShown != 0 && ev->u.control.ran != ranShown - 1)))
+            || (ranShown != 0 && ev->u.control.ran != ranShown - 1)
+            || (m.group && !nxdnStatus_tgPasses(m.dst))))
         return;
     enum nxdnTrunkAction a = nxdnTrunk_control(&trunk, &m, ev->u.control.ran,
                                                getTick());
@@ -539,6 +592,103 @@ static bool txNext(const rtxStatus_t *rtx)
 }
 #endif
 
+/*
+ * The trunk table kept across power off: the channels learnt for the site
+ * last heard, loaded when its SITE_INFO names it again, saved at most every
+ * TABLE_SAVE_MS when it changed, while on the control channel (a flash
+ * write holds the receiver up for a moment).
+ */
+#define TABLE_SAVE_MS 30000
+#define CC_KEPT 8
+struct savedTable {
+    uint32_t location;
+    uint32_t n;
+    struct nxdnTrunkMap map[NXDN_TRUNK_MAP];
+    uint32_t nCc;
+    uint32_t cc[CC_KEPT]; /* Frequencies that carried a control channel */
+};
+static struct savedTable table;
+static uint32_t tableLocation; /* The site loaded for, 0: none yet */
+/* Control channel frequencies known, for the strongest search and kept */
+static uint32_t ccHz[CC_KEPT];
+static uint8_t nCc;
+
+static void addCc(uint32_t hz)
+{
+    if (hz == 0)
+        return;
+    for (uint8_t i = 0; i < nCc; i++)
+        if (ccHz[i] == hz)
+            return;
+    if (nCc == CC_KEPT) {
+        memmove(ccHz, ccHz + 1, (CC_KEPT - 1) * sizeof(ccHz[0]));
+        nCc--;
+    }
+    ccHz[nCc++] = hz;
+}
+static uint32_t tableHash; /* Of the table as saved or loaded */
+static long long tableSavedAt;
+
+static uint32_t hashOfTrunk(void)
+{
+    uint32_t h = 2166136261u ^ trunk.location;
+    for (uint8_t i = 0; i < trunk.nMap; i++) {
+        h = (h ^ trunk.map[i].channel) * 16777619u;
+        h = (h ^ trunk.map[i].hz) * 16777619u;
+    }
+    for (uint8_t i = 0; i < nCc; i++)
+        h = (h ^ ccHz[i]) * 16777619u;
+    return h;
+}
+
+static void keepTable(long long now)
+{
+    if (trunk.ccSeen && !trunk.away)
+        addCc(trunk.ccHz);
+    for (uint8_t i = 0; i < trunk.nKnown; i++)
+        if (trunk.control[i])
+            addCc(trunk.known[i]);
+    if (trunk.location == 0)
+        return;
+    if (tableLocation != trunk.location) {
+        tableLocation = trunk.location;
+        if (nvm_readNxdnTable(&table, sizeof(table))
+            && table.location == trunk.location && table.n <= NXDN_TRUNK_MAP) {
+            for (uint32_t i = 0; i < table.n; i++)
+                nxdnTrunk_restore(&trunk, table.map[i].channel,
+                                  table.map[i].hz);
+            for (uint32_t i = 0; i < table.nCc && i < CC_KEPT; i++) {
+                addCc(table.cc[i]);
+                for (uint8_t k = 0; k < trunk.nKnown; k++)
+                    if (trunk.known[k] == table.cc[i])
+                        trunk.control[k] = true;
+            }
+            NLOG("nxdn table: %lu channels kept for site %06lx",
+                 (unsigned long)table.n, (unsigned long)trunk.location);
+        }
+        tableHash = hashOfTrunk();
+        return;
+    }
+    if (trunk.away || trunk.hunting || now - tableSavedAt < TABLE_SAVE_MS)
+        return;
+    uint32_t h = hashOfTrunk();
+    if (h == tableHash)
+        return;
+    table.location = trunk.location;
+    table.n = trunk.nMap;
+    memset(table.map, 0, sizeof(table.map));
+    memcpy(table.map, trunk.map, trunk.nMap * sizeof(trunk.map[0]));
+    table.nCc = nCc;
+    memset(table.cc, 0, sizeof(table.cc));
+    memcpy(table.cc, ccHz, nCc * sizeof(ccHz[0]));
+    tableSavedAt = now;
+    if (nvm_writeNxdnTable(&table, sizeof(table)) == 0) {
+        tableHash = h;
+        NLOG("nxdn table: %u channels saved for site %06lx", trunk.nMap,
+             (unsigned long)trunk.location);
+    }
+}
+
 OpMode_NXDN::OpMode_NXDN()
     : startRx(false)
     , startTx(false)
@@ -569,11 +719,64 @@ void OpMode_NXDN::reset()
         trunkCleared = true;
     }
     nxdnTrunk_init(&trunk, freq);
+    /* A map cleared for another channel is loaded again for its site */
+    if (trunk.nMap == 0)
+        tableLocation = 0;
+#if defined(CONFIG_CHLIST) && defined(CONFIG_TETRA)
+    nxdnStatus_setTgFilter(tgPasses);
+#endif
+#ifdef CONFIG_CHLIST
+    /* With channels marked CC or TRUNK, only those: the others are
+     * conventional channels (NXDN_CHANNEL in chlist.py) */
+    struct chlistChannel c;
+    bool marked = false;
+    for (size_t i = 0; chlist_channel(i, &c); i++)
+        if (c.mode == OPMODE_NXDN
+            && (c.flags & (CHLIST_CONTROL | CHLIST_TRAFFIC)) != 0)
+            marked = true;
+    /* A site: its CC lines, then its TRUNK lines */
+    uint8_t site = 0;
+    bool inCcs = false;
+    for (size_t i = 0; freq != 0 && chlist_channel(i, &c); i++) {
+        if (c.mode != OPMODE_NXDN)
+            continue;
+        if (c.flags & CHLIST_CONTROL) {
+            if (!inCcs && site < 255)
+                nxdnTrunk_setSite(&trunk, ++site);
+            inCcs = true;
+            nxdnTrunk_addControl(&trunk, c.rxHz);
+            continue;
+        }
+        inCcs = false;
+        if (!marked || (c.flags & CHLIST_TRAFFIC))
+            nxdnTrunk_addKnown(&trunk, c.rxHz);
+    }
+#else
     channel_t ch;
     for (uint16_t i = 0; freq != 0 && cps_readChannel(&ch, i) == 0; i++) {
         if (ch.mode == OPMODE_NXDN)
             nxdnTrunk_addKnown(&trunk, ch.rx_frequency);
     }
+#endif
+#ifdef CONFIG_NXDN_ROAM
+    if (!roamCleared) {
+        memset(&roam, 0, sizeof(roam)); /* PSRAM: not zeroed at boot */
+        roamCleared = true;
+    }
+    tetraRoam_init(&roam, freq, getTick());
+#ifdef CONFIG_CHLIST
+    for (size_t i = 0; freq != 0 && chlist_channel(i, &c); i++)
+        if (c.mode == OPMODE_NXDN && (c.flags & CHLIST_CONTROL)
+            && c.rxHz != freq)
+            tetraRoam_addScan(&roam, c.rxHz);
+#endif
+    roamActive = false;
+    roamStarted = false;
+    lastCacAt = 0;
+    roamTunedAt = getTick();
+    searchRequests = nxdnStatus_searchRequests();
+    nxdnStatus_setSearching(false);
+#endif
     followRequest = false;
     measureRequest = false;
     namedAction = NXDN_TRUNK_STAY;
@@ -762,6 +965,51 @@ void OpMode_NXDN::measure()
     settle = RETUNE_SETTLE_SAMPLES;
 }
 
+/**
+ * The strongest search (# in N mode): each frequency asked for measured as
+ * the follower's candidates are, the control channels among them only if
+ * any are known (OnQ: its control channel, not a busy traffic channel), and
+ * the strongest handed to the UI, which tunes to its channel.
+ */
+void OpMode_NXDN::strongest()
+{
+    if (trunk.away || trunk.hunting)
+        return;
+    uint32_t hz[NXDN_STRONGEST_MAX];
+    uint8_t n = nxdnStatus_takeStrongestRequest(hz);
+    if (n == 0)
+        return;
+    uint8_t m = 0;
+    for (uint8_t i = 0; i < n; i++)
+        for (uint8_t k = 0; k < nCc; k++)
+            if (ccHz[k] == hz[i]) {
+                hz[m++] = hz[i];
+                break;
+            }
+    if (m == 0)
+        m = n;
+
+    uint32_t best = 0;
+    int16_t bestDbm = -200;
+    for (uint8_t i = 0; i < m; i++) {
+        rtxCfg->rxFrequency = hz[i];
+        radio_updateConfiguration();
+        delayMs(MEASURE_MS);
+        int16_t dbm = (int16_t)radio_getRssi();
+        if (dbm > bestDbm) {
+            bestDbm = dbm;
+            best = hz[i];
+        }
+    }
+    rtxCfg->rxFrequency = freq;
+    radio_updateConfiguration();
+    nxdnLink_reset(&receiver);
+    settle = RETUNE_SETTLE_SAMPLES;
+    NLOG("nxdn strongest of %u%s: %s at %d dBm", m,
+         (m < n) ? " control channels" : "", mhz(best), bestDbm);
+    nxdnStatus_setStrongest(best, bestDbm);
+}
+
 /** The follower, once per block of samples */
 void OpMode_NXDN::follow()
 {
@@ -820,6 +1068,11 @@ void OpMode_NXDN::follow()
         }
     }
 
+#ifdef CONFIG_NXDN_ROAM
+    if (roamStep(now))
+        return;
+#endif
+
     bool trying = trunk.away && trunk.hunting;
     uint32_t was = freq;
     enum nxdnTrunkAction a = nxdnTrunk_tick(&trunk, now);
@@ -832,6 +1085,96 @@ void OpMode_NXDN::follow()
                             trunk.away ? trunk.trafficHz : 0, trunk.location);
     }
 }
+
+#ifdef CONFIG_NXDN_ROAM
+/**
+ * Roaming, on the control channel: a weak or lost one measured against the
+ * other control channels of the list, a move to a stronger one; a search
+ * for the strongest at the start and on request (long 0). Following a call
+ * holds it.
+ *
+ * @return true if it moved to another control channel.
+ */
+bool OpMode_NXDN::roamStep(long long now)
+{
+    if (trunk.ccSeen && roam.nScan > 0)
+        roamActive = true;
+    bool search = false;
+    /* Asked while following a call: once back on the control channel */
+    if (nxdnStatus_searchRequests() != searchRequests && !trunk.away
+        && !trunk.hunting) {
+        searchRequests = nxdnStatus_searchRequests();
+        search = roamActive;
+        if (search)
+            NLOG("nxdn roam: search asked, measuring %u control channels",
+                 roam.nScan + 1);
+    }
+    if (roamActive && !roamStarted) {
+        roamStarted = true;
+        search = true;
+        NLOG("nxdn roam: started, measuring %u control channels",
+             roam.nScan + 1);
+    }
+    if (search && !trunk.away && !trunk.hunting)
+        tetraRoam_search(&roam, now);
+    nxdnStatus_setSearching(roamActive && tetraRoam_searching(&roam));
+    if (trunk.away || trunk.hunting || rtxCfg == NULL || !roamActive) {
+        tetraRoam_hold(&roam, now);
+        return false;
+    }
+
+    enum tetraRoamState before = roam.state;
+    (void)before;
+    int rssi = radio_getRssi();
+    /* Its control channel decoding since the last move: locked to a site */
+    bool heard = lastCacAt >= roamTunedAt;
+    bool locked = heard && now - lastCacAt < ROAM_LOCK_MS;
+    bool decoding = heard && now - lastCacAt < TETRA_ROAM_DEAF_MS;
+    struct tetraRoamStep s = tetraRoam_tick(&roam, now, locked, decoding, false,
+                                            rssi);
+
+    switch (s.action) {
+        case TETRA_ROAM_PROBE: {
+            uint32_t back = rtxCfg->rxFrequency;
+            rtxCfg->rxFrequency = s.freq;
+            radio_updateConfiguration();
+            delayMs(MEASURE_MS);
+            int level = radio_getRssi();
+            rtxCfg->rxFrequency = back;
+            radio_updateConfiguration();
+            /* Its frames were cut */
+            nxdnLink_reset(&receiver);
+            settle = RETUNE_SETTLE_SAMPLES;
+            tetraRoam_probed(&roam, s.freq, level);
+            return false;
+        }
+
+        case TETRA_ROAM_TUNE:
+            NLOG("nxdn roam: %s %s (%d dBm here)",
+                 before == TETRA_ROAM_CHECK ? "stronger control channel" :
+                                              "trying",
+                 mhz(s.freq), rssi);
+            nxdnTrunk_moveCc(&trunk, s.freq);
+            trunk.why = "roaming";
+            roamTunedAt = now;
+            retune();
+            return true;
+
+        default:
+            break;
+    }
+#ifdef CONFIG_TETRA_LOG
+    if (roam.state == TETRA_ROAM_CHECK && before != TETRA_ROAM_CHECK)
+        NLOG("nxdn roam: weak control channel (%d dBm), measuring %u", rssi,
+             roam.nCand);
+    if (roam.state == TETRA_ROAM_SWEEP && before != TETRA_ROAM_SWEEP)
+        NLOG("nxdn roam: control channel lost, measuring %u", roam.nCand);
+    if (before == TETRA_ROAM_TRY && roam.state == TETRA_ROAM_LOCKED)
+        NLOG("nxdn roam: on %s", mhz(roam.serving));
+#endif
+    return false;
+}
+#endif
 
 void OpMode_NXDN::update(rtxStatus_t *const rtx, const bool newCfg)
 {
@@ -955,6 +1298,8 @@ void OpMode_NXDN::update(rtxStatus_t *const rtx, const bool newCfg)
 #endif
     nxdnStatus_setLink(&receiver);
     follow();
+    keepTable(getTick());
+    strongest();
 
 #ifdef CONFIG_TETRA_LOG
     if (getTick() - lastSignalLog >= LOG_SIGNAL_MS) {
@@ -973,7 +1318,9 @@ void OpMode_NXDN::update(rtxStatus_t *const rtx, const bool newCfg)
         NLOG("nxdn signal %d dBm, %s, symbol error %u%%, frames %lu ok %lu "
              "bad%s, cpu %u%%",
              radio_getRssi(), receiver.locked ? "locked" : "no lock",
-             (unsigned)(receiver.error * 100.0f),
+             /* Past 100 %: noise, not a figure that means more */
+             (unsigned)((receiver.error < 1.0f ? receiver.error : 1.0f)
+                        * 100.0f),
              (unsigned long)receiver.goodFrames,
              (unsigned long)receiver.badFramesTotal,
              receiver.demod.inverted ? ", inverted" : "", load);
@@ -986,7 +1333,7 @@ void OpMode_NXDN::update(rtxStatus_t *const rtx, const bool newCfg)
         dmrSpeech_stats(&frames, &errors, &played, &busy, &decodeUs);
         if (frames != 0)
             NLOG("nxdn speech: %lu frames, %lu bit errors, %lu played, "
-                 "%lu busy, decode up to %lu us",
+                 "%lu busy, decode slowest %lu us (not a call's first frame)",
                  (unsigned long)frames, (unsigned long)errors,
                  (unsigned long)played, (unsigned long)busy,
                  (unsigned long)decodeUs);

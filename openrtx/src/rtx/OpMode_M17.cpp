@@ -23,6 +23,49 @@ static char taggedSrc[10];
 #include "core/state.h"
 #include "core/utils.h"
 #include "rtx/rtx.h"
+#ifdef CONFIG_VOX
+#include "core/vox.h"
+#endif
+#ifdef CONFIG_ROGER_BEEP
+#include "core/roger_beep.h"
+#endif
+
+/*
+ * Talk permit, roger beep and VOX, the general ones (Settings > Radio): the
+ * talk permit in the speaker before a call keyed with PTT; the roger beep
+ * sent as Codec2 tone frames once PTT is let go, the call ending after
+ * them; VOX keys up on the microphone, not while an M17 signal is locked.
+ */
+#ifdef CONFIG_VOX
+static struct voxState vox;
+static bool voxMonitoring;
+#endif
+static bool txByPtt;
+static bool txFinishing;
+static unsigned txTail; /* Frames still to send once the tones are encoded */
+static unsigned txFinishFrames; /* Stream frames left before giving up */
+
+/** @return true while PTT or VOX keys the transmitter */
+static bool m17Keyed(const rtxStatus_t *status, bool busy, bool transmitting)
+{
+    bool ptt = platform_getPttStatus();
+    bool voice = false;
+#ifdef CONFIG_VOX
+    uint8_t level = (status->txDisable == 0) ? state.settings.voxLevel : 0;
+    if ((level != 0) != voxMonitoring) {
+        voxMonitoring = (level != 0);
+        audio_setMicMonitor(voxMonitoring);
+    }
+    voice = vox_update(&vox, level, state.settings.voxDelay,
+                       platform_getMicLevel(), busy, !transmitting, getTick());
+#else
+    (void)status;
+    (void)busy;
+#endif
+    if (!transmitting && (ptt || voice))
+        txByPtt = ptt;
+    return ptt || voice;
+}
 
 #ifdef PLATFORM_MOD17
 #include "calibration/calibInfo_Mod17.h"
@@ -70,6 +113,12 @@ void OpMode_M17::disable()
     radio_disableRtx();
     modulator.terminate();
     demodulator.terminate();
+#ifdef CONFIG_VOX
+    if(voxMonitoring)
+        audio_setMicMonitor(false);
+    voxMonitoring = false;
+    vox.keyed = false;
+#endif
 }
 
 void OpMode_M17::update(rtxStatus_t *const status, const bool newCfg)
@@ -155,7 +204,7 @@ void OpMode_M17::offState(rtxStatus_t *const status)
         return;
     }
 
-    if(platform_getPttStatus() && (status->txDisable == 0))
+    if(m17Keyed(status, false, false) && (status->txDisable == 0))
     {
         startTx = true;
         status->opStatus = TX;
@@ -300,7 +349,7 @@ void OpMode_M17::rxState(rtxStatus_t *const status)
 
     locked = lock;
 
-    if(platform_getPttStatus())
+    if(m17Keyed(status, locked, false) && (status->txDisable == 0))
     {
         demodulator.stopBasebandSampling();
         locked = false;
@@ -333,6 +382,14 @@ void OpMode_M17::txState(rtxStatus_t *const status)
     if(startTx)
     {
         startTx = false;
+        txFinishing = false;
+        txTail = 0;
+        txFinishFrames = 0;
+#ifdef CONFIG_ROGER_BEEP
+        /* Not for VOX: it would delay the start of what is said */
+        if(txByPtt)
+            talkPermit_playLocal(state.settings.talkPermit);
+#endif
 
         LinkSetupFrame lsf;
 
@@ -379,11 +436,47 @@ void OpMode_M17::txState(rtxStatus_t *const status)
     codec_popFrame(dataFrame.data(),     true);
     codec_popFrame(dataFrame.data() + 8, true);
 
-    if(platform_getPttStatus() == false)
+    // Let go (or VOX quiet): the roger beep goes out, then the call ends
+    if(!txFinishing && !m17Keyed(status, false, true))
     {
-        lastFrame = true;
-        startRx   = true;
-        status->opStatus = OFF;
+        txFinishing = true;
+#ifdef CONFIG_ROGER_BEEP
+        uint16_t tones[ROGER_BEEP_MAX_FRAMES];
+        size_t n = rogerBeep_frames(state.settings.rogerBeep, tones,
+                                    ROGER_BEEP_MAX_FRAMES);
+        if(n > 0)
+        {
+            codec_sendTones(tones, n);
+            // The tone frames encoded last are still queued: two more
+            txTail = 2;
+            // Each stream frame takes two codec frames: never wait longer
+            // than the tones need, whatever the encoder does
+            txFinishFrames = n / 2 + 4;
+        }
+#endif
+    }
+    if(txFinishing)
+    {
+        bool done = true;
+#ifdef CONFIG_ROGER_BEEP
+        if(txFinishFrames > 0)
+            txFinishFrames--;
+        if(txFinishFrames == 0)
+            done = true;
+        else if(!codec_tonesDone())
+            done = false;
+        else if(txTail > 0)
+        {
+            txTail--;
+            done = false;
+        }
+#endif
+        if(done)
+        {
+            lastFrame = true;
+            startRx   = true;
+            status->opStatus = OFF;
+        }
     }
 
     encoder.encodeStreamFrame(dataFrame, m17Frame, lastFrame);

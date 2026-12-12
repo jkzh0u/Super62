@@ -33,8 +33,11 @@
 /* 30 ms per half buffer: room for libtetra's per-slot decoding */
 #define HALF_SAMPLES 1440
 
-/* Time on another carrier to read its signal strength, ms */
-#define ROAM_PROBE_MS 5
+/* On another carrier to read its signal strength: settling, then readings
+ * this far apart, ms */
+#define ROAM_SETTLE_MS 8
+#define ROAM_READINGS 3
+#define ROAM_READING_MS 3
 
 /* Signal summary in the log this often, ms */
 #define LOG_SIGNAL_MS 10000
@@ -116,8 +119,12 @@ static long long flatSince;     // First flat block of a run, 0 if none
 static long long lastRestart;   // Last restart by the watchdog
 static long long lastDecode;    // Last CRC, or the user tuning
 static unsigned restartsSilent; // Watchdog restarts since the last CRC
-static int16_t inLo, inHi;      // Sample range of the last block
-static bool cellMoved;          // Cell tracking moved: restart the receiver
+/* Since the last signal log line: the largest sample, and samples near
+ * full scale (clipped before or in the codec) */
+#define CLIP_LEVEL 32000
+static int32_t inPeak;
+static uint32_t inClipped, inSamples;
+static bool cellMoved; // Cell tracking moved: restart the receiver
 
 #ifdef CONFIG_TETRA_FOLLOW
 static uint8_t callPriority(uint32_t dst, uint32_t src, uint8_t netPriority);
@@ -180,6 +187,7 @@ static bool following()
  */
 static bool filterEvent(const struct tetra_event *ev)
 {
+    tetraFilter_setTime(&filter, getTick());
     switch (ev->type) {
         case TETRA_EV_CALL: {
             const struct tetra_call *c = &ev->u.call;
@@ -346,12 +354,31 @@ static void roamLog(enum tetraRoamState before, bool measuredAll,
 static void moveCell(uint32_t freq)
 {
     tetraFollow_init(&follower, freq);
-    tetraFilter_init(&filter);
+    /* The calls go, a talkgroup stopped on the keypad stays stopped */
+    tetraFilter_newCell(&filter);
     filterSelection = tetraIds_selection();
     tetraFilter_select(&filter, tetraIds_selectedFilter());
     tetraStatus_setTuned(freq);
     cellMoved = true;
     tune();
+}
+
+/*
+ * A carrier's level for roaming: the strongest of a few readings once the
+ * receiver has settled. One early reading could catch the retune or a fade
+ * (fades only read low) and rank a carrier that decodes below the floor.
+ */
+static int roamProbeLevel(void)
+{
+    delayMs(ROAM_SETTLE_MS);
+    int level = radio_getRssi();
+    for (int i = 1; i < ROAM_READINGS; i++) {
+        delayMs(ROAM_READING_MS);
+        int r = radio_getRssi();
+        if (r > level)
+            level = r;
+    }
+    return level;
 }
 
 /**
@@ -393,6 +420,18 @@ static void roamStep()
                 moveCell(m.freq);
                 return;
             }
+            /* Once per main carrier: it lost the lock right after a move */
+            static uint32_t heldFor;
+            if (tetraRoam_mainFailed(&roam, main, getTick())) {
+                if (heldFor != main) {
+                    heldFor = main;
+                    TLOG("roam: main carrier %s did not hold, staying on "
+                         "this one",
+                         mhz(main));
+                }
+            } else {
+                heldFor = 0;
+            }
         }
     }
 
@@ -426,8 +465,7 @@ static void roamStep()
             uint32_t back = rtxCfg->rxFrequency;
             rtxCfg->rxFrequency = s.freq;
             radio_updateConfiguration();
-            delayMs(ROAM_PROBE_MS);
-            int level = radio_getRssi();
+            int level = roamProbeLevel();
             rtxCfg->rxFrequency = back;
             radio_updateConfiguration();
             tetraRoam_probed(&roam, s.freq, level);
@@ -683,11 +721,20 @@ static uint32_t lastCrc; /* CRC passes the demodulator was told of */
  * correction wandered by a kilohertz from one 10 s log line to the next,
  * once to -3000 Hz while decoding got worse
  */
-#define AFC_PERIOD_MS 4000
-#define AFC_GAIN 2          /* Hz of correction per Hz of mean reading */
-#define AFC_STEP_MAX 120    /* Hz per period */
-#define AFC_MIN_READINGS 40 /* Blocks measured in a period, to steer */
-#define AFC_DEADBAND 25     /* Hz of mean reading */
+/*
+ * Measured on a C62 at -80 to -93 dBm (debug console): the mean of 4 s of
+ * readings scatters by 113 Hz (about 600 Hz of real offset) with the
+ * correction held, and the phase error is the same from -1000 to +1000 Hz.
+ * With a 25 Hz deadband the loop stepped on that scatter and walked over a
+ * kilohertz in three minutes. So it averages 8 s and moves only beyond 2
+ * sigma (160 Hz of reading, about 850 Hz real): it corrects the radios that
+ * are kilohertz off, and leaves alone what does not matter.
+ */
+#define AFC_PERIOD_MS 8000
+#define AFC_GAIN 1.5f       /* Hz of correction per Hz of mean reading */
+#define AFC_STEP_MAX 200    /* Hz per period */
+#define AFC_MIN_READINGS 80 /* Blocks measured in a period, to steer */
+#define AFC_DEADBAND 160    /* Hz of mean reading */
 #define AFC_RANGE 4000 /* Hz, either way: the C62 decodes about 4 kHz off */
 #define AFC_CRC_RECENT_MS 1000
 /*
@@ -696,6 +743,15 @@ static uint32_t lastCrc; /* CRC passes the demodulator was told of */
  * have the wrong sign, and at 25 to 30% it is noisy on a weak signal
  */
 #define AFC_ERROR_MAX 25
+/*
+ * Readings are taken only this many symbols after the demodulator
+ * (re)acquired: it restarts its phase error average from zero, which then
+ * takes about 3000 symbols to climb back. Before that a poor signal read
+ * as good (0 to 20 %) and its carrier readings steered the loop: on a C62
+ * re-acquiring every few seconds at -90 dBm the correction walked from
+ * -380 to -1420 Hz in a minute, where a sweep found the best near -150.
+ */
+#define AFC_SETTLED_SYMBOLS 8192
 /*
  * Nothing decoded this long: the correction may be wrong for this signal
  * (another cell, a jump). Go back to the stored one, or from the stored one
@@ -721,6 +777,9 @@ static long long afcStart;
 static long long lastCrcTick;
 static int32_t afcApplied;
 static bool afcLoaded; /* Stored correction read, once per power on */
+/* tetra_setAfc(): a correction to take, from another thread */
+static volatile int32_t afcSetValue;
+static volatile bool afcSetRequest;
 
 static int32_t afcStored(void)
 {
@@ -768,11 +827,19 @@ static void afcUpdate(void)
         afcCount = 0;
         return;
     }
+    if (afcSetRequest) {
+        afcSetRequest = false;
+        afcOffset = afcSetValue;
+        afcSum = 0;
+        afcCount = 0;
+        afcStart = getTick();
+    }
     afcApply(afcOffset); /* Turned on again */
 
     /* Measure only while blocks decode: never steer on noise */
     long long now = getTick();
     if (tetra_tmo_locked(&tmo) && (now - lastCrcTick) < AFC_CRC_RECENT_MS
+        && demod.acquired && demod.symbols >= AFC_SETTLED_SYMBOLS
         && tetraDemod_phaseError(&demod) < AFC_ERROR_MAX) {
         afcSum += tetraDemod_carrierOffset(&demod);
         afcCount++;
@@ -931,9 +998,23 @@ void OpMode_TETRA::resync(bool overrun)
     tune();
 }
 
+#ifdef CONFIG_TETRA_ROAM
+/*
+ * T mode just started (power on, or switched to): once the first frequency
+ * is known, search every known carrier for the best cell, as a long 0
+ * does. Started on CN Tower, the radio heard a call there and stayed,
+ * with stronger cells around (2026-12-07): it only moves on its own from a
+ * weak or lost cell.
+ */
+static bool startSearch;
+#endif
+
 void OpMode_TETRA::enable()
 {
     homeFreq = 0;
+#ifdef CONFIG_TETRA_ROAM
+    startSearch = true;
+#endif
     platform_ledOff(GREEN); /* Lit only while speech plays (TetraSpeech.c) */
 #ifdef CONFIG_TETRA_AFC
     /* The stored correction, once per power on */
@@ -1070,6 +1151,14 @@ void OpMode_TETRA::update(rtxStatus_t *const rtx, const bool newCfg)
         lastDecode = getTick();
         restartsSilent = 0;
         reset();
+#ifdef CONFIG_TETRA_ROAM
+        if (startSearch && homeFreq != 0) {
+            startSearch = false;
+            tetraRoam_search(&roam, getTick());
+            TLOG("roam: started, measuring %u carriers for the best cell",
+                 roam.nCand);
+        }
+#endif
     } else if (resetRequest) {
         resetRequest = false;
         reset();
@@ -1104,10 +1193,15 @@ void OpMode_TETRA::update(rtxStatus_t *const rtx, const bool newCfg)
                 lo = block.data[i];
             if (block.data[i] > hi)
                 hi = block.data[i];
+            if (block.data[i] >= CLIP_LEVEL || block.data[i] <= -CLIP_LEVEL)
+                inClipped++;
         }
+        inSamples += block.len;
+        if (-(int32_t)lo > inPeak)
+            inPeak = -(int32_t)lo;
+        if (hi > inPeak)
+            inPeak = hi;
         long long now = getTick();
-        inLo = lo;
-        inHi = hi;
         bool flat = (int32_t)hi - lo < FLAT_SPAN;
         if (!flat)
             flatSince = 0;
@@ -1229,6 +1323,7 @@ void OpMode_TETRA::update(rtxStatus_t *const rtx, const bool newCfg)
         tetra_getStatus(&ts);
         /* What is queued goes too: the call may have ended, its speech not */
         tetraSpeech_drop();
+        tetraFilter_setTime(&filter, getTick());
         if (ts.call) {
             tetraFilter_skip(&filter, ts.callId);
             tetraStatus_endCall();
@@ -1304,13 +1399,21 @@ void OpMode_TETRA::update(rtxStatus_t *const rtx, const bool newCfg)
 #ifdef CONFIG_TETRA_AFC
         correction = afcApplied;
 #endif
+        /* Clipped samples, hundredths of a percent */
+        uint32_t clip100 =
+            inSamples ? (uint32_t)((uint64_t)inClipped * 10000 / inSamples) : 0;
         TLOG("signal %d dBm on %s, %s, phase error %u%%, offset %+d Hz, "
-             "correction %+d Hz, crc ok %lu, reacquired %lu, realigned %lu, "
-             "input %d..%d",
+             "correction %+d Hz, crc ok %lu, reacquired %lu, realigned %lu",
              radio_getRssi(), mhz(rtxCfg->rxFrequency),
              tetraStatus_sync() ? "locked" : "no lock", d.phaseErr, d.carrierHz,
              correction, (unsigned long)d.crcOk, (unsigned long)d.reacquired,
-             (unsigned long)d.realigned, inLo, inHi);
+             (unsigned long)d.realigned);
+        /* Its own line: the signal line is near the log's line length */
+        TLOG("input: peak %ld, clipped %lu.%02lu%%", (long)inPeak,
+             (unsigned long)(clip100 / 100), (unsigned long)(clip100 % 100));
+        inPeak = 0;
+        inClipped = 0;
+        inSamples = 0;
     }
 #endif
 
@@ -1355,3 +1458,19 @@ void tetra_requestReset(bool seedEqualizer)
     eqSeed = seedEqualizer;
     resetRequest = true;
 }
+
+#ifdef CONFIG_TETRA_AFC
+void tetra_setAfc(int32_t hz)
+{
+    if (hz > AFC_RANGE)
+        hz = AFC_RANGE;
+    else if (hz < -AFC_RANGE)
+        hz = -AFC_RANGE;
+    hz = (hz / 10) * 10;
+    pthread_mutex_lock(&state_mutex);
+    state.settings.tetraAfcOffset = (int16_t)hz;
+    pthread_mutex_unlock(&state_mutex);
+    afcSetValue = hz;
+    afcSetRequest = true;
+}
+#endif

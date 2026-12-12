@@ -122,15 +122,7 @@ static bool txByPtt;     /* Keyed with PTT, not VOX */
 static bool txEncrypted; /* Encrypted (Enhanced Privacy) */
 static uint8_t txKey[DMR_CRYPT_KEY_BYTES];
 static uint8_t txKeyId;
-static uint32_t txMi; /* This superframe's MI */
-#ifdef CONFIG_ROGER_BEEP
-#ifdef CONFIG_DMR_SECTION
-static int16_t txSound[TALK_PERMIT_MAX_SAMPLES]
-    __attribute__((section(CONFIG_DMR_SECTION)));
-#else
-static int16_t txSound[TALK_PERMIT_MAX_SAMPLES];
-#endif
-#endif
+static uint32_t txMi;      /* This superframe's MI */
 #ifdef CONFIG_VOX
 static bool voxKeyed;      /* VOX has the transmitter keyed */
 static bool voxMonitoring; /* The microphone is kept captured */
@@ -581,43 +573,13 @@ static bool txWanted(const rtxStatus_t *rtx)
 #ifdef CONFIG_ROGER_BEEP
 /**
  * Play a talk permit tone in the radio's own speaker, blocking until it
- * ends, before the transmitter keys up (as OpMode_FM.cpp's playLocal()).
+ * ends, before the transmitter keys up (the player shared by every mode).
  *
  * @param style: talk permit style, 0 for none.
  */
 static void playTalkPermit(uint8_t style)
 {
-    static stream_sample_t buf[2 * 240]; /* Two halves of 30 ms */
-    const size_t half = sizeof(buf) / sizeof(buf[0]) / 2;
-
-    size_t n = talkPermit_render(style, txSound, TALK_PERMIT_MAX_SAMPLES);
-    if (n == 0)
-        return;
-
-    pathId path = audioPath_request(SOURCE_MCU, SINK_SPK, PRIO_PROMPT);
-    if (audioPath_getStatus(path) != PATH_OPEN) {
-        audioPath_release(path);
-        return;
-    }
-    memset(buf, 0, sizeof(buf));
-    streamId stream = audioStream_start(path, buf, 2 * half, TALK_PERMIT_RATE,
-                                        STREAM_OUTPUT | BUF_CIRC_DOUBLE);
-    if (stream < 0) {
-        audioPath_release(path);
-        return;
-    }
-    outputStream_sync(stream, false);
-    /* The sound, then two halves of silence so that all of it plays */
-    for (size_t pos = 0; pos < n + 2 * half; pos += half) {
-        stream_sample_t *out = outputStream_getIdleBuffer(stream);
-        if (out == NULL)
-            break;
-        for (size_t i = 0; i < half; i++)
-            out[i] = (pos + i < n) ? txSound[pos + i] : 0;
-        outputStream_sync(stream, true);
-    }
-    audioStream_stop(stream);
-    audioPath_release(path);
+    talkPermit_playLocal(style);
 }
 
 void dmrTxTalkPermit(uint8_t style)
@@ -962,7 +924,7 @@ void OpMode_DMR::update(rtxStatus_t *const rtx, const bool newCfg)
         dmrSpeech_stats(&frames, &errors, &played, &busy, &decodeUs);
         if (frames != 0)
             DLOG("dmr speech: %lu frames, %lu bit errors, %lu played, "
-                 "%lu busy, decode up to %lu us",
+                 "%lu busy, decode slowest %lu us (not a call's first frame)",
                  (unsigned long)frames, (unsigned long)errors,
                  (unsigned long)played, (unsigned long)busy,
                  (unsigned long)decodeUs);

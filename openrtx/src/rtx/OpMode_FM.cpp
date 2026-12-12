@@ -182,69 +182,15 @@ void OpMode_FM::disable()
 }
 
 #ifdef CONFIG_ROGER_BEEP
-/* Local sounds: 8 kHz */
-#define LOCAL_RATE 8000
-/* Longest local sound: 0.3 s */
-#define LOCAL_MAX_SAMPLES (LOCAL_RATE * 3 / 10)
-
-/* The sound being played, shared by all of them */
-static int16_t localSound[LOCAL_MAX_SAMPLES];
-
-/**
- * Play a sound in the radio's own speaker, blocking until it ends.
- *
- * @param tone: samples at LOCAL_RATE.
- * @param n: number of samples.
- */
-static void playLocal(const int16_t *tone, size_t n)
-{
-    static stream_sample_t buf[2 * 240]; // Two halves of 30 ms
-    const size_t half = sizeof(buf) / sizeof(buf[0]) / 2;
-
-    if (n == 0)
-        return;
-
-    pathId path = audioPath_request(SOURCE_MCU, SINK_SPK, PRIO_PROMPT);
-    if (audioPath_getStatus(path) != PATH_OPEN) {
-        audioPath_release(path);
-        return;
-    }
-
-    memset(buf, 0, sizeof(buf));
-    streamId stream = audioStream_start(path, buf, 2 * half, LOCAL_RATE,
-                                        STREAM_OUTPUT | BUF_CIRC_DOUBLE);
-    if (stream < 0) {
-        audioPath_release(path);
-        return;
-    }
-
-    outputStream_sync(stream, false);
-    // The sound, then two halves of silence so that all of it plays
-    for (size_t pos = 0; pos < n + 2 * half; pos += half) {
-        stream_sample_t *out = outputStream_getIdleBuffer(stream);
-        if (out == NULL)
-            break;
-        for (size_t i = 0; i < half; i++)
-            out[i] = (pos + i < n) ? tone[pos + i] : 0;
-        outputStream_sync(stream, true);
-    }
-
-    audioStream_stop(stream);
-    audioPath_release(path);
-}
-#endif
-
-#ifdef CONFIG_ROGER_BEEP
 /**
  * Play a talk permit tone in the radio's own speaker, blocking until it
- * ends, before the transmitter keys up.
+ * ends, before the transmitter keys up (the player shared by every mode).
  *
  * @param style: talk permit style, 0 for none.
  */
 static void playTalkPermit(uint8_t style)
 {
-    size_t n = talkPermit_render(style, localSound, LOCAL_MAX_SAMPLES);
-    playLocal(localSound, n);
+    talkPermit_playLocal(style);
 }
 #endif
 

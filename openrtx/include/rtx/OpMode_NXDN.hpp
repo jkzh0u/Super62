@@ -48,6 +48,10 @@ private:
     void retune();
     void measure();
     void follow();
+#ifdef CONFIG_NXDN_ROAM
+    bool roamStep(long long now);
+#endif
+    void strongest();
     void startSampling();
     void stopSampling();
 
