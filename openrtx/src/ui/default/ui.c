@@ -5108,19 +5108,18 @@ void ui_init()
 }
 
 
-void ui_drawSplashScreen()
-{
-    #ifdef CONFIG_UI_STATUS_BAR
-    _ui_drawSplash();
-    vp_announceSplashScreen();
-    return;
 #if __has_include("splash_image.h")
 #include "splash_image.h"
 #define LOCAL_SPLASH
 #endif
 
-    #endif
-    gfx_clearScreen();
+#if __has_include("splash_image.h")
+#include "splash_image.h"
+#define LOCAL_SPLASH
+#endif
+
+void ui_drawSplashScreen()
+{
 #ifdef LOCAL_SPLASH
     _ui_drawSplashImage();
     vp_announceSplashScreen();
@@ -5132,6 +5131,12 @@ void ui_drawSplashScreen()
     static const point_t    call_orig = {0, CONFIG_SCREEN_HEIGHT - 8};
     static const fontSize_t logo_font = FONT_SIZE_12PT;
     static const fontSize_t call_font = FONT_SIZE_8PT;
+    #ifdef CONFIG_UI_STATUS_BAR
+    _ui_drawSplash();
+    vp_announceSplashScreen();
+    return;
+    #endif
+    gfx_clearScreen();
     #else
     static const point_t    logo_orig = {0, 19};
     static const point_t    call_orig = {0, CONFIG_SCREEN_HEIGHT - 8};

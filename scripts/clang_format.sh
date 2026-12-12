@@ -37,6 +37,7 @@ fi
 # from the list to enforce the new formatting on new commits.
 EXCLUDE_FILES=$(cat <<-EOF
 openrtx/include/ui/splash_badge.h
+platform/targets/c62/splash_image.h
 openrtx/include/calibration/calibInfo_CS7000.h
 openrtx/include/calibration/calibInfo_GDx.h
 openrtx/include/calibration/calibInfo_MDx.h
