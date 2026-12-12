@@ -7,6 +7,7 @@
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
+#include "hwconfig.h"
 #include "protocols/TETRA/TetraLog.h"
 
 #define barrier() __sync_synchronize()
@@ -17,7 +18,13 @@
  */
 
 /* Live queue */
+/* Read only between the tail and the head: no need to clear it */
+#ifdef CONFIG_TETRA_STATUS_SECTION
+static char live[TETRA_LOG_LIVE_SIZE]
+    __attribute__((section(CONFIG_TETRA_STATUS_SECTION)));
+#else
 static char live[TETRA_LOG_LIVE_SIZE];
+#endif
 static volatile uint32_t liveHead;
 static volatile uint32_t liveTail;
 static volatile uint32_t dropped;

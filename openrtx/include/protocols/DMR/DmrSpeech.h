@@ -75,8 +75,18 @@ void dmrSpeech_burstCrypt(uint8_t slot, const uint8_t *bits,
 void dmrSpeech_frames(const uint8_t *bits, const uint8_t *soft, unsigned n);
 
 /**
+ * Queue one P25 Phase 1 voice frame: IMBE, 144 bits with their FEC
+ * (P25Link.h), decoded by mbelib-neo's IMBE decoder. Not saved as a call.
+ *
+ * @param bits: 144 bits, one a byte, codewords c0 to c7 in the order sent,
+ * not descrambled.
+ * @param soft: each bit's reliability, or NULL.
+ */
+void dmrSpeech_imbe(const uint8_t *bits, const uint8_t *soft);
+
+/**
  * The mode the speech is recorded under for replay (core/replay.h):
- * OPMODE_DMR, the default, or OPMODE_NXDN.
+ * OPMODE_DMR, the default, OPMODE_NXDN or OPMODE_P25.
  */
 void dmrSpeech_setMode(uint8_t mode);
 

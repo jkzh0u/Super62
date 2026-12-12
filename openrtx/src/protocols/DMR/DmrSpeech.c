@@ -65,11 +65,15 @@ void mbe_openrtxReset(void);
 static pthread_mutex_t queueMutex = PTHREAD_MUTEX_INITIALIZER;
 /* A frame, and how to decrypt it (Enhanced Privacy) if it is encrypted */
 struct frame {
-    dmrAmbeSoftFrame f; /* With each bit's reliability */
+    union {
+        dmrAmbeSoftFrame f;      /* With each bit's reliability */
+        mbe_soft_bit p25[8][23]; /* A P25 frame (isImbe) */
+    };
+    bool isImbe;
     bool enc;
-    uint8_t idx;        /* In the superframe, 0 to 17 */
+    uint8_t idx;       /* In the superframe, 0 to 17 */
     uint32_t mi;
-    uint32_t queuedAt;  /* Tick it was queued, ms */
+    uint32_t queuedAt; /* Tick it was queued, ms */
 };
 static struct frame queue[QUEUE_FRAMES] LARGE;
 _Static_assert(sizeof(dmrSoftBit) == sizeof(mbe_soft_bit),
@@ -107,7 +111,9 @@ static volatile uint32_t statFrames;
 static volatile uint32_t statErrors;
 static volatile uint32_t statPlayed;
 static volatile uint32_t statBusy;
-static volatile uint32_t statDecodeUs;
+static volatile uint32_t statDecodeUs;  /* Slowest, not counting the first
+                                          frame of a call (its setup) */
+static bool statFirst;
 static volatile uint32_t statDropped;   /* Frames lost to a full queue */
 static volatile uint32_t statLate;      /* Output halves with none ready */
 static volatile uint32_t statDelayMs;   /* Longest time queued, this period */
@@ -218,7 +224,12 @@ static void decode(struct frame *fr, stream_sample_t *out)
      */
     const mbe_soft_bit(*soft)[24] = (const mbe_soft_bit(*)[24])fr->f;
     int errs;
-    if (fr->enc) {
+    if (fr->isImbe) {
+        /* P25 (IMBE, full rate): no call saving for it yet */
+        char imbeD[88];
+        errs = mbe_processImbe7200x4400SoftFramef(
+            aout, &result, fr->p25, imbeD, &curMp, &prevMp, &prevMpEnhanced);
+    } else if (fr->enc) {
         /* The FEC first, then the 49 bits decrypted, then the speech */
         memset(&result, 0, sizeof(result));
         mbe_decodeAmbe3600x2450SoftFrame(soft, ambeD, &result);
@@ -231,7 +242,9 @@ static void decode(struct frame *fr, stream_sample_t *out)
     }
 #ifdef __ZEPHYR__
     uint32_t us = k_cyc_to_us_floor32(k_cycle_get_32() - start);
-    if (us > statDecodeUs)
+    if (statFirst)
+        statFirst = false;
+    else if (us > statDecodeUs)
         statDecodeUs = us;
     statDecodeSum += us;
     statDecodeN++;
@@ -240,7 +253,8 @@ static void decode(struct frame *fr, stream_sample_t *out)
         statErrors += (uint32_t)errs;
 #ifdef CONFIG_TETRA_CALLREC
     /* Saved as these 49 bits, decrypted: played again by mbelib alone */
-    callRec_ambe(recMode, ambeD);
+    if (!fr->isImbe)
+        callRec_ambe(recMode, ambeD);
 #endif
     /*
      * A tone frame with errors is speech garbled into one: it beeps. A tone
@@ -466,6 +480,7 @@ static void playBurst(void)
     }
 
     mbe_initMbeParms(&curMp, &prevMp, &prevMpEnhanced);
+    statFirst = true;
     memset(&live, 0, sizeof(live));
     live.gain = GAIN_START;
     fifoHead = fifoTail = 0;
@@ -603,6 +618,7 @@ static void push(const dmrAmbeSoftFrame f, bool enc, uint8_t idx, uint32_t mi)
     }
     struct frame *q = &queue[(queueHead + queueCount) % QUEUE_FRAMES];
     memcpy(q->f, f, sizeof(dmrAmbeSoftFrame));
+    q->isImbe = false;
     q->queuedAt = (uint32_t)getTick();
     q->enc = enc;
     q->idx = idx;
@@ -630,6 +646,42 @@ void dmrSpeech_frames(const uint8_t *bits, const uint8_t *soft, unsigned n)
 void dmrSpeech_setMode(uint8_t mode)
 {
     recMode = mode;
+}
+
+void dmrSpeech_imbe(const uint8_t *bits, const uint8_t *soft)
+{
+    if (!running || !follow(0))
+        return;
+
+    /*
+     * Codewords c0 to c7 as sent (23, 23, 23, 23, 15, 15, 15, 7 bits) to
+     * mbelib's rows: the first bit of each in its highest place
+     */
+    static const uint8_t len[8] = { 23, 23, 23, 23, 15, 15, 15, 7 };
+    pthread_mutex_lock(&queueMutex);
+    if (queueCount == QUEUE_FRAMES) {
+        queueHead = (queueHead + 1) % QUEUE_FRAMES;
+        queueCount--;
+        statDropped++;
+    }
+    struct frame *q = &queue[(queueHead + queueCount) % QUEUE_FRAMES];
+    memset(q->p25, 0, sizeof(q->p25));
+    unsigned k = 0;
+    for (unsigned i = 0; i < 8; i++) {
+        for (unsigned j = 0; j < len[i]; j++, k++) {
+            q->p25[i][len[i] - 1 - j].bit = bits[k] & 1;
+            q->p25[i][len[i] - 1 - j].reliability = (soft != NULL) ? soft[k] :
+                                                                     255;
+        }
+    }
+    q->isImbe = true;
+    q->enc = false;
+    q->idx = 0;
+    q->mi = 0;
+    q->queuedAt = (uint32_t)getTick();
+    queueCount++;
+    statFrames++;
+    pthread_mutex_unlock(&queueMutex);
 }
 
 void dmrSpeech_burst(uint8_t slot, const uint8_t *bits, const uint8_t *soft)
@@ -762,6 +814,12 @@ void dmrSpeech_frames(const uint8_t *bits, const uint8_t *soft, unsigned n)
 void dmrSpeech_setMode(uint8_t mode)
 {
     (void)mode;
+}
+
+void dmrSpeech_imbe(const uint8_t *bits, const uint8_t *soft)
+{
+    (void)bits;
+    (void)soft;
 }
 
 void dmrSpeech_alert(void)

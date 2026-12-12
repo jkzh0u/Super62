@@ -1299,6 +1299,14 @@ tetra_ids_test = executable('tetra_ids_test',
                                 'c_args' : linux_c_args +
                                     ['-DTETRA_ID_LIST="' + tetra_ids_list + '"']})
 
+tetra_ids_modes_list = meson.current_source_dir() / 'tests/unit/tetra_ids_modes_list.h'
+tetra_ids_modes_test = executable('tetra_ids_modes_test',
+                                  sources : ['openrtx/src/protocols/TETRA/TetraIds.c',
+                                             'tests/unit/tetra_ids_modes.cpp'],
+                                  kwargs  : unit_test_opts + {
+                                      'c_args' : linux_c_args +
+                                          ['-DTETRA_ID_LIST="' + tetra_ids_modes_list + '"']})
+
 tetra_filter_test = executable('tetra_filter_test',
                                sources : ['openrtx/src/protocols/TETRA/TetraFilter.c',
                                           'openrtx/src/protocols/TETRA/TetraIds.c',
@@ -1409,6 +1417,19 @@ nxdn_rx_test = executable('nxdn_rx_test',
                                      'tests/unit/nxdn_rx.cpp'],
                           kwargs  : unit_test_opts)
 
+# P25 receiver: coding, C4FM, link layer, trunking, Phase 2, with a
+# simulated transmitter
+p25_rx_test = executable('p25_rx_test',
+                         sources : ['openrtx/src/protocols/P25/P25Coding.c',
+                                    'openrtx/src/protocols/P25/P25Demod.c',
+                                    'openrtx/src/protocols/P25/P25Link.c',
+                                    'openrtx/src/protocols/P25/P25P2.c',
+                                    'openrtx/src/protocols/P25/P25Status.c',
+                                    'openrtx/src/protocols/P25/P25Trunk.c',
+                                    'openrtx/src/protocols/P25/P25Tx.c',
+                                    'tests/unit/p25_rx.cpp'],
+                         kwargs  : unit_test_opts)
+
 tetra_focus_test = executable('tetra_focus_test',
                               sources : ['openrtx/src/protocols/TETRA/TetraFocus.c',
                                          'tests/unit/tetra_focus.cpp'],
@@ -1451,6 +1472,7 @@ test('GFX Text Test',        gfx_text_test)
 test('TETRA Follow Test',    tetra_follow_test)
 test('CPS Builtin Test',     cps_builtin_test)
 test('TETRA IDs Test',       tetra_ids_test)
+test('TETRA IDs Modes Test', tetra_ids_modes_test)
 test('TETRA Filter Test',    tetra_filter_test)
 test('Channel List Test',    chlist_test, depends : tetra_ids_image)
 test('TETRA IDs Image Test', tetra_ids_image_test, depends : tetra_ids_image)
@@ -1466,6 +1488,7 @@ test('TETRA Log Test',       tetra_log_test)
 test('TETRA Focus Test',     tetra_focus_test)
 test('DMR Receive Test',     dmr_rx_test)
 test('NXDN Receive Test',    nxdn_rx_test)
+test('P25 Receive Test',     p25_rx_test)
 test('M17 Baseband Replay Test', m17_replay_test, timeout : 120) # ~40 s in CI with coverage
 
 # TETRA receive chain on a synthetic cell: libtetra's signal generator,
@@ -1499,6 +1522,13 @@ if fs.exists(libtetra_dir / 'include' / 'tetra' / 'tetra.h')
                                 include_directories : [libtetra_inc, include_directories('openrtx/include')],
                                 c_args : ['-w'],
                                 dependencies : libm)
+
+    # Text messages and dispatch pings (TetraSds.h): headers only
+    tetra_sds_test = executable('tetra_sds_test',
+                                sources : ['tests/unit/tetra_sds.cpp'],
+                                kwargs  : unit_test_opts + {
+                                    'include_directories' : [linux_inc, libtetra_inc]})
+    test('TETRA SDS Text Test', tetra_sds_test)
 
     # Clean: about 97 blocks/s and no bad frames. At 9 dB Es/N0, about
     # -91 dBm on a C62: about 90 blocks/s, no bad frames.

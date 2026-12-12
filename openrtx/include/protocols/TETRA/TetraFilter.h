@@ -40,10 +40,24 @@ struct tetraFilterCall {
     uint32_t src;
 };
 
+/*
+ * A call stopped on the keypad stays stopped as its talkgroup: a new call to
+ * the group (on another cell, where the call has another number), and
+ * traffic of no known call, are held back too, until the group has been
+ * quiet for TETRA_FILTER_SKIP_QUIET_MS or the call is released. Heard on
+ * the TTC (2026-12-07): the call came back as "voice call 0", and again on
+ * the cell the radio moved to.
+ */
+#define TETRA_FILTER_SKIP_QUIET_MS 8000
+
 struct tetraFilter {
     size_t filter; /**< Selected filter, 0 lets everything through */
     struct tetraFilterCall calls[TETRA_FILTER_MAX_CALLS];
     uint8_t next;
+    long long now;      /**< Time of the events, ms (tetraFilter_setTime()) */
+    bool skipOn;        /**< A call was stopped: its group held back */
+    uint32_t skipGroup; /**< Its group, 0 if not known */
+    long long skipLast; /**< Last activity of what is held back */
 };
 
 /**
@@ -112,6 +126,23 @@ bool tetraFilter_passes(const struct tetraFilter *f, uint16_t callId);
  * @param callId: call identifier.
  */
 void tetraFilter_skip(struct tetraFilter *f, uint16_t callId);
+
+/**
+ * The time of the events that follow, for how long a stopped talkgroup is
+ * held back.
+ *
+ * @param f: filter state.
+ * @param now: time, ms.
+ */
+void tetraFilter_setTime(struct tetraFilter *f, long long now);
+
+/**
+ * Forget the calls (another cell, where call numbers mean other things),
+ * keeping the filter selected and the talkgroup stopped on the keypad.
+ *
+ * @param f: filter state.
+ */
+void tetraFilter_newCell(struct tetraFilter *f);
 
 #ifdef __cplusplus
 }

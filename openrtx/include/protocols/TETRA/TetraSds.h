@@ -63,6 +63,34 @@ static inline bool tetraSds_skipHeader(struct tetra_sds_text *t,
     return true;
 }
 
+/*
+ * After the header, the dispatch system also sends one byte alone, to each
+ * bus in turn ("$", "+", "Z": its pings, seen 2026-12-07), which read as a
+ * message of one letter. Its messages are words: after a header, a text is
+ * taken as one only with TETRA_SDS_MIN_WORDS characters that are not
+ * spaces.
+ */
+#define TETRA_SDS_MIN_WORDS 3
+
+/**
+ * Whether a decoded text is a message to show: printable, white space
+ * aside, and after a dispatch header long enough to be words.
+ *
+ * @param utf8: the text, as decoded.
+ * @param header: a dispatch header was skipped before it.
+ */
+static inline bool tetraSds_isText(const char *utf8, bool header)
+{
+    unsigned letters = 0;
+    for (const unsigned char *p = (const unsigned char *)utf8; *p; p++) {
+        if (*p < 0x20 && *p != '\n' && *p != '\r' && *p != '\t')
+            return false;
+        if (*p > 0x20)
+            letters++;
+    }
+    return letters >= (header ? TETRA_SDS_MIN_WORDS : 1u);
+}
+
 /** Drop the spaces at the start of a text, in place */
 static inline void tetraSds_trim(char *text)
 {

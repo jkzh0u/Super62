@@ -27,7 +27,8 @@ extern "C" {
  * for a number not known yet, the NXDN frequencies of the channel list
  * near the control channel are measured, and tried strongest first; a
  * frequency is kept for the number when the assigned call is heard there,
- * named, on the site's RAN.
+ * named, on the site's RAN. What is learnt is kept for each site (its
+ * control channel tuned), so that roaming back to a site finds it again.
  *
  * The receiver decodes a carrier 6.25 kHz off (a lock alone proves
  * nothing), and a wide-area call is also carried by other sites (another
@@ -39,9 +40,9 @@ extern "C" {
  */
 
 /** Known NXDN frequencies (the channel list) */
-#define NXDN_TRUNK_KNOWN 48
-/** Channel numbers learnt */
-#define NXDN_TRUNK_MAP 48
+#define NXDN_TRUNK_KNOWN 96
+/** Channel numbers learnt, of all the sites */
+#define NXDN_TRUNK_MAP 64
 /** Frequencies tried for one call */
 #define NXDN_TRUNK_HUNT 24
 /** Candidates within this of the control channel, Hz */
@@ -115,6 +116,7 @@ enum nxdnTrunkAction {
 struct nxdnTrunkMap {
     uint16_t channel;
     uint32_t hz;
+    uint32_t site; /**< The site's control channel it was learnt on (homeHz) */
 };
 
 struct nxdnTrunk {
@@ -127,13 +129,6 @@ struct nxdnTrunk {
     uint16_t cc1, cc2; /**< The site's control channels */
     bool dfa;
     uint32_t dfaBaseHz, dfaStepHz;
-    uint32_t known[NXDN_TRUNK_KNOWN];
-    uint8_t nKnown;
-    bool control[NXDN_TRUNK_KNOWN];          /**< known[i] carries a control
-                                         channel: not a candidate */
-    uint8_t misses[NXDN_TRUNK_KNOWN];        /**< known[i] found empty, times */
-    struct nxdnTrunkMap map[NXDN_TRUNK_MAP]; /**< Learnt */
-    uint8_t nMap;
     /* Following */
     bool away;             /**< On a traffic channel */
     uint32_t trafficHz;
@@ -159,21 +154,59 @@ struct nxdnTrunk {
     bool skipOn;
     uint16_t skipDst;
     long long skipLast;
+
+    /* The channel list's frequencies: kept by nxdnTrunk_moveCc() */
+    uint32_t known[NXDN_TRUNK_KNOWN];
+    uint8_t nKnown;
+    bool control[NXDN_TRUNK_KNOWN];   /**< known[i] carries a control
+                                           channel: not a candidate */
+    uint8_t misses[NXDN_TRUNK_KNOWN]; /**< known[i] found empty, times */
+    uint8_t site[NXDN_TRUNK_KNOWN];   /**< known[i]'s site in the list, 0
+                                           any */
+    uint8_t addingSite;               /**< Of the frequencies added next */
+
+    /* Learnt: kept by nxdnTrunk_init() too */
+    struct nxdnTrunkMap map[NXDN_TRUNK_MAP];
+    uint8_t nMap;
+    uint32_t mapChanges; /**< Counts what was learnt and forgotten */
 };
 
 /**
- * Start on a channel the user tuned to. What was learnt stays if it is the
- * same one as before.
+ * Start on a channel the user tuned to. What was learnt is kept, each
+ * site's for when it is tuned again.
  *
  * @param hz: its frequency.
  */
 void nxdnTrunk_init(struct nxdnTrunk *t, uint32_t hz);
 
 /**
+ * Move to another control channel (roaming: another site, or another of the
+ * site's): as nxdnTrunk_init(), and the known frequencies stay.
+ *
+ * @param hz: its frequency.
+ */
+void nxdnTrunk_moveCc(struct nxdnTrunk *t, uint32_t hz);
+
+/**
  * Add an NXDN frequency of the channel list, a candidate for traffic
  * channels.
  */
 void nxdnTrunk_addKnown(struct nxdnTrunk *t, uint32_t hz);
+
+/**
+ * Add a control channel of the channel list (NXDN_CHANNEL ... CC): known,
+ * never a candidate for traffic channels.
+ */
+void nxdnTrunk_addControl(struct nxdnTrunk *t, uint32_t hz);
+
+/**
+ * The frequencies added from now on belong to one site: on one of its
+ * control channels, only its frequencies are candidates for traffic
+ * channels (with those of no site).
+ *
+ * @param site: 1 onwards; 0 no site.
+ */
+void nxdnTrunk_setSite(struct nxdnTrunk *t, uint8_t site);
 
 /**
  * A control channel message heard (on the control channel).
@@ -187,6 +220,12 @@ void nxdnTrunk_addKnown(struct nxdnTrunk *t, uint32_t hz);
 enum nxdnTrunkAction nxdnTrunk_control(struct nxdnTrunk *t,
                                        const struct nxdnCcMsg *msg, uint8_t ran,
                                        long long now);
+
+/**
+ * Learn a channel's frequency kept from before (a table saved for the
+ * site): as if found on air.
+ */
+void nxdnTrunk_restore(struct nxdnTrunk *t, uint16_t channel, uint32_t hz);
 
 /**
  * The frequency of a channel number, if known: DFA, or learnt.

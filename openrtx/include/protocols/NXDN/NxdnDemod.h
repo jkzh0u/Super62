@@ -27,7 +27,8 @@ extern "C" {
  *     discriminator's polarity
  *  4. frames: 192 symbols from the FSW, one every 80 ms; a frame without
  *     its FSW found is cut where it should be, up to NXDN_DEMOD_MISSED in
- *     a row
+ *     a row. The DC offset found on the FSW is then tracked across the
+ *     frame's symbols, as it wanders within 80 ms on the C62
  *
  * A frame is handed over as 384 bits, two per symbol as DMR's (the first
  * bit the sign: dibit 01 is +3, 00 +1, 10 -1, 11 -3), with each bit's
@@ -86,6 +87,8 @@ struct nxdnDemod {
     uint32_t frames;
     float level, dc;
     bool inverted;          /**< The FSW was found with its sign inverted */
+    bool polarityKnown;     /**< A frame decoded: inverted is the receiver's
+                                 polarity, and the search keeps to it */
 
     struct nxdnFrame frame; /**< The one being handed over (off the stack) */
     nxdnDemodFrameFn onFrame;
@@ -102,7 +105,8 @@ struct nxdnDemod {
 void nxdnDemod_init(struct nxdnDemod *d, nxdnDemodFrameFn onFrame, void *user);
 
 /**
- * Forget the signal (retune, gap in the samples).
+ * Forget the signal (retune, gap in the samples); the polarity, once a
+ * frame decoded, is kept: it is the receiver's.
  */
 void nxdnDemod_reset(struct nxdnDemod *d);
 

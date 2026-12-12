@@ -241,22 +241,6 @@ static void onCall(long long now, const struct tetra_call *c, bool passed)
                     passed ? "" : ", filtered out");
 }
 
-/**
- * @return true if a decoded text is worth printing: not empty, and nothing
- * but printable characters and white space up to its end, so that binary
- * data sent as a text message is not shown as text.
- */
-static bool printable(const char *utf8)
-{
-    if (*utf8 == '\0')
-        return false;
-    for (const unsigned char *p = (const unsigned char *)utf8; *p; p++) {
-        if (*p < 0x20 && *p != '\n' && *p != '\r' && *p != '\t')
-            return false;
-    }
-    return true;
-}
-
 /** Short data: text and status as such, other data by its size */
 static void onSds(long long now, const struct tetra_sds *s, bool passed)
 {
@@ -283,7 +267,7 @@ static void onSds(long long now, const struct tetra_sds *s, bool passed)
             snprintf(hdrText, sizeof(hdrText),
                      " (header %02x %02x %02x %02x %02x %02x)", hdr[0], hdr[1],
                      hdr[2], hdr[3], hdr[4], hdr[5]);
-        if (len > 0 && printable(utf8)) {
+        if (len > 0 && tetraSds_isText(utf8, header)) {
             /* Printable ASCII only, for any terminal */
             size_t n = 0;
             text[n++] = '"';

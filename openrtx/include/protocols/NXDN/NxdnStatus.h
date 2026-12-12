@@ -50,6 +50,7 @@ struct nxdnStatus {
     bool control;      /**< On a trunked control channel */
     uint32_t followHz; /**< Following a call on this traffic channel */
     uint32_t location; /**< The site's location ID, 0 if not heard */
+    bool searching;    /**< Roaming: measuring or trying control channels */
 };
 
 /**
@@ -107,6 +108,23 @@ void nxdnStatus_setTrunk(bool control, uint32_t tunedHz, uint32_t followHz,
                          uint32_t location);
 
 /**
+ * Set whether roaming is measuring or trying control channels (a search),
+ * for the screen.
+ */
+void nxdnStatus_setSearching(bool searching);
+
+/**
+ * Ask for a search of the control channels of the list for the strongest
+ * site (long 0 on a trunked control channel). Called from the UI.
+ */
+void nxdnStatus_requestSearch(void);
+
+/**
+ * @return a count of the searches asked for: a change asks for one.
+ */
+uint8_t nxdnStatus_searchRequests(void);
+
+/**
  * What is shown (the NXDN settings).
  *
  * @param ran: the RAN shown, + 1; 0 for any.
@@ -114,6 +132,17 @@ void nxdnStatus_setTrunk(bool control, uint32_t tunedHz, uint32_t followHz,
  * @param follow: trunked calls followed to their traffic channel.
  */
 void nxdnStatus_setFilter(uint8_t ran, bool hideEncrypted, bool follow);
+
+/**
+ * The talkgroup filter: a group call to a talkgroup it refuses is not shown,
+ * played or followed.
+ *
+ * @param passes: whether a talkgroup's calls pass, NULL for all.
+ */
+void nxdnStatus_setTgFilter(bool (*passes)(uint32_t tg));
+
+/** @return whether a talkgroup's group calls pass the talkgroup filter */
+bool nxdnStatus_tgPasses(uint32_t tg);
 
 /**
  * @return whether a call is shown, by the settings.
@@ -129,6 +158,33 @@ uint8_t nxdnStatus_ranFilter(void);
  * @return whether trunked calls are followed.
  */
 bool nxdnStatus_follow(void);
+
+/** Frequencies the strongest search looks at, at most */
+#define NXDN_STRONGEST_MAX 32
+
+/**
+ * Ask the NXDN mode for the strongest of these frequencies (# in N mode):
+ * the control channels among them if any are known, else all of them.
+ */
+void nxdnStatus_requestStrongest(const uint32_t *hz, uint8_t n);
+
+/**
+ * The NXDN mode takes the search asked for, if any.
+ *
+ * @param hz: NXDN_STRONGEST_MAX frequencies written here.
+ * @return how many, 0 if none was asked for.
+ */
+uint8_t nxdnStatus_takeStrongestRequest(uint32_t *hz);
+
+/** The NXDN mode's answer: the strongest, 0 if none was heard */
+void nxdnStatus_setStrongest(uint32_t hz, int16_t dbm);
+
+/**
+ * The answer to the search, once.
+ *
+ * @return false if there is none (new).
+ */
+bool nxdnStatus_takeStrongest(uint32_t *hz, int16_t *dbm);
 
 /**
  * Update the receiver figures.

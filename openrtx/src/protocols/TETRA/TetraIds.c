@@ -320,6 +320,45 @@ static uint32_t filtersOf(uint32_t ssi)
     return findRange(ssi, &r) ? r.filters : 0;
 }
 
+/*
+ * The filters some identity is in, not counting TF_EVERY: a filter none is
+ * in holds only NXDN or P25 talkgroups, and lets every TETRA call through.
+ */
+static uint32_t filtersUsed(void)
+{
+    static uint32_t used;
+    static size_t forIds = (size_t)-1, forRanges, forFilters;
+    size_t ni = numIds(), nr = numRanges(), nf = numFilters();
+
+    if (ni == forIds && nr == forRanges && nf == forFilters)
+        return used;
+
+    used = 0;
+    for (size_t i = 0; i < ni; i++) {
+        uint32_t f = idAt(i).filters & TF_EVERY;
+        if (f != TF_EVERY)
+            used |= f;
+    }
+    for (size_t i = 0; i < nr; i++) {
+        uint32_t f = rangeAt(i).filters & TF_EVERY;
+        if (f != TF_EVERY)
+            used |= f;
+    }
+    forIds = ni;
+    forRanges = nr;
+    forFilters = nf;
+    return used;
+}
+
+bool tetraIds_filterApplies(size_t filter)
+{
+    if (filter == HOLD)
+        return true;
+    if (filter == 0 || filter >= numFilters())
+        return false;
+    return (filtersUsed() & (1ul << filter)) != 0;
+}
+
 size_t tetraIds_filterCount(void)
 {
     return numFilters();
@@ -340,6 +379,8 @@ bool tetraIds_inFilter(uint32_t ssi, size_t filter)
         return ssi != 0 && ssi == heldSsi;
     if (filter > numFilters())
         return false;
+    if (!tetraIds_filterApplies(filter))
+        return true;
 
     return (filtersOf(ssi) & (1ul << filter)) != 0;
 }
@@ -391,12 +432,27 @@ void tetraIds_stepFilter(int step)
 {
     int from = (selected == HOLD) ? beforeHold : selected;
     int count = (int)numFilters();
-    int next = (from + step) % count;
+    int next = from;
 
-    if (next < 0)
-        next += count;
+    // Past the filters of only NXDN or P25 talkgroups
+    for (int n = 0; n < count; n++) {
+        next = (next + step) % count;
+        if (next < 0)
+            next += count;
+        if (next == 0 || tetraIds_filterApplies((size_t)next))
+            break;
+    }
     heldSsi = 0;
     selected = (uint8_t)next;
+    selection++;
+}
+
+void tetraIds_selectFilter(size_t filter)
+{
+    if (filter >= numFilters())
+        return;
+    heldSsi = 0;
+    selected = (uint8_t)filter;
     selection++;
 }
 

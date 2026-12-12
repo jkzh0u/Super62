@@ -140,8 +140,8 @@ TEST_CASE("TETRA filter holds back a call stopped on the keypad until it ends",
         REQUIRE_FALSE(tetraFilter_traffic(&f, 1, RUN_112, true));
         REQUIRE_FALSE(tetraFilter_call(&f, 1, LINE1_CALLS, RUN_112, false));
 
-        // Another call goes on as before
-        REQUIRE(tetraFilter_call(&f, 2, LINE1_CALLS, 0, false));
+        // Another call goes on as before: to another party
+        REQUIRE(tetraFilter_call(&f, 2, UNKNOWN, RUN_112, false));
         REQUIRE(tetraFilter_traffic(&f, 2, RUN_112, false));
 
         // Released: the same identifier is a new call, heard again
@@ -149,4 +149,49 @@ TEST_CASE("TETRA filter holds back a call stopped on the keypad until it ends",
         REQUIRE(tetraFilter_call(&f, 1, LINE1_CALLS, 0, false));
         REQUIRE(tetraFilter_passes(&f, 1));
     }
+}
+
+TEST_CASE("TETRA filter keeps a stopped talkgroup stopped across cells",
+          "[tetra][filter]")
+{
+    tetraFilter f;
+    tetraFilter_init(&f);
+    tetraFilter_setTime(&f, 1000);
+
+    REQUIRE(tetraFilter_call(&f, 7, LINE1_CALLS, RUN_112, false));
+    tetraFilter_skip(&f, 7);
+
+    // Its voice comes on as traffic of no known call: held back
+    tetraFilter_setTime(&f, 2000);
+    REQUIRE_FALSE(tetraFilter_traffic(&f, 0, RUN_112, false));
+
+    // On another cell the call has another number: held back
+    tetraFilter_newCell(&f);
+    tetraFilter_setTime(&f, 5000);
+    REQUIRE_FALSE(tetraFilter_call(&f, 40, LINE1_CALLS, 0, false));
+    REQUIRE_FALSE(tetraFilter_passes(&f, 40));
+    // Another group there is heard
+    REQUIRE(tetraFilter_call(&f, 41, LINE2_CALLS, 0, false));
+
+    // Quiet for long enough: the group is heard again
+    tetraFilter_setTime(&f, 5000 + TETRA_FILTER_SKIP_QUIET_MS);
+    REQUIRE(tetraFilter_call(&f, 42, LINE1_CALLS, 0, false));
+    REQUIRE(tetraFilter_traffic(&f, 0, RUN_112, false));
+}
+
+TEST_CASE("TETRA filter hears a stopped talkgroup again once released",
+          "[tetra][filter]")
+{
+    tetraFilter f;
+    tetraFilter_init(&f);
+    tetraFilter_setTime(&f, 1000);
+
+    REQUIRE(tetraFilter_call(&f, 3, LINE1_CALLS, 0, false));
+    tetraFilter_skip(&f, 3);
+    tetraFilter_setTime(&f, 3000);
+    REQUIRE_FALSE(tetraFilter_call(&f, 3, LINE1_CALLS, 0, true));
+
+    // Right after: a new call to the group gets through
+    tetraFilter_setTime(&f, 3500);
+    REQUIRE(tetraFilter_call(&f, 4, LINE1_CALLS, 0, false));
 }

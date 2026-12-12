@@ -771,11 +771,105 @@ TEST_CASE("NXDN follower learns a traffic channel", "[nxdn][trunk]")
     REQUIRE(nxdnTrunk_target(&t) == 422237500);
 
     /* A new start on the same channel keeps what was learnt; another
-     * forgets it */
+     * site does not use it, and it is there again on coming back */
     nxdnTrunk_init(&t, 422300000);
     REQUIRE(nxdnTrunk_channelHz(&t, 40) == 422237500);
     nxdnTrunk_init(&t, 422200000);
     REQUIRE(nxdnTrunk_channelHz(&t, 40) == 0);
+    nxdnTrunk_init(&t, 422300000);
+    REQUIRE(nxdnTrunk_channelHz(&t, 40) == 422237500);
+}
+
+TEST_CASE("NXDN follower roams: each site its own channels, list control "
+          "channels never tried",
+          "[nxdn][trunk]")
+{
+    nxdnTrunk t;
+    onq(t);
+    /* Another site's control channel in the list: never a candidate */
+    nxdnTrunk_addControl(&t, 422425000);
+    long long now = 1000;
+
+    REQUIRE(assign(t, 475, 141, 40, now) == NXDN_TRUNK_MEASURE);
+    for (unsigned i = 0; i < t.nCand; i++)
+        REQUIRE(t.cand[i] != 422425000);
+    REQUIRE(measure(t, { { 422237500, -85 } }, now) == NXDN_TRUNK_FOLLOW);
+    nxdnTrunk_traffic(&t, true, false, true, true, now + 200);
+    REQUIRE(nxdnTrunk_named(&t, 141, true, now + 200) == NXDN_TRUNK_STAY);
+    REQUIRE(nxdnTrunk_channelHz(&t, 40) == 422237500);
+    unsigned known = t.nKnown;
+
+    /* Moved to another site: the list stays, its channel 40 is not known,
+     * and what is learnt there is its own */
+    nxdnTrunk_moveCc(&t, 422425000);
+    REQUIRE(t.nKnown == known);
+    REQUIRE(nxdnTrunk_target(&t) == 422425000);
+    REQUIRE_FALSE(t.away);
+    REQUIRE(nxdnTrunk_channelHz(&t, 40) == 0);
+    now += 5000;
+    REQUIRE(assign(t, 475, 141, 40, now) == NXDN_TRUNK_MEASURE);
+    REQUIRE(measure(t, { { 422312500, -80 } }, now) == NXDN_TRUNK_FOLLOW);
+    nxdnTrunk_traffic(&t, true, false, true, true, now + 200);
+    REQUIRE(nxdnTrunk_named(&t, 141, true, now + 200) == NXDN_TRUNK_STAY);
+    REQUIRE(nxdnTrunk_channelHz(&t, 40) == 422312500);
+
+    /* Back: the first site's again */
+    nxdnTrunk_moveCc(&t, 422300000);
+    REQUIRE(nxdnTrunk_channelHz(&t, 40) == 422237500);
+    /* The site moved to is home now: quiet, it stays there (no going back
+     * to where the radio was tuned) */
+    nxdnTrunk_moveCc(&t, 422425000);
+    REQUIRE(nxdnTrunk_tick(&t, now + 60000) == NXDN_TRUNK_STAY);
+    REQUIRE(nxdnTrunk_target(&t) == 422425000);
+}
+
+TEST_CASE("NXDN follower tries only the list site's traffic channels",
+          "[nxdn][trunk]")
+{
+    /* As the list gives them: each site its CC lines, then its TRUNK ones */
+    nxdnTrunk t;
+    memset(&t, 0, sizeof(t));
+    nxdnTrunk_init(&t, 422200000);
+    nxdnTrunk_setSite(&t, 1);
+    nxdnTrunk_addControl(&t, 422200000);
+    nxdnTrunk_addControl(&t, 422300000);
+    nxdnTrunk_addKnown(&t, 422206250);
+    nxdnTrunk_addKnown(&t, 422212500);
+    nxdnTrunk_setSite(&t, 2);
+    nxdnTrunk_addControl(&t, 422425000);
+    nxdnTrunk_addKnown(&t, 422225000);
+    nxdnTrunk_addKnown(&t, 422325000);
+    long long now = 1000;
+
+    auto has = [&t](uint32_t hz) {
+        for (unsigned i = 0; i < t.nCand; i++)
+            if (t.cand[i] == hz)
+                return true;
+        return false;
+    };
+
+    REQUIRE(assign(t, 475, 141, 40, now) == NXDN_TRUNK_MEASURE);
+    REQUIRE(t.nCand == 2);
+    REQUIRE(has(422206250));
+    REQUIRE(has(422212500));
+
+    nxdnTrunk_moveCc(&t, 422425000);
+    now += 5000;
+    REQUIRE(assign(t, 475, 141, 40, now) == NXDN_TRUNK_MEASURE);
+    REQUIRE(t.nCand == 2);
+    REQUIRE(has(422225000));
+    REQUIRE(has(422325000));
+
+    /* A control channel not in the list: all of them */
+    nxdnTrunk_moveCc(&t, 422500000);
+    now += 5000;
+    REQUIRE(assign(t, 475, 141, 40, now) == NXDN_TRUNK_MEASURE);
+    REQUIRE(t.nCand == 4);
+
+    /* Starting again forgets the sites */
+    nxdnTrunk_init(&t, 422200000);
+    REQUIRE(t.nKnown == 0);
+    REQUIRE(t.addingSite == 0);
 }
 
 TEST_CASE("NXDN follower moves on from the wrong frequencies", "[nxdn][trunk]")
@@ -1049,4 +1143,46 @@ TEST_CASE("NXDN transmitter: silence is DMR's AMBE+2 silence frame",
     dmrTx_silence(three);
     for (unsigned i = 0; i < 4; i++)
         REQUIRE(memcmp(&vch[i * NXDN_VCH_BITS], three, NXDN_VCH_BITS) == 0);
+}
+
+TEST_CASE("NXDN receiver follows the DC wandering within frames",
+          "[nxdn][link]")
+{
+    /*
+     * The C62's discriminator DC moves within a frame's 80 ms: a DC taken
+     * from the FSW alone left a few hundred bit errors here
+     */
+    Call c = { 2001, 100, true, 0, NXDN_CIPHER_NONE };
+    std::vector<uint8_t> sent;
+    auto s = modulate(callBits(c, 4, &sent), 7777, 0, 3000, 0, 150, false);
+    for (size_t n = 0; n < s.size(); n++) {
+        double v = s[n] + 900.0 * std::sin(2 * M_PI * 10.0 * n / 48000.0);
+        s[n] = (int16_t)std::max(-32768.0, std::min(32767.0, v));
+    }
+    Rx rx;
+    rx.run(s);
+    REQUIRE(rx.count(NXDN_CALL_START) == 1);
+    REQUIRE(rx.voice.size() == sent.size());
+    REQUIRE(bitErrors(rx.voice, sent) <= sent.size() / 100);
+}
+
+TEST_CASE("NXDN receiver keeps the polarity of a decoded frame", "[nxdn][link]")
+{
+    /* A call decodes the right way up: the search no longer looks for the
+     * FSW upside down, which noise matched now and then */
+    Call c = { 2001, 100, true, 0, NXDN_CIPHER_NONE };
+    Rx rx;
+    rx.run(modulate(callBits(c, 2, nullptr), 3000, 0, 3000, 0, 150, false));
+    REQUIRE(rx.count(NXDN_CALL_START) == 1);
+    REQUIRE(rx.link.demod.polarityKnown);
+    REQUIRE_FALSE(rx.link.demod.inverted);
+
+    /* Kept through a retune */
+    nxdnLink_reset(&rx.link);
+    REQUIRE(rx.link.demod.polarityKnown);
+    REQUIRE_FALSE(rx.link.demod.inverted);
+
+    /* The same call upside down is not taken */
+    rx.run(modulate(callBits(c, 2, nullptr), 3000, 0, 3000, 0, 150, true));
+    REQUIRE(rx.count(NXDN_CALL_START) == 1);
 }

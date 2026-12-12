@@ -104,9 +104,11 @@ static struct tetraRoamStep step(enum tetraRoamAction action, uint32_t freq)
     return s;
 }
 
-static struct tetraRoamStep tune(struct tetraRoam *r, uint32_t freq)
+static struct tetraRoamStep tune(struct tetraRoam *r, uint32_t freq,
+                                 long long now)
 {
     r->serving = freq;
+    r->settleFrom = now;
     r->averaged = false; /* Another cell: its own signal and neighbours */
     r->idle = 0;
     r->nNeighbours = 0;
@@ -234,7 +236,7 @@ static struct tetraRoamStep checkDone(struct tetraRoam *r, long long now)
     r->confirmed = 0;
     r->best = 0;
     r->lastLock = now;
-    return tune(r, best->freq);
+    return tune(r, best->freq, now);
 }
 
 /**
@@ -304,8 +306,16 @@ struct tetraRoamStep tetraRoam_tick(struct tetraRoam *r, long long now,
     switch (r->state) {
         case TETRA_ROAM_LOCKED: {
             if (!locked) {
-                if (now - r->lastLock >= TETRA_ROAM_LOST_MS)
+                if (now - r->lastLock >= TETRA_ROAM_LOST_MS) {
+                    /* Lost soon after moving to the main carrier */
+                    if (r->mainTo != 0 && r->serving == r->mainTo
+                        && now - r->mainAt < TETRA_ROAM_MAIN_TRIAL_MS) {
+                        r->mainBad = r->mainTo;
+                        r->mainBadAt = now;
+                    }
+                    r->mainTo = 0;
                     startSweep(r, now);
+                }
                 break;
             }
 
@@ -313,12 +323,13 @@ struct tetraRoamStep tetraRoam_tick(struct tetraRoam *r, long long now,
              * About to be lost, and the last check found a stronger
              * neighbour: no time to measure again
              */
-            if (urgent && r->confirmed > 0 && r->best != 0) {
+            if (urgent && r->confirmed > 0 && r->best != 0
+                && now - r->settleFrom >= TETRA_ROAM_SETTLE_MS) {
                 uint32_t to = r->best;
                 r->confirmed = 0;
                 r->best = 0;
                 r->lastCheck = now;
-                return tune(r, to);
+                return tune(r, to, now);
             }
 
             /* Checked more often when the cell is about to be lost */
@@ -328,7 +339,8 @@ struct tetraRoamStep tetraRoam_tick(struct tetraRoam *r, long long now,
                 r->idle = 0;
             every <<= r->idle;
             if ((busy && !urgent) || r->nNeighbours == 0
-                || now - r->lastCheck < every)
+                || now - r->lastCheck < every
+                || now - r->settleFrom < TETRA_ROAM_SETTLE_MS)
                 break;
 
             r->lastCheck = now;
@@ -402,7 +414,7 @@ struct tetraRoamStep tetraRoam_tick(struct tetraRoam *r, long long now,
             r->next = 0;
             r->state = TETRA_ROAM_TRY;
             r->since = now;
-            return tune(r, r->cand[0].freq);
+            return tune(r, r->cand[0].freq, now);
         }
 
         case TETRA_ROAM_TRY:
@@ -410,7 +422,10 @@ struct tetraRoamStep tetraRoam_tick(struct tetraRoam *r, long long now,
                 settle(r, now);
                 break;
             }
-            if (now - r->since < TETRA_ROAM_TRY_MS)
+            if (now - r->since
+                < (r->cand[r->next].rssi < TETRA_ROAM_TRY_WEAK_DBM ?
+                       TETRA_ROAM_TRY_WEAK_MS :
+                       TETRA_ROAM_TRY_MS))
                 break;
 
             noteFailed(r, r->cand[r->next].freq, now);
@@ -420,7 +435,7 @@ struct tetraRoamStep tetraRoam_tick(struct tetraRoam *r, long long now,
                 break;
             }
             r->since = now;
-            return tune(r, r->cand[r->next].freq);
+            return tune(r, r->cand[r->next].freq, now);
 
         case TETRA_ROAM_PAUSE:
             if (locked)
@@ -448,18 +463,29 @@ void tetraRoam_hold(struct tetraRoam *r, long long now)
 {
     r->lastLock = now;
     r->lastCheck = now;
+    r->settleFrom = now; /* Back from elsewhere: give the lock time */
+}
+
+bool tetraRoam_mainFailed(const struct tetraRoam *r, uint32_t main,
+                          long long now)
+{
+    return main != 0 && r->mainBad == main
+        && now - r->mainBadAt < TETRA_ROAM_MAIN_FAILED_MS;
 }
 
 struct tetraRoamStep tetraRoam_mainCarrier(struct tetraRoam *r, uint32_t main,
                                            long long now)
 {
-    if (r->state != TETRA_ROAM_LOCKED || main == 0 || main == r->serving)
+    if (r->state != TETRA_ROAM_LOCKED || main == 0 || main == r->serving
+        || tetraRoam_mainFailed(r, main, now))
         return step(TETRA_ROAM_NONE, 0);
 
     r->lastLock = now;
     r->lastCheck = now;
     r->confirmed = 0;
-    return tune(r, main);
+    r->mainTo = main;
+    r->mainAt = now;
+    return tune(r, main, now);
 }
 
 bool tetraRoam_searching(const struct tetraRoam *r)

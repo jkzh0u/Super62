@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+#include "hwconfig.h"
 #include "protocols/TETRA/TetraSds.h"
 #include <pthread.h>
 #include <stdio.h>
@@ -28,7 +29,13 @@ static long long lastVoice;       /* Tick of the last traffic slot */
 static struct tetraFocus focus;   /* The call played and shown */
 /* Messages received, a ring: the next one goes at msgNext */
 #define MESSAGE_REPEAT_MS 30000
+/* Read only up to msgCount: no need to clear it, so it can be in PSRAM */
+#ifdef CONFIG_TETRA_STATUS_SECTION
+static struct tetraMessage messages[TETRA_MESSAGES_KEPT]
+    __attribute__((section(CONFIG_TETRA_STATUS_SECTION)));
+#else
 static struct tetraMessage messages[TETRA_MESSAGES_KEPT];
+#endif
 static uint8_t msgNext;
 static uint8_t msgCount;
 
@@ -106,9 +113,10 @@ static void onSds(const struct tetra_sds *s)
     } else if (s->type == TETRA_SDS_UDD4) {
         struct tetra_sds_text t;
         if (tetra_sds_parse_text(s, &t) == 0) {
-            tetraSds_skipHeader(&t, NULL);
-            if (tetra_sds_text_utf8(&t, text, sizeof(text)) < 0)
-                text[0] = '\0';
+            bool header = tetraSds_skipHeader(&t, NULL);
+            if (tetra_sds_text_utf8(&t, text, sizeof(text)) < 0
+                || !tetraSds_isText(text, header))
+                text[0] = '\0'; /* Binary, or a dispatch ping */
         }
     }
     if (text[0] == '\0')
@@ -267,6 +275,7 @@ static void onCall(const struct tetra_call *c)
         if (status.call && c->call_id == status.callId) {
             status.call = false;
             status.talker = 0;
+            status.lastTalker = 0;
             status.callAlarm = false;
         }
         return;
@@ -287,6 +296,7 @@ static void onCall(const struct tetra_call *c)
     if (!status.call || c->call_id != status.callId) {
         status.callDst = 0;
         status.talker = 0;
+        status.lastTalker = 0;
         status.callEncrypted = false;
         status.callAlarm = false;
     }
@@ -294,7 +304,7 @@ static void onCall(const struct tetra_call *c)
     if (c->what == TETRA_CALL_TX_CEASED)
         status.talker = 0;
     else if (c->src_ssi != 0)
-        status.talker = c->src_ssi;
+        status.talker = status.lastTalker = c->src_ssi;
 
     status.call = true;
     status.callId = c->call_id;
@@ -337,7 +347,7 @@ static bool onTraffic(const struct tetra_traffic *t)
         status.txStart = now;
 
     if (t->talker_ssi != 0)
-        status.talker = t->talker_ssi;
+        status.talker = status.lastTalker = t->talker_ssi;
     status.callEncrypted |= t->encrypted;
     if (!status.call)
         status.callId = t->call_id;
@@ -372,6 +382,7 @@ void tetraStatus_onEvent(void *user, const struct tetra_event *ev)
             if (!status.sync || status.dmo != wasDmo) {
                 status.call = false;
                 status.talker = 0;
+                status.lastTalker = 0;
                 tetraFocus_init(&focus);
             }
             break;
@@ -477,6 +488,7 @@ void tetraStatus_endCall(void)
     tetraFocus_init(&focus);
     status.call = false;
     status.talker = 0;
+    status.lastTalker = 0;
     status.callAlarm = false;
     pthread_mutex_unlock(&statusMutex);
 }

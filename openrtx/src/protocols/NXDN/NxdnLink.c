@@ -261,6 +261,9 @@ void nxdnLink_frame(void *link, const struct nxdnFrame *f)
 
     /* A lock needs a CRC; once locked, a valid LICH keeps it */
     if (decoded || (lichOk && l->locked)) {
+        /* A CRC passed: the polarity found is the receiver's */
+        if (decoded)
+            l->demod.polarityKnown = true;
         l->goodFrames++;
         l->badFrames = 0;
         if (!l->locked) {
@@ -303,8 +306,10 @@ void nxdnLink_reset(struct nxdnLink *l)
     nxdnLinkEventFn fn = l->onEvent;
     void *user = l->user;
     bool inverted = l->demod.inverted;
+    bool polarityKnown = l->demod.polarityKnown;
     nxdnLink_init(l, fn, user);
     l->demod.inverted = inverted;
+    l->demod.polarityKnown = polarityKnown;
 }
 
 void nxdnLink_process(struct nxdnLink *l, const int16_t *samples, unsigned n)

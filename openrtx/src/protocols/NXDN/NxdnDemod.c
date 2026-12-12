@@ -33,6 +33,18 @@
 /* Bit reliability scale, as DMR's: 1/3 of the outer level gives 216 */
 #define SOFT_SCALE 648.0f
 
+/*
+ * DC tracking across a frame, after its FSW: each symbol's distance from
+ * the level it was decided as moves the DC this much of the way. The C62's
+ * discriminator DC wanders within 80 ms (DMR's demod tracks it the same
+ * way). Kept within DC_TRACK_SPAN of the outer level from the FSW's DC, so
+ * that wrong decisions in noise cannot walk it away.
+ */
+#ifndef DC_TRACK
+#define DC_TRACK 0.15f
+#endif
+#define DC_TRACK_SPAN 0.5f
+
 static float rrc[TAPS];
 static bool ready;
 
@@ -145,9 +157,12 @@ static void emitFrame(struct nxdnDemod *d)
     if (d->level <= 0)
         return;
 
+    const float fswDc = d->dc, span = DC_TRACK_SPAN * d->level;
+    float dc = fswDc;
     for (int k = 0; k < NXDN_FRAME_SYMBOLS; k++) {
         uint32_t i = d->syncAt + (uint32_t)((k - (FSW - 1)) * SPS);
-        float v = inv * (at(d, i) - d->dc) / d->level;
+        float x = at(d, i);
+        float v = inv * (x - dc) / d->level;
         uint8_t sign = (v < 0) ? 1 : 0;
         uint8_t outer = (fabsf(v) > 2.0f / 3.0f) ? 1 : 0;
         float ideal = (outer ? 1.0f : 1.0f / 3.0f) * (sign ? -1.0f : 1.0f);
@@ -158,12 +173,23 @@ static void emitFrame(struct nxdnDemod *d)
         f->soft[2 * k] = reliability(fabsf(v));
         f->soft[2 * k + 1] = reliability(fabsf(fabsf(v) - 2.0f / 3.0f));
         err += (v - ideal) * (v - ideal);
+
+        /* After the FSW, whose DC is fitted: follow the DC */
+        if (k >= FSW) {
+            dc += DC_TRACK * ((x - dc) - inv * ideal * d->level);
+            if (dc > fswDc + span)
+                dc = fswDc + span;
+            else if (dc < fswDc - span)
+                dc = fswDc - span;
+        }
     }
+    /* The next frame starts from where it ended (its FSW refines it) */
+    d->dc = dc;
 
     f->syncFound = d->syncFound;
     f->syncScore = d->syncFound ? d->syncScore : 0;
     f->level = d->level;
-    f->dc = d->dc;
+    f->dc = fswDc;
     f->error = sqrtf(err / NXDN_FRAME_SYMBOLS);
     f->index = d->frames++;
 
@@ -184,9 +210,11 @@ void nxdnDemod_reset(struct nxdnDemod *d)
     nxdnDemodFrameFn fn = d->onFrame;
     void *user = d->user;
     bool inverted = d->inverted;
+    bool polarityKnown = d->polarityKnown;
 
     nxdnDemod_init(d, fn, user);
     d->inverted = inverted;
+    d->polarityKnown = polarityKnown;
 }
 
 bool nxdnDemod_locked(const struct nxdnDemod *d)
@@ -201,7 +229,11 @@ static void search(struct nxdnDemod *d, uint32_t cur)
         return;
 
     struct fit f = fitFsw(d, cur);
-    if (fabsf(f.score) >= SEARCH_SCORE && f.residual <= SEARCH_RESIDUAL) {
+    /* Once a frame decoded, the polarity is the receiver's: noise matching
+     * the FSW the other way round is not looked at */
+    bool rightSign = !d->polarityKnown || ((f.score < 0) == d->inverted);
+    if (rightSign && fabsf(f.score) >= SEARCH_SCORE
+        && f.residual <= SEARCH_RESIDUAL) {
         if (!d->candidate) {
             d->candidate = true;
             d->candidateEnd = cur + PEAK_SAMPLES;

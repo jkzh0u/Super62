@@ -39,11 +39,73 @@ static volatile bool followCalls = true;
 /* The call on is hidden by them: silent until it ends */
 static bool filtered;
 
+/* The strongest search: the request, then the answer */
+static uint32_t strongReq[NXDN_STRONGEST_MAX];
+static uint8_t strongReqN;
+static uint32_t strongHz;
+static int16_t strongDbm;
+static bool strongNew;
+
+void nxdnStatus_requestStrongest(const uint32_t *hz, uint8_t n)
+{
+    if (n > NXDN_STRONGEST_MAX)
+        n = NXDN_STRONGEST_MAX;
+    pthread_mutex_lock(&statusMutex);
+    memcpy(strongReq, hz, n * sizeof(hz[0]));
+    strongReqN = n;
+    strongNew = false;
+    pthread_mutex_unlock(&statusMutex);
+}
+
+uint8_t nxdnStatus_takeStrongestRequest(uint32_t *hz)
+{
+    pthread_mutex_lock(&statusMutex);
+    uint8_t n = strongReqN;
+    memcpy(hz, strongReq, n * sizeof(hz[0]));
+    strongReqN = 0;
+    pthread_mutex_unlock(&statusMutex);
+    return n;
+}
+
+void nxdnStatus_setStrongest(uint32_t hz, int16_t dbm)
+{
+    pthread_mutex_lock(&statusMutex);
+    strongHz = hz;
+    strongDbm = dbm;
+    strongNew = true;
+    pthread_mutex_unlock(&statusMutex);
+}
+
+bool nxdnStatus_takeStrongest(uint32_t *hz, int16_t *dbm)
+{
+    pthread_mutex_lock(&statusMutex);
+    bool fresh = strongNew;
+    *hz = strongHz;
+    *dbm = strongDbm;
+    strongNew = false;
+    pthread_mutex_unlock(&statusMutex);
+    return fresh;
+}
+
 void nxdnStatus_setFilter(uint8_t ran, bool hideEnc, bool follow)
 {
     ranFilter = (ran <= 64) ? ran : 0;
     hideEncrypted = hideEnc;
     followCalls = follow;
+}
+
+/* The talkgroup filter, NULL for all */
+static bool (*volatile tgFilter)(uint32_t tg);
+
+void nxdnStatus_setTgFilter(bool (*passes)(uint32_t tg))
+{
+    tgFilter = passes;
+}
+
+bool nxdnStatus_tgPasses(uint32_t tg)
+{
+    bool (*passes)(uint32_t) = tgFilter;
+    return passes == NULL || passes(tg);
 }
 
 bool nxdnStatus_wanted(const struct nxdnCall *c)
@@ -52,6 +114,8 @@ bool nxdnStatus_wanted(const struct nxdnCall *c)
     if (ran != 0 && c->ranKnown && c->ran != ran - 1)
         return false;
     if (hideEncrypted && c->ids && c->cipher != NXDN_CIPHER_NONE)
+        return false;
+    if (c->ids && c->group && !nxdnStatus_tgPasses(c->dst))
         return false;
     return true;
 }
@@ -80,6 +144,25 @@ void nxdnStatus_setTrunk(bool control, uint32_t tunedHz, uint32_t followHz,
     status.followHz = followHz;
     status.location = location;
     pthread_mutex_unlock(&statusMutex);
+}
+
+void nxdnStatus_setSearching(bool searching)
+{
+    pthread_mutex_lock(&statusMutex);
+    status.searching = searching;
+    pthread_mutex_unlock(&statusMutex);
+}
+
+static volatile uint8_t searchRequests;
+
+void nxdnStatus_requestSearch(void)
+{
+    searchRequests++;
+}
+
+uint8_t nxdnStatus_searchRequests(void)
+{
+    return searchRequests;
 }
 
 void nxdnStatus_reset(uint32_t freq)

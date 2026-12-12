@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+#include <stddef.h>
 #include <string.h>
 #include "protocols/NXDN/NxdnCoding.h"
 #include "protocols/NXDN/NxdnTrunk.h"
@@ -76,20 +77,32 @@ bool nxdnTrunk_parse(const uint8_t *msg, bool dfa, struct nxdnCcMsg *out)
     }
 }
 
-void nxdnTrunk_init(struct nxdnTrunk *t, uint32_t hz)
+/* Everything but the known frequencies and what was learnt */
+static void restart(struct nxdnTrunk *t, uint32_t hz)
 {
-    /* The same system as before: what was learnt stays */
-    struct nxdnTrunkMap map[NXDN_TRUNK_MAP];
-    uint8_t nMap = 0;
-    if (hz != 0 && t->homeHz == hz && t->nMap <= NXDN_TRUNK_MAP) {
-        nMap = t->nMap;
-        memcpy(map, t->map, sizeof(map));
-    }
-    memset(t, 0, sizeof(*t));
+    memset(t, 0, offsetof(struct nxdnTrunk, known));
     t->ccHz = hz;
     t->homeHz = hz;
-    t->nMap = nMap;
-    memcpy(t->map, map, nMap * sizeof(map[0]));
+    if (t->nKnown > NXDN_TRUNK_KNOWN)
+        t->nKnown = 0;
+    if (t->nMap > NXDN_TRUNK_MAP)
+        t->nMap = 0;
+}
+
+void nxdnTrunk_init(struct nxdnTrunk *t, uint32_t hz)
+{
+    /* What was learnt stays, each entry its site's */
+    restart(t, hz);
+    t->nKnown = 0;
+    memset(t->control, 0, sizeof(t->control));
+    memset(t->misses, 0, sizeof(t->misses));
+    memset(t->site, 0, sizeof(t->site));
+    t->addingSite = 0;
+}
+
+void nxdnTrunk_moveCc(struct nxdnTrunk *t, uint32_t hz)
+{
+    restart(t, hz);
 }
 
 void nxdnTrunk_addKnown(struct nxdnTrunk *t, uint32_t hz)
@@ -97,8 +110,23 @@ void nxdnTrunk_addKnown(struct nxdnTrunk *t, uint32_t hz)
     for (uint8_t i = 0; i < t->nKnown; i++)
         if (t->known[i] == hz)
             return;
-    if (t->nKnown < NXDN_TRUNK_KNOWN)
+    if (t->nKnown < NXDN_TRUNK_KNOWN) {
+        t->site[t->nKnown] = t->addingSite;
         t->known[t->nKnown++] = hz;
+    }
+}
+
+void nxdnTrunk_setSite(struct nxdnTrunk *t, uint8_t site)
+{
+    t->addingSite = site;
+}
+
+void nxdnTrunk_addControl(struct nxdnTrunk *t, uint32_t hz)
+{
+    nxdnTrunk_addKnown(t, hz);
+    for (uint8_t i = 0; i < t->nKnown; i++)
+        if (t->known[i] == hz)
+            t->control[i] = true;
 }
 
 uint32_t nxdnTrunk_channelHz(const struct nxdnTrunk *t, uint16_t channel)
@@ -108,34 +136,53 @@ uint32_t nxdnTrunk_channelHz(const struct nxdnTrunk *t, uint16_t channel)
                    t->dfaBaseHz + channel * t->dfaStepHz :
                    0;
     for (uint8_t i = 0; i < t->nMap; i++)
-        if (t->map[i].channel == channel)
+        if (t->map[i].site == t->homeHz && t->map[i].channel == channel)
             return t->map[i].hz;
     return 0;
 }
 
 static void learn(struct nxdnTrunk *t, uint16_t channel, uint32_t hz)
 {
-    /* One number to a frequency, one frequency to a number */
+    /* At the site: one number to a frequency, one frequency to a number */
     for (uint8_t i = 0; i < t->nMap;) {
-        if (t->map[i].channel == channel || same(t->map[i].hz, hz)) {
+        if (t->map[i].site == t->homeHz
+            && (t->map[i].channel == channel || same(t->map[i].hz, hz))) {
             t->map[i] = t->map[--t->nMap];
             continue;
         }
         i++;
     }
-    if (t->nMap < NXDN_TRUNK_MAP) {
-        t->map[t->nMap].channel = channel;
-        t->map[t->nMap].hz = hz;
-        t->nMap++;
+    /* Full: in place of another site's */
+    uint8_t at = t->nMap;
+    if (at >= NXDN_TRUNK_MAP) {
+        for (at = 0; at < t->nMap && t->map[at].site == t->homeHz; at++)
+            ;
+    }
+    if (at < NXDN_TRUNK_MAP) {
+        t->map[at].channel = channel;
+        t->map[at].hz = hz;
+        t->map[at].site = t->homeHz;
+        if (at == t->nMap)
+            t->nMap++;
     }
     t->learnt = true;
+    t->mapChanges++;
+}
+
+void nxdnTrunk_restore(struct nxdnTrunk *t, uint16_t channel, uint32_t hz)
+{
+    if (nxdnTrunk_channelHz(t, channel) != 0 || hz == 0)
+        return; /* Learnt on air already: that one counts */
+    learn(t, channel, hz);
+    t->learnt = false;
 }
 
 static void forget(struct nxdnTrunk *t, uint16_t channel)
 {
     for (uint8_t i = 0; i < t->nMap; i++) {
-        if (t->map[i].channel == channel) {
+        if (t->map[i].site == t->homeHz && t->map[i].channel == channel) {
             t->map[i] = t->map[--t->nMap];
+            t->mapChanges++;
             return;
         }
     }
@@ -188,15 +235,23 @@ static enum nxdnTrunkAction tuneTo(struct nxdnTrunk *t, uint32_t hz,
  */
 static void candidates(struct nxdnTrunk *t)
 {
+    /* The control channel's site in the list: only its frequencies */
+    uint8_t site = 0;
+    for (uint8_t i = 0; i < t->nKnown; i++)
+        if (t->control[i] && same(t->known[i], t->ccHz))
+            site = t->site[i];
+
     t->nCand = 0;
     for (uint8_t i = 0; i < t->nKnown && t->nCand < NXDN_TRUNK_HUNT; i++) {
         uint32_t hz = t->known[i];
         uint32_t off = hz > t->ccHz ? hz - t->ccHz : t->ccHz - hz;
         if (off > NXDN_TRUNK_NEAR_HZ || same(hz, t->ccHz) || t->control[i])
             continue;
+        if (site != 0 && t->site[i] != 0 && t->site[i] != site)
+            continue;
         bool taken = false;
         for (uint8_t j = 0; j < t->nMap; j++)
-            taken |= same(t->map[j].hz, hz);
+            taken |= t->map[j].site == t->homeHz && same(t->map[j].hz, hz);
         if (!taken)
             t->cand[t->nCand++] = hz;
     }

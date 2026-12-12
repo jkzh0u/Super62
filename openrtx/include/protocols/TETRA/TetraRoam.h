@@ -82,6 +82,10 @@ extern "C" {
 #define TETRA_ROAM_FLOOR_DBM -100
 /** Time to wait for a lock on a carrier tried, ms (a lock takes ~1.7 s) */
 #define TETRA_ROAM_TRY_MS 3500
+/** ... on one measured weaker than TETRA_ROAM_TRY_WEAK_DBM: a weak carrier
+ *  that decodes can take longer to lock, ms */
+#define TETRA_ROAM_TRY_WEAK_MS 5500
+#define TETRA_ROAM_TRY_WEAK_DBM -90
 /*
  * Carriers tried after a search before measuring them all again: the
  * levels of a search grow stale while the radio moves
@@ -94,6 +98,21 @@ extern "C" {
  */
 #define TETRA_ROAM_FAILED_MS 30000
 #define TETRA_ROAM_MAX_FAILED 8
+/**
+ * A move from a secondary carrier to the cell's main one that loses the
+ * lock within this time (ms) did not hold: the main carrier is too poor
+ * here, while the secondary one decoded
+ */
+#define TETRA_ROAM_MAIN_TRIAL_MS 20000
+/** ... and the move is not made again for this long (ms) */
+#define TETRA_ROAM_MAIN_FAILED_MS 120000
+/**
+ * After a retune (back from a call, or a move), the receiver locks again in
+ * ~1.7 s and decodes a block soon after: until then a strong cell looks
+ * like one being lost, so it is not checked for this long, ms. A lost lock
+ * is still found (TETRA_ROAM_LOST_MS).
+ */
+#define TETRA_ROAM_SETTLE_MS 3000
 /** Pause after a search found nothing, ms */
 #define TETRA_ROAM_PAUSE_MS 2000
 /** A requested search leaves a locked cell for one this much stronger, dB */
@@ -140,14 +159,16 @@ struct tetraRoam {
     uint8_t nScan;
 
     enum tetraRoamState state;
-    long long since;     /**< Start of the state, or of the try */
-    long long lastLock;  /**< Last time locked */
-    long long lastCheck; /**< Last check of the neighbours */
-    int16_t servingRssi; /**< At the start of the check */
-    int32_t average;     /**< Serving cell signal, dBm x 4096 */
+    long long since;      /**< Start of the state, or of the try */
+    long long lastLock;   /**< Last time locked */
+    long long lastCheck;  /**< Last check of the neighbours */
+    long long settleFrom; /**< Last retune: no check for
+                               TETRA_ROAM_SETTLE_MS */
+    int16_t servingRssi;  /**< At the start of the check */
+    int32_t average;      /**< Serving cell signal, dBm x 4096 */
     long long lastAverage;
-    bool averaged;       /**< average holds a value */
-    bool urgent;         /**< The check is of a cell about to be lost */
+    bool averaged;        /**< average holds a value */
+    bool urgent;          /**< The check is of a cell about to be lost */
 
     struct tetraRoamCandidate cand[TETRA_ROAM_MAX_CANDIDATES];
     uint8_t nCand;
@@ -160,6 +181,10 @@ struct tetraRoam {
     uint32_t failed[TETRA_ROAM_MAX_FAILED]; /**< Carriers that did not lock */
     long long failedAt[TETRA_ROAM_MAX_FAILED];
     uint8_t nextFailed;
+    uint32_t mainTo;     /**< Last move to a main carrier, 0 if none */
+    long long mainAt;    /**< ... when */
+    uint32_t mainBad;    /**< A main carrier that did not hold, 0 if none */
+    long long mainBadAt; /**< ... when it was lost */
 };
 
 /**
@@ -232,7 +257,8 @@ void tetraRoam_hold(struct tetraRoam *r, long long now);
 /**
  * The cell received has its main carrier elsewhere: the receiver locked to
  * a secondary carrier, where calls are not set up. Move to the main
- * carrier, when locked and not searching.
+ * carrier, when locked and not searching, unless it lately did not hold
+ * (tetraRoam_mainFailed()).
  *
  * @param r: tracker.
  * @param main: the cell's main carrier as the radio tunes it, Hz.
@@ -241,6 +267,14 @@ void tetraRoam_hold(struct tetraRoam *r, long long now);
  */
 struct tetraRoamStep tetraRoam_mainCarrier(struct tetraRoam *r, uint32_t main,
                                            long long now);
+
+/**
+ * @return true if a move to this main carrier lost the lock within
+ * TETRA_ROAM_MAIN_TRIAL_MS, less than TETRA_ROAM_MAIN_FAILED_MS ago: the
+ * radio stays on the secondary carrier that decodes.
+ */
+bool tetraRoam_mainFailed(const struct tetraRoam *r, uint32_t main,
+                          long long now);
 
 /**
  * Report the result of a probe.

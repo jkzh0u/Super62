@@ -75,6 +75,16 @@ const char *tetraIds_name(uint32_t ssi);
 bool tetraIds_nameOf(uint32_t ssi, char *buf, size_t len);
 
 /**
+ * \brief Whether a filter holds any TETRA identity (TF_EVERY aside), so
+ * that it applies in T mode. A filter of only NXDN or P25 talkgroups lets
+ * every TETRA call through, and # / * pass over it.
+ *
+ * @param filter: the filter, 1 to tetraIds_filterCount() - 1.
+ * @return true if it applies.
+ */
+bool tetraIds_filterApplies(size_t filter);
+
+/**
  * @return the number of filters, including "All" (filter 0).
  */
 size_t tetraIds_filterCount(void);
@@ -120,12 +130,21 @@ uint8_t tetraIds_priority(uint32_t ssi);
 const char *tetraIds_laName(uint16_t la);
 
 /**
- * Select the next or previous filter, wrapping around. Releases a held
- * talkgroup first. Called from the UI.
+ * Select the next or previous filter, wrapping around, passing over those
+ * of only NXDN or P25 talkgroups. Releases a held talkgroup first. Called
+ * from the UI.
  *
  * @param step: +1 for the next filter, -1 for the previous one.
  */
 void tetraIds_stepFilter(int step);
+
+/**
+ * \brief Select a filter, any one (tetraIds_stepFilter() passes over
+ * those that don't apply in T mode); releases a held talkgroup.
+ *
+ * @param filter: 0 to tetraIds_filterCount() - 1; others do nothing.
+ */
+void tetraIds_selectFilter(size_t filter);
 
 /**
  * Listen only to one identity, until released: a temporary filter.

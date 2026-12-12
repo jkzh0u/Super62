@@ -361,7 +361,8 @@ void callRec_codec2(const uint8_t *frame)
 
 void callRec_ambe(uint8_t mode, const char *ambeD)
 {
-    if ((mode != OPMODE_DMR && mode != OPMODE_NXDN) || !modeSaved(mode))
+    if ((mode != OPMODE_DMR && mode != OPMODE_NXDN && mode != OPMODE_P25)
+        || !modeSaved(mode))
         return;
     uint8_t packed[CALLSTORE_AMBE_BYTES];
     memset(packed, 0, sizeof(packed));
@@ -599,7 +600,8 @@ static void playCall(uint32_t seq, uint8_t req)
         return;
     uint8_t mode = callStore_mode(&ci);
     uint32_t slotUs = callStore_slotUs(mode);
-    bool ambe = (mode == OPMODE_DMR) || (mode == OPMODE_NXDN);
+    bool ambe = (mode == OPMODE_DMR) || (mode == OPMODE_NXDN)
+             || (mode == OPMODE_P25); /* Phase 2's AMBE+2 */
     struct CODEC2 *c2 = NULL;
     if (mode == OPMODE_M17) {
         c2 = codec2_create(CODEC2_MODE_3200);

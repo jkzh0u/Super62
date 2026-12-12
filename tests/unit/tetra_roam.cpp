@@ -24,7 +24,8 @@ struct Radio {
     long long tunedAt = 0;
     long long now = 0;
     bool busy = false;
-    bool deaf = false; // Locked, but nothing decodes
+    bool deaf = false;         // Locked, but nothing decodes
+    long long lockAfter = 300; // Time a lockable carrier takes to lock
     std::vector<uint32_t> probes;
     std::vector<uint32_t> tunes;
 
@@ -36,7 +37,7 @@ struct Radio {
 
     bool locked() const
     {
-        return lockable.count(tuned) != 0 && now - tunedAt >= 300;
+        return lockable.count(tuned) != 0 && now - tunedAt >= lockAfter;
     }
 
     /* Run the tracker for some time, 30 ms per tick */
@@ -374,6 +375,86 @@ TEST_CASE("TETRA roaming moves from a secondary carrier to the main one",
     REQUIRE(tetraRoam_mainCarrier(&r, B, 3000).action == TETRA_ROAM_NONE);
 }
 
+TEST_CASE("TETRA roaming stays on a secondary carrier when the main one does "
+          "not hold",
+          "[tetra][roam]")
+{
+    tetraRoam r;
+    // E is a secondary carrier that decodes; A, the cell's main carrier,
+    // is about as strong but drops the lock here
+    Radio radio = start(r, E);
+    radio.rssi = { { E, -85 }, { A, -86 } };
+    tetraRoam_addScan(&r, A);
+    tetraRoam_addScan(&r, E);
+    radio.run(r, 1000);
+
+    tetraRoamStep s = tetraRoam_mainCarrier(&r, A, radio.now);
+    REQUIRE(s.action == TETRA_ROAM_TUNE);
+    radio.tuned = A;
+    radio.tunedAt = radio.now;
+    REQUIRE_FALSE(tetraRoam_mainFailed(&r, A, radio.now));
+
+    // A never locks: lost, the search finds E again
+    radio.run(r, TETRA_ROAM_LOST_MS + 500 + TETRA_ROAM_TRY_MS * 2);
+    REQUIRE(radio.tuned == E);
+    REQUIRE(radio.locked());
+    REQUIRE(tetraRoam_mainFailed(&r, A, radio.now));
+
+    SECTION("not moved to the main carrier again for a while")
+    {
+        REQUIRE(tetraRoam_mainCarrier(&r, A, radio.now).action
+                == TETRA_ROAM_NONE);
+        radio.run(r, TETRA_ROAM_MAIN_FAILED_MS - 10000);
+        REQUIRE(tetraRoam_mainCarrier(&r, A, radio.now).action
+                == TETRA_ROAM_NONE);
+    }
+
+    SECTION("tried again later")
+    {
+        radio.run(r, TETRA_ROAM_MAIN_FAILED_MS + 1000);
+        REQUIRE_FALSE(tetraRoam_mainFailed(&r, A, radio.now));
+        REQUIRE(tetraRoam_mainCarrier(&r, A, radio.now).action
+                == TETRA_ROAM_TUNE);
+    }
+}
+
+TEST_CASE("TETRA roaming gives a weak carrier longer to lock", "[tetra][roam]")
+{
+    tetraRoam r;
+    Radio radio = start(r, A);
+    tetraRoam_addScan(&r, B);
+    radio.lockable = { B };
+    radio.rssi = { { B, -93 } };
+    // Weak: locks after more than the usual try, within the longer one
+    radio.lockAfter = TETRA_ROAM_TRY_MS + 1000;
+    REQUIRE(radio.lockAfter < TETRA_ROAM_TRY_WEAK_MS);
+
+    radio.run(r, TETRA_ROAM_LOST_MS + 500 + TETRA_ROAM_TRY_WEAK_MS);
+    REQUIRE(radio.tuned == B);
+    REQUIRE(radio.locked());
+    REQUIRE(radio.tunes == std::vector<uint32_t>({ B }));
+}
+
+TEST_CASE("TETRA roaming keeps a main carrier that holds", "[tetra][roam]")
+{
+    tetraRoam r;
+    Radio radio = start(r, E);
+    radio.lockable.insert(A);
+    radio.rssi = { { E, -85 }, { A, -80 } };
+    radio.run(r, 1000);
+
+    REQUIRE(tetraRoam_mainCarrier(&r, A, radio.now).action == TETRA_ROAM_TUNE);
+    radio.tuned = A;
+    radio.tunedAt = radio.now;
+    radio.run(r, TETRA_ROAM_MAIN_TRIAL_MS + 1000);
+    REQUIRE(radio.tuned == A);
+
+    // Lost long after the move: the cell went, not a main carrier too poor
+    radio.lockable.erase(A);
+    radio.run(r, TETRA_ROAM_LOST_MS + 500 + TETRA_ROAM_TRY_MS * 2);
+    REQUIRE_FALSE(tetraRoam_mainFailed(&r, A, radio.now));
+}
+
 TEST_CASE("TETRA roaming is not lost while following a call elsewhere",
           "[tetra][roam]")
 {
@@ -463,4 +544,31 @@ TEST_CASE("TETRA roaming checks a weak cell with no better neighbour less "
                          + 1000);
         REQUIRE(radio.tunes == std::vector<uint32_t>({ B }));
     }
+}
+
+TEST_CASE("TETRA roaming gives the receiver time after coming back",
+          "[tetra][roam]")
+{
+    tetraRoam r;
+    Radio radio = start(r, A);
+    uint32_t nb[] = { B };
+    tetraRoam_setNeighbours(&r, nb, 1);
+    radio.lockable.insert(B);
+    radio.rssi = { { A, -77 }, { B, -86 } };
+    radio.run(r, 1000);
+
+    // Away following a call, then back on the main carrier: the lock
+    // comes back after a second and nothing decodes for a while
+    for (int i = 0; i < 100; i++, radio.now += 30)
+        tetraRoam_hold(&r, radio.now);
+    radio.tunedAt = radio.now;
+    radio.lockAfter = 1000;
+    radio.deaf = true;
+    radio.run(r, 2500);
+    REQUIRE(radio.probes.empty());
+    REQUIRE(radio.tunes.empty());
+
+    // Still not decoding after the settle time: checked as before
+    radio.run(r, 2000);
+    REQUIRE_FALSE(radio.probes.empty());
 }

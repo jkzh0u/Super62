@@ -64,6 +64,12 @@ void tetraFilter_select(struct tetraFilter *f, size_t filter)
     }
 }
 
+/** Whether a stopped talkgroup is still held back */
+static bool skipActive(const struct tetraFilter *f)
+{
+    return f->skipOn && f->now - f->skipLast < TETRA_FILTER_SKIP_QUIET_MS;
+}
+
 bool tetraFilter_call(struct tetraFilter *f, uint16_t callId, uint32_t dst,
                       uint32_t src, bool release)
 {
@@ -76,6 +82,17 @@ bool tetraFilter_call(struct tetraFilter *f, uint16_t callId, uint32_t dst,
     if (src != 0 && !tetraIds_inFilter(c->src, f->filter))
         c->src = src;
     c->pass = c->pass || partiesPass(f, c->dst, c->src);
+
+    /* A new call to the group stopped on the keypad: stopped too */
+    if (!c->skipped && skipActive(f) && f->skipGroup != 0
+        && c->dst == f->skipGroup)
+        c->skipped = true;
+    if (c->skipped && skipActive(f)) {
+        f->skipLast = f->now;
+        /* Released: the group is heard again */
+        if (release && (f->skipGroup == 0 || c->dst == f->skipGroup))
+            f->skipOn = false;
+    }
     pass = !c->skipped && (f->filter == 0 || c->pass);
 
     if (release)
@@ -88,8 +105,16 @@ bool tetraFilter_traffic(struct tetraFilter *f, uint16_t callId,
                          uint32_t talker, bool followed)
 {
     struct tetraFilterCall *c = (callId != 0) ? find(f, callId) : NULL;
-    if (c != NULL && c->skipped)
+    if (c != NULL && c->skipped) {
+        if (skipActive(f))
+            f->skipLast = f->now;
         return false;
+    }
+    /* Of no known call, just after one was stopped: likely the same */
+    if (callId == 0 && skipActive(f)) {
+        f->skipLast = f->now;
+        return false;
+    }
 
     if (f->filter == 0 || followed)
         return true;
@@ -118,5 +143,20 @@ bool tetraFilter_passes(const struct tetraFilter *f, uint16_t callId)
 
 void tetraFilter_skip(struct tetraFilter *f, uint16_t callId)
 {
-    get(f, callId)->skipped = true;
+    struct tetraFilterCall *c = get(f, callId);
+    c->skipped = true;
+    f->skipOn = true;
+    f->skipGroup = c->dst;
+    f->skipLast = f->now;
+}
+
+void tetraFilter_setTime(struct tetraFilter *f, long long now)
+{
+    f->now = now;
+}
+
+void tetraFilter_newCell(struct tetraFilter *f)
+{
+    memset(f->calls, 0, sizeof(f->calls));
+    f->next = 0;
 }

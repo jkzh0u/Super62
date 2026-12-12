@@ -63,6 +63,7 @@ struct tetraStatus {
     uint16_t callId;       /**< Call identifier */
     uint32_t callDst;      /**< Called (group) SSI, 0 if unknown */
     uint32_t talker;       /**< Talking party SSI, 0 if unknown */
+    uint32_t lastTalker;   /**< Last known talker of the call, 0 if none */
     uint32_t followHz;     /**< Followed traffic carrier, 0 on the main one */
     bool callAlarm;        /**< The call is to or from an alarm talkgroup */
     long long txStart;     /**< Tick the current transmission started */
@@ -306,6 +307,14 @@ void tetra_getDiag(struct tetraDiag *out);
  * (CONFIG_TETRA_EQ_INIT) rather than a pass-through.
  */
 void tetra_requestReset(bool seedEqualizer);
+
+/**
+ * Set the frequency correction (CONFIG_TETRA_AFC), live and stored, for
+ * the loop to go on from: to undo a correction learned wrong.
+ *
+ * @param hz: the correction, Hz.
+ */
+void tetra_setAfc(int32_t hz);
 
 #ifdef __cplusplus
 }
