@@ -1430,6 +1430,14 @@ p25_rx_test = executable('p25_rx_test',
                                     'tests/unit/p25_rx.cpp'],
                          kwargs  : unit_test_opts)
 
+# Fast copy in DMR, NXDN and P25: the codes and call read, and kept
+fast_copy_ids_test = executable('fast_copy_ids_test',
+                                sources : ['openrtx/src/protocols/DMR/DmrStatus.c',
+                                           'openrtx/src/protocols/NXDN/NxdnStatus.c',
+                                           'openrtx/src/protocols/P25/P25Status.c',
+                                           'tests/unit/fast_copy_ids.cpp'],
+                                kwargs  : unit_test_opts)
+
 tetra_focus_test = executable('tetra_focus_test',
                               sources : ['openrtx/src/protocols/TETRA/TetraFocus.c',
                                          'tests/unit/tetra_focus.cpp'],
@@ -1489,6 +1497,7 @@ test('TETRA Focus Test',     tetra_focus_test)
 test('DMR Receive Test',     dmr_rx_test)
 test('NXDN Receive Test',    nxdn_rx_test)
 test('P25 Receive Test',     p25_rx_test)
+test('Fast Copy IDs Test',  fast_copy_ids_test)
 test('M17 Baseband Replay Test', m17_replay_test, timeout : 120) # ~40 s in CI with coverage
 
 # TETRA receive chain on a synthetic cell: libtetra's signal generator,

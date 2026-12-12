@@ -31,6 +31,9 @@
 #include "core/replay.h"
 #ifdef CONFIG_FAST_COPY
 #include "core/fast_copy.h"
+#include "core/fast_copy_ids.h"
+/* In ui.c: a digital copy reading on the frequency it found */
+extern bool _ui_fastCopyReading(uint32_t *hz, uint8_t *mode);
 #endif
 #ifdef CONFIG_SPECTRUM
 #include "core/spectrum.h"
@@ -803,12 +806,94 @@ void _ui_drawM17Main(ui_state_t *ui_state, bool memory)
  * Fast copy: what it is doing, and what it found. A screen of its own, from
  * a long * in FM, DMR, NXDN or P25.
  */
+/**
+ * What a digital copy has read so far on hz, in mode (also for ui.c, on
+ * green).
+ */
+void _ui_fastCopyReadIds(uint32_t hz, uint8_t mode, struct fastCopyIds *ids)
+{
+    memset(ids, 0, sizeof(*ids));
+    switch (mode) {
+#ifdef CONFIG_DMR_RX
+        case OPMODE_DMR: {
+            static struct dmrStatus st;
+            dmr_getStatus(&st);
+            fastCopyIds_dmr(&st, hz, ids);
+            break;
+        }
+#endif
+#ifdef CONFIG_NXDN_RX
+        case OPMODE_NXDN: {
+            static struct nxdnStatus st;
+            nxdn_getStatus(&st);
+            fastCopyIds_nxdn(&st, hz, ids);
+            break;
+        }
+#endif
+#ifdef CONFIG_P25_RX
+        case OPMODE_P25: {
+            static struct p25Status st;
+            p25_getStatus(&st);
+            fastCopyIds_p25(&st, hz, ids);
+            break;
+        }
+#endif
+        default:
+            break;
+    }
+}
+
+/**
+ * A digital copy reading on the frequency found: the colour code, RAN or
+ * NAC, the call and the talking radio, as they come.
+ */
+static void _ui_drawFastCopyReading(uint32_t hz, uint8_t mode, point_t l1,
+                                    point_t big, point_t small)
+{
+    struct fastCopyIds ids;
+    char code[32], from[32], freq[16];
+    const char *name = (mode == OPMODE_NXDN) ? "NXDN" :
+                       (mode == OPMODE_P25)  ? "P25" :
+                                               "DMR";
+
+    _ui_fastCopyReadIds(hz, mode, &ids);
+
+    /* The first line: the code, then the call */
+    int n;
+    if (!ids.codeKnown)
+        n = snprintf(code, sizeof(code), ids.dstKnown ? "%s" : "%s, reading",
+                     name);
+    else if (mode == OPMODE_P25)
+        n = snprintf(code, sizeof(code), "NAC %03X", ids.code);
+    else if (mode == OPMODE_NXDN)
+        n = snprintf(code, sizeof(code), "RAN %u", ids.code);
+    else
+        n = snprintf(code, sizeof(code), "CC %u", ids.code);
+    if (ids.dstKnown && (n > 0) && ((size_t)n < sizeof(code)))
+        snprintf(code + n, sizeof(code) - n, "  %s %lu",
+                 ids.group ? "TG" : "to", (unsigned long)ids.dst);
+    gfx_print(l1, FONT_SIZE_8PT, TEXT_ALIGN_CENTER,
+              ids.codeKnown ? mdGroup : mdMuted, "%s", code);
+
+    _ui_mdFreq(freq, sizeof(freq), hz);
+    _ui_mdBigLine(big, FONT_SIZE_16PT, 0, NULL, mdVoice, freq, mdVoice);
+
+    if (ids.srcKnown)
+        snprintf(from, sizeof(from), "ID %lu, green keeps",
+                 (unsigned long)ids.src);
+    else
+        snprintf(from, sizeof(from), "wait for voice, green keeps");
+    gfx_print(small, FONT_SIZE_6PT, TEXT_ALIGN_CENTER, mdMuted, "%s", from);
+}
+
 void _ui_drawFastCopy(ui_state_t *ui_state)
 {
     (void)ui_state;
     struct fastCopyResult r;
     point_t big, small;
     char text[24], freq[16];
+    uint32_t readHz;
+    uint8_t readMode;
 
     fastCopy_get(&r);
     gfx_clearScreen();
@@ -819,6 +904,11 @@ void _ui_drawFastCopy(ui_state_t *ui_state)
 #if CONFIG_SCREEN_HEIGHT > 127
     l1.y += 2;
 #endif
+
+    if (_ui_fastCopyReading(&readHz, &readMode)) {
+        _ui_drawFastCopyReading(readHz, readMode, l1, big, small);
+        return;
+    }
 
     if (r.state == FAST_COPY_FREQ || r.state == FAST_COPY_OFF) {
         gfx_print(l1, FONT_SIZE_6PT, TEXT_ALIGN_CENTER, mdMuted,

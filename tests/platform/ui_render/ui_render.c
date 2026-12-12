@@ -193,6 +193,17 @@ void delayUs(unsigned int useconds)
 
 static bool pttStatus;
 static struct fastCopyResult fastCopy;
+/* A digital copy reading on the frequency it found (ui.c) */
+static bool fastCopyReadOn;
+static uint32_t fastCopyReadHz;
+static uint8_t fastCopyReadMode;
+
+bool _ui_fastCopyReading(uint32_t *hz, uint8_t *mode)
+{
+    *hz = fastCopyReadHz;
+    *mode = fastCopyReadMode;
+    return fastCopyReadOn;
+}
 
 /* Saved channels: slot M1 holds a repeater */
 bool memch_read(uint16_t slot, channel_t *ch)
@@ -2014,6 +2025,42 @@ static void channelScenes(void)
 }
 #endif
 
+/**
+ * Fast copy from a digital mode, reading on the frequency found: nothing
+ * yet, then the code, talkgroup and talking radio
+ */
+static void fastCopyReadScenes(void)
+{
+    memset(&fastCopy, 0, sizeof(fastCopy));
+    fastCopyReadOn = true;
+
+    fastCopyReadMode = OPMODE_DMR;
+    fastCopyReadHz = 446081250;
+    dmrStatus_reset(fastCopyReadHz);
+    draw("dmr-9-fast-copy-reading", SCREEN_FAST_COPY);
+    dmrCallEvent(DMR_CALL_START, 1, 3020, 3021234, true, false, false,
+                 now - 1000);
+    draw("dmr-9b-fast-copy-read", SCREEN_FAST_COPY);
+    dmrCallEvent(DMR_CALL_END, 1, 3020, 3021234, true, false, false, now);
+
+    fastCopyReadMode = OPMODE_NXDN;
+    fastCopyReadHz = 160440000;
+    nxdnStatus_reset(fastCopyReadHz);
+    nxdnCallEvent(NXDN_CALL_START, 100, 625, NXDN_CIPHER_NONE, false,
+                  now - 1000);
+    draw("nxdn-8-fast-copy-read", SCREEN_FAST_COPY);
+    nxdnCallEvent(NXDN_CALL_END, 100, 625, NXDN_CIPHER_NONE, false, now);
+
+    fastCopyReadMode = OPMODE_P25;
+    fastCopyReadHz = 410212500;
+    p25Status_reset(fastCopyReadHz);
+    p25CallEvent(P25_CALL_START, 102, 1612345, false, false, now - 1000);
+    draw("p25-10-fast-copy-read", SCREEN_FAST_COPY);
+    p25CallEvent(P25_CALL_END, 102, 1612345, false, false, now);
+
+    fastCopyReadOn = false;
+}
+
 int main(int argc, char *argv[])
 {
     unsigned mcc = 235, mnc = 78;
@@ -2075,6 +2122,7 @@ int main(int argc, char *argv[])
     dmrScenes();
     nxdnScenes();
     p25Scenes();
+    fastCopyReadScenes();
     menuScenes();
     if (tetraIds_filterCount() > 1)
         filterScenes();

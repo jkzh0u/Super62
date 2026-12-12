@@ -74,6 +74,7 @@
 #include "protocols/TETRA/TetraCallRec.h"
 #ifdef CONFIG_FAST_COPY
 #include "core/fast_copy.h"
+#include "core/fast_copy_ids.h"
 #endif
 #ifdef CONFIG_SPECTRUM
 #include "core/spectrum.h"
@@ -2269,6 +2270,51 @@ extern void _ui_drawFastCopy(ui_state_t *ui_state);
 static channel_t fastCopyFrom;
 static bool fastCopyDigital;
 
+/*
+ * A digital copy, once the frequency is found: the radio receives there in
+ * the mode, reading the colour code, RAN or NAC and the call
+ * (core/fast_copy_ids.h) until green keeps them or red cancels
+ */
+static bool fastCopyReading;
+static freq_t fastCopyHz;
+
+bool _ui_fastCopyReading(uint32_t *hz, uint8_t *mode)
+{
+    if(!fastCopyReading || (state.ui_screen != FAST_COPY))
+        return false;
+    *hz = fastCopyHz;
+    *mode = fastCopyFrom.mode;
+    return true;
+}
+
+/* In ui_modes.c: what a digital copy has read so far */
+extern void _ui_fastCopyReadIds(uint32_t hz, uint8_t mode,
+                                struct fastCopyIds *ids);
+
+/**
+ * Status tick: a digital copy that has found its frequency goes there, in
+ * its own mode, to read the codes and the call.
+ */
+static void _ui_fastCopyTick(bool *sync_rtx)
+{
+    if(!fastCopyDigital || fastCopyReading || (state.ui_screen != FAST_COPY))
+        return;
+
+    struct fastCopyResult r;
+    fastCopy_get(&r);
+    if(r.state != FAST_COPY_FOUND)
+        return;
+
+    fastCopyHz = fastCopy_channel(r.hz);
+    fastCopy_stop();
+    fastCopyReading = true;
+    state.channel = fastCopyFrom;
+    state.channel.rx_frequency = fastCopyHz;
+    state.channel.tx_frequency = fastCopyHz;
+    state.channel.rx_only = 1; // No transmitting while it reads
+    *sync_rtx = true;
+}
+
 /**
  * @return true for a mode fast copy reads a frequency for: FM, and the
  * digital modes built in that have their own VFO.
@@ -2334,6 +2380,7 @@ static void _ui_fastCopyCancel(bool *sync_rtx)
     {
         state.channel = fastCopyFrom;
         fastCopyDigital = false;
+        fastCopyReading = false;
         *sync_rtx = true;
     }
     state.ui_screen = ui_state.last_main_state;
@@ -2346,24 +2393,45 @@ static void _ui_fastCopyApply(bool *sync_rtx)
 {
     struct fastCopyResult r;
     fastCopy_get(&r);
-    if(r.state != FAST_COPY_FOUND)
-        return;
 
-    freq_t hz = fastCopy_channel(r.hz);
-
-    // A digital mode: its channel, on the frequency found, as a VFO
-    if(fastCopyDigital)
+    // A digital mode: its channel, on the frequency found, as a VFO, with
+    // the colour code or RAN and the talkgroup read there
+    if(fastCopyDigital && (fastCopyReading || (r.state == FAST_COPY_FOUND)))
     {
+        struct fastCopyIds ids;
+        freq_t hz = fastCopyReading ? fastCopyHz : fastCopy_channel(r.hz);
+        if(fastCopyReading)
+            _ui_fastCopyReadIds(fastCopyHz, fastCopyFrom.mode, &ids);
+        else
+            memset(&ids, 0, sizeof(ids));
+
         fastCopyDigital = false;
+        fastCopyReading = false;
         state.channel = fastCopyFrom;
         state.channel.name[0] = '\0';
         state.channel.rx_frequency = hz;
         state.channel.tx_frequency = hz;
         state.vfo_channel = state.channel;
         state.ui_screen = MAIN_VFO;
+        if(fastCopyIds_keep(&state.settings, state.channel.mode, &ids))
+        {
+            #ifdef CONFIG_DMR_RX
+            if(state.channel.mode == OPMODE_DMR)
+                _ui_dmrApplySettings();
+            #endif
+            #ifdef CONFIG_NXDN_RX
+            if(state.channel.mode == OPMODE_NXDN)
+                _ui_nxdnApplySettings();
+            #endif
+        }
         *sync_rtx = true;
         return;
     }
+
+    if(r.state != FAST_COPY_FOUND)
+        return;
+
+    freq_t hz = fastCopy_channel(r.hz);
 
     // From memory mode: the VFO, which then takes the copy
     if(ui_state.last_main_state == MAIN_MEM)
@@ -6262,7 +6330,7 @@ void ui_updateFSM(bool *sync_rtx)
                 {
                     struct fastCopyResult r;
                     fastCopy_get(&r);
-                    if(r.state == FAST_COPY_FOUND)
+                    if(fastCopyReading || (r.state == FAST_COPY_FOUND))
                     {
                         _ui_fastCopyApply(sync_rtx);
                         fastCopy_stop();
@@ -7425,6 +7493,9 @@ void ui_updateFSM(bool *sync_rtx)
 #endif
 #ifdef CONFIG_NXDN_RX
         _ui_nxdnStrongestTick(sync_rtx);
+#endif
+#ifdef CONFIG_FAST_COPY
+        _ui_fastCopyTick(sync_rtx);
 #endif
         // Channel number typed and left: jump to it
         if(ui_state.ch_entry_digits > 0)

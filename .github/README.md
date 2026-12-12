@@ -125,7 +125,7 @@ On the main screen, in any mode:
 | **0** | FM, M17, D: the call history (section 10, Instant replay and call history). T: the calls list (below). In memory mode, after a first digit, it is a digit |
 | **1** to **9** | VFO: type a frequency, on the big line; it tunes after the 7th digit, **Enter** tunes early. Memory: type a channel number, see below. Both act when the key is let go |
 | Long **1** to **9** | VFO and memory: the side key shortcut of that number, without the side key, and nothing typed. Long **9** also unlocks the keypad |
-| Long **\*** | FM, D, N, P: fast copy, read the frequency of a radio keyed next to this one (section 10) |
+| Long **\*** | FM, D, N, P: fast copy, read the frequency (and tone, or colour code, RAN or NAC and talkgroup) of a radio keyed next to this one (section 10) |
 | Long **0** | FM: scan the memory channels, or in VFO mode the band (section 10) |
 | **P1** | Torch (the white LED on top) on / off, on any screen, even with the display asleep |
 | **P2** | Instant replay of the last transmission received, in any mode; again while it plays, the one before; held, stop (section 10) |
@@ -1271,10 +1271,24 @@ frequency and tone into the VFO (both ways, tone mode Both, or no tone),
 **red** stops. From memory mode the copy goes to the VFO, and the radio
 switches to VFO mode.
 
-The same long **\*** works in D, N and P mode, for the frequency only: the
-radio listens in FM while it measures, then **green** puts the frequency
-into that mode's VFO, and **red** goes back to the channel you were on.
-Digital radios carry no CTCSS tone, so none is read.
+The same long **\*** works in D, N and P mode. The radio listens in FM
+while it measures the frequency, then tunes there in the mode and reads
+what the other radio sends: the colour code (`CC 1`), RAN (`RAN 5`) or NAC
+(`NAC 293`), then the talkgroup (`TG 3020`, or `to` and a radio ID for a
+private call) and the talking radio's ID. The code comes at once; the
+talkgroup and ID need the other radio to be talking, not just keyed.
+**Green** keeps what was read and puts the frequency into that mode's
+VFO:
+
+- D: the colour code as the one shown and the one sent, and the talkgroup
+  as the one called (not for a private call).
+- N: the RAN as the one shown and the one sent, and the talkgroup as the
+  one called.
+- P: the frequency only; the NAC and talkgroup are shown.
+
+**Red** goes back to the channel you were on. Calls hidden by your
+filters (colour code, RAN, encrypted) are read too. A DMR radio on a
+repeater's input carries no timeslot, so the slot is not read.
 
 It only hears a radio a metre or so away: the receiver's front end is off
 while it measures. It reads the frequency the other radio transmits on, so
