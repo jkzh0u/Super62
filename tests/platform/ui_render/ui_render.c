@@ -44,6 +44,7 @@
 #include "protocols/TETRA/TetraStatus.h"
 #include "protocols/DMR/DmrStatus.h"
 #include "protocols/NXDN/NxdnStatus.h"
+#include "protocols/P25/P25Status.h"
 #include "core/settings.h"
 #include "core/fast_copy.h"
 #include "core/spectrum.h"
@@ -54,6 +55,8 @@
 #include "core/voicePrompts.h"
 #include "core/voicePromptUtils.h"
 #include "interfaces/platform.h"
+#include "core/audio_path.h"
+#include "core/audio_stream.h"
 
 /* Defined in ui.c, which is not built here */
 const color_t color_black = { 0, 0, 0, 255 };
@@ -95,6 +98,7 @@ void _ui_drawCallsMenu(ui_state_t *ui_state);
 void _ui_drawMenuSettings(ui_state_t *ui_state);
 void _ui_drawSettingsDisplay(ui_state_t *ui_state);
 void _ui_drawSettingsRadio(ui_state_t *ui_state);
+void _ui_drawSettingsP25(ui_state_t *ui_state);
 void _ui_drawSettingsM17(ui_state_t *ui_state);
 void _ui_drawSettingsFM(ui_state_t *ui_state);
 void _ui_drawSettingsAccessibility(ui_state_t *ui_state);
@@ -336,6 +340,58 @@ bool selftest_reg(uint16_t n, uint8_t *addr, uint16_t *value)
 void audio_setMicMonitor(bool on)
 {
     (void)on;
+}
+
+/* The talk permit's own player (roger_beep.c): no audio here, the path
+ * never opens */
+pathId audioPath_request(enum AudioSource source, enum AudioSink sink,
+                         enum AudioPriority prio)
+{
+    (void)source;
+    (void)sink;
+    (void)prio;
+    return -1;
+}
+
+enum PathStatus audioPath_getStatus(const pathId id)
+{
+    (void)id;
+    return PATH_CLOSED;
+}
+
+void audioPath_release(const pathId id)
+{
+    (void)id;
+}
+
+streamId audioStream_start(const pathId path, stream_sample_t *const buf,
+                           const size_t length, const uint32_t sampleRate,
+                           const uint8_t mode)
+{
+    (void)path;
+    (void)buf;
+    (void)length;
+    (void)sampleRate;
+    (void)mode;
+    return -1;
+}
+
+void audioStream_stop(const streamId id)
+{
+    (void)id;
+}
+
+stream_sample_t *outputStream_getIdleBuffer(const streamId id)
+{
+    (void)id;
+    return NULL;
+}
+
+bool outputStream_sync(const streamId id, const bool bufChanged)
+{
+    (void)id;
+    (void)bufChanged;
+    return false;
 }
 
 /* Saved TETRA calls: three, the middle one playing */
@@ -585,6 +641,12 @@ bool rtx_rxSquelchOpen()
     return fmRxOpen;
 }
 
+/* The status bar's red key label asks whether speech still plays out */
+bool tetraSpeech_playing(void)
+{
+    return false;
+}
+
 const uint16_t ctcss_tone[CTCSS_FREQ_NUM] = {
     670,  693,  719,  744,  770,  797,  825,  854,  885,  915,
     948,  974,  1000, 1035, 1072, 1109, 1148, 1188, 1230, 1273,
@@ -721,6 +783,7 @@ enum screen {
     SCREEN_MESSAGE,
     SCREEN_VFO_INPUT,
     SCREEN_NONE,
+    SCREEN_SPLASH,
     SCREEN_DMR_RECENT
 };
 
@@ -814,6 +877,8 @@ static void draw(const char *name, enum screen screen)
         ui.input_position = inputDigits;
         ui.new_rx_frequency = inputHz;
         _ui_drawMainVFOInput(&ui);
+    } else if (screen == SCREEN_SPLASH) {
+        _ui_drawSplash();
     } else if (screen == SCREEN_NONE) {
         /* Drawn by the caller */
     } else if (screen == SCREEN_BCAST) {
@@ -1198,6 +1263,12 @@ static void fmScenes(void)
     draw("fm-6c-fast-copy-ctcss", SCREEN_FAST_COPY);
     fastCopy.tone = RTX_TONE_DCS | 0023;
     draw("fm-6d-fast-copy-dcs", SCREEN_FAST_COPY);
+    /* From NXDN: the frequency for its VFO, no tone */
+    memset(&fastCopy, 0, sizeof(fastCopy));
+    fastCopy.state = FAST_COPY_FOUND;
+    fastCopy.hz = 160439800;
+    fastCopy.mode = OPMODE_NXDN;
+    draw("nxdn-7-fast-copy", SCREEN_FAST_COPY);
     memset(&fastCopy, 0, sizeof(fastCopy));
 
     /* Scan: going through the memory channels, then stopped on one */
@@ -1344,6 +1415,12 @@ static void nxdnScenes(void)
     nxdnStatus_setLink(&link);
     nxdnStatus_setTrunk(true, 422200000, 0, 0x0102CA);
     scene("nxdn-6-control", true);
+    nxdnStatus_setSearching(true);
+    scene("nxdn-6b-searching", true);
+    nxdnStatus_setSearching(false);
+    nxdnStatus_setTrunk(true, 422425000, 0, 0x0102CA);
+    scene("nxdn-6c-roamed", true);
+    nxdnStatus_setTrunk(true, 422200000, 0, 0x0102CA);
 
     nxdnStatus_setTrunk(false, 422237500, 422237500, 0x0102CA);
     nxdnCallEvent(NXDN_CALL_START, 299, 1234, NXDN_CIPHER_NONE, false,
@@ -1351,6 +1428,135 @@ static void nxdnScenes(void)
     scene("nxdn-7-followed", true);
     nxdnCallEvent(NXDN_CALL_END, 299, 1234, NXDN_CIPHER_NONE, false,
                   now - 1000);
+
+    last_state.channel = saved;
+    strcpy(last_state.channel.name, savedName);
+    last_state.rssi = -85;
+}
+
+static void p25CallEvent(enum p25CallWhat what, uint32_t dst, uint32_t src,
+                         bool encrypted, bool emergency, long long at)
+{
+    struct p25Event ev;
+    memset(&ev, 0, sizeof(ev));
+    ev.type = P25_EV_CALL;
+    ev.nac = 0x293;
+    ev.u.call.what = what;
+    ev.u.call.call.ids = true;
+    ev.u.call.call.dstKnown = true;
+    ev.u.call.call.group = true;
+    ev.u.call.call.dst = dst;
+    ev.u.call.call.src = src;
+    ev.u.call.call.nac = 0x293;
+    ev.u.call.call.encKnown = true;
+    ev.u.call.call.encrypted = encrypted;
+    ev.u.call.call.algId = encrypted ? 0x84 : P25_ALG_CLEAR;
+    ev.u.call.call.emergency = emergency;
+    p25Status_onEvent(&ev, at);
+}
+
+/** P25: listening, a carrier, a call, encrypted, a control channel with a
+ *  Phase 2 grant, a call followed from it */
+static void p25Scenes(void)
+{
+    channel_t saved = last_state.channel;
+    char savedName[sizeof(last_state.channel.name)];
+    struct p25Event ev;
+    static struct p25Link link;
+    static struct p25Trunk trunk;
+
+    strcpy(savedName, last_state.channel.name);
+    last_state.channel.mode = OPMODE_P25;
+    last_state.channel.rx_frequency = 155475000;
+    last_state.channel.tx_frequency = 155475000;
+    strcpy(last_state.channel.name, "P25 Simplex");
+    last_state.channel_index = 120;
+
+    p25Status_setFilter(false, true);
+    p25Status_reset(155475000);
+    last_state.rssi = -127;
+    scene("p25-1-listening", false);
+
+    memset(&ev, 0, sizeof(ev));
+    ev.type = P25_EV_LOCK;
+    ev.u.lock.locked = true;
+    p25Status_onEvent(&ev, now - 20000);
+    memset(&link, 0, sizeof(link));
+    link.error = 0.06f;
+    link.goodFrames = 300;
+    link.nacKnown = true;
+    link.nac = 0x293;
+    p25Status_setLink(&link);
+    last_state.rssi = -90;
+    scene("p25-2-carrier-memory", true);
+
+    p25CallEvent(P25_CALL_START, 1201, 1612345, false, false, now - 7000);
+    scene("p25-3-call", true);
+    scene("p25-3b-call-vfo", false);
+    draw("p25-3c-call-typing", SCREEN_VFO_INPUT);
+    p25CallEvent(P25_CALL_END, 1201, 1612345, false, false, now - 6000);
+
+    p25CallEvent(P25_CALL_START, 4001, 70012, true, false, now - 2000);
+    scene("p25-4-encrypted", true);
+    p25CallEvent(P25_CALL_END, 4001, 70012, true, false, now - 45000);
+
+    memset(&ev, 0, sizeof(ev));
+    ev.type = P25_EV_LOCK;
+    ev.u.lock.locked = false;
+    p25Status_onEvent(&ev, now - 40000);
+    scene("p25-5-last-heard", true);
+
+    /* Trunked: a control channel with Phase 2 voice channels */
+    last_state.channel.rx_frequency = 851012500;
+    last_state.channel.tx_frequency = 851012500;
+    strcpy(last_state.channel.name, "Site CC");
+    p25Status_reset(851012500);
+    memset(&ev, 0, sizeof(ev));
+    ev.type = P25_EV_LOCK;
+    ev.u.lock.locked = true;
+    p25Status_onEvent(&ev, now - 5000);
+    p25Status_setLink(&link);
+    memset(&trunk, 0, sizeof(trunk));
+    trunk.ccHz = 851012500;
+    trunk.ccSeen = true;
+    trunk.siteKnown = true;
+    trunk.sysid = 0x3A1;
+    trunk.rfss = 1;
+    trunk.site = 4;
+    p25Status_setTrunk(&trunk, 851012500);
+    scene("p25-6-control", false);
+    /* Typing a frequency over it: 4 1 0 of 410.3125 */
+    inputDigits = 3;
+    inputHz = 410000000;
+    draw("p25-6b-typing", SCREEN_VFO_INPUT);
+
+    trunk.tdmaSite = true;
+    trunk.tdma.grant.group = true;
+    trunk.tdma.grant.dst = 2305;
+    trunk.tdma.grant.src = 1700042;
+    trunk.tdma.hz = 851262500;
+    trunk.tdma.slot = 1;
+    trunk.tdma.at = now - 500;
+    p25Status_setTrunk(&trunk, 851012500);
+    scene("p25-7-phase2-grant", true);
+
+    trunk.tdma.at = 0;
+    trunk.away = true;
+    trunk.trafficHz = 851537500;
+    p25Status_setTrunk(&trunk, 851537500);
+    p25CallEvent(P25_CALL_START, 2001, 1612001, false, true, now - 3000);
+    scene("p25-8-followed-emergency", true);
+    p25CallEvent(P25_CALL_END, 2001, 1612001, false, true, now - 1000);
+
+    trunk.trafficHz = 851262500;
+    trunk.trafficTdma = true;
+    trunk.trafficSlot = 1;
+    p25Status_setTrunk(&trunk, 851262500);
+    p25CallEvent(P25_CALL_START, 2305, 1700042, false, false, now - 4000);
+    scene("p25-9-followed-phase2", true);
+    p25CallEvent(P25_CALL_END, 2305, 1700042, false, false, now - 1000);
+    trunk.trafficTdma = false;
+    trunk.away = false;
 
     last_state.channel = saved;
     strcpy(last_state.channel.name, savedName);
@@ -1699,6 +1905,12 @@ static void menuScenes(void)
     menu("menu-04b-display-dim", _ui_drawSettingsDisplay, D_DIM_TIMER);
     last_state.settings.dimTimer = TIMER_OFF;
     menu("menu-05-radio", _ui_drawSettingsRadio, 0);
+#ifdef CONFIG_DMR_RX
+    /* The modes' rows, DMR turned off and selected */
+    last_state.settings.modesOff = 1u << OPMODE_DMR;
+    menu("menu-05b-radio-modes", _ui_drawSettingsRadio, R_MODE_DMR - 2);
+    last_state.settings.modesOff = 0;
+#endif
     menu("menu-06-m17", _ui_drawSettingsM17, 0);
     /* FM settings on a repeater channel with a tone */
     channel_t before = last_state.channel;
@@ -1709,6 +1921,7 @@ static void menuScenes(void)
     last_state.channel.fm.rxToneEn = 0;
     menu("menu-07-fm", _ui_drawSettingsFM, 0);
     menu("menu-07b-fm-end", _ui_drawSettingsFM, settings_fm_num - 1);
+    menu("menu-07p-p25", _ui_drawSettingsP25, 0);
     /* Long names and values: the value goes smaller, they never overlap */
     last_state.settings.rogerBeep = 8;
     last_state.settings.talkPermit = 1;
@@ -1855,11 +2068,13 @@ int main(int argc, char *argv[])
     last_state.volume = 180;
     last_state.settings.showBatteryIcon = false;
 
+    draw("boot-1-splash", SCREEN_SPLASH);
     tetraScenes(mcc, mnc, (uint32_t)group, (uint32_t)talker);
     fmScenes();
     m17Scenes();
     dmrScenes();
     nxdnScenes();
+    p25Scenes();
     menuScenes();
     if (tetraIds_filterCount() > 1)
         filterScenes();

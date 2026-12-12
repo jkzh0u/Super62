@@ -207,6 +207,32 @@ static void _ui_printNameValue(point_t pos, color_t color, char *name,
     gfx_print(pos, valueFont, TEXT_ALIGN_RIGHT, color, "%s", value);
 }
 
+#ifdef CONFIG_UI_STATUS_BAR
+/*
+ * Menu lists above the soft key footer: rows a pixel shorter, so that as
+ * many fit as before, the selected one on blue
+ */
+#define LIST_FIRST_Y 33
+#define LIST_ROW_H 15
+/* The selected row: white, black text, as before the status bar */
+static const color_t listSelected = { 255, 255, 255, 255 };
+#endif
+
+/** Where the rows of a menu list start, how tall each is, how many fit */
+static void _ui_listRows(point_t *pos, uint16_t *rowH, uint8_t *rows)
+{
+#ifdef CONFIG_UI_STATUS_BAR
+    pos->x = layout.line1_pos.x;
+    pos->y = LIST_FIRST_Y;
+    *rowH = LIST_ROW_H;
+    *rows = (UI_FOOTER_Y - (LIST_FIRST_Y - LIST_ROW_H + 3)) / LIST_ROW_H;
+#else
+    *pos = layout.line1_pos;
+    *rowH = layout.menu_h;
+    *rows = (CONFIG_SCREEN_HEIGHT - 1 - pos->y) / layout.menu_h + 1;
+#endif
+}
+
 uint16_t _ui_listFirst(uint16_t sel, uint16_t rows, uint16_t count)
 {
     /* One list is on screen at a time: one window for all of them */
@@ -225,13 +251,15 @@ uint16_t _ui_listFirst(uint16_t sel, uint16_t rows, uint16_t count)
 
 void _ui_drawMenuList(uint8_t selected, int (*getCurrentEntry)(char *buf, uint8_t max_len, uint8_t index))
 {
-    point_t pos = layout.line1_pos;
+    point_t pos;
+    uint16_t row_h;
     // Number of menu entries that fit in the screen height
-    uint8_t entries_in_screen = (CONFIG_SCREEN_HEIGHT - 1 - pos.y) / layout.menu_h + 1;
+    uint8_t entries_in_screen;
+    _ui_listRows(&pos, &row_h, &entries_in_screen);
     uint8_t scroll = _ui_listFirst(selected, entries_in_screen, 0);
     char entry_buf[MAX_ENTRY_LEN] = "";
     color_t text_color = color_white;
-    for(int item=0, result=0; (result == 0) && (pos.y < CONFIG_SCREEN_HEIGHT); item++)
+    for(int item=0, result=0; (result == 0) && (item < entries_in_screen); item++)
     {
         // Call function pointer to get current menu entry string
         result = (*getCurrentEntry)(entry_buf, sizeof(entry_buf), item+scroll);
@@ -240,30 +268,40 @@ void _ui_drawMenuList(uint8_t selected, int (*getCurrentEntry)(char *buf, uint8_
             text_color = color_white;
             if(item + scroll == selected)
             {
-                text_color = color_black;
                 // Draw rectangle under selected item, compensating for text height
-                point_t rect_pos = {0, pos.y - layout.menu_h + 3};
-                gfx_drawRect(rect_pos, CONFIG_SCREEN_WIDTH, layout.menu_h, color_white, true);
+                point_t rect_pos = {0, pos.y - row_h + 3};
+                #ifdef CONFIG_UI_STATUS_BAR
+                text_color = color_black;
+                gfx_drawRect(rect_pos, CONFIG_SCREEN_WIDTH, row_h, listSelected, true);
+                #else
+                text_color = color_black;
+                gfx_drawRect(rect_pos, CONFIG_SCREEN_WIDTH, row_h, color_white, true);
+                #endif
                 announceMenuItemIfNeeded(entry_buf, NULL, false);
             }
             gfx_print(pos, layout.menu_font, TEXT_ALIGN_LEFT, text_color, entry_buf);
-            pos.y += layout.menu_h;
+            pos.y += row_h;
         }
     }
+    #ifdef CONFIG_UI_STATUS_BAR
+    _ui_drawFooter("Select", "Back");
+    #endif
 }
 
 void _ui_drawMenuListValue(ui_state_t* ui_state, uint8_t selected,
                            int (*getCurrentEntry)(char *buf, uint8_t max_len, uint8_t index),
                            int (*getCurrentValue)(char *buf, uint8_t max_len, uint8_t index))
 {
-    point_t pos = layout.line1_pos;
+    point_t pos;
+    uint16_t row_h;
     // Number of menu entries that fit in the screen height
-    uint8_t entries_in_screen = (CONFIG_SCREEN_HEIGHT - 1 - pos.y) / layout.menu_h + 1;
+    uint8_t entries_in_screen;
+    _ui_listRows(&pos, &row_h, &entries_in_screen);
     uint8_t scroll = _ui_listFirst(selected, entries_in_screen, 0);
     char entry_buf[MAX_ENTRY_LEN] = "";
     char value_buf[MAX_ENTRY_LEN] = "";
     color_t text_color = color_white;
-    for(int item=0, result=0; (result == 0) && (pos.y < CONFIG_SCREEN_HEIGHT); item++)
+    for(int item=0, result=0; (result == 0) && (item < entries_in_screen); item++)
     {
         // Call function pointer to get current menu entry string
         result = (*getCurrentEntry)(entry_buf, sizeof(entry_buf), item+scroll);
@@ -276,15 +314,22 @@ void _ui_drawMenuListValue(ui_state_t* ui_state, uint8_t selected,
             {
                 // Draw rectangle under selected item, compensating for text height
                 // If we are in edit mode, draw a hollow rectangle
-                text_color = color_black;
                 bool full_rect = true;
+                #ifdef CONFIG_UI_STATUS_BAR
+                // White, black text; editing: a white outline
+                color_t rect_color = listSelected;
+                text_color = color_black;
+                #else
+                color_t rect_color = color_white;
+                text_color = color_black;
+                #endif
                 if(ui_state->edit_mode)
                 {
                     text_color = color_white;
                     full_rect = false;
                 }
-                point_t rect_pos = {0, pos.y - layout.menu_h + 3};
-                gfx_drawRect(rect_pos, CONFIG_SCREEN_WIDTH, layout.menu_h, color_white, full_rect);
+                point_t rect_pos = {0, pos.y - row_h + 3};
+                gfx_drawRect(rect_pos, CONFIG_SCREEN_WIDTH, row_h, rect_color, full_rect);
                 bool editModeChanged = priorEditMode != ui_state->edit_mode;
                 priorEditMode = ui_state->edit_mode;
                 // force the menu item to be spoken  when the edit mode changes.
@@ -299,9 +344,15 @@ void _ui_drawMenuListValue(ui_state_t* ui_state, uint8_t selected,
                 }
             }
             _ui_printNameValue(pos, text_color, entry_buf, value_buf);
-            pos.y += layout.menu_h;
+            pos.y += row_h;
         }
     }
+    #ifdef CONFIG_UI_STATUS_BAR
+    if(ui_state->edit_mode)
+        _ui_drawFooter("Set", "Cancel");
+    else
+        _ui_drawFooter("Select", "Back");
+    #endif
 }
 
 int _ui_getMenuTopEntryName(char *buf, uint8_t max_len, uint8_t index)
@@ -478,6 +529,15 @@ int _ui_getRadioValueName(char *buf, uint8_t max_len, uint8_t index)
 #endif
         default:
             break;
+    }
+
+    // A mode on or off
+    uint8_t mode = _ui_radioItemMode(index);
+    if(mode != OPMODE_NONE)
+    {
+        sniprintf(buf, max_len, "%s", (last_state.settings.modesOff
+                                       & (1u << mode)) ? "Off" : "On");
+        return 0;
     }
 
     // Only returning the sign
@@ -1541,10 +1601,16 @@ static const uint8_t channelModes[] = { OPMODE_FM, OPMODE_DMR, OPMODE_M17,
 #ifdef CONFIG_NXDN_RX
                                         OPMODE_NXDN,
 #endif
+#ifdef CONFIG_P25_RX
+                                        OPMODE_P25,
+#endif
                                       };
 static const char *channelModeNames[] = { "Analog", "DMR", "M17", "TETRA",
 #ifdef CONFIG_NXDN_RX
                                           "NXDN",
+#endif
+#ifdef CONFIG_P25_RX
+                                          "P25",
 #endif
                                         };
 #define CHANNEL_MODES (sizeof(channelModes) / sizeof(channelModes[0]))
@@ -1700,6 +1766,9 @@ const uint8_t callsMenuModes[] = { OPMODE_FM, OPMODE_M17,
 #ifdef CONFIG_NXDN_RX
                                    OPMODE_NXDN,
 #endif
+#ifdef CONFIG_P25_RX
+                                   OPMODE_P25,
+#endif
                                  };
 static const char *callsMenuNames[] = { "FM", "M17",
 #ifdef CONFIG_TETRA
@@ -1708,6 +1777,9 @@ static const char *callsMenuNames[] = { "FM", "M17",
                                         "DMR",
 #ifdef CONFIG_NXDN_RX
                                         "NXDN",
+#endif
+#ifdef CONFIG_P25_RX
+                                        "P25",
 #endif
                                       };
 #define CALLS_MENU_MODES (sizeof(callsMenuModes) / sizeof(callsMenuModes[0]))
@@ -2239,6 +2311,54 @@ void _ui_drawSettingsNxdn(ui_state_t* ui_state)
 }
 #endif
 
+#ifdef CONFIG_P25_RX
+extern const char *settings_p25_items[];
+
+static int _ui_getP25EntryName(char *buf, uint8_t max_len, uint8_t index)
+{
+    if(index >= settings_p25_num) return -1;
+    sniprintf(buf, max_len, "%s", settings_p25_items[index]);
+    return 0;
+}
+
+static int _ui_getP25ValueName(char *buf, uint8_t max_len, uint8_t index)
+{
+    if(index >= settings_p25_num) return -1;
+    switch(index)
+    {
+        case P25_FOLLOW:
+            sniprintf(buf, max_len, "%s", last_state.settings.p25NoFollow ?
+                          currentLanguage->off : currentLanguage->on);
+            break;
+        case P25_ENCRYPTED:
+            sniprintf(buf, max_len, "%s",
+                      last_state.settings.p25HideEnc ? "Hide" : "Show");
+            break;
+        case P25_LISTED:
+            sniprintf(buf, max_len, "%s",
+                      last_state.settings.p25Listed ? "Listed" : "All");
+            break;
+#ifdef CONFIG_TETRA_CALLREC
+        case P25_SAVE_CALLS:
+            sniprintf(buf, max_len, "%s",
+                      (last_state.settings.saveModes & (1u << OPMODE_P25)) ?
+                          currentLanguage->on : currentLanguage->off);
+            break;
+#endif
+    }
+    return 0;
+}
+
+void _ui_drawSettingsP25(ui_state_t* ui_state)
+{
+    gfx_clearScreen();
+    gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
+              color_white, "P25");
+    _ui_drawMenuListValue(ui_state, ui_state->menu_selected,
+                          _ui_getP25EntryName, _ui_getP25ValueName);
+}
+#endif
+
 void _ui_drawSettingsReset2Defaults(ui_state_t* ui_state)
 {
     (void) ui_state;
@@ -2523,6 +2643,9 @@ static bool _ui_drawMacroGrid(ui_state_t *ui_state)
 #ifdef CONFIG_NXDN_RX
         case OPMODE_NXDN:  mode = "NXDN";  break;
 #endif
+#ifdef CONFIG_P25_RX
+        case OPMODE_P25:   mode = "P25";   break;
+#endif
 #ifdef CONFIG_M17
         case OPMODE_M17:   mode = "M17";   break;
 #endif
@@ -2695,6 +2818,11 @@ bool _ui_drawMacroMenu(ui_state_t* ui_state)
 #ifdef CONFIG_NXDN_RX
         case OPMODE_NXDN:
             gfx_print(pos_2, layout.top_font, TEXT_ALIGN_CENTER, color_white, "         NXDN");
+            break;
+#endif
+#ifdef CONFIG_P25_RX
+        case OPMODE_P25:
+            gfx_print(pos_2, layout.top_font, TEXT_ALIGN_CENTER, color_white, "          P25");
             break;
 #endif
 #ifdef CONFIG_M17

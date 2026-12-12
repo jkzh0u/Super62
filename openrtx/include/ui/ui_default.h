@@ -79,7 +79,8 @@ enum uiScreen
     CALL_HISTORY_DETAIL,
     CALLS_MENU,
     SETTINGS_NXDN,
-    SETTINGS_REPEATER
+    SETTINGS_REPEATER,
+    SETTINGS_P25
 };
 
 /* The call history (0 on the main screens): the calls saved on the radio,
@@ -158,6 +159,9 @@ enum settingsItems
 #ifdef CONFIG_NXDN_RX
     S_NXDN,
 #endif
+#ifdef CONFIG_P25_RX
+    S_P25,
+#endif
     S_ACCESSIBILITY,
     S_RESET2DEFAULTS,
 };
@@ -235,6 +239,22 @@ enum settingsRadioItems
     R_SCAN_RESUME,
     R_SCAN_MODES,
 #endif
+    /* Modes on or off (settings.modesOff) */
+#ifdef CONFIG_M17
+    R_MODE_M17,
+#endif
+#ifdef CONFIG_TETRA
+    R_MODE_TETRA,
+#endif
+#ifdef CONFIG_DMR_RX
+    R_MODE_DMR,
+#endif
+#ifdef CONFIG_NXDN_RX
+    R_MODE_NXDN,
+#endif
+#ifdef CONFIG_P25_RX
+    R_MODE_P25,
+#endif
 };
 
 enum settingsM17Items
@@ -292,6 +312,18 @@ enum settingsNxdnItems
 #endif
 #ifdef CONFIG_TETRA_CALLREC
     NXDN_SAVE_CALLS,
+#endif
+};
+#endif
+
+#ifdef CONFIG_P25_RX
+enum settingsP25Items
+{
+    P25_FOLLOW = 0,
+    P25_ENCRYPTED,
+    P25_LISTED,
+#ifdef CONFIG_TETRA_CALLREC
+    P25_SAVE_CALLS,
 #endif
 };
 #endif
@@ -565,6 +597,17 @@ bool _ui_callAt(uint16_t n, struct uiCall *out);
 /** @return the number of calls in _ui_callList(). */
 uint16_t _ui_callCount(void);
 
+/**
+ * Build the calls list and keep ui_state->menu_selected on the call it was
+ * on, when calls came in above it since.
+ *
+ * @return the number of calls.
+ */
+uint16_t _ui_callTrack(ui_state_t *ui_state);
+
+/** The calls list is opened anew: select by row, not the last call. */
+void _ui_callForget(void);
+
 /** The mode whose calls are listed (enum opmode); TETRA at first. */
 void _ui_callListMode(uint8_t mode);
 
@@ -616,6 +659,7 @@ uint8_t _ui_settingsItemAt(uint8_t row, uint8_t mode);
 extern const char *settings_dmr_items[];
 extern const uint8_t settings_dmr_num;
 extern const uint8_t settings_nxdn_num;
+extern const uint8_t settings_p25_num;
 #endif
 extern const char *backup_restore_items[];
 
@@ -697,6 +741,17 @@ uint8_t _ui_radioItemAt(uint8_t screen, uint8_t row);
 
 /** @return the rows of Settings > Radio or Settings > Repeater */
 uint8_t _ui_radioRows(uint8_t screen);
+
+/**
+ * A Radio settings row that turns a mode on or off.
+ *
+ * @param item: enum settingsRadioItems.
+ * @return the mode, or OPMODE_NONE for another row.
+ */
+uint8_t _ui_radioItemMode(uint8_t item);
+
+/** @return false for a mode turned off in Settings > Radio (never FM) */
+bool _ui_modeOn(uint8_t mode);
 extern const uint8_t settings_m17_num;
 extern const uint8_t settings_fm_num;
 extern const uint8_t settings_accessibility_num;
@@ -707,5 +762,108 @@ extern const color_t color_black;
 extern const color_t color_grey;
 extern const color_t color_white;
 extern const color_t yellow_fab413;
+
+#ifdef CONFIG_UI_STATUS_BAR
+/*
+ * Status bar and soft key footer of the main screens (ui_main.c): a grey
+ * bar on top with what the radio is doing (a coloured tag), the mode, the
+ * signal as cellular bars coloured by how well it decodes, and the battery;
+ * a dark footer naming what the green (left) and red (right) keys do.
+ * The screen draws its body, telling the frame what it knows on the way,
+ * then _ui_frameDraw() draws both bars over it.
+ */
+
+/** Height of the footer, and the y where it starts */
+#define UI_FOOTER_H 12
+#define UI_FOOTER_Y (CONFIG_SCREEN_HEIGHT - UI_FOOTER_H)
+
+/** What the tag of the status bar says */
+enum uiPill {
+    UI_PILL_IDLE = 0, /* Listening */
+    UI_PILL_RX,       /* Receiving, with no call to name (FM, M17) */
+    UI_PILL_CALL,     /* A call the radio names */
+    UI_PILL_SCAN,     /* Scanning or searching */
+    UI_PILL_TX,       /* Transmitting */
+};
+
+/** How well the signal decodes: the colour of the bars */
+enum uiDecode {
+    UI_DECODE_NONE = 0, /* A signal, but no sync: grey */
+    UI_DECODE_GOOD,     /* Green */
+    UI_DECODE_FAIR,     /* Amber */
+    UI_DECODE_POOR,     /* Red */
+    UI_DECODE_PLAIN,    /* Nothing to decode (FM): black */
+};
+
+/** The signal: S-level (0 to 11) and how well it decodes */
+void _ui_frameSignal(unsigned slevel, enum uiDecode decode);
+
+/** The decode colour of a quality from 0 to 255 (as the old DEC bar) */
+enum uiDecode _ui_frameDecode(unsigned quality);
+
+/** Raise the tag: a call, receiving, scanning (never lowers it) */
+void _ui_framePill(enum uiPill pill);
+/** A footer centre text clears the green and red keys' labels */
+bool _ui_frameCentreFits(const char *text, const char *green,
+                         const char *red);
+
+/** A short note after the mode (a filter, a held talkgroup, VOX) */
+void _ui_frameNote(const char *text, bool active);
+
+/** The mode name, in place of the channel's mode */
+void _ui_frameMode(const char *name);
+
+/** The soft key labels, in place of the main screen's own (NULL: none) */
+void _ui_frameKeys(const char *green, const char *red);
+
+/** A short text in the middle of the footer (the squelch level) */
+void _ui_frameCentre(const char *text);
+
+/** The microphone level, 0 to 255, as a bar in the middle of the footer */
+void _ui_frameMic(unsigned level);
+
+/** Draw the status bar and the footer, and forget what was told */
+void _ui_frameDraw(ui_state_t *ui_state);
+
+/** Only the footer, with these labels (lists and menus) */
+void _ui_drawFooter(const char *green, const char *red);
+
+/** Only the status bar */
+void _ui_drawStatusBar(ui_state_t *ui_state);
+
+/**
+ * A call, read from the left: what it is and how long it has been talking
+ * on the first line, then who is called large, its name, who talks, and
+ * at the bottom, centred under a rule, where it is heard.
+ */
+struct uiCallCard {
+    const char *label;  /* GROUP CALL, PRIVATE CALL, EMERGENCY */
+    color_t labelColor;
+    const char *state;  /* 0:12, Encrypted, Ended */
+    color_t stateColor;
+    bool speaker;       /* A speaker before the state (voice heard) */
+    bool lock;          /* A lock before the state (encrypted) */
+    const char *dst;    /* G 9001, TG 1201 */
+    color_t dstColor;
+    const char *name;   /* Its name from the list, or NULL */
+    const char *src;    /* The talker, or NULL: unknown */
+    const char *place;  /* LA 1  392.51250, NAC 293  Phase 1 */
+    bool plain;         /* Grey and green in white (the red alarm screen) */
+    bool noMast;        /* The place line is not a place (a saved call) */
+};
+
+void _ui_drawCallCard(const struct uiCallCard *c);
+
+/** The start screen (ui_main.c) */
+void _ui_drawSplash(void);
+
+/**
+ * A line in a font, from pos.x, or centred when pos.x is 0; when it ends
+ * with a frequency (MHz with 5 decimals) its last 2 digits go a size
+ * smaller (ui_modes.c).
+ */
+void _ui_freqTailLine(point_t pos, fontSize_t font, color_t color,
+                      const char *text);
+#endif
 
 #endif /* UI_DEFAULT_H */

@@ -23,6 +23,7 @@
 #include "core/utils.h"
 #include "interfaces/delays.h"
 #include "interfaces/platform.h"
+#include "interfaces/cps_io.h"
 #include "rtx/rtx.h"
 #include "interfaces/audio.h"
 #include "core/bcast.h"
@@ -45,6 +46,9 @@
 #ifdef CONFIG_NXDN_TX
 #include "protocols/NXDN/NxdnTx.h"
 #endif
+#ifdef CONFIG_P25_RX
+#include "protocols/P25/P25Status.h"
+#endif
 #ifdef CONFIG_NXDN_RX
 #include "protocols/NXDN/NxdnStatus.h"
 #endif
@@ -65,6 +69,19 @@ static const color_t mdTrack = { 45, 45, 45, 255 };
 static const color_t mdGood = { 60, 230, 90, 255 };
 static const color_t mdFair = { 250, 200, 40, 255 };
 static const color_t mdPoor = { 240, 60, 50, 255 };
+#ifdef CONFIG_UI_STATUS_BAR
+/* Not all in blue: blue is a group call; the last caller lavender, the
+ * talkgroup itself white, details (tones, M17 destination) light yellow */
+static const color_t mdHeard = { 200, 150, 255, 255 };   /* Lavender */
+static const color_t mdPrivate = { 200, 150, 255, 255 }; /* Lavender */
+static const color_t mdCalled = { 255, 255, 255, 255 };  /* White */
+static const color_t mdDetail = { 255, 230, 140, 255 };  /* Light yellow */
+#else
+#define mdHeard mdGroup
+#define mdPrivate mdGroup
+#define mdCalled mdGroup
+#define mdDetail mdGroup
+#endif
 
 /** Traffic light colour of a reading */
 static color_t _ui_mdTraffic(unsigned value, unsigned good, unsigned fair)
@@ -192,13 +209,14 @@ static void _ui_mdPieces(point_t pos, fontSize_t font, const struct mdPiece *p,
 
 #if defined(CONFIG_DMR_RX) || defined(CONFIG_NXDN_RX)
 /**
- * The DMR and NXDN "last heard" line, too wide for the screen (a long
- * name): "ago" goes first, then the mode, then the colour code or RAN; the
- * caller stays.
+ * The DMR, NXDN and P25 "last heard" line, too wide for the screen (a long
+ * name): "ago" goes first, then the mode, then the colour code, RAN or NAC;
+ * the caller stays.
  *
+ * @param mode: the first piece is the mode, which may go.
  * @return the pieces left.
  */
-static size_t _ui_mdFitHeard(struct mdPiece *p, size_t n)
+static size_t _ui_mdFitHeard(struct mdPiece *p, size_t n, bool mode)
 {
     for (int step = 0; step < 3; step++) {
         uint16_t gap = _ui_mdTextWidth(FONT_SIZE_6PT, "  ");
@@ -214,12 +232,13 @@ static size_t _ui_mdFitHeard(struct mdPiece *p, size_t n)
                 if (ago != NULL)
                     *ago = '\0';
             }
-        } else if (step == 1 && n > 1) {
+        } else if (step == 1 && n > 1 && mode) {
             memmove(&p[0], &p[1], (n - 1) * sizeof(p[0]));
             n--;
         } else if (step == 2 && n > 1
                    && (strncmp(p[n - 1].text, "CC", 2) == 0
-                       || strncmp(p[n - 1].text, "RAN", 3) == 0)) {
+                       || strncmp(p[n - 1].text, "RAN", 3) == 0
+                       || strncmp(p[n - 1].text, "NAC", 3) == 0)) {
             n--;
         }
     }
@@ -234,6 +253,12 @@ static void _ui_mdTopText(const char *label, const char *text, color_t color)
     char buf[32];
 
     snprintf(buf, sizeof(buf), "%s%s", label, text);
+#ifdef CONFIG_UI_STATUS_BAR
+    (void)pos;
+    _ui_frameNote(buf,
+                  (color.r != 255) || (color.g != 255) || (color.b != 255));
+    return;
+#endif
     gfx_print(pos, FONT_SIZE_6PT, TEXT_ALIGN_LEFT, color, "%s", buf);
 }
 
@@ -241,6 +266,7 @@ static void _ui_mdTopText(const char *label, const char *text, color_t color)
  * One labelled bar of the meter: the label on the left, then a track
  * filled to value / max.
  */
+#ifndef CONFIG_UI_STATUS_BAR
 static void _ui_mdBar(point_t pos, uint16_t width, uint16_t height,
                       uint16_t labelWidth, const char *label, unsigned value,
                       unsigned max, color_t color)
@@ -266,6 +292,7 @@ static void _ui_mdMeterArea(point_t *pos, uint16_t *width, uint16_t *height)
     pos->x = layout.horizontal_pad;
     pos->y = CONFIG_SCREEN_HEIGHT - *height - layout.bottom_pad;
 }
+#endif
 
 /*
  * The microphone's level for its bar, in decibels as a recording meter:
@@ -297,6 +324,30 @@ static void _ui_mdMeter(const char *l1, unsigned v1, unsigned max1, color_t c1,
                         unsigned mark, const char *l2, unsigned v2,
                         unsigned max2, color_t c2)
 {
+#ifdef CONFIG_UI_STATUS_BAR
+    /*
+     * No meter: the signal goes to the bars of the status bar, coloured by
+     * the decoding quality; the squelch level and the microphone to the
+     * middle of the footer
+     */
+    (void)c1;
+    (void)c2;
+    (void)mark;
+    if (strcmp(l1, "SIG") == 0) {
+        unsigned slevel = (max1 == 11) ? v1 : v1 * 11 / max1;
+        enum uiDecode d = (strcmp(l2, "DEC") == 0) ? _ui_frameDecode(v2) :
+                                                     UI_DECODE_PLAIN;
+        _ui_frameSignal(slevel, d);
+    }
+    if (strcmp(l2, "SQL") == 0) {
+        char t[12];
+        snprintf(t, sizeof(t), "SQL %u", v2);
+        _ui_frameCentre(t);
+    }
+    if (strcmp(l2, "MIC") == 0 && rtx_getCurrentStatus().opStatus == TX)
+        _ui_frameMic(v2 * 255 / max2);
+    return;
+#else
     point_t pos;
     uint16_t width, height;
     const uint16_t gap = 3;
@@ -325,6 +376,7 @@ static void _ui_mdMeter(const char *l1, unsigned v1, unsigned max1, color_t c1,
     }
     pos.y += bar + gap;
     _ui_mdBar(pos, width, bar, label, l2, v2, max2, c2);
+#endif
 }
 
 /** A frequency as text, MHz with 5 decimals */
@@ -359,16 +411,24 @@ static void _ui_mdBigFreq(point_t pos, uint32_t hz, color_t color)
  * with 5 decimals, "Ch 3  146.52000"), its last 2 digits are smaller, as on
  * the big line in VFO mode.
  */
-static void _ui_mdSmallLine(point_t pos, color_t color, const char *text)
+#ifdef CONFIG_UI_STATUS_BAR
+void _ui_freqTailLine(point_t pos, fontSize_t font, color_t color,
+                      const char *text)
+#else
+static void _ui_freqTailLine(point_t pos, fontSize_t font, color_t color,
+                             const char *text)
+#endif
 {
-    const fontSize_t font = layout.line4_font;
-    const fontSize_t tail = FONT_SIZE_6PT;
+    const fontSize_t tail = (font > FONT_SIZE_5PT) ? (fontSize_t)(font - 1) :
+                                                     font;
+    bool centre = (pos.x == 0);
     size_t n = strlen(text);
     bool freq = (n >= 9) && (text[n - 6] == '.');
     for (size_t i = n - 5; freq && i < n; i++)
         freq = (text[i] >= '0') && (text[i] <= '9');
     if (!freq) {
-        gfx_print(pos, font, TEXT_ALIGN_CENTER, color, "%s", text);
+        gfx_print(pos, font, centre ? TEXT_ALIGN_CENTER : TEXT_ALIGN_LEFT,
+                  color, "%s", text);
         return;
     }
 
@@ -376,11 +436,19 @@ static void _ui_mdSmallLine(point_t pos, color_t color, const char *text)
     snprintf(head, sizeof(head), "%.*s", (int)(n - 2), text);
     uint16_t wh = _ui_mdTextWidth(font, head);
     uint16_t wt = _ui_mdTextWidth(tail, text + n - 2);
-    int x = ((int)CONFIG_SCREEN_WIDTH - wh - wt - 1) / 2;
-    pos.x = (uint16_t)(x < 0 ? 0 : x);
+    if (centre) {
+        int x = ((int)CONFIG_SCREEN_WIDTH - wh - wt - 1) / 2;
+        pos.x = (uint16_t)(x < 0 ? 0 : x);
+    }
     gfx_print(pos, font, TEXT_ALIGN_LEFT, color, "%s", head);
     pos.x += wh + 1;
     gfx_print(pos, tail, TEXT_ALIGN_LEFT, color, "%s", text + n - 2);
+}
+
+static void _ui_mdSmallLine(point_t pos, color_t color, const char *text)
+{
+    pos.x = 0;
+    _ui_freqTailLine(pos, layout.line4_font, color, text);
 }
 
 /**
@@ -463,7 +531,7 @@ static void _ui_drawFmInfo(void)
     else
         p[n].text[0] = '\0';
     if (p[n].text[0] != '\0')
-        p[n++].color = mdGroup;
+        p[n++].color = mdDetail;
 
     /* Repeater shift, in MHz, or kHz under 1 MHz */
     int32_t shift = (int32_t)(ch->tx_frequency - ch->rx_frequency);
@@ -521,8 +589,12 @@ void _ui_drawFmMain(ui_state_t *ui_state, bool memory)
     (void)flag;
 #ifdef CONFIG_VOX
     if (last_state.settings.voxLevel != 0) {
+#ifdef CONFIG_UI_STATUS_BAR
+        _ui_frameNote("VOX", true);
+#else
         gfx_print(flag, layout.top_font, TEXT_ALIGN_LEFT, yellow_fab413,
                   "VOX ");
+#endif
         flag.x += _ui_mdTextWidth(layout.top_font, "VOX ");
     }
 #endif
@@ -623,13 +695,16 @@ void _ui_drawM17Main(ui_state_t *ui_state, bool memory)
     /* Line 1: the mode, CAN, destination, power */
     struct mdPiece p[4];
     size_t n = 0;
+#ifndef CONFIG_UI_STATUS_BAR
+    /* The mode: on the status bar when there is one */
     snprintf(p[n].text, sizeof(p[n].text), "M17");
     p[n++].color = color_white;
+#endif
     snprintf(p[n].text, sizeof(p[n].text), "CAN %u",
              last_state.settings.m17_can);
     p[n++].color = mdMuted;
     snprintf(p[n].text, sizeof(p[n].text), "to %s", dst);
-    p[n++].color = mdGroup;
+    p[n++].color = mdDetail;
     uint32_t mw = ch->power;
     if (ch->rx_only)
         snprintf(p[n].text, sizeof(p[n].text), "RX only");
@@ -656,6 +731,9 @@ void _ui_drawM17Main(ui_state_t *ui_state, bool memory)
                       yellow_fab413);
         snprintf(text, sizeof(text), "green sets, red cancels");
     } else if (call) {
+#ifdef CONFIG_UI_STATUS_BAR
+        _ui_framePill(UI_PILL_CALL);
+#endif
         _ui_mdBigLine(big, FONT_SIZE_16PT, 0, NULL, mdVoice, rtx.M17_src,
                       mdVoice);
         smallColor = mdVoice;
@@ -671,7 +749,7 @@ void _ui_drawM17Main(ui_state_t *ui_state, bool memory)
                 ui_state->m17_meta_text_last_scroll_tick = now;
             }
             snprintf(text, sizeof(text), "%s", msg);
-            smallColor = mdGroup;
+            smallColor = mdDetail;
         } else if (rtx.M17_link[0] != '\0') {
             snprintf(text, sizeof(text), "to %s via %s", rtx.M17_dst,
                      rtx.M17_link);
@@ -723,7 +801,7 @@ void _ui_drawM17Main(ui_state_t *ui_state, bool memory)
 #ifdef CONFIG_FAST_COPY
 /**
  * Fast copy: what it is doing, and what it found. A screen of its own, from
- * a long * in FM.
+ * a long * in FM, DMR, NXDN or P25.
  */
 void _ui_drawFastCopy(ui_state_t *ui_state)
 {
@@ -768,7 +846,14 @@ void _ui_drawFastCopy(ui_state_t *ui_state)
         return;
     }
 
-    if (!r.toneFound)
+    /* A digital mode: the copy is for its VFO, no tone */
+    const char *digital = (r.mode == OPMODE_DMR)  ? "DMR" :
+                          (r.mode == OPMODE_NXDN) ? "NXDN" :
+                          (r.mode == OPMODE_P25)  ? "P25" :
+                                                    NULL;
+    if (digital != NULL)
+        snprintf(text, sizeof(text), "%s", digital);
+    else if (!r.toneFound)
         snprintf(text, sizeof(text), "no tone");
     else if (r.tone & RTX_TONE_DCS)
         snprintf(text, sizeof(text), "DCS D%03o%c", r.tone & 0x1ff,
@@ -776,7 +861,7 @@ void _ui_drawFastCopy(ui_state_t *ui_state)
     else
         snprintf(text, sizeof(text), "CTCSS %u.%u", r.tone / 10, r.tone % 10);
     gfx_print(l1, FONT_SIZE_8PT, TEXT_ALIGN_CENTER,
-              r.toneFound ? mdGroup : mdMuted, "%s", text);
+              (r.toneFound || digital != NULL) ? mdGroup : mdMuted, "%s", text);
     _ui_mdBigLine(big, FONT_SIZE_16PT, 0, NULL, mdVoice, freq, mdVoice);
     gfx_print(small, FONT_SIZE_6PT, TEXT_ALIGN_CENTER, mdMuted,
               "green copies, red cancels");
@@ -847,18 +932,33 @@ void _ui_drawSpectrum(ui_state_t *ui_state)
     spectrum_get(&s);
     gfx_clearScreen();
 
+#ifdef CONFIG_UI_STATUS_BAR
+    /*
+     * Under the status bar, above the footer: the same, a little shorter.
+     * Rows: frequency, width, graph, edges, the strongest signal
+     */
+    const uint16_t yFreq = 28, yWidth = 36, top = 40, bottom = 94;
+    const uint16_t yEdges = 103, yPeak = 113;
+#else
+    const uint16_t yFreq = 11, yWidth = 20, top = 24, bottom = 101;
+    const uint16_t yEdges = 110, yPeak = 124;
+#endif
+
     /* The view asked for: the frequency in the middle, then its width */
     _ui_mdFreq(freq, sizeof(freq), ui_state->spec_center);
-    point_t pos = { 0, 11 };
+    point_t pos = { 0, yFreq };
+#ifdef CONFIG_UI_STATUS_BAR
+    _ui_freqTailLine(pos, FONT_SIZE_8PT, color_white, freq);
+#else
     gfx_print(pos, FONT_SIZE_8PT, TEXT_ALIGN_CENTER, color_white, "%s", freq);
+#endif
     _ui_specHz(text, sizeof(text), step);
     _ui_specHz(width, sizeof(width), step * SPECTRUM_BINS);
-    pos.y = 20;
+    pos.y = yWidth;
     gfx_print(pos, FONT_SIZE_5PT, TEXT_ALIGN_CENTER, mdMuted,
               "%s wide  step %s", width, text);
 
     /* The graph, two pixels a point */
-    const uint16_t top = 24, bottom = 101;
     const uint16_t barW = CONFIG_SCREEN_WIDTH / SPECTRUM_BINS;
     const uint16_t left = (CONFIG_SCREEN_WIDTH - barW * SPECTRUM_BINS) / 2;
     int peak = _ui_spectrumPeak(&s);
@@ -901,7 +1001,7 @@ void _ui_drawSpectrum(ui_state_t *ui_state)
     uint32_t half = step * (SPECTRUM_BINS / 2);
     uint32_t lo = ui_state->spec_center - half;
     uint32_t hi = ui_state->spec_center + half;
-    pos.y = 110;
+    pos.y = yEdges;
     pos.x = 1;
     gfx_print(pos, FONT_SIZE_5PT, TEXT_ALIGN_LEFT, mdMuted, "%lu.%03lu",
               (unsigned long)(lo / 1000000),
@@ -913,7 +1013,14 @@ void _ui_drawSpectrum(ui_state_t *ui_state)
 
     /* The strongest signal, which green tunes to */
     pos.x = 0;
-    pos.y = 124;
+    pos.y = yPeak;
+#ifdef CONFIG_UI_STATUS_BAR
+    bool sweeping = !current || peak < 0;
+    _ui_framePill(sweeping ? UI_PILL_SCAN : UI_PILL_IDLE);
+    _ui_frameMode("Spectrum");
+    _ui_frameKeys(sweeping ? NULL : "Tune to peak", "Back");
+    _ui_frameDraw(ui_state);
+#endif
     if (!current || peak < 0) {
         gfx_print(pos, FONT_SIZE_6PT, TEXT_ALIGN_CENTER, mdMuted,
                   "sweeping...");
@@ -939,8 +1046,15 @@ void _ui_drawBcast(ui_state_t *ui_state)
 
     bcast_get(&st);
     gfx_clearScreen();
+#ifdef CONFIG_UI_STATUS_BAR
+    /* Named on the status bar, drawn at the end */
+    _ui_frameMode("FM radio");
+    _ui_frameKeys((ui_state->bcast_digits[0] != '\0') ? "Go" : NULL,
+                  (ui_state->bcast_digits[0] != '\0') ? "Clear" : "Back");
+#else
     gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER, color_white,
               "FM radio");
+#endif
     _ui_mdLines(&big, &small);
     point_t l1 = layout.line1_pos;
 #if CONFIG_SCREEN_HEIGHT > 127
@@ -952,6 +1066,9 @@ void _ui_drawBcast(ui_state_t *ui_state)
                       mdMuted);
         gfx_print(small, FONT_SIZE_6PT, TEXT_ALIGN_CENTER, mdMuted,
                   "side key + 5 changes mode");
+#ifdef CONFIG_UI_STATUS_BAR
+        _ui_frameDraw(ui_state);
+#endif
         return;
     }
 
@@ -963,9 +1080,15 @@ void _ui_drawBcast(ui_state_t *ui_state)
     /* The saved station this is, top left */
     for (int i = 0; i < BCAST_PRESETS; i++) {
         if (last_state.settings.bcastPreset[i] == unit) {
+#ifdef CONFIG_UI_STATUS_BAR
+            char note[12];
+            snprintf(note, sizeof(note), "Preset %d", i + 1);
+            _ui_frameNote(note, true);
+#else
             point_t p = { layout.horizontal_pad, layout.top_pos.y };
             gfx_print(p, layout.top_font, TEXT_ALIGN_LEFT, yellow_fab413, "%d",
                       i + 1);
+#endif
             break;
         }
     }
@@ -1003,6 +1126,14 @@ void _ui_drawBcast(ui_state_t *ui_state)
     unsigned rssi = st.rssi;
     _ui_mdMeter("SIG", rssi, 80, _ui_mdTraffic(rssi, 40, 20), 0, "SNR", st.snr,
                 15, mdGroup);
+#ifdef CONFIG_UI_STATUS_BAR
+    if (st.state == BCAST_SEEKING)
+        _ui_framePill(UI_PILL_SCAN);
+    char snr[12];
+    snprintf(snr, sizeof(snr), "SNR %u", st.snr);
+    _ui_frameCentre(snr);
+    _ui_frameDraw(ui_state);
+#endif
 }
 #endif
 
@@ -1079,6 +1210,19 @@ static void _ui_mdId(char *buf, size_t len, uint32_t id)
         snprintf(buf, len, "%lu", (unsigned long)id);
 }
 
+/** The radio talking: its name from the list, else ID 3021234 */
+static void _ui_mdSrc(char *buf, size_t len, uint32_t id)
+{
+    const char *name = NULL;
+#ifdef CONFIG_CHLIST
+    name = chlist_dmrName(id);
+#endif
+    if (name != NULL)
+        snprintf(buf, len, "%s", name);
+    else
+        snprintf(buf, len, "ID %lu", (unsigned long)id);
+}
+
 /** Who a call is to: TG 3020, or the radio called */
 static void _ui_mdCallDst(char *buf, size_t len, const struct dmrCall *c)
 {
@@ -1104,6 +1248,40 @@ static const char *_ui_mdSlotName(uint8_t slot)
             return "Simplex";
     }
 }
+
+#ifdef CONFIG_UI_STATUS_BAR
+/**
+ * The state of a call on its card: the privacy in orange with a lock, else
+ * how long it talks in amber with a speaker, else ended.
+ */
+static void _ui_mdCardState(struct uiCallCard *card, char *buf, size_t len,
+                            const char *privacy, bool active, long long ms)
+{
+    if (privacy != NULL) {
+        card->state = privacy;
+        card->stateColor = mdWarn;
+        card->lock = true;
+    } else if (active) {
+        _ui_mdDuration(buf, len, ms);
+        card->state = buf;
+        card->stateColor = mdTalk;
+        card->speaker = true;
+    } else {
+        card->state = "Ended";
+        card->stateColor = mdMuted;
+    }
+}
+
+/** What a call is, on the first line of its card */
+static const char *_ui_mdCardLabel(bool emergency, bool ids, bool group)
+{
+    if (emergency)
+        return "EMERGENCY";
+    if (!ids)
+        return "VOICE";
+    return group ? "GROUP CALL" : "PRIVATE CALL";
+}
+#endif
 
 /** The DMR filters, in the top bar, yellow while they hide calls */
 static void _ui_drawDmrTop(void)
@@ -1198,6 +1376,45 @@ static void _ui_drawDmrTx(bool memory, long long since)
     encrypted = memory && chlist_dmrKey(last_state.channel_index, key, &keyId);
 #endif
 
+#ifdef CONFIG_UI_STATUS_BAR
+    {
+        /* As a call heard: who is called, as whom, on what, how long */
+        uint32_t tg = dmrTx_talkgroup(last_state.settings.dmrTxTg);
+        char dst[24], src[24], place[40], d[24];
+        const char *name = NULL;
+        snprintf(dst, sizeof(dst), "TG %lu", (unsigned long)tg);
+#ifdef CONFIG_CHLIST
+        name = chlist_dmrName(tg);
+#endif
+        _ui_mdId(src, sizeof(src), dmrTx_radioId(last_state.settings.dmrTxId));
+        _ui_mdFreq(freq, sizeof(freq), ch->tx_frequency);
+        snprintf(place, sizeof(place), "%.16s  CC %u", memory ? ch->name : freq,
+                 dmrTx_colourCode(last_state.settings.dmrTxCc));
+        _ui_mdDuration(d, sizeof(d), getTick() - since);
+        struct uiCallCard card = {
+            .label = encrypted ? "ENCRYPTED TX" : "TRANSMITTING",
+            .labelColor = encrypted ? mdWarn : mdTx,
+            .state = d,
+            .stateColor = encrypted ? mdWarn : mdTx,
+            .lock = encrypted,
+            .dst = dst,
+            .dstColor = mdTx,
+            .name = name,
+            .src = src,
+            .place = place,
+        };
+        _ui_drawCallCard(&card);
+        _ui_mdMeter("PWR", ch->power / 100, 50, mdTx, 0, "MIC", _ui_micBar(),
+                    255, mdTx);
+        (void)text;
+        (void)l1;
+        (void)l2;
+        (void)l3;
+        (void)l4;
+        return;
+    }
+#endif
+
     /* Line 1: the talkgroup called, large */
     point_t sym = l1;
     sym.y -= (gfx_getFontHeight(FONT_SIZE_12PT)
@@ -1278,6 +1495,44 @@ void _ui_drawDmrMain(ui_state_t *ui_state, bool memory)
     const struct dmrStatusCall *sc = dmr_shownCall(&ds, now);
     if (sc != NULL) {
         const struct dmrCall *c = &sc->call;
+#ifdef CONFIG_UI_STATUS_BAR
+        {
+            bool emergency = c->ids && (c->options & DMR_OPT_EMERGENCY);
+            char dst[24], src[32], place[40], state[24];
+            const char *name = NULL;
+            _ui_framePill(UI_PILL_CALL);
+            if (c->ids) {
+                snprintf(dst, sizeof(dst), "%s %lu", c->group ? "TG" : "To",
+                         (unsigned long)c->dst);
+#ifdef CONFIG_CHLIST
+                name = chlist_dmrName(c->dst);
+#endif
+                _ui_mdId(src, sizeof(src), c->src);
+            } else {
+                snprintf(dst, sizeof(dst), "Voice");
+            }
+            snprintf(place, sizeof(place), "%s  CC %u%s",
+                     _ui_mdSlotName(c->slot), c->colourCode,
+                     c->lateEntry ? "  late" : "");
+            struct uiCallCard card = {
+                .label = _ui_mdCardLabel(emergency, c->ids, c->group),
+                .labelColor = emergency ? mdTx :
+                              c->group  ? mdGroup :
+                                          mdPrivate,
+                .dst = dst,
+                .dstColor = emergency ? mdTx : mdCalled,
+                .name = name,
+                .src = c->ids ? src : NULL,
+                .place = place,
+            };
+            _ui_mdCardState(&card, state, sizeof(state),
+                            c->encrypted ? "Encrypted" : NULL, sc->active,
+                            now - sc->start);
+            _ui_drawCallCard(&card);
+            _ui_drawDmrMeter(&ds);
+            return;
+        }
+#endif
         point_t l1 = layout.line1_pos, l2 = layout.line2_pos;
         point_t l3 = layout.line3_pos, l4 = layout.line4_pos;
 #if CONFIG_SCREEN_HEIGHT > 127
@@ -1303,7 +1558,7 @@ void _ui_drawDmrMain(ui_state_t *ui_state, bool memory)
         gfx_drawSymbol(l2, layout.line2_symbol_size, TEXT_ALIGN_LEFT,
                        color_white, SYMBOL_CALL_MADE);
         if (c->ids) {
-            _ui_mdId(text, sizeof(text), c->src);
+            _ui_mdSrc(text, sizeof(text), c->src);
             gfx_print(l2, layout.line2_font, TEXT_ALIGN_CENTER, color_white,
                       "%s", text);
         } else
@@ -1352,8 +1607,11 @@ void _ui_drawDmrMain(ui_state_t *ui_state, bool memory)
     /* The mode first, as the "D" of the large line was */
     struct mdPiece p[4];
     size_t n = 0;
+#ifndef CONFIG_UI_STATUS_BAR
+    /* The mode: on the status bar when there is one */
     snprintf(p[n].text, sizeof(p[n].text), "DMR");
     p[n++].color = mdMuted;
+#endif
     if (ds.nRecent > 0) {
         /* Who was heard last: the caller, by name if a contact */
         char age[16];
@@ -1361,7 +1619,7 @@ void _ui_drawDmrMain(ui_state_t *ui_state, bool memory)
             _ui_mdId(p[n].text, sizeof(p[n].text), ds.recent[0].call.src);
         else
             _ui_mdCallDst(p[n].text, sizeof(p[n].text), &ds.recent[0].call);
-        p[n++].color = mdGroup;
+        p[n++].color = mdHeard;
         _ui_mdAge(age, sizeof(age), now - ds.recent[0].last);
         snprintf(p[n].text, sizeof(p[n].text), "%s ago", age);
         p[n++].color = mdMuted;
@@ -1374,7 +1632,12 @@ void _ui_drawDmrMain(ui_state_t *ui_state, bool memory)
         snprintf(p[n].text, sizeof(p[n].text), "CC %u", ds.colourCode);
         p[n++].color = mdPlace;
     }
-    n = _ui_mdFitHeard(p, n);
+#ifdef CONFIG_UI_STATUS_BAR
+    /* No mode piece: the caller is first, and stays */
+    n = _ui_mdFitHeard(p, n, false);
+#else
+    n = _ui_mdFitHeard(p, n, true);
+#endif
     _ui_mdPieces(l1, FONT_SIZE_6PT, p, n);
 
     uint32_t hz = (ds.tunedHz != 0) ? ds.tunedHz :
@@ -1420,6 +1683,34 @@ void _ui_drawDmrMain(ui_state_t *ui_state, bool memory)
 
     _ui_drawDmrMeter(&ds);
 }
+
+#if defined(CONFIG_NXDN_RX) || defined(CONFIG_P25_RX)
+/**
+ * The name of the memory channel a trunked follower roamed to, when it is
+ * not the channel selected; the selected one's name otherwise. Looked up
+ * once per frequency.
+ */
+static const char *_ui_trunkSiteName(uint32_t hz)
+{
+    static uint32_t cachedHz;
+    static char cached[sizeof(last_state.channel.name)];
+    channel_t ch;
+
+    if (hz == 0 || hz == last_state.channel.rx_frequency)
+        return last_state.channel.name;
+    if (hz != cachedHz) {
+        cachedHz = hz;
+        cached[0] = '\0';
+        for (uint16_t i = 0; cps_readChannel(&ch, i) == 0; i++) {
+            if (ch.rx_frequency == hz) {
+                snprintf(cached, sizeof(cached), "%s", ch.name);
+                break;
+            }
+        }
+    }
+    return (cached[0] != '\0') ? cached : last_state.channel.name;
+}
+#endif
 
 #ifdef CONFIG_NXDN_RX
 /** Who an NXDN call is to: TG 100, or the unit called */
@@ -1506,6 +1797,46 @@ static void _ui_drawNxdnTx(bool memory, long long since)
     l4.y -= 3;
 #endif
 
+#ifdef CONFIG_UI_STATUS_BAR
+    {
+        /* As a call heard: who is called, as whom, on what, how long */
+        uint16_t tg = nxdnTx_talkgroup(last_state.settings.nxdnTxTg);
+        char dst[24], place[40], d[24];
+        const char *name = NULL;
+        snprintf(dst, sizeof(dst), "TG %u", tg);
+#ifdef CONFIG_CHLIST
+        name = chlist_nxdnName(tg);
+#endif
+        _ui_nxdnUnit(id, sizeof(id),
+                     nxdnTx_unitId(last_state.settings.nxdnTxId));
+        _ui_mdFreq(freq, sizeof(freq), ch->tx_frequency);
+        snprintf(place, sizeof(place), "%.16s  RAN %u",
+                 memory ? ch->name : freq,
+                 nxdnTx_ran(last_state.settings.nxdnTxRan));
+        _ui_mdDuration(d, sizeof(d), getTick() - since);
+        struct uiCallCard card = {
+            .label = "TRANSMITTING",
+            .labelColor = mdTx,
+            .state = d,
+            .stateColor = mdTx,
+            .dst = dst,
+            .dstColor = mdTx,
+            .name = name,
+            .src = id,
+            .place = place,
+        };
+        _ui_drawCallCard(&card);
+        _ui_mdMeter("PWR", ch->power / 100, 50, mdTx, 0, "MIC", _ui_micBar(),
+                    255, mdTx);
+        (void)text;
+        (void)l1;
+        (void)l2;
+        (void)l3;
+        (void)l4;
+        return;
+    }
+#endif
+
     /* Line 1: the talkgroup called, large, by name if the list has it */
     point_t sym = l1;
     sym.y -= (gfx_getFontHeight(FONT_SIZE_12PT)
@@ -1581,6 +1912,52 @@ void _ui_drawNxdnMain(ui_state_t *ui_state, bool memory)
     const struct nxdnStatusCall *sc = nxdn_shownCall(&ns, now);
     if (sc != NULL) {
         const struct nxdnCall *c = &sc->call;
+#ifdef CONFIG_UI_STATUS_BAR
+        {
+            bool emergency = c->ids && c->emergency;
+            char dst[24], src[32], place[40], state[24];
+            const char *name = NULL;
+            _ui_framePill(UI_PILL_CALL);
+            if (c->ids) {
+                snprintf(dst, sizeof(dst), "%s %u", c->group ? "TG" : "To",
+                         c->dst);
+#ifdef CONFIG_CHLIST
+                name = chlist_nxdnName(c->dst);
+#endif
+                _ui_nxdnUnit(src, sizeof(src), c->src);
+            } else {
+                snprintf(dst, sizeof(dst), "Voice");
+            }
+            if (ns.followHz != 0) {
+                _ui_mdFreq(freq, sizeof(freq), ns.followHz);
+                snprintf(place, sizeof(place), "RAN %u  %s", c->ran, freq);
+            } else if (c->ranKnown) {
+                snprintf(place, sizeof(place), "RAN %u%s", c->ran,
+                         c->lateEntry ? "  late" : "");
+            } else {
+                snprintf(place, sizeof(place), "NXDN%s",
+                         c->lateEntry ? "  late" : "");
+            }
+            struct uiCallCard card = {
+                .label = _ui_mdCardLabel(emergency, c->ids, c->group),
+                .labelColor = emergency ? mdTx :
+                              c->group  ? mdGroup :
+                                          mdPrivate,
+                .dst = dst,
+                .dstColor = emergency ? mdTx : mdCalled,
+                .name = name,
+                .src = c->ids ? src : NULL,
+                .place = place,
+            };
+            bool enc = c->ids && c->cipher != NXDN_CIPHER_NONE;
+            _ui_mdCardState(&card, state, sizeof(state),
+                            enc ? _ui_nxdnCipher(c->cipher) : NULL, sc->active,
+                            now - sc->start);
+            _ui_drawCallCard(&card);
+            _ui_drawNxdnMeter(&ns);
+            return;
+        }
+#endif
         point_t l1 = layout.line1_pos, l2 = layout.line2_pos;
         point_t l3 = layout.line3_pos, l4 = layout.line4_pos;
 #if CONFIG_SCREEN_HEIGHT > 127
@@ -1665,7 +2042,7 @@ void _ui_drawNxdnMain(ui_state_t *ui_state, bool memory)
             _ui_nxdnUnit(p[n].text, sizeof(p[n].text), ns.recent[0].call.src);
         else
             snprintf(p[n].text, sizeof(p[n].text), "Voice");
-        p[n++].color = mdGroup;
+        p[n++].color = mdHeard;
         _ui_mdAge(age, sizeof(age), now - ns.recent[0].last);
         snprintf(p[n].text, sizeof(p[n].text), "%s ago", age);
         p[n++].color = mdMuted;
@@ -1677,21 +2054,33 @@ void _ui_drawNxdnMain(ui_state_t *ui_state, bool memory)
         snprintf(p[n].text, sizeof(p[n].text), "RAN %u", ns.ran);
         p[n++].color = mdPlace;
     }
-    n = _ui_mdFitHeard(p, n);
+    n = _ui_mdFitHeard(p, n, true);
     _ui_mdPieces(l1, FONT_SIZE_6PT, p, n);
 
     uint32_t hz = (ns.tunedHz != 0) ? ns.tunedHz :
                                       last_state.channel.rx_frequency;
     _ui_mdFreq(freq, sizeof(freq), hz);
 
+    /* Roamed to another site of the list: its channel's name */
     if (memory)
         _ui_mdBigLine(big, FONT_SIZE_16PT, 0, NULL, color_white,
-                      last_state.channel.name, color_white);
+                      ns.control ? _ui_trunkSiteName(hz) :
+                                   last_state.channel.name,
+                      color_white);
     else
         _ui_mdBigFreq(big, hz, color_white);
 
+#ifdef CONFIG_UI_STATUS_BAR
+    if (ns.searching)
+        _ui_framePill(UI_PILL_SCAN);
+#endif
     if (_ui_mdScanText(ui_state, memory, text, sizeof(text))) {
         _ui_mdSmallLine(small, yellow_fab413, text);
+    } else if (ns.searching) {
+        _ui_mdSmallLine(small, yellow_fab413, "Searching sites");
+    } else if (memory && ns.control && hz != last_state.channel.rx_frequency) {
+        snprintf(text, sizeof(text), "Roamed  %s", freq);
+        _ui_mdSmallLine(small, mdMuted, text);
     } else if (memory) {
         snprintf(text, sizeof(text), "Ch %u  %s", last_state.channel_number,
                  freq);
@@ -1705,6 +2094,324 @@ void _ui_drawNxdnMain(ui_state_t *ui_state, bool memory)
 }
 #endif /* CONFIG_NXDN_RX */
 
+#ifdef CONFIG_P25_RX
+/** Who a P25 call is to: the talkgroup's name from the list (P25_TG),
+ *  TG 100, or the unit called */
+static void _ui_p25CallDst(char *buf, size_t len, const struct p25Call *c)
+{
+    const char *name = NULL;
+#ifdef CONFIG_CHLIST
+    if ((c->ids || c->dstKnown) && c->group)
+        chlist_p25Talkgroup(c->dst, &name, NULL, NULL, NULL);
+#endif
+    if (!c->ids && !c->dstKnown)
+        snprintf(buf, len, "Voice");
+    else if (name != NULL)
+        snprintf(buf, len, "%s", name);
+    else
+        snprintf(buf, len, "%s %lu", c->group ? "TG" : "To",
+                 (unsigned long)c->dst);
+}
+
+/** A P25 encryption algorithm as shown */
+static const char *_ui_p25Alg(uint8_t alg)
+{
+    switch (alg) {
+        case 0x81:
+            return "DES";
+        case 0x83:
+            return "3DES";
+        case 0x84:
+            return "AES";
+        case 0xAA:
+            return "ADP";
+        default:
+            return "Encrypted";
+    }
+}
+
+/* The Phase 2 call closed with red: its talkgroup and channel, kept while
+ * it is granted again and again, forgotten once it is not shown */
+static uint32_t p25ClosedDst, p25ClosedHz;
+
+static bool _ui_p25TdmaClosed(const struct p25TdmaCall *t)
+{
+    return (t->grant.dst == p25ClosedDst) && (t->hz == p25ClosedHz);
+}
+
+/**
+ * Red on the main screen with no call: close the Phase 2 call shown (granted,
+ * not followed).
+ *
+ * @return true if one was closed.
+ */
+bool _ui_p25ClosePopup(void)
+{
+    struct p25Status ps;
+    p25_getStatus(&ps);
+    const struct p25TdmaCall *tdma = p25_shownTdma(&ps, getTick());
+    if (tdma == NULL || _ui_p25TdmaClosed(tdma))
+        return false;
+    p25ClosedDst = tdma->grant.dst;
+    p25ClosedHz = tdma->hz;
+    return true;
+}
+
+/** The P25 meter: signal and decoding quality, as DMR's */
+static void _ui_drawP25Meter(const struct p25Status *ps)
+{
+    unsigned slevel = rssiToSlevel(last_state.rssi);
+    unsigned quality = 0;
+
+    if (ps->locked && ps->symbolError < 40)
+        quality = (ps->symbolError <= 12) ? 255 :
+                                            (40 - ps->symbolError) * 255 / 28;
+    _ui_mdMeter("SIG", slevel, 11, _ui_mdTraffic(slevel, 7, 4), 0, "DEC",
+                quality, 255, _ui_mdTraffic(quality, 170, 90));
+}
+
+/**
+ * P25 main screen, as NXDN's. During a call: the group or unit called
+ * large, the talking unit, the NAC (and the voice channel of a call
+ * followed from a control channel), and how long it has been talking.
+ * Else: the last call heard ("P25 CC" on a control channel), the channel
+ * or frequency large, and below it the frequency, or the Phase 2 call
+ * granted last (not followed: its frequency and slot).
+ */
+void _ui_drawP25Main(ui_state_t *ui_state, bool memory)
+{
+    struct p25Status ps;
+    long long now = getTick();
+    char text[40], freq[16];
+
+    p25_getStatus(&ps);
+
+    const struct p25StatusCall *sc = p25_shownCall(&ps, now);
+    if (sc != NULL) {
+        const struct p25Call *c = &sc->call;
+#ifdef CONFIG_UI_STATUS_BAR
+        {
+            bool known = c->ids || c->dstKnown;
+            char dst[24], src[24], place[40], state[24];
+            const char *name = NULL;
+            _ui_framePill(UI_PILL_CALL);
+            if (known) {
+                snprintf(dst, sizeof(dst), "%s %lu", c->group ? "TG" : "To",
+                         (unsigned long)c->dst);
+#ifdef CONFIG_CHLIST
+                if (c->group)
+                    chlist_p25Talkgroup(c->dst, &name, NULL, NULL, NULL);
+#endif
+            } else {
+                snprintf(dst, sizeof(dst), "Voice");
+            }
+            bool srcKnown = c->ids && c->src != 0;
+            snprintf(src, sizeof(src), "ID %lu", (unsigned long)c->src);
+            if (ps.followHz != 0 && ps.followTdma) {
+                _ui_mdFreq(freq, sizeof(freq), ps.followHz);
+                snprintf(place, sizeof(place), "Ph2 TS%u  %s",
+                         ps.followSlot + 1u, freq);
+            } else if (ps.followHz != 0) {
+                _ui_mdFreq(freq, sizeof(freq), ps.followHz);
+                snprintf(place, sizeof(place), "NAC %03X  %s", c->nac, freq);
+            } else {
+                snprintf(place, sizeof(place), "NAC %03X%s", c->nac,
+                         c->lateEntry ? "  late" : "");
+            }
+            struct uiCallCard card = {
+                .label = _ui_mdCardLabel(c->emergency, known, c->group),
+                .labelColor = c->emergency ? mdTx :
+                              c->group     ? mdGroup :
+                                             mdPrivate,
+                .dst = dst,
+                .dstColor = c->emergency ? mdTx : mdCalled,
+                .name = name,
+                .src = srcKnown ? src : NULL,
+                .place = place,
+            };
+            bool enc = c->encKnown && c->encrypted;
+            _ui_mdCardState(&card, state, sizeof(state),
+                            enc ? _ui_p25Alg(c->algId) : NULL, sc->active,
+                            now - sc->start);
+            _ui_drawCallCard(&card);
+            _ui_drawP25Meter(&ps);
+            return;
+        }
+#endif
+        point_t l1 = layout.line1_pos, l2 = layout.line2_pos;
+        point_t l3 = layout.line3_pos, l4 = layout.line4_pos;
+#if CONFIG_SCREEN_HEIGHT > 127
+        l1.y += 3;
+        l2.y += 1;
+        l3.y -= 1;
+        l4.y -= 3;
+#endif
+        bool emergency = c->emergency;
+        color_t dstColor = emergency ? mdTx : mdGroup;
+
+        point_t sym = l1;
+        sym.y -= (gfx_getFontHeight(FONT_SIZE_12PT)
+                  - gfx_getFontHeight(layout.line1_font))
+               / 2;
+        gfx_drawSymbol(sym, layout.line1_symbol_size, TEXT_ALIGN_LEFT, dstColor,
+                       SYMBOL_CALL_RECEIVED);
+        _ui_p25CallDst(text, sizeof(text), c);
+        _ui_mdBigLine(l1, FONT_SIZE_12PT,
+                      gfx_getFontHeight(layout.line1_font) + 2, NULL, dstColor,
+                      text, dstColor);
+
+        gfx_drawSymbol(l2, layout.line2_symbol_size, TEXT_ALIGN_LEFT,
+                       color_white, SYMBOL_CALL_MADE);
+        if (c->ids && c->src != 0)
+            gfx_print(l2, layout.line2_font, TEXT_ALIGN_CENTER, color_white,
+                      "ID %lu", (unsigned long)c->src);
+        else
+            gfx_print(l2, layout.line2_font, TEXT_ALIGN_CENTER, mdMuted,
+                      "unknown");
+
+        if (ps.followHz != 0 && ps.followTdma) {
+            /* Followed to a Phase 2 channel: its slot */
+            _ui_mdFreq(freq, sizeof(freq), ps.followHz);
+            snprintf(text, sizeof(text), "Ph2 TS%u  %s", ps.followSlot + 1u,
+                     freq);
+        } else if (ps.followHz != 0) {
+            /* Followed from a control channel: the voice channel */
+            _ui_mdFreq(freq, sizeof(freq), ps.followHz);
+            snprintf(text, sizeof(text), "NAC %03X  %s", c->nac, freq);
+        } else
+            snprintf(text, sizeof(text), "P25  NAC %03X%s", c->nac,
+                     c->lateEntry ? "  late" : "");
+        gfx_print(l3, layout.line3_font, TEXT_ALIGN_CENTER, mdPlace, "%s",
+                  text);
+
+        if (emergency) {
+            gfx_print(l4, layout.line4_font, TEXT_ALIGN_CENTER, mdTx,
+                      "Emergency");
+        } else if (c->encKnown && c->encrypted) {
+            gfx_drawSymbol(l4, layout.line4_symbol_size, TEXT_ALIGN_LEFT,
+                           mdWarn, SYMBOL_LOCK);
+            gfx_print(l4, layout.line4_font, TEXT_ALIGN_CENTER, mdWarn, "%s",
+                      _ui_p25Alg(c->algId));
+        } else if (sc->active) {
+            char d[24];
+            _ui_mdDuration(d, sizeof(d), now - sc->start);
+            gfx_print(l4, layout.line4_font, TEXT_ALIGN_CENTER, mdTalk,
+                      "Voice %s", d);
+        } else {
+            gfx_print(l4, layout.line4_font, TEXT_ALIGN_CENTER, mdMuted,
+                      "Ended");
+        }
+        _ui_drawP25Meter(&ps);
+        return;
+    }
+
+    /*
+     * No call. Line 1: the last call heard and how long ago, else what the
+     * radio hears (no signal, a signal that is not P25, a control channel
+     * with no calls yet)
+     */
+    point_t big, small;
+    point_t l1 = layout.line1_pos;
+#if CONFIG_SCREEN_HEIGHT > 127
+    l1.y += 2;
+#endif
+    _ui_mdLines(&big, &small);
+
+    unsigned slevel = rssiToSlevel(last_state.rssi);
+    struct mdPiece p[4];
+    size_t n = 0;
+    if (ps.nRecent > 0) {
+        char age[16];
+        snprintf(p[n].text, sizeof(p[n].text), "Last");
+        p[n++].color = mdMuted;
+        _ui_p25CallDst(p[n].text, sizeof(p[n].text), &ps.recent[0].call);
+        p[n++].color = mdHeard;
+        _ui_mdAge(age, sizeof(age), now - ps.recent[0].last);
+        snprintf(p[n].text, sizeof(p[n].text), "%s ago", age);
+        p[n++].color = mdMuted;
+    } else if (ps.locked) {
+        snprintf(p[n].text, sizeof(p[n].text),
+                 ps.control ? "Control channel" : "P25 carrier");
+        p[n++].color = mdPlace;
+        snprintf(p[n].text, sizeof(p[n].text), "no calls yet");
+        p[n++].color = mdMuted;
+    } else if (slevel >= 2) {
+        snprintf(p[n].text, sizeof(p[n].text), "Signal S%u", slevel);
+        p[n++].color = mdWarn;
+        snprintf(p[n].text, sizeof(p[n].text), "not P25");
+        p[n++].color = mdMuted;
+    } else {
+        snprintf(p[n].text, sizeof(p[n].text), "No signal");
+        p[n++].color = mdMuted;
+    }
+    n = _ui_mdFitHeard(p, n, true);
+    _ui_mdPieces(l1, FONT_SIZE_6PT, p, n);
+
+    uint32_t hz = (ps.tunedHz != 0) ? ps.tunedHz :
+                                      last_state.channel.rx_frequency;
+    _ui_mdFreq(freq, sizeof(freq), hz);
+
+    /* Roamed to another site of the list: its channel's name */
+    if (memory)
+        _ui_mdBigLine(big, FONT_SIZE_16PT, 0, NULL, color_white,
+                      ps.control ? _ui_trunkSiteName(hz) :
+                                   last_state.channel.name,
+                      color_white);
+    else
+        _ui_mdBigFreq(big, hz, color_white);
+
+    /*
+     * Below it: a Phase 2 call not followed, the channel (memory mode), the
+     * site of a control channel, or the NAC of a carrier
+     */
+    const struct p25TdmaCall *tdma = p25_shownTdma(&ps, now);
+    if (tdma == NULL) {
+        p25ClosedDst = 0;
+        p25ClosedHz = 0;
+    } else if (_ui_p25TdmaClosed(tdma)) {
+        tdma = NULL;
+    }
+#ifdef CONFIG_UI_STATUS_BAR
+    if (ps.searching)
+        _ui_framePill(UI_PILL_SCAN);
+#endif
+    if (_ui_mdScanText(ui_state, memory, text, sizeof(text))) {
+        _ui_mdSmallLine(small, yellow_fab413, text);
+    } else if (ps.searching) {
+        _ui_mdSmallLine(small, yellow_fab413, "Searching sites");
+    } else if (tdma != NULL) {
+        struct p25Call c = { 0 };
+        c.ids = true;
+        c.group = tdma->grant.group;
+        c.dst = tdma->grant.dst;
+        char dst[24];
+        _ui_p25CallDst(dst, sizeof(dst), &c);
+        snprintf(text, sizeof(text), "Ph2 %s  TS%u", dst, tdma->slot + 1u);
+        _ui_mdFit(text, layout.line4_font,
+                  CONFIG_SCREEN_WIDTH - 2 * layout.horizontal_pad);
+        _ui_mdSmallLine(small, mdWarn, text);
+    } else if (memory && ps.control && hz != last_state.channel.rx_frequency) {
+        snprintf(text, sizeof(text), "Roamed  %s", freq);
+        _ui_mdSmallLine(small, mdMuted, text);
+    } else if (memory) {
+        snprintf(text, sizeof(text), "Ch %u  %s", last_state.channel_number,
+                 freq);
+        _ui_mdSmallLine(small, mdMuted, text);
+    } else if (ps.control && ps.siteKnown) {
+        snprintf(text, sizeof(text), "P25 trunked  site %u%s", ps.site,
+                 ps.tdmaSite ? "  Ph2" : "");
+        _ui_mdSmallLine(small, mdMuted, text);
+    } else if (ps.locked && ps.nacKnown) {
+        snprintf(text, sizeof(text), "P25  NAC %03X", ps.nac);
+        _ui_mdSmallLine(small, mdMuted, text);
+    } else {
+        _ui_mdSmallLine(small, mdMuted, "P25");
+    }
+
+    _ui_drawP25Meter(&ps);
+}
+#endif /* CONFIG_P25_RX */
+
 /**
  * Recent DMR calls, newest first: who was called, the talking radio, the
  * timeslot and how long ago. Up and Down scroll.
@@ -1716,12 +2423,23 @@ void _ui_drawDmrRecent(ui_state_t *ui_state)
 
     dmr_getStatus(&ds);
     gfx_clearScreen();
+#ifdef CONFIG_UI_STATUS_BAR
+    /* The status bar names the list, the footer what red does */
+    _ui_frameMode("DMR calls");
+    _ui_frameKeys(NULL, "Back");
+    const uint16_t bottom = UI_FOOTER_Y;
+#else
     gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER, color_white,
               "DMR calls");
+    const uint16_t bottom = CONFIG_SCREEN_HEIGHT;
+#endif
 
     if (ds.nRecent == 0) {
         gfx_print(layout.line3_pos, layout.line3_font, TEXT_ALIGN_CENTER,
                   mdMuted, "None yet");
+#ifdef CONFIG_UI_STATUS_BAR
+        _ui_frameDraw(ui_state);
+#endif
         return;
     }
 
@@ -1735,7 +2453,8 @@ void _ui_drawDmrRecent(ui_state_t *ui_state)
     point_t pos = { layout.horizontal_pad, (uint16_t)(layout.top_h + h + 4) };
 
     for (uint8_t i = first; i < ds.nRecent; i++) {
-        if (pos.y + hs + 2 > CONFIG_SCREEN_HEIGHT)
+        /* The row's second line must end above the bottom */
+        if (pos.y + 2 * hs + 5 > bottom)
             break;
         const struct dmrStatusCall *r = &ds.recent[i];
         char dst[24], age[16], line[40];
@@ -1743,7 +2462,7 @@ void _ui_drawDmrRecent(ui_state_t *ui_state)
         _ui_mdCallDst(dst, sizeof(dst), &r->call);
         _ui_mdAge(age, sizeof(age), now - r->last);
         gfx_print(pos, FONT_SIZE_8PT, TEXT_ALIGN_LEFT,
-                  r->call.encrypted ? mdWarn : mdGroup, "%s", dst);
+                  r->call.encrypted ? mdWarn : mdCalled, "%s", dst);
         gfx_print(pos, FONT_SIZE_6PT, TEXT_ALIGN_RIGHT, mdMuted, "%s", age);
 
         point_t sub = { pos.x, (uint16_t)(pos.y + hs + 3) };
@@ -1757,6 +2476,9 @@ void _ui_drawDmrRecent(ui_state_t *ui_state)
         gfx_print(sub, FONT_SIZE_6PT, TEXT_ALIGN_LEFT, mdMuted, "%s", line);
         pos.y += row;
     }
+#ifdef CONFIG_UI_STATUS_BAR
+    _ui_frameDraw(ui_state);
+#endif
 }
 
 #endif /* CONFIG_DMR_RX */

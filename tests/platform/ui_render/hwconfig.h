@@ -20,6 +20,7 @@
 /* Shortcut menu drawn as a grid shaped like the keypad */
 #define CONFIG_UI_MACRO_GRID
 #define CONFIG_UI_FM_SCREEN
+#define CONFIG_UI_STATUS_BAR
 #define CONFIG_VOLUME_NOT_READ
 #define CONFIG_ROGER_BEEP
 #define CONFIG_DCS
@@ -37,6 +38,7 @@
 #define CONFIG_DMR_RX
 #define CONFIG_DMR_TX
 #define CONFIG_NXDN_RX
+#define CONFIG_P25_RX
 #define CONFIG_TETRA_LOG
 #define CONFIG_TETRA_AFC
 #define CONFIG_BAT_LIION

@@ -94,6 +94,9 @@
 #ifdef CONFIG_NXDN_RX
 #include "protocols/NXDN/NxdnStatus.h"
 #endif
+#ifdef CONFIG_P25_RX
+#include "protocols/P25/P25Status.h"
+#endif
 #ifdef CONFIG_DMR_TX
 #include "protocols/DMR/DmrTx.h"
 #endif
@@ -211,6 +214,9 @@ const char *settings_items[] =
 #ifdef CONFIG_NXDN_RX
     "NXDN",
 #endif
+#ifdef CONFIG_P25_RX
+    "P25",
+#endif
     "Accessibility",
     "Default Settings"
 };
@@ -256,6 +262,21 @@ const char *settings_radio_items[] =
 #ifdef CONFIG_SCAN
     "Scan resume",
     "Scan",
+#endif
+#ifdef CONFIG_M17
+    "M17 mode",
+#endif
+#ifdef CONFIG_TETRA
+    "TETRA mode",
+#endif
+#ifdef CONFIG_DMR_RX
+    "DMR mode",
+#endif
+#ifdef CONFIG_NXDN_RX
+    "NXDN mode",
+#endif
+#ifdef CONFIG_P25_RX
+    "P25 mode",
 #endif
 };
 
@@ -318,6 +339,18 @@ const char *settings_nxdn_items[] =
     "Unit ID",
     "Power",
 #endif
+#ifdef CONFIG_TETRA_CALLREC
+    "Save calls",
+#endif
+};
+#endif
+
+#ifdef CONFIG_P25_RX
+const char *settings_p25_items[] =
+{
+    "Follow calls",
+    "Encrypted",
+    "Talkgroups",
 #ifdef CONFIG_TETRA_CALLREC
     "Save calls",
 #endif
@@ -446,6 +479,9 @@ static const uint8_t settingsModeItems[] = { S_FM,
 #ifdef CONFIG_NXDN_RX
                                              S_NXDN,
 #endif
+#ifdef CONFIG_P25_RX
+                                             S_P25,
+#endif
                                            };
 static const uint8_t settingsModeOf[] = { OPMODE_FM,
 #ifdef CONFIG_M17
@@ -459,6 +495,9 @@ static const uint8_t settingsModeOf[] = { OPMODE_FM,
 #endif
 #ifdef CONFIG_NXDN_RX
                                           OPMODE_NXDN,
+#endif
+#ifdef CONFIG_P25_RX
+                                          OPMODE_P25,
 #endif
                                         };
 static const uint8_t settingsOtherItems[] = { S_RADIO, S_REPEATER,
@@ -509,6 +548,42 @@ uint8_t _ui_radioItemAt(uint8_t screen, uint8_t row)
     return (uint8_t)(row + REPEATER_ROWS);
 }
 
+uint8_t _ui_radioItemMode(uint8_t item)
+{
+    switch(item)
+    {
+#ifdef CONFIG_M17
+        case R_MODE_M17:
+            return OPMODE_M17;
+#endif
+#ifdef CONFIG_TETRA
+        case R_MODE_TETRA:
+            return OPMODE_TETRA;
+#endif
+#ifdef CONFIG_DMR_RX
+        case R_MODE_DMR:
+            return OPMODE_DMR;
+#endif
+#ifdef CONFIG_NXDN_RX
+        case R_MODE_NXDN:
+            return OPMODE_NXDN;
+#endif
+#ifdef CONFIG_P25_RX
+        case R_MODE_P25:
+            return OPMODE_P25;
+#endif
+        default:
+            return OPMODE_NONE;
+    }
+}
+
+bool _ui_modeOn(uint8_t mode)
+{
+    if((mode == OPMODE_FM) || (mode > 7))
+        return true;
+    return (state.settings.modesOff & (1u << mode)) == 0;
+}
+
 uint8_t _ui_radioRows(uint8_t screen)
 {
     if(screen == SETTINGS_REPEATER)
@@ -534,6 +609,9 @@ const uint8_t settings_dmr_num = sizeof(settings_dmr_items) / sizeof(settings_dm
 #endif
 #ifdef CONFIG_NXDN_RX
 const uint8_t settings_nxdn_num = sizeof(settings_nxdn_items) / sizeof(settings_nxdn_items[0]);
+#endif
+#ifdef CONFIG_P25_RX
+const uint8_t settings_p25_num = sizeof(settings_p25_items) / sizeof(settings_p25_items[0]);
 #endif
 const uint8_t settings_accessibility_num = sizeof(settings_accessibility_items)/sizeof(settings_accessibility_items[0]);
 #ifdef CONFIG_TETRA
@@ -579,7 +657,13 @@ static void _ui_calculateLayout(layout_t *layout)
 
     // Height and padding shown in diagram at beginning of file
     static const uint16_t top_h = 16;
+    #ifdef CONFIG_UI_STATUS_BAR
+    // The meter went to the status bar: the lines a little lower, nearer
+    // the middle of the room left above the soft key footer
+    static const uint16_t top_pad = 8;
+    #else
     static const uint16_t top_pad = 4;
+    #endif
     static const uint16_t line1_h = 20;
     static const uint16_t line2_h = 20;
     static const uint16_t line3_h = 20;
@@ -855,6 +939,12 @@ static bool _ui_freq_check_limits(freq_t freq)
            freq <= (hwinfo->uhf_maxFreq * 1000000))
         valid = true;
     }
+#ifdef CONFIG_RX_EXTRA_MIN_HZ
+    /* Receive tests outside the bands (the radio driver does not transmit
+     * there) */
+    if(freq >= CONFIG_RX_EXTRA_MIN_HZ && freq <= CONFIG_RX_EXTRA_MAX_HZ)
+        valid = true;
+#endif
     return valid;
 }
 
@@ -1059,6 +1149,7 @@ static void _ui_fsm_confirmVFOInput(bool *sync_rtx)
 #ifdef CONFIG_TETRA
 /* In ui_main.c */
 extern void _ui_tetraToggleLine1(void);
+extern bool _ui_tetraClosePopup(void);
 extern void _ui_drawTetraRecent(ui_state_t *ui_state);
 extern void _ui_drawTetraFieldTest(ui_state_t *ui_state);
 extern void _ui_drawSettingsTetra(ui_state_t *ui_state);
@@ -1162,7 +1253,8 @@ static keyboard_t tetraPendingKey;
 /**
  * Short press of # or *: next / previous talkgroup filter, or release a
  * held talkgroup. Of 0: recent calls. Of red: stop the call being heard,
- * or with none, search for the best signal.
+ * or with none, close the notice shown, or with none, search for the best
+ * signal.
  */
 static void _ui_tetraShortKey(keyboard_t key)
 {
@@ -1170,10 +1262,13 @@ static void _ui_tetraShortKey(keyboard_t key)
     {
         struct tetraStatus ts;
         tetra_getStatus(&ts);
-        /* A call shown, or its speech still playing out: stop it */
+        /* A call shown, or its speech still playing out: stop it (its
+         * talkgroup stays stopped on the cell a search moves to). Else a
+         * notice shown (an SDS, a cell move): close it. Else search for
+         * the best signal */
         if(ts.call || tetraSpeech_playing())
             tetraStatus_requestSkip();
-        else
+        else if(!_ui_tetraClosePopup())
             tetraStatus_requestSearch();
     }
     else if(key == KEY_0)
@@ -1182,6 +1277,7 @@ static void _ui_tetraShortKey(keyboard_t key)
         ui_state.menu_selected = 0;
         ui_state.calls_from_menu = false;
         _ui_callListMode(OPMODE_TETRA);
+        _ui_callForget();
         state.ui_screen = TETRA_RECENT;
     }
     else if(tetraIds_held() != 0)
@@ -1199,8 +1295,9 @@ static void _ui_tetraShortKey(keyboard_t key)
  * - long #: hold the current or last heard talkgroup, or release it;
  * - long *: switch line 1 between the last call heard and the signal;
  * - 0, on release: recent calls;
- * - red on release: stop the call being heard (until it ends), else search
- *   the known carriers for the best signal; long 0: that search;
+ * - red on release: stop the call being heard (its talkgroup until quiet),
+ *   else close the notice shown, else search the known carriers for the
+ *   best signal; long 0: that search;
  * - long red: left to the screen, VFO / memory mode.
  *
  * @return true if the key was used.
@@ -1271,6 +1368,7 @@ static bool _ui_tetraKeys(kbd_msg_t msg)
 extern void _ui_drawDmrRecent(ui_state_t *ui_state);
 extern void _ui_drawSettingsDmr(ui_state_t *ui_state);
 extern void _ui_drawSettingsNxdn(ui_state_t *ui_state);
+extern void _ui_drawSettingsP25(ui_state_t *ui_state);
 
 /**
  * Hand the DMR filters (Settings > DMR, # and *) to the receiver.
@@ -1401,6 +1499,45 @@ static void _ui_changeNxdnSetting(uint8_t item, int step)
 }
 #endif
 
+#ifdef CONFIG_P25_RX
+static void _ui_p25ApplySettings(void)
+{
+    p25Status_setFilter(state.settings.p25HideEnc, !state.settings.p25NoFollow);
+    p25Status_setListedOnly(state.settings.p25Listed);
+}
+
+/**
+ * Change a P25 setting.
+ *
+ * @param item: enum settingsP25Items.
+ * @param step: +1 or -1.
+ */
+static void _ui_changeP25Setting(uint8_t item, int step)
+{
+    (void)step;
+    switch(item)
+    {
+        case P25_FOLLOW:
+            state.settings.p25NoFollow = !state.settings.p25NoFollow;
+            break;
+        case P25_ENCRYPTED:
+            state.settings.p25HideEnc = !state.settings.p25HideEnc;
+            break;
+        case P25_LISTED:
+            state.settings.p25Listed = !state.settings.p25Listed;
+            break;
+#ifdef CONFIG_TETRA_CALLREC
+        case P25_SAVE_CALLS:
+            _ui_toggleSaveMode(OPMODE_P25);
+            return;
+#endif
+        default:
+            return;
+    }
+    _ui_p25ApplySettings();
+}
+#endif
+
 #ifdef UI_CALL_HISTORY
 /* In ui_modes.c and ui_menu.c: the call history */
 extern int _ui_historyCount(uint8_t mode);
@@ -1416,6 +1553,9 @@ static const uint8_t historyModes[] = { OPMODE_FM, OPMODE_M17,
                                          #ifdef CONFIG_NXDN_RX
                                          OPMODE_NXDN,
                                          #endif
+                                         #ifdef CONFIG_P25_RX
+                                         OPMODE_P25,
+                                         #endif
                                        };
 #define HISTORY_MODES (sizeof(historyModes) / sizeof(historyModes[0]))
 
@@ -1425,6 +1565,8 @@ static const uint8_t historyModes[] = { OPMODE_FM, OPMODE_M17,
  */
 bool _ui_historyShown(uint8_t mode)
 {
+    if (!_ui_modeOn(mode))
+        return false;
 #ifdef CONFIG_TETRA
     if (mode == OPMODE_TETRA)
         return (state.settings.tetraSaveCalls != 0)
@@ -1463,6 +1605,7 @@ static void _ui_historyShow(uint8_t mode, uint8_t back)
     ui_state.calls_from_menu = (back == CALLS_MENU);
     ui_state.saved_delete_armed = false;
     ui_state.menu_selected = 0;
+    _ui_callForget();
     state.ui_screen = TETRA_RECENT;
 }
 
@@ -1493,13 +1636,158 @@ static void _ui_historyOpen(void)
  * - #: timeslot shown, both, 1 or 2;
  * - *: only the colour code heard, or any again;
  * - 0: recent calls;
- * - red during a call (DMR and NXDN): stop it, until it ends; without one,
+ * - red during a call (DMR, NXDN and P25): stop it, until it ends; without one,
  *   red does what it does on the screen.
  *
  * @return true if the key was used.
  */
+#ifdef CONFIG_P25_RX
+extern bool _ui_p25ClosePopup(void);
+#endif
+
+#if defined(CONFIG_CHLIST) && defined(CONFIG_TETRA) \
+    && (defined(CONFIG_NXDN_RX) || defined(CONFIG_P25_RX))
+/**
+ * # and * in N and P mode: the next or previous talkgroup filter of those
+ * holding talkgroups of the mode (the list's filters, shared with T mode),
+ * and "All".
+ *
+ * @param mode: CHLIST_NXDN_NAME or CHLIST_P25_NAME.
+ * @param step: +1 or -1.
+ * @return false, nothing changed, if no filter holds talkgroups of it.
+ */
+static bool _ui_stepModeFilter(uint32_t mode, int step)
+{
+    size_t count = tetraIds_filterCount();
+    bool any = false;
+    for (size_t f = 1; f < count; f++)
+        any = any || chlist_filterUsed(mode, f);
+    if (!any)
+        return false;
+    if (tetraIds_held() != 0)
+        tetraIds_release();
+    size_t f = tetraIds_selectedFilter();
+    if (f >= count)
+        f = 0;
+    for (size_t i = 0; i < count; i++) {
+        f = (f + count + (size_t)step) % count;
+        if (f == 0 || chlist_filterUsed(mode, f))
+            break;
+    }
+    tetraIds_selectFilter(f);
+    _ui_tetraRememberFilter();
+    return true;
+}
+#endif
+
+#ifdef CONFIG_NXDN_RX
+/* The strongest search's candidates: list channel index and frequency */
+static int16_t strongIdx[NXDN_STRONGEST_MAX];
+static uint32_t strongFreq[NXDN_STRONGEST_MAX];
+static uint8_t strongN;
+
+/** A channel's group: the letters its name starts with ("GO", "OnQ") */
+static void _ui_nameGroup(const char *name, char *group, size_t len)
+{
+    size_t n = 0;
+    while((n + 1 < len) && (name[n] != '\0')
+          && (((name[n] | 0x20) >= 'a') && ((name[n] | 0x20) <= 'z')))
+    {
+        group[n] = name[n];
+        n++;
+    }
+    group[n] = '\0';
+}
+
+/**
+ * Long # in N mode: the strongest channel of the group (memory mode: the list's
+ * NXDN channels whose names start with the same letters; VFO: those within
+ * 3 MHz), measured by the NXDN mode; it tunes there when it answers.
+ */
+static void _ui_nxdnStrongest(void)
+{
+    char want[sizeof(state.channel.name)], group[sizeof(state.channel.name)];
+    bool memory = (state.ui_screen == MAIN_MEM);
+    _ui_nameGroup(state.channel.name, want, sizeof(want));
+    if(memory && (want[0] == '\0'))
+        memory = false;
+
+    strongN = 0;
+    channel_t ch;
+    for(int16_t i = 0; (strongN < NXDN_STRONGEST_MAX)
+                       && (cps_readChannel(&ch, i) != -1); i++)
+    {
+        if(ch.mode != OPMODE_NXDN)
+            continue;
+        if(memory)
+        {
+            _ui_nameGroup(ch.name, group, sizeof(group));
+            if(strcmp(group, want) != 0)
+                continue;
+        }
+        else
+        {
+            int32_t off = (int32_t)(ch.rx_frequency
+                                    - state.channel.rx_frequency);
+            if((off > 3000000) || (off < -3000000))
+                continue;
+        }
+        bool dup = false;
+        for(uint8_t k = 0; k < strongN; k++)
+            dup = dup || (strongFreq[k] == ch.rx_frequency);
+        if(dup)
+            continue;
+        strongIdx[strongN] = i;
+        strongFreq[strongN] = ch.rx_frequency;
+        strongN++;
+    }
+    if(strongN > 1)
+        nxdnStatus_requestStrongest(strongFreq, strongN);
+    else
+        strongN = 0;
+}
+
+/** The strongest search answered: to its channel (or frequency in VFO) */
+static void _ui_nxdnStrongestTick(bool *sync_rtx)
+{
+    uint32_t hz;
+    int16_t dbm;
+    if((strongN == 0) || !nxdnStatus_takeStrongest(&hz, &dbm))
+        return;
+    for(uint8_t k = 0; (hz != 0) && (k < strongN); k++)
+    {
+        if((strongFreq[k] != hz) || (state.channel.mode != OPMODE_NXDN))
+            continue;
+        if(state.ui_screen == MAIN_MEM)
+        {
+            _ui_fsm_loadChannel(strongIdx[k], sync_rtx);
+        }
+        else
+        {
+            state.channel.rx_frequency = hz;
+            state.channel.tx_frequency = hz;
+            state.vfo_channel = state.channel;
+            *sync_rtx = true;
+        }
+        break;
+    }
+    strongN = 0;
+}
+#endif
+
 static bool _ui_dmrKeys(kbd_msg_t msg)
 {
+#if defined(CONFIG_CHLIST) && defined(CONFIG_TETRA) \
+    && (defined(CONFIG_NXDN_RX) || defined(CONFIG_P25_RX))
+    /* N and P mode: # and * pick the talkgroup filter */
+    if(!msg.long_press && (msg.keys & (KEY_HASH | KEY_STAR))
+       && ((state.channel.mode == OPMODE_NXDN)
+           || (state.channel.mode == OPMODE_P25))
+       && _ui_stepModeFilter((state.channel.mode == OPMODE_NXDN)
+                                 ? CHLIST_NXDN_NAME : CHLIST_P25_NAME,
+                             (msg.keys & KEY_HASH) ? 1 : -1))
+        return true;
+#endif
     if((msg.keys & KEY_ESC) && !msg.long_press)
     {
         if((state.channel.mode == OPMODE_DMR)
@@ -1516,7 +1804,28 @@ static bool _ui_dmrKeys(kbd_msg_t msg)
             return true;
         }
 #endif
+#ifdef CONFIG_P25_RX
+        if((state.channel.mode == OPMODE_P25)
+           && p25Status_stopCall(getTick()))
+        {
+            dmrSpeech_drop();
+            return true;
+        }
+        /* No call: close the Phase 2 call shown, not followed */
+        if((state.channel.mode == OPMODE_P25) && _ui_p25ClosePopup())
+            return true;
+#endif
     }
+
+#ifdef CONFIG_NXDN_RX
+    /* Long #: # alone steps the talkgroup filter */
+    if((state.channel.mode == OPMODE_NXDN) && msg.long_press
+       && (msg.keys & KEY_HASH))
+    {
+        _ui_nxdnStrongest();
+        return true;
+    }
+#endif
 
     if((state.channel.mode != OPMODE_DMR) || msg.long_press)
         return false;
@@ -1849,8 +2158,14 @@ static void _ui_changeRadioSetting(uint8_t item, int step)
             break;
 #endif
         default:
+        {
+            // A mode on or off; leaving the one in use: _ui_leaveModeOff()
+            uint8_t mode = _ui_radioItemMode(item);
+            if(mode != OPMODE_NONE)
+                state.settings.modesOff ^= (uint8_t)(1u << mode);
             (void)step;
             break;
+        }
     }
 }
 
@@ -1946,22 +2261,82 @@ static void _ui_changeFmSetting(uint8_t item, int step)
 /* In ui_modes.c */
 extern void _ui_drawFastCopy(ui_state_t *ui_state);
 
+/*
+ * The channel in use when fast copy started from a digital mode: the radio
+ * receives in FM meanwhile, and this comes back on red, or takes the
+ * frequency found on green
+ */
+static channel_t fastCopyFrom;
+static bool fastCopyDigital;
+
 /**
- * Long * in FM, on the main screens: fast copy, reading the frequency and
- * tone of a radio transmitting next to this one.
+ * @return true for a mode fast copy reads a frequency for: FM, and the
+ * digital modes built in that have their own VFO.
+ */
+static bool _ui_fastCopyMode(uint8_t mode)
+{
+    switch(mode)
+    {
+        case OPMODE_FM:
+        #ifdef CONFIG_DMR_RX
+        case OPMODE_DMR:
+        #endif
+        #ifdef CONFIG_NXDN_RX
+        case OPMODE_NXDN:
+        #endif
+        #ifdef CONFIG_P25_RX
+        case OPMODE_P25:
+        #endif
+            return true;
+        default:
+            return false;
+    }
+}
+
+/**
+ * Long * on the main screens, in FM, DMR, NXDN or P25: fast copy, reading
+ * the frequency (and in FM the tone) of a radio transmitting next to this
+ * one. A digital mode receives in FM while it measures.
  *
  * @return true if the key was used.
  */
-static bool _ui_fastCopyKey(kbd_msg_t msg)
+static bool _ui_fastCopyKey(kbd_msg_t msg, bool *sync_rtx)
 {
-    if((state.channel.mode != OPMODE_FM) || !msg.long_press
-       || (msg.keys != KEY_STAR))
+    if(!msg.long_press || (msg.keys != KEY_STAR)
+       || !_ui_fastCopyMode(state.channel.mode))
         return false;
 
     ui_state.last_main_state = state.ui_screen;
-    fastCopy_start();
+    fastCopyDigital = (state.channel.mode != OPMODE_FM);
+    fastCopy_start(state.channel.mode);
+    if(fastCopyDigital)
+    {
+        fastCopyFrom = state.channel;
+        state.channel.mode = OPMODE_FM;
+        state.channel.fm.rxToneEn = 0;
+        state.channel.fm.txToneEn = 0;
+        state.channel.rxDcs = 0;
+        state.channel.txDcs = 0;
+        state.channel.rx_only = 1; // No transmitting while it measures
+        *sync_rtx = true;
+    }
     state.ui_screen = FAST_COPY;
     return true;
+}
+
+/**
+ * Red on the fast copy screen: stop, back to the channel it started on.
+ */
+static void _ui_fastCopyCancel(bool *sync_rtx)
+{
+    fastCopy_stop();
+    if(fastCopyDigital)
+    {
+        state.channel = fastCopyFrom;
+        fastCopyDigital = false;
+        *sync_rtx = true;
+    }
+    state.ui_screen = ui_state.last_main_state;
 }
 
 /**
@@ -1974,11 +2349,26 @@ static void _ui_fastCopyApply(bool *sync_rtx)
     if(r.state != FAST_COPY_FOUND)
         return;
 
+    freq_t hz = fastCopy_channel(r.hz);
+
+    // A digital mode: its channel, on the frequency found, as a VFO
+    if(fastCopyDigital)
+    {
+        fastCopyDigital = false;
+        state.channel = fastCopyFrom;
+        state.channel.name[0] = '\0';
+        state.channel.rx_frequency = hz;
+        state.channel.tx_frequency = hz;
+        state.vfo_channel = state.channel;
+        state.ui_screen = MAIN_VFO;
+        *sync_rtx = true;
+        return;
+    }
+
     // From memory mode: the VFO, which then takes the copy
     if(ui_state.last_main_state == MAIN_MEM)
         state.channel = state.vfo_channel;
 
-    freq_t hz = fastCopy_channel(r.hz);
     state.channel.mode = OPMODE_FM;
     state.channel.rx_frequency = hz;
     state.channel.tx_frequency = hz;
@@ -2128,12 +2518,12 @@ static int32_t _ui_memoryChannelOfMode(int32_t from, int dir, uint8_t mode)
 }
 
 /* Last memory channel used in each mode, -1 for none yet */
-static int16_t memoryIndexOfMode[OPMODE_NXDN + 1] = { -1, -1, -1, -1, -1,
-                                                    -1 };
+static int16_t memoryIndexOfMode[OPMODE_P25 + 1] = { -1, -1, -1, -1, -1,
+                                                   -1, -1 };
 
 /* Last VFO of each mode: red keeps to the mode it is in, both ways */
-static channel_t vfoOfMode[OPMODE_NXDN + 1];
-static bool vfoOfModeSet[OPMODE_NXDN + 1];
+static channel_t vfoOfMode[OPMODE_P25 + 1];
+static bool vfoOfModeSet[OPMODE_P25 + 1];
 
 /**
  * The VFO to go back to from memory mode: the last one of the memory
@@ -2142,7 +2532,7 @@ static bool vfoOfModeSet[OPMODE_NXDN + 1];
 static void _ui_fsm_vfoOfMode(void)
 {
     uint8_t mode = state.channel.mode;
-    if((mode > OPMODE_NXDN) || (state.vfo_channel.mode == mode))
+    if((mode > OPMODE_P25) || (state.vfo_channel.mode == mode))
         return;
 
     if(vfoOfModeSet[mode])
@@ -2168,7 +2558,7 @@ static int _ui_fsm_enterMemory(bool *sync_rtx)
 {
     uint8_t mode = state.channel.mode;
     int32_t from = state.channel_index;
-    if((mode <= OPMODE_NXDN) && (memoryIndexOfMode[mode] >= 0))
+    if((mode <= OPMODE_P25) && (memoryIndexOfMode[mode] >= 0))
         from = memoryIndexOfMode[mode];
 
     int32_t idx = _ui_memoryChannelOfMode(from, 1, mode);
@@ -2189,7 +2579,7 @@ static int _ui_fsm_enterMemory(bool *sync_rtx)
  */
 static bool _ui_fsm_toModePlace(uint8_t from, uint8_t to, bool *sync_rtx)
 {
-    if((from > OPMODE_NXDN) || (to > OPMODE_NXDN))
+    if((from > OPMODE_P25) || (to > OPMODE_P25))
         return false;
 
     if(state.ui_screen == MAIN_MEM)
@@ -2280,6 +2670,8 @@ static void _ui_fsm_stepMemory(int dir, bool *sync_rtx)
 /** @return true for a mode whose channels the scan goes through */
 static bool _ui_scanModeOk(uint8_t mode)
 {
+    if(!_ui_modeOn(mode))
+        return false;
     if(state.ui_screen != MAIN_MEM)
         return mode == OPMODE_FM;
     if(!state.settings.scanAllModes)
@@ -2296,6 +2688,9 @@ static bool _ui_scanModeOk(uint8_t mode)
         #ifdef CONFIG_NXDN_RX
         case OPMODE_NXDN:
         #endif
+        #ifdef CONFIG_P25_RX
+        case OPMODE_P25:
+        #endif
             return true;
         default:
             return false;
@@ -2304,7 +2699,7 @@ static bool _ui_scanModeOk(uint8_t mode)
 
 /**
  * @return true while a call is heard: the squelch open in FM, a call
- * decoded in M17, DMR and NXDN.
+ * decoded in M17, DMR, NXDN and P25.
  */
 static bool _ui_scanHeard(void)
 {
@@ -2329,9 +2724,34 @@ static bool _ui_scanHeard(void)
             return ns.current.active;
         }
         #endif
+        #ifdef CONFIG_P25_RX
+        case OPMODE_P25:
+        {
+            struct p25Status ps;
+            p25_getStatus(&ps);
+            return ps.current.active;
+        }
+        #endif
         default:
             return rtx_rxSquelchOpen();
     }
+}
+
+/**
+ * A list channel of a trunked system (marked CC or TRUNK): scanning passes
+ * over it, the follower finds those itself.
+ */
+static bool _ui_scanTrunked(int32_t idx)
+{
+#ifdef CONFIG_CHLIST
+    struct chlistChannel c;
+    if((idx >= 0) && ((size_t)idx < chlist_channelCount())
+       && chlist_channel((size_t)idx, &c))
+        return (c.flags & (CHLIST_CONTROL | CHLIST_TRAFFIC)) != 0;
+#else
+    (void)idx;
+#endif
+    return false;
 }
 
 /** The next memory channel of the modes scanned */
@@ -2344,12 +2764,51 @@ static void _ui_scanHopMemory(bool *sync_rtx)
     for(uint16_t tries = 0; tries < count; tries++)
     {
         idx = (idx + ui_state.scan_dir + count) % count;
+        if(_ui_scanTrunked(idx))
+            continue;
         if((_ui_fsm_loadChannel((int16_t)idx, sync_rtx) != -1)
            && (state.channel_index == idx)
            && _ui_scanModeOk(state.channel.mode))
             break;
     }
     ui_state.scan_switched = (state.channel.mode != mode);
+}
+
+/**
+ * Long 0 on a trunked NXDN or P25 control channel: look for the strongest
+ * control channel of the list instead of scanning.
+ *
+ * @return true if a search was asked for.
+ */
+static bool _ui_trunkSearch(void)
+{
+    switch(state.channel.mode)
+    {
+#if defined(CONFIG_NXDN_RX) && defined(CONFIG_NXDN_ROAM)
+        case OPMODE_NXDN:
+        {
+            struct nxdnStatus ns;
+            nxdn_getStatus(&ns);
+            if(!ns.control)
+                return false;
+            nxdnStatus_requestSearch();
+            return true;
+        }
+#endif
+#if defined(CONFIG_P25_RX) && defined(CONFIG_P25_ROAM)
+        case OPMODE_P25:
+        {
+            struct p25Status ps;
+            p25_getStatus(&ps);
+            if(!ps.control)
+                return false;
+            p25Status_requestSearch();
+            return true;
+        }
+#endif
+        default:
+            return false;
+    }
 }
 
 /** The next frequency, one step on, within the band of the current one */
@@ -2566,7 +3025,11 @@ static void _ui_scanTick(long long now, bool *sync_rtx)
 extern void _ui_drawSpectrum(ui_state_t *ui_state);
 
 #define SPECTRUM_MIN_HZ 136000000u
+#ifdef CONFIG_RX_EXTRA_MAX_HZ
+#define SPECTRUM_MAX_HZ ((uint32_t)CONFIG_RX_EXTRA_MAX_HZ)
+#else
 #define SPECTRUM_MAX_HZ 600000000u
+#endif
 
 static void _ui_spectrumView(void)
 {
@@ -2715,7 +3178,7 @@ static void _ui_callsKey(kbd_msg_t msg)
     if(msg.long_press)
         return;
 
-    uint16_t count = _ui_callCount();
+    uint16_t count = _ui_callTrack(&ui_state);
 #ifdef UI_CALL_HISTORY
     // * and # (or left and right): the other modes' calls
     if(msg.keys & (KEY_STAR | KEY_HASH | KEY_LEFT | KEY_RIGHT))
@@ -2781,6 +3244,7 @@ static void _ui_callDetailKey(kbd_msg_t msg)
     static bool greenHeld;
     struct uiCall c;
 
+    _ui_callTrack(&ui_state);
     if(!_ui_callAt(ui_state.menu_selected, &c))
     {
         greenHeld = false;
@@ -3733,6 +4197,9 @@ static const uint8_t uiModes[] = {
         #ifdef CONFIG_NXDN_RX
         OPMODE_NXDN,
         #endif
+        #ifdef CONFIG_P25_RX
+        OPMODE_P25,
+        #endif
 };
 #define UI_MODE_COUNT (sizeof(uiModes) / sizeof(uiModes[0]))
 
@@ -3755,7 +4222,7 @@ static void _ui_setMode(uint8_t next, bool *sync_rtx,
 }
 
 /**
- * Next radio mode: FM, M17, TETRA, DMR, NXDN (the ones built in). Side key + 5,
+ * Next radio mode: FM, M17, TETRA, DMR, NXDN, P25 (the ones built in). Side key + 5,
  * or a long 5 on the main screens.
  */
 static void _ui_cycleMode(bool *sync_rtx, enum vpQueueFlags queueFlags)
@@ -3774,7 +4241,27 @@ static void _ui_cycleMode(bool *sync_rtx, enum vpQueueFlags queueFlags)
         state.ui_screen = ui_state.last_main_state;
     }
     #endif
-    _ui_setMode(uiModes[(i + 1) % UI_MODE_COUNT], sync_rtx, queueFlags);
+    // The next mode turned on (FM always is)
+    size_t next = (i + 1) % UI_MODE_COUNT;
+    for(size_t n = 0; (n < UI_MODE_COUNT) && !_ui_modeOn(uiModes[next]); n++)
+        next = (next + 1) % UI_MODE_COUNT;
+    if(uiModes[next] != state.channel.mode)
+        _ui_setMode(uiModes[next], sync_rtx, queueFlags);
+}
+
+/**
+ * The mode in use turned off (Settings > Radio, or the settings it started
+ * with): on to the next mode turned on.
+ */
+static void _ui_leaveModeOff(bool *sync_rtx)
+{
+    if(_ui_modeOn(state.channel.mode))
+        return;
+    #ifdef CONFIG_SCAN
+    if(ui_state.scan_on)
+        _ui_scanStop();
+    #endif
+    _ui_cycleMode(sync_rtx, vp_getVoiceLevelQueueFlags());
 }
 
 /* Settings changed from outside the UI (ui_settingsChanged()) */
@@ -3803,6 +4290,9 @@ static void _ui_takeSettingsChange(bool *sync_rtx)
 #endif
 #ifdef CONFIG_NXDN_RX
     _ui_nxdnApplySettings();
+#endif
+#ifdef CONFIG_P25_RX
+    _ui_p25ApplySettings();
 #endif
     *sync_rtx = true;
 }
@@ -3994,7 +4484,8 @@ static bool _ui_memNumberKeys(kbd_msg_t msg, bool *sync_rtx)
        && (state.channel.mode != OPMODE_TETRA))
     {
         memPendingKey = 0;
-        _ui_scanStart(sync_rtx);
+        if(!_ui_trunkSearch())
+            _ui_scanStart(sync_rtx);
         return true;
     }
     #endif
@@ -4081,6 +4572,8 @@ static bool _ui_vfoNumberKeys(kbd_msg_t msg, bool *sync_rtx)
     {
         vfoPendingKey = 0;
         #ifdef CONFIG_SCAN
+        if((digit == 0) && _ui_trunkSearch())
+            return true;
         if((digit == 0) && (state.channel.mode == OPMODE_FM))
         {
             _ui_scanStart(sync_rtx);
@@ -4098,6 +4591,13 @@ static bool _ui_vfoNumberKeys(kbd_msg_t msg, bool *sync_rtx)
 
 static void _ui_fsm_menuMacro(kbd_msg_t msg, bool *sync_rtx)
 {
+    // Red with the menu latched open (side key held long): close it
+    if(macro_latched && (msg.keys == KEY_ESC) && !msg.long_press)
+    {
+        macro_latched = false;
+        macro_menu = false;
+        return;
+    }
     // If there is no keyboard left and right select the menu entry to edit
 #if defined(CONFIG_UI_NO_KEYBOARD)
     if (msg.keys & KNOB_LEFT)
@@ -4504,8 +5004,7 @@ void ui_init()
     _ui_tetraApplySettings();
     if (!state.settings.tetraFilterReset
         && state.settings.tetraFilter < tetraIds_filterCount()) {
-        for (uint8_t i = 0; i < state.settings.tetraFilter; i++)
-            tetraIds_stepFilter(1);
+        tetraIds_selectFilter(state.settings.tetraFilter);
     }
 #endif
 #ifdef UI_MEMORY_BY_MODE
@@ -4516,6 +5015,9 @@ void ui_init()
 #endif
 #ifdef CONFIG_NXDN_RX
     _ui_nxdnApplySettings();
+#endif
+#ifdef CONFIG_P25_RX
+    _ui_p25ApplySettings();
 #endif
 
     // Turned off on a memory channel: start on it again, the VFO kept
@@ -4537,8 +5039,14 @@ void ui_init()
     }
 }
 
+
 void ui_drawSplashScreen()
 {
+    #ifdef CONFIG_UI_STATUS_BAR
+    _ui_drawSplash();
+    vp_announceSplashScreen();
+    return;
+    #endif
     gfx_clearScreen();
 
     #if CONFIG_SCREEN_HEIGHT > 64
@@ -5040,6 +5548,17 @@ static bool _ui_menuNumberKey(kbd_msg_t msg, bool *sync_rtx)
 
 void ui_updateFSM(bool *sync_rtx)
 {
+#if !defined(PLATFORM_TTWRPLUS)
+    // The side key's menu, not latched, goes when the side key is up, even
+    // if its release was not seen as an event: switching to P25 from it,
+    // the menu stayed on screen until the side key was pressed again
+    if(macro_menu && !macro_latched && !(kbd_getKeys() & KEY_MONI))
+    {
+        macro_menu = false;
+        redraw_needed = true;
+    }
+#endif
+
     // Check for events
     if(evQueue_wrPos == evQueue_rdPos) return;
 
@@ -5122,6 +5641,7 @@ void ui_updateFSM(bool *sync_rtx)
 
     _ui_takeModeRequest(txOngoing, sync_rtx);
     _ui_takeSettingsChange(sync_rtx);
+    _ui_leaveModeOff(sync_rtx);
 
     long long now = getTick();
     // Process pressed keys
@@ -5300,7 +5820,7 @@ void ui_updateFSM(bool *sync_rtx)
                     else
                     #endif
                     #ifdef CONFIG_FAST_COPY
-                    if(_ui_fastCopyKey(msg))
+                    if(_ui_fastCopyKey(msg, sync_rtx))
                     {
                         // Long *: read a nearby radio
                     }
@@ -5319,7 +5839,7 @@ void ui_updateFSM(bool *sync_rtx)
                         // Save VFO channel
                         state.vfo_channel = state.channel;
                         #ifdef UI_MEMORY_BY_MODE
-                        if(state.channel.mode <= OPMODE_NXDN)
+                        if(state.channel.mode <= OPMODE_P25)
                         {
                             vfoOfMode[state.channel.mode] = state.channel;
                             vfoOfModeSet[state.channel.mode] = true;
@@ -5586,7 +6106,7 @@ void ui_updateFSM(bool *sync_rtx)
                     else
                     #endif
                     #ifdef CONFIG_FAST_COPY
-                    if(_ui_fastCopyKey(msg))
+                    if(_ui_fastCopyKey(msg, sync_rtx))
                     {
                         // Long *: read a nearby radio
                     }
@@ -5603,7 +6123,7 @@ void ui_updateFSM(bool *sync_rtx)
                     {
                         #ifdef UI_MEMORY_BY_MODE
                         // Remembered for coming back in this mode
-                        if(state.channel.mode <= OPMODE_NXDN)
+                        if(state.channel.mode <= OPMODE_P25)
                             memoryIndexOfMode[state.channel.mode] =
                                 state.channel_index;
                         _ui_fsm_vfoOfMode();
@@ -5750,8 +6270,7 @@ void ui_updateFSM(bool *sync_rtx)
                 }
                 else if(msg.keys & KEY_ESC)
                 {
-                    fastCopy_stop();
-                    state.ui_screen = ui_state.last_main_state;
+                    _ui_fastCopyCancel(sync_rtx);
                 }
                 break;
             #endif
@@ -6063,6 +6582,11 @@ void ui_updateFSM(bool *sync_rtx)
 #ifdef CONFIG_NXDN_RX
                         case S_NXDN:
                             state.ui_screen = SETTINGS_NXDN;
+                            break;
+#endif
+#ifdef CONFIG_P25_RX
+                        case S_P25:
+                            state.ui_screen = SETTINGS_P25;
                             break;
 #endif
                         case S_ACCESSIBILITY:
@@ -6807,6 +7331,28 @@ void ui_updateFSM(bool *sync_rtx)
                     _ui_menuBack(MENU_SETTINGS);
                 break;
 #endif
+#ifdef CONFIG_P25_RX
+            // P25 settings: Enter, then Up / Down change the value
+            case SETTINGS_P25:
+                if(ui_state.edit_mode &&
+                   (msg.keys & (KEY_UP | KEY_DOWN | KNOB_LEFT | KNOB_RIGHT |
+                                KEY_LEFT | KEY_RIGHT)))
+                {
+                    int step = (msg.keys & (KEY_UP | KNOB_RIGHT | KEY_RIGHT))
+                             ? 1 : -1;
+                    _ui_changeP25Setting(ui_state.menu_selected, step);
+                    *sync_rtx = true;
+                }
+                else if(msg.keys & KEY_UP || msg.keys & KNOB_LEFT)
+                    _ui_menuUp(settings_p25_num);
+                else if(msg.keys & KEY_DOWN || msg.keys & KNOB_RIGHT)
+                    _ui_menuDown(settings_p25_num);
+                else if(msg.keys & KEY_ENTER)
+                    ui_state.edit_mode = !ui_state.edit_mode;
+                else if(msg.keys & KEY_ESC)
+                    _ui_menuBack(MENU_SETTINGS);
+                break;
+#endif
             case SETTINGS_RESET2DEFAULTS:
                 if(! ui_state.edit_mode){
                     //require a confirmation ENTER, then another
@@ -6877,6 +7423,9 @@ void ui_updateFSM(bool *sync_rtx)
 #ifdef CONFIG_SCAN
         _ui_scanTick(now, sync_rtx);
 #endif
+#ifdef CONFIG_NXDN_RX
+        _ui_nxdnStrongestTick(sync_rtx);
+#endif
         // Channel number typed and left: jump to it
         if(ui_state.ch_entry_digits > 0)
         {
@@ -6911,6 +7460,14 @@ void ui_updateFSM(bool *sync_rtx)
             dmr_getStatus(&ds);
             for(int i = 0; i < 3; i++)
                 tetraCall = tetraCall || ds.slot[i].active;
+        }
+        #endif
+        #ifdef CONFIG_P25_RX
+        if(state.channel.mode == OPMODE_P25)
+        {
+            struct p25Status ps;
+            p25_getStatus(&ps);
+            tetraCall = tetraCall || ps.current.active;
         }
         #endif
 
@@ -7021,6 +7578,11 @@ bool ui_updateGUI()
 #ifdef CONFIG_NXDN_RX
         case SETTINGS_NXDN:
             _ui_drawSettingsNxdn(&ui_state);
+            break;
+#endif
+#ifdef CONFIG_P25_RX
+        case SETTINGS_P25:
+            _ui_drawSettingsP25(&ui_state);
             break;
 #endif
 #ifdef CONFIG_FAST_COPY
