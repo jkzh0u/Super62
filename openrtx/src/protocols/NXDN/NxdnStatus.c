@@ -233,6 +233,10 @@ bool nxdnStatus_onEvent(const struct nxdnEvent *ev, long long now)
     bool wanted = true;
     pthread_mutex_lock(&statusMutex);
     struct nxdnStatusCall *s = &status.current;
+    if (ev->type == NXDN_EV_CALL && ev->u.call.call.ids) {
+        status.heard = ev->u.call.call;
+        status.heardKnown = true;
+    }
     /* Stopped on the keypad: until it ends, or another starts */
     if (stopped && ev->type == NXDN_EV_CALL) {
         if (ev->u.call.what == NXDN_CALL_START) {

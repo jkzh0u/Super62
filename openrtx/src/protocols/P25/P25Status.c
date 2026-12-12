@@ -210,6 +210,10 @@ bool p25Status_onEvent(const struct p25Event *ev, long long now)
     pthread_mutex_lock(&statusMutex);
     struct p25StatusCall *s = &status.current;
     bool isCall = (ev->type == P25_EV_CALL);
+    if (isCall && (ev->u.call.call.ids || ev->u.call.call.dstKnown)) {
+        status.heard = ev->u.call.call;
+        status.heardKnown = true;
+    }
 
     /* Stopped on the keypad: until it ends, or another starts */
     if (stopped && isCall) {

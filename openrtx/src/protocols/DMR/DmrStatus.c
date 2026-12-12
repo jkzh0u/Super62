@@ -147,6 +147,10 @@ bool dmrStatus_onEvent(const struct dmrEvent *ev, long long now)
             struct dmrStatusCall *s = &status.slot[c->slot <= 2 ? c->slot : 0];
             status.ccKnown = true;
             status.colourCode = c->colourCode;
+            if (c->ids) {
+                status.heard = *c;
+                status.heardKnown = true;
+            }
             wanted = dmrStatus_wanted(c);
             /* Stopped on the keypad: until it ends, or another starts */
             uint8_t si = (c->slot <= 2) ? c->slot : 0;

@@ -49,6 +49,10 @@ struct p25Status {
     uint32_t goodFrames;
     uint32_t badFrames;
     uint32_t tunedHz;
+    /** The last call named on tunedHz, hidden by the filters or not: what
+     * fast copy reads (core/fast_copy_ids.h) */
+    bool heardKnown;
+    struct p25Call heard;
     /* Trunking (P25Trunk.h) */
     bool control;      /**< On a trunked control channel */
     uint32_t followHz; /**< Following a call on this voice channel */

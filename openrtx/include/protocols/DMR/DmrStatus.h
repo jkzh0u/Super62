@@ -60,6 +60,10 @@ struct dmrStatus {
     uint32_t goodBursts;
     uint32_t badBursts;
     uint32_t tunedHz;
+    /** The last call named on tunedHz, hidden by the filters or not: what
+     * fast copy reads (core/fast_copy_ids.h) */
+    bool heardKnown;
+    struct dmrCall heard;
 };
 
 /**
