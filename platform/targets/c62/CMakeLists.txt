@@ -70,7 +70,22 @@ option(C62_BASEBAND_DUMP_BURST
 #   a burst only when the NXDN receiver locks: a few seconds from before the
 #   lock and after it. For catching short transmissions.
 option(C62_BASEBAND_DUMP_TRIGGER "Baseband dump on an NXDN lock" OFF)
+# C62_P25_CAPTURE: with the trigger, P25 mode on a control channel tunes to
+#   the voice channel of a clear Phase 2 grant and records it (one burst,
+#   then back), for developing the Phase 2 receiver.
+option(C62_P25_CAPTURE "Record Phase 2 voice channels (dump trigger)" OFF)
 option(C62_REG43_SWEEP "Cycle REG_43 test values in M17 RX" OFF)
+# C62_RX_EXTRA: frequencies from 660 to 1000 MHz accepted too, for receive
+#   tests (700/800 MHz trunking). The BK4819 is specified for 840-1300 MHz
+#   above its UHF range and the radio's front end is filtered for 400-480
+#   MHz: weak at best, 660-840 may not tune at all. The radio driver never
+#   transmits above 600 MHz. On the radio (2026-12-06) the spectrum goes
+#   flat from ~574 MHz up, 700/800 MHz included: nothing received.
+option(C62_RX_EXTRA "Receive 660-1000 MHz too (test)" OFF)
+if(C62_RX_EXTRA)
+  target_compile_definitions(app PRIVATE CONFIG_RX_EXTRA_MIN_HZ=660000000
+                                         CONFIG_RX_EXTRA_MAX_HZ=1000000000)
+endif()
 # C62_TETRA: TETRA TMO downlink and DMO receive mode ("T" under key 5), decoded with
 #   libtetra, which west fetches to modules/lib/libtetra.
 option(C62_TETRA "TETRA receive mode" ON)
@@ -102,6 +117,11 @@ option(C62_TETRA_LOG "TETRA receive log over UART" ON)
 #   The computer can change the mode too: its commands come in on the PTT
 #   pad, which stays the PTT while the button is pressed.
 option(C62_PCLINK "Speaker audio and call status to a PC over the cable" ON)
+# C62_PCLINK_DEBUG: a debug console on the PC link: "@d <command>" lines,
+#   answered in the log (platform/targets/c62/pclink_debug_c62.c,
+#   scripts/c62_console.py). Adds the Kconfig options of
+#   platform/mcu/CSK6011B/debug.conf for the thread list (CPU and stack use).
+option(C62_PCLINK_DEBUG "Debug console over the cable (PC link)" OFF)
 set(C62_TETRA_LOG_HISTORY 262144 CACHE STRING
     "TETRA log kept in PSRAM, bytes")
 # C62_DMR: DMR receive mode ("D" after T under key 5): who calls whom on each
@@ -134,6 +154,23 @@ option(C62_NXDN "NXDN receive mode" ON)
 #   on a trunked control channel. Needs C62_NXDN and C62_DMR_TX. Off by
 #   default; staying within your licence is up to you.
 option(C62_NXDN_TX "NXDN transmit test" OFF)
+# C62_P25: P25 Phase 1 receive mode ("P" after N under key 5): C4FM, who
+#   calls whom and the NAC (openrtx/include/protocols/P25/P25Link.h), the
+#   speech with C62_DMR_VOICE (mbelib-neo's IMBE decoder). On a trunked
+#   control channel it follows the voice calls to their channels
+#   (P25Trunk.h), Phase 2 (TDMA, H-DQPSK, AMBE+2 half rate) ones too
+#   (P25P2.h). Receive only. Needs C62_DMR.
+option(C62_P25 "P25 Phase 1 receive mode" ON)
+# C62_P25_ROAM: on a trunked system, move to a stronger control channel
+#   (another site, or another control channel of the site) as TETRA moves
+#   between cells (TetraRoam.h): the ones the system announces, then the
+#   P25 channels of the list when the one tuned is lost.
+option(C62_P25_ROAM "P25 roaming between control channels" ON)
+# C62_NXDN_ROAM: on a trunked NXDN system, move to a stronger control channel
+#   (another site) as TETRA moves between cells (TetraRoam.h): the control
+#   channels of the list (NXDN_CHANNEL ... CC in scripts/chlist.py); a
+#   search for the strongest when one is first heard, and on long 0.
+option(C62_NXDN_ROAM "NXDN roaming between control channels" ON)
 set(C62_DMR_TX_SRC 37271 CACHE STRING "DMR transmit test: this radio's ID")
 set(C62_DMR_TX_TG 37270 CACHE STRING "DMR transmit test: talkgroup called")
 set(C62_REG43_SWEEP_MS 1400 CACHE STRING "REG_43 sweep dwell time, ms")
@@ -174,6 +211,9 @@ if(C62_BASEBAND_DUMP)
   endif()
   if(C62_BASEBAND_DUMP_TRIGGER)
     target_compile_definitions(app PRIVATE C62_BASEBAND_DUMP_TRIGGER)
+    if(C62_P25_CAPTURE)
+      target_compile_definitions(app PRIVATE C62_P25_CAPTURE)
+    endif()
   endif()
 endif()
 if(C62_TETRA)
@@ -246,6 +286,11 @@ if(C62_TETRA)
           ${OPENRTX_ROOT}/platform/targets/c62/pclink_tx_c62.c)
         target_compile_definitions(app PRIVATE C62_PCLINK_CMD
                                    CONFIG_REMOTE_AUDIO)
+        if(C62_PCLINK_DEBUG)
+          target_sources(app PRIVATE
+            ${OPENRTX_ROOT}/platform/targets/c62/pclink_debug_c62.c)
+          target_compile_definitions(app PRIVATE C62_PCLINK_DEBUG)
+        endif()
       endif()
     endif()
   endif()
@@ -310,6 +355,32 @@ if(C62_DMR)
       ${OPENRTX_ROOT}/openrtx/src/protocols/NXDN/NxdnTrunk.c
       ${OPENRTX_ROOT}/openrtx/src/rtx/OpMode_NXDN.cpp)
     target_compile_definitions(app PRIVATE CONFIG_NXDN_RX)
+    if(C62_NXDN_ROAM)
+      # TetraRoam.c once: with TETRA, or P25 roaming, it is there already
+      if(NOT C62_TETRA AND NOT (C62_P25 AND C62_P25_ROAM))
+        target_sources(app PRIVATE
+          ${OPENRTX_ROOT}/openrtx/src/protocols/TETRA/TetraRoam.c)
+      endif()
+      target_compile_definitions(app PRIVATE CONFIG_NXDN_ROAM)
+    endif()
+  endif()
+  if(C62_P25)
+    target_sources(app PRIVATE
+      ${OPENRTX_ROOT}/openrtx/src/protocols/P25/P25Coding.c
+      ${OPENRTX_ROOT}/openrtx/src/protocols/P25/P25Demod.c
+      ${OPENRTX_ROOT}/openrtx/src/protocols/P25/P25Link.c
+      ${OPENRTX_ROOT}/openrtx/src/protocols/P25/P25P2.c
+      ${OPENRTX_ROOT}/openrtx/src/protocols/P25/P25Status.c
+      ${OPENRTX_ROOT}/openrtx/src/protocols/P25/P25Trunk.c
+      ${OPENRTX_ROOT}/openrtx/src/rtx/OpMode_P25.cpp)
+    target_compile_definitions(app PRIVATE CONFIG_P25_RX)
+    if(C62_P25_ROAM)
+      if(NOT C62_TETRA)
+        target_sources(app PRIVATE
+          ${OPENRTX_ROOT}/openrtx/src/protocols/TETRA/TetraRoam.c)
+      endif()
+      target_compile_definitions(app PRIVATE CONFIG_P25_ROAM)
+    endif()
   endif()
   if(C62_DMR_TX)
     target_sources(app PRIVATE
@@ -431,7 +502,7 @@ endif()
 
 message(STATUS "C62: wide RX ${C62_WIDE_RX}, DMR ${C62_DMR} "
                "(voice ${C62_DMR_VOICE}, tx ${C62_DMR_TX}), NXDN ${C62_NXDN} "
-               "(tx ${C62_NXDN_TX}), TETRA ${C62_TETRA} "
+               "(tx ${C62_NXDN_TX}), P25 ${C62_P25}, TETRA ${C62_TETRA} "
                "(speech ${C62_TETRA_SPEECH}, follow ${C62_TETRA_FOLLOW}, "
                "roam ${C62_TETRA_ROAM}), REG_43 sweep ${C62_REG43_SWEEP}, "
                "baseband dump ${C62_BASEBAND_DUMP} "

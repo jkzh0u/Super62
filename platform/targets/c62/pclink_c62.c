@@ -22,7 +22,10 @@
  * T mode: sync, mcc, mnc, la, lan (its name), call, g (group call), enc,
  *   alarm, voice, cid (call id), dst, dstn, src, srcn, prio (of dst).
  * D mode: lock, cc, call, slot, g, enc, dst, dstn, src, srcn.
- * N mode: lock, ran, call, g, enc, emg, dst, src.
+ * N mode: lock, ran, call, g, enc, emg, dst, src. N and P mode: srch
+ *   (roaming: looking for the strongest control channel); roamed to
+ *   another site's control channel, f and ch are that one's and cn is
+ *   left out.
  * M17: src, dst (callsigns) while a call is received.
  * sl and dec: the SIG and DEC bars as the radio shows them (S-level 0 to
  * 11, decoding 0 to 255), in T, D and N mode.
@@ -67,6 +70,9 @@
 #endif
 #ifdef CONFIG_NXDN_RX
 #include "protocols/NXDN/NxdnStatus.h"
+#endif
+#ifdef CONFIG_P25_RX
+#include "protocols/P25/P25Status.h"
 #endif
 #include "pclink_c62.h"
 #include "core/graphics.h"
@@ -143,6 +149,9 @@ static struct dmrStatus dmr __attribute__((section(".psram_section")));
 #endif
 #ifdef CONFIG_NXDN_RX
 static struct nxdnStatus nxdn __attribute__((section(".psram_section")));
+#endif
+#ifdef CONFIG_P25_RX
+static struct p25Status p25 __attribute__((section(".psram_section")));
 #endif
 
 void pclink_pushSample(int16_t sample)
@@ -337,6 +346,21 @@ static bool tetraChannelName(uint32_t freq, char *buf, size_t len)
 }
 #endif
 
+#if defined(CONFIG_NXDN_ROAM) || defined(CONFIG_P25_ROAM)
+/** The list's channel of a mode on a frequency: a site roamed to */
+static bool roamedName(uint8_t mode, uint32_t freq, char *buf, size_t len)
+{
+    struct chlistChannel ch;
+    for (size_t i = 0; chlist_channel(i, &ch); i++) {
+        if (ch.mode == mode && ch.rxHz == freq && ch.name != NULL) {
+            snprintf(buf, len, "%s", ch.name);
+            return true;
+        }
+    }
+    return false;
+}
+#endif
+
 /** DMR and NXDN's DEC bar, as the screen: full at 12% symbol error, empty
  * at 40% */
 static __attribute__((unused)) unsigned decLevel(bool locked,
@@ -401,7 +425,7 @@ static void infoPacket(long long now)
     field("bat", "%u", state.charge);
 #ifdef C62_PCLINK_CMD
     {
-        static const char letters[] = "?FDMTN";
+        static const char letters[] = "?FDMTNP";
         uint8_t modes[8];
         char ctl[sizeof(modes) + 1];
         uint8_t n = ui_modesBuiltIn(modes, sizeof(modes));
@@ -410,6 +434,10 @@ static void infoPacket(long long now)
         ctl[n] = '\0';
         field("ctl", "%s", ctl);
         field("cmds", "%lu", (unsigned long)pclink_commandCount());
+#ifdef C62_PCLINK_DEBUG
+        /* "@d" debug commands are taken */
+        field("dbg", "1");
+#endif
         /* Modes the computer's microphone can transmit in */
 #ifdef CONFIG_DMR_TX_VOICE
         field("txa", "FD");
@@ -545,6 +573,15 @@ static void infoPacket(long long now)
             field("bad", "%lu", (unsigned long)nxdn.badFrames);
             break;
 #endif
+#ifdef CONFIG_P25_RX
+        case OPMODE_P25:
+            p25_getStatus(&p25);
+            field("se", "%u", p25.symbolError);
+            field("inv", "%d", p25.inverted);
+            field("good", "%lu", (unsigned long)p25.goodFrames);
+            field("bad", "%lu", (unsigned long)p25.badFrames);
+            break;
+#endif
         default:
             break;
     }
@@ -566,7 +603,7 @@ static bool statusPacket(long long now)
 
     uint8_t mode = state.channel.mode;
     rtxStatus_t rtx = rtx_getCurrentStatus();
-    static const char modes[] = "?FDMTN";
+    static const char modes[] = "?FDMTNP";
     char nameBuf[CPS_STR_SIZE + 1];
     memcpy(nameBuf, state.channel.name, CPS_STR_SIZE);
     nameBuf[CPS_STR_SIZE] = '\0';
@@ -583,6 +620,32 @@ static bool statusPacket(long long now)
                 nameBuf[0] = '\0';
         }
     }
+#endif
+    /* Trunked, roamed to another site's control channel: its channel, as
+     * the screen names it, with no channel number */
+    uint32_t roamedHz = 0;
+#if defined(CONFIG_NXDN_RX) && defined(CONFIG_NXDN_ROAM)
+    if (mode == OPMODE_NXDN) {
+        nxdn_getStatus(&nxdn);
+        if (nxdn.control)
+            roamedHz = nxdn.tunedHz;
+    }
+#endif
+#if defined(CONFIG_P25_RX) && defined(CONFIG_P25_ROAM)
+    if (mode == OPMODE_P25) {
+        p25_getStatus(&p25);
+        if (p25.control)
+            roamedHz = p25.tunedHz;
+    }
+#endif
+#if defined(CONFIG_NXDN_ROAM) || defined(CONFIG_P25_ROAM)
+    if (roamedHz != 0 && roamedHz != freq) {
+        freq = roamedHz;
+        memory = false;
+        roamedName(mode, freq, nameBuf, sizeof(nameBuf));
+    }
+#else
+    (void)roamedHz;
 #endif
 
     field("t", "%lu", (unsigned long)now);
@@ -657,9 +720,11 @@ static bool statusPacket(long long now)
                     name("dstn", buf);
                 field("prio", "%u", tetraIds_priority(tetra.callDst));
             }
-            if (tetra.talker) {
-                field("src", "%lu", (unsigned long)tetra.talker);
-                if (tetraIds_nameOf(tetra.talker, buf, sizeof(buf)))
+            /* Between transmissions: who talked last */
+            uint32_t src = tetra.talker ? tetra.talker : tetra.lastTalker;
+            if (src) {
+                field("src", "%lu", (unsigned long)src);
+                if (tetraIds_nameOf(src, buf, sizeof(buf)))
                     name("srcn", buf);
             }
             break;
@@ -715,6 +780,9 @@ static bool statusPacket(long long now)
             /* Trunked: on the control channel, or following a call */
             if (nxdn.control)
                 field("cch", "1");
+            /* Roaming: looking for the strongest control channel */
+            if (nxdn.searching)
+                field("srch", "1");
             if (nxdn.followHz != 0)
                 field("fol", "%lu", (unsigned long)nxdn.followHz);
             if (nxdn.location != 0)
@@ -736,6 +804,72 @@ static bool statusPacket(long long now)
                 field("src", "%u", c->call.src);
                 name("srcn", chlist_nxdnName(c->call.src));
             }
+            break;
+        }
+#endif
+#ifdef CONFIG_P25_RX
+        case OPMODE_P25: {
+            p25_getStatus(&p25);
+            const struct p25StatusCall *c = p25_shownCall(&p25, now);
+            bool on = c != NULL && c->active;
+            field("rx", "%d", on);
+            field("lock", "%d", p25.locked);
+            field("sl", "%u", rssiToSlevel(rtx_getRssi()));
+            field("dec", "%u", decLevel(p25.locked, p25.symbolError));
+            if (p25.nacKnown)
+                field("nac", "%03x", p25.nac);
+            /* Trunked: on the control channel, or following a call */
+            if (p25.control)
+                field("cch", "1");
+            /* Roaming: looking for the strongest control channel */
+            if (p25.searching)
+                field("srch", "1");
+            if (p25.followHz != 0)
+                field("fol", "%lu", (unsigned long)p25.followHz);
+            /* ... on a Phase 2 channel: its slot, 1 or 2 */
+            if (p25.followHz != 0 && p25.followTdma)
+                field("fts", "%u", p25.followSlot + 1u);
+            if (p25.siteKnown)
+                field("site", "%03x-%u-%u", p25.sysid, p25.rfss, p25.site);
+            if (p25.tdmaSite)
+                field("ph2", "1");
+            if (p25.netKnown)
+                field("wacn", "%05lx", (unsigned long)p25.wacn);
+            /* Phase 2 call granted, not followed */
+            const struct p25TdmaCall *t = p25_shownTdma(&p25, now);
+            if (t != NULL) {
+                field("p2g", "%d", t->grant.group);
+                field("p2dst", "%lu", (unsigned long)t->grant.dst);
+                field("p2src", "%lu", (unsigned long)t->grant.src);
+                field("p2f", "%lu", (unsigned long)t->hz);
+                field("p2s", "%u", t->slot + 1);
+                const char *p2Name = NULL;
+                if (t->grant.group)
+                    chlist_p25Talkgroup(t->grant.dst, &p2Name, NULL, NULL,
+                                        NULL);
+                name("p2n", p2Name);
+            }
+            field("call", "%d", on);
+            if (c == NULL)
+                break;
+            field("shw", "1");
+            field("ca", "%lu", (unsigned long)(now - c->start));
+            field("late", "%d", c->call.lateEntry);
+            field("cnac", "%03x", c->call.nac);
+            field("enc", "%d", c->call.encKnown && c->call.encrypted);
+            if (c->call.encKnown && c->call.encrypted)
+                field("alg", "%02x", c->call.algId);
+            field("emg", "%d", c->call.emergency);
+            if (c->call.ids || c->call.dstKnown) {
+                field("g", "%d", c->call.group);
+                field("dst", "%lu", (unsigned long)c->call.dst);
+                const char *tgName = NULL;
+                if (c->call.group)
+                    chlist_p25Talkgroup(c->call.dst, &tgName, NULL, NULL, NULL);
+                name("dstn", tgName);
+            }
+            if (c->call.ids)
+                field("src", "%lu", (unsigned long)c->call.src);
             break;
         }
 #endif

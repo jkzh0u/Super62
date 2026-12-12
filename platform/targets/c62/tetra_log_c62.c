@@ -59,6 +59,9 @@ static void sender_main(void *p1, void *p2, void *p3)
 {
     uint8_t buf[CHUNK];
     size_t len = 0, pos = 0;
+#ifdef C62_PCLINK_DEBUG
+    bool logMidLine = false, debugMidLine = false;
+#endif
 
     (void)p1;
     (void)p2;
@@ -71,9 +74,25 @@ static void sender_main(void *p1, void *p2, void *p3)
 #ifdef C62_PCLINK
             /* The PC link's packets first, whole, between log chunks */
             len = pclink_next(buf, sizeof(buf));
-            if (len == 0)
-#endif
+#ifdef C62_PCLINK_DEBUG
+            /* Whole lines of each: neither cuts into the other's */
+            if (len == 0 && !logMidLine) {
+                len = pclink_debugNext(buf, sizeof(buf));
+                if (len != 0)
+                    debugMidLine = buf[len - 1] != '\n';
+            }
+            if (len == 0 && !debugMidLine) {
                 len = tetraLog_next((char *)buf, sizeof(buf));
+                if (len != 0)
+                    logMidLine = buf[len - 1] != '\n';
+            }
+#else
+            if (len == 0)
+                len = tetraLog_next((char *)buf, sizeof(buf));
+#endif
+#else
+            len = tetraLog_next((char *)buf, sizeof(buf));
+#endif
             if (len == 0) {
                 k_msleep(IDLE_SLEEP_MS);
                 continue;

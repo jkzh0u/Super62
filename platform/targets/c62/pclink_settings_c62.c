@@ -39,6 +39,7 @@ enum kind {
     NUMBER, /* min to max */
     ON,     /* 1 on, 0 off */
     SAVED,  /* a mode's bit in saveModes */
+    MODE,   /* a mode turned on (1) or off: its bit in modesOff, inverted */
 };
 
 /* One setting: its key on the link, its range, and how to reach it */
@@ -47,7 +48,7 @@ struct item {
     uint8_t kind;
     uint32_t min;
     uint32_t max;
-    uint8_t mode; /* SAVED: the OPMODE_ */
+    uint8_t mode; /* SAVED, MODE: the OPMODE_ */
 };
 
 /* The keys, as the page knows them (C62Settings on the website) */
@@ -70,6 +71,22 @@ static const struct item items[] = {
 #ifdef CONFIG_SCAN
     { "scanr", NUMBER, 0, 2, 0 },
     { "scanall", ON, 0, 1, 0 },
+#endif
+/* Modes on or off */
+#ifdef CONFIG_M17
+    { "mon", MODE, 0, 1, OPMODE_M17 },
+#endif
+#ifdef CONFIG_TETRA
+    { "ton", MODE, 0, 1, OPMODE_TETRA },
+#endif
+#ifdef CONFIG_DMR_RX
+    { "don", MODE, 0, 1, OPMODE_DMR },
+#endif
+#ifdef CONFIG_NXDN_RX
+    { "non", MODE, 0, 1, OPMODE_NXDN },
+#endif
+#ifdef CONFIG_P25_RX
+    { "pon", MODE, 0, 1, OPMODE_P25 },
 #endif
     /* FM */
     { "sql", NUMBER, 0, 15, 0 },
@@ -129,6 +146,15 @@ static const struct item items[] = {
     { "nsave", SAVED, 0, 1, OPMODE_NXDN },
 #endif
 #endif
+/* P25 */
+#ifdef CONFIG_P25_RX
+    { "pfol", ON, 0, 1, 0 },
+    { "phide", ON, 0, 1, 0 },
+    { "plist", ON, 0, 1, 0 },
+#ifdef CONFIG_TETRA_CALLREC
+    { "psave", SAVED, 0, 1, OPMODE_P25 },
+#endif
+#endif
     /* Accessibility */
     { "latch", ON, 0, 1, 0 },
     { "vp", NUMBER, vpNone, vpHigh, 0 },
@@ -147,6 +173,8 @@ static uint32_t get(const settings_t *s, const struct item *it)
     const char *k = it->key;
     if (it->kind == SAVED)
         return (s->saveModes >> it->mode) & 1;
+    if (it->kind == MODE)
+        return !((s->modesOff >> it->mode) & 1);
     if (!strcmp(k, "bri"))
         return s->brightness;
     if (!strcmp(k, "tmr"))
@@ -239,6 +267,14 @@ static uint32_t get(const settings_t *s, const struct item *it)
         return s->nxdnTxId;
 #endif
 #endif
+#ifdef CONFIG_P25_RX
+    if (!strcmp(k, "pfol"))
+        return !s->p25NoFollow;
+    if (!strcmp(k, "phide"))
+        return s->p25HideEnc;
+    if (!strcmp(k, "plist"))
+        return s->p25Listed;
+#endif
     if (!strcmp(k, "latch"))
         return s->macroMenuLatch;
     if (!strcmp(k, "vp"))
@@ -257,6 +293,13 @@ static void set(settings_t *s, const struct item *it, uint32_t v)
             s->saveModes |= (uint8_t)(1u << it->mode);
         else
             s->saveModes &= (uint8_t) ~(1u << it->mode);
+        return;
+    }
+    if (it->kind == MODE) {
+        if (v)
+            s->modesOff &= (uint8_t) ~(1u << it->mode);
+        else
+            s->modesOff |= (uint8_t)(1u << it->mode);
         return;
     }
     if (!strcmp(k, "bri"))
@@ -351,6 +394,14 @@ static void set(settings_t *s, const struct item *it, uint32_t v)
     else if (!strcmp(k, "ntxid"))
         s->nxdnTxId = v;
 #endif
+#endif
+#ifdef CONFIG_P25_RX
+    else if (!strcmp(k, "pfol"))
+        s->p25NoFollow = !v;
+    else if (!strcmp(k, "phide"))
+        s->p25HideEnc = v;
+    else if (!strcmp(k, "plist"))
+        s->p25Listed = v;
 #endif
     else if (!strcmp(k, "latch"))
         s->macroMenuLatch = v;

@@ -290,6 +290,9 @@ static void cmdMain(void *a, void *b, void *c)
     (void)c;
     for (;;) {
         pclink_cmdPoll();
+#ifdef C62_PCLINK_DEBUG
+        pclink_debugTick();
+#endif
         k_msleep(CMD_POLL_MS);
     }
 }
@@ -400,7 +403,7 @@ static void txAudio(const char *text)
 static void execute(char *cmd)
 {
     /* The status's mode letters, by OPMODE_ value */
-    static const char modes[] = "?FDMTN";
+    static const char modes[] = "?FDMTNP";
 
     if ((cmd[0] == 'm') && (cmd[1] == ' ') && (cmd[2] != '\0')
         && (cmd[3] == '\0')) {
@@ -439,6 +442,11 @@ static void execute(char *cmd)
     } else if ((cmd[0] == 'g') && (cmd[1] == '\0')) {
         pclink_settingsRequest();
         commands++;
+#ifdef C62_PCLINK_DEBUG
+    } else if ((cmd[0] == 'd') && (cmd[1] == ' ')) {
+        pclink_debugCommand(cmd + 2);
+        commands++;
+#endif
     }
 }
 

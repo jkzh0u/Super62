@@ -39,6 +39,8 @@ extern "C" {
 #define CONFIG_UI_MACRO_GRID
 /* FM main screen drawn like the TETRA one (ui_modes.c) */
 #define CONFIG_UI_FM_SCREEN
+/* Main screens with a status bar on top and the soft keys below */
+#define CONFIG_UI_STATUS_BAR
 /* FM roger beep, from the BK4819's tone generator */
 #define CONFIG_ROGER_BEEP
 /* FM DCS codes as well as CTCSS tones */
@@ -163,6 +165,14 @@ void c62_setRxOffset(int32_t hz);
  * @return the fine RX tuning offset, Hz.
  */
 int32_t c62_getRxOffset(void);
+
+/**
+ * TETRA receive: the BK4819 AF RX gain 2 (REG_48<9:4>, 0 to 63, 63 = 0 dB,
+ * about 0.5 dB a step), for trying less gain before the codec. Applied now
+ * when receiving TETRA, and at each start of receive.
+ */
+void c62_setTetraRxGain(uint8_t gain2);
+uint8_t c62_getTetraRxGain(void);
 extern const struct gpioDev c62_bk4819_gpio;
 extern const struct BK1080 c62_bk1080;
 

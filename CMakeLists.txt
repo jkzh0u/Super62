@@ -32,6 +32,13 @@ elseif (${BOARD} STREQUAL "c62")
     set(ARCH arm)
     set(Zephyr-sdk_DIR $ENV{ZEPHYR_16_SDK_INSTALL_DIR}/cmake/)
     set(CONF_FILE ${CMAKE_CURRENT_LIST_DIR}/platform/mcu/CSK6011B/zephyr.conf)
+    # The debug console's thread list (platform/targets/c62/CMakeLists.txt)
+    if(C62_PCLINK_DEBUG)
+        set(EXTRA_CONF_FILE
+            ${CMAKE_CURRENT_LIST_DIR}/platform/mcu/CSK6011B/debug.conf)
+    else()
+        set(EXTRA_CONF_FILE "")
+    endif()
 
     list(APPEND ZEPHYR_EXTRA_MODULES ${WEST_TOPDIR}/csk)
     list(APPEND ZEPHYR_EXTRA_MODULES ${WEST_TOPDIR}/modules/hal/cmsis)

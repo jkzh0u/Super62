@@ -64,6 +64,9 @@ extern "C" {
  *   @k <keys> [l]    press keys as if by hand, together when joined with
  *                    "+" (side+0), held long with l: 0-9 star hash green
  *                    red up down side p1 p2
+ *   @d <command>     debug console (C62_PCLINK_DEBUG, pclink_debug_c62.c):
+ *                    the answers are log lines starting "dbg "; "@d help"
+ *                    lists the commands
  *
  * Settings payload (PCLINK_SETTINGS): "key=value" fields separated by tabs,
  * every setting built in; when asked for and when they change.
@@ -180,6 +183,21 @@ size_t pclink_settingsText(char *buf, size_t cap);
  * @return false for an unknown key or a value out of range.
  */
 bool pclink_settingsSet(const char *key, const char *value);
+
+#ifdef C62_PCLINK_DEBUG
+/** Carry out a debug command (the text after "@d "). Command thread only */
+void pclink_debugCommand(char *cmd);
+
+/** The automatic status, when due. Command thread only */
+void pclink_debugTick(void);
+
+/**
+ * Next bytes of the debug answers. Log sender only.
+ *
+ * @return how many were written to buf, 0 if none.
+ */
+size_t pclink_debugNext(uint8_t *buf, size_t len);
+#endif
 
 #ifdef __cplusplus
 }

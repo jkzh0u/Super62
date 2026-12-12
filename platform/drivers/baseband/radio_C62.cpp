@@ -154,14 +154,27 @@ static const struct {
 
 static uint16_t fmFields[ARRAY_SIZE(m17Fields)];
 
+/* TETRA receive: AF RX gain 2 (REG_48<9:4>), c62_setTetraRxGain() */
+#define REG48_GAIN2_MASK 0x03f0
+static volatile uint8_t tetraRxGain2 = 0x3f;
+
+static void applyTetraRxGain(void)
+{
+    uint16_t value = BK4819_readReg(&c62_bk4819, BK4819_REG_48);
+    BK4819_writeReg(&c62_bk4819, BK4819_REG_48,
+                    (value & ~REG48_GAIN2_MASK)
+                        | ((uint16_t)(tetraRxGain2 & 0x3f) << 4));
+}
+
 /**
  * Digital modes receive through the flat, wide M17 audio path: M17, and
- * TETRA, DMR and NXDN.
+ * TETRA, DMR, NXDN and P25.
  */
 static bool flatMode(enum opmode mode)
 {
     return (mode == OPMODE_M17) || (mode == OPMODE_TETRA)
-        || (mode == OPMODE_DMR) || (mode == OPMODE_NXDN);
+        || (mode == OPMODE_DMR) || (mode == OPMODE_NXDN)
+        || (mode == OPMODE_P25);
 }
 
 /**
@@ -182,6 +195,8 @@ static void applyM17Fields(bool transmit)
 
     if (!transmit)
         BK4819_writeReg(&c62_bk4819, BK4819_REG_43, c62_rx_reg43);
+    if (!transmit && radioMode == OPMODE_TETRA && tetraRxGain2 != 0x3f)
+        applyTetraRxGain();
 
 #ifdef C62_TETRA_IF_DC_FILTER
     /*
@@ -368,7 +383,9 @@ void radio_enableRx()
 
 void radio_enableTx()
 {
-    if (config->txDisable == 1 || radioMode == OPMODE_TETRA)
+    /* TETRA and P25 receive only */
+    if (config->txDisable == 1 || radioMode == OPMODE_TETRA
+        || radioMode == OPMODE_P25)
         return;
 #ifndef CONFIG_NXDN_TX
     /* NXDN transmits only in the transmit test build (C62_NXDN_TX) */
@@ -696,6 +713,18 @@ extern "C" void c62_setRxOffset(int32_t hz)
 extern "C" int32_t c62_getRxOffset(void)
 {
     return rxOffset;
+}
+
+extern "C" void c62_setTetraRxGain(uint8_t gain2)
+{
+    tetraRxGain2 = gain2 > 0x3f ? 0x3f : gain2;
+    if (radioStatus == RX && radioMode == OPMODE_TETRA)
+        applyTetraRxGain();
+}
+
+extern "C" uint8_t c62_getTetraRxGain(void)
+{
+    return tetraRxGain2;
 }
 
 #ifdef CONFIG_TETRA_AFC
