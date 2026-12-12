@@ -172,11 +172,14 @@ if "--show" in sys.argv:
 
 root = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
 out = os.path.join(root, "openrtx", "include", "ui", "splash_badge.h")
+# The header's own licence lines, not this file's
+# REUSE-IgnoreStart
 with open(out, "w") as f:
     f.write("/*\n"
             " * SPDX-FileCopyrightText: Copyright 2020-2026 OpenRTX Contributors\n"
             " *\n"
             " * SPDX-License-Identifier: GPL-3.0-or-later\n"
+            # REUSE-IgnoreEnd
             " */\n\n"
             "/* Written by scripts/c62/splash_badge.py: edit that, not this */\n\n"
             "#ifndef SPLASH_BADGE_H\n#define SPLASH_BADGE_H\n\n"
