@@ -557,8 +557,8 @@ enum p25TrunkAction p25Trunk_tick(struct p25Trunk *t, long long now)
             return goBack(t, "no signal on the voice channel");
         return P25_TRUNK_STAY;
     }
-    long long lostMs = t->trafficTdma ? P25_TRUNK_LOST_TDMA_MS
-                                      : P25_TRUNK_LOST_MS;
+    long long lostMs = t->trafficTdma ? P25_TRUNK_LOST_TDMA_MS :
+                                        P25_TRUNK_LOST_MS;
     if (!t->locked && now - t->lastLock > lostMs)
         return goBack(t, "signal lost");
     if (t->endedAt != 0 && now - t->endedAt > P25_TRUNK_END_MS)

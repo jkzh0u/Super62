@@ -390,13 +390,14 @@ static uint8_t decide(struct p25p2Rx *r, float y, uint8_t *rel)
  */
 
 /* Runs of ACCH symbols in a timeslot: first symbol, count */
-static const uint8_t facchRuns[4][2] = {
-    { 21, 36 }, { 58, 31 }, { 110, 32 }, { 143, 36 }
-};
+static const uint8_t facchRuns[4][2] = { { 21, 36 },
+                                         { 58, 31 },
+                                         { 110, 32 },
+                                         { 143, 36 } };
 static const uint8_t sacchRuns[3][2] = { { 21, 36 }, { 58, 84 }, { 143, 36 } };
 
-#define RS_ROOTS 28 /* RS(63,35) */
-#define FACCH_FIRST 9   /* Hexbits 0-8 shortened (zero) */
+#define RS_ROOTS 28   /* RS(63,35) */
+#define FACCH_FIRST 9 /* Hexbits 0-8 shortened (zero) */
 #define FACCH_HEXBITS 45
 #define SACCH_FIRST 5
 #define SACCH_HEXBITS 52
@@ -660,8 +661,7 @@ static void slotDone(struct p25p2Rx *r)
 
     bool facch = (duid == P25P2_DUID_FACCH_S || duid == P25P2_DUID_FACCH);
     bool sacch = (duid == P25P2_DUID_SACCH_S || duid == P25P2_DUID_SACCH);
-    bool scrambled = (duid == P25P2_DUID_FACCH_S
-                      || duid == P25P2_DUID_SACCH_S);
+    bool scrambled = (duid == P25P2_DUID_FACCH_S || duid == P25P2_DUID_SACCH_S);
     if ((facch || sacch) && (r->maskValid || !scrambled)) {
         uint8_t clear[SLOT];
         memcpy(clear, r->dibits, SLOT);

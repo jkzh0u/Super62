@@ -51,9 +51,9 @@ extern "C" {
 #define P25_TRUNK_LOST_MS 800     /**< ... the lock lost this long */
 /** ... on a Phase 2 channel (its carrier stops when the calls end) */
 #define P25_TRUNK_LOST_TDMA_MS 300
-#define P25_TRUNK_HANG_MS 2000    /**< ... no voice this long */
-#define P25_TRUNK_END_MS 400      /**< ... this long after a terminator */
-#define P25_TRUNK_MAX_MS 300000   /**< ... in any case */
+#define P25_TRUNK_HANG_MS 2000  /**< ... no voice this long */
+#define P25_TRUNK_END_MS 400    /**< ... this long after a terminator */
+#define P25_TRUNK_MAX_MS 300000 /**< ... in any case */
 /** A call left (red, encrypted) is not followed again until its grants
  *  stop this long */
 #define P25_TRUNK_SKIP_MS 4000
@@ -129,8 +129,8 @@ struct p25Site {
     uint16_t channel; /**< Its control channel */
     uint16_t sysid;
     uint8_t rfss, site;
-    bool own;         /**< This site's (SCCB) */
-    long long last;   /**< Last heard */
+    bool own;       /**< This site's (SCCB) */
+    long long last; /**< Last heard */
 };
 
 /**

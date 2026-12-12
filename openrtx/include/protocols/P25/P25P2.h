@@ -57,8 +57,8 @@ extern "C" {
 #define P25P2_MISSED_SLOTS 12
 
 #define P25P2_SYNC 0x575D57F7FFULL /* 20 symbols, +3 and -3 only */
-#define P25P2_MAC_FAST 18 /**< Bytes of a FACCH MAC message */
-#define P25P2_MAC_SLOW 21 /**< Bytes of a SACCH MAC message */
+#define P25P2_MAC_FAST 18          /**< Bytes of a FACCH MAC message */
+#define P25P2_MAC_SLOW 21          /**< Bytes of a SACCH MAC message */
 
 /** Burst types (DUID) */
 enum p25p2Duid {
@@ -195,13 +195,13 @@ void p25p2_process(struct p25p2Rx *r, const int16_t *samples, unsigned n);
 struct p25p2Mac {
     uint8_t pdu; /**< enum p25p2MacPdu */
     /* MAC_PTT, MAC_END_PTT */
-    uint32_t src;   /**< 24 bits; 0xFFFFFF in MAC_END_PTT: not given */
+    uint32_t src;  /**< 24 bits; 0xFFFFFF in MAC_END_PTT: not given */
     uint16_t group;
-    uint8_t algId;  /**< MAC_PTT: 0x80 clear */
+    uint8_t algId; /**< MAC_PTT: 0x80 clear */
     uint16_t keyId;
     /* Who talks on the channel (GRP_V_CH_USR, UU_V_CH_USR) */
     bool user;
-    bool userGroup; /**< A group call (else unit to unit) */
+    bool userGroup;   /**< A group call (else unit to unit) */
     uint8_t userOpts; /**< Service options: 0x40 encrypted, 0x80 emergency */
     uint32_t userDst; /**< Group or unit */
     uint32_t userSrc;
