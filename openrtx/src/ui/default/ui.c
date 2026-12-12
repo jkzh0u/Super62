@@ -5114,8 +5114,18 @@ void ui_drawSplashScreen()
     _ui_drawSplash();
     vp_announceSplashScreen();
     return;
+#if __has_include("splash_image.h")
+#include "splash_image.h"
+#define LOCAL_SPLASH
+#endif
+
     #endif
     gfx_clearScreen();
+#ifdef LOCAL_SPLASH
+    _ui_drawSplashImage();
+    vp_announceSplashScreen();
+    return;
+#endif
 
     #if CONFIG_SCREEN_HEIGHT > 64
     static const point_t    logo_orig = {0, (CONFIG_SCREEN_HEIGHT / 2) - 6};
