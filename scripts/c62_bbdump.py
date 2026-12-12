@@ -41,6 +41,7 @@ import time
 import wave
 
 MAGIC = b"\xa5\x5a\xc3\x3c"
+TEXT_MAGIC = b"\xa5\x5a\xc3\x3d"  # Control packet: text from the radio
 HEADER = struct.Struct("<4sBBHIHHHhH")  # 22 bytes
 SAMPLE_RATE = 48000
 MAX_PAYLOAD = 4096
@@ -93,10 +94,34 @@ class Parser:
         self.crc_errors = 0
         self.skipped_bytes = 0
 
+    def take_text(self):
+        """Print and drop text packets ahead of the next sample packet.
+        Returns False if one is incomplete (wait for more bytes)."""
+        while True:
+            t = self.buf.find(TEXT_MAGIC)
+            m = self.buf.find(MAGIC)
+            if t < 0 or (0 <= m < t):
+                return True
+            if len(self.buf) < t + 5:
+                return False
+            n = self.buf[t + 4]
+            if len(self.buf) < t + 5 + n + 2:
+                return False
+            (crc,) = struct.unpack_from("<H", self.buf, t + 5 + n)
+            if crc16(self.buf[t + 4:t + 5 + n]) == crc:
+                text = bytes(self.buf[t + 5:t + 5 + n]).decode("ascii",
+                                                                "replace")
+                print("\n  radio: " + text, file=sys.stderr)
+                del self.buf[t:t + 5 + n + 2]
+            else:
+                del self.buf[t:t + 1]
+
     def feed(self, data):
         self.buf += data
         out = []
         while True:
+            if not self.take_text():
+                return out
             start = self.buf.find(MAGIC)
             if start < 0:
                 keep = len(MAGIC) - 1

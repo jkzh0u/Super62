@@ -27,11 +27,17 @@ This firmware:
   are only in builds you make yourself: the AMBE+2 codec is patented, so
   the releases leave it out (section 11);
 - receives **NXDN48** ("N" mode): conventional calls with the RAN and
-  names, and calls followed on NEXEDGE trunked systems. Its voice uses
-  the same patented codec, so it is in your own builds only (section 12);
+  names, and calls followed on NEXEDGE trunked systems, roaming between
+  their sites. Its voice uses the same patented codec, so it is in your
+  own builds only (section 12);
+- receives **P25** ("P" mode): Phase 1 conventional channels and trunked
+  systems, following calls to their voice channels, Phase 2 (TDMA) ones
+  too, with talkgroup names, priorities and roaming between sites. Its
+  voice decoder is left out of the releases with DMR's, so it is in your
+  own builds only (section 13);
 - talks to a **browser console** over the programming cable: live audio,
   calls, the radio's screen and keys, its settings, and talking from the
-  computer's microphone in FM (section 13);
+  computer's microphone in FM (section 14);
 - reads a **channel list** you flash next to the firmware, with FM channels
   complete with tones and repeater shift, TETRA **talkgroup names** and
   **filters** chosen on the radio (section 6): one
@@ -49,8 +55,8 @@ This firmware:
 - builds with Docker (section 1), and its screens can be previewed on a
   computer (section 7).
 
-T mode is receive only. D and N modes are too, unless you build them with
-transmit (sections 11 and 12).
+T and P modes are receive only. D and N modes are too, unless you build
+them with transmit (sections 11 and 12).
 
 ## Quick start
 
@@ -110,7 +116,7 @@ On the main screen, in any mode:
 | **0** | FM, M17, D: the call history (section 10, Instant replay and call history). T: the calls list (below). In memory mode, after a first digit, it is a digit |
 | **1** to **9** | VFO: type a frequency, on the big line; it tunes after the 7th digit, **Enter** tunes early. Memory: type a channel number, see below. Both act when the key is let go |
 | Long **1** to **9** | VFO and memory: the side key shortcut of that number, without the side key, and nothing typed. Long **9** also unlocks the keypad |
-| Long **\*** | FM: fast copy, read the channel of a radio keyed next to this one (section 10) |
+| Long **\*** | FM, D, N, P: fast copy, read the frequency of a radio keyed next to this one (section 10) |
 | Long **0** | FM: scan the memory channels, or in VFO mode the band (section 10) |
 | **P1** | Torch (the white LED on top) on / off, on any screen, even with the display asleep |
 | **P2** | Instant replay of the last transmission received, in any mode; again while it plays, the one before; held, stop (section 10) |
@@ -132,7 +138,7 @@ own does the same, without the side key.
 
 | Side key + | Does |
 |---|---|
-| **5** | Change mode: FM, M17, T (TETRA), D (DMR), N (NXDN) |
+| **5** | Change mode: FM, M17, T (TETRA), D (DMR), N (NXDN), P (P25) |
 | **1** / **2** / **3** | FM: CTCSS off, encode, decode or both / tone down / tone up |
 | **4** | FM: bandwidth 12.5 or 25 kHz |
 | **6** | Transmit power |
@@ -176,6 +182,17 @@ In D mode, on the main screen:
 | **0** | The call history (section 10) |
 
 The filters show in yellow in the top left while they hide calls.
+
+In N and P mode, on the main screen:
+
+| Button | Does |
+|---|---|
+| **#** / **\*** | Next / previous talkgroup filter, of those holding talkgroups of the mode (section 6, Talkgroups) |
+| Long **#** | N mode: tune to the strongest channel of the group (the list's channels whose names start with the same letters, such as "GO"; in VFO mode the N channels within 3 MHz) |
+| **Red** | Leave the call and skip its talkgroup until it stops. P mode with no call: close the notice of a Phase 2 call not followed |
+| Long **0** | On a trunked control channel: search the sites for the strongest. Elsewhere: scan |
+| Long **\*** | Fast copy (section 10) |
+| **0** | The call history (section 10) |
 
 **Menu** > **Field test** shows what the receiver knows, like the service
 screen of a TETRA radio. **Up** / **Down** to scroll, **Enter** to search
@@ -272,6 +289,9 @@ docker run --rm -it --user "$(id -u):$(id -g)" \
 | `C62_DMR_TX_TG` | `37270` | With `C62_DMR_TX`: the talkgroup called until one is set in the menu |
 | `C62_NXDN` | `ON` | NXDN receive mode "N" (section 12). Needs `C62_DMR` |
 | `C62_NXDN_TX` | `OFF` | NXDN transmit: PTT in N mode calls a talkgroup. Needs `C62_DMR_TX`; add `C62_DMR_VOICE=ON`, or it sends silence (section 12) |
+| `C62_NXDN_ROAM` | `ON` | On a trunked NXDN system, move to a stronger site's control channel (section 12) |
+| `C62_P25` | `ON` | P25 receive mode "P", Phase 1 and Phase 2 (section 13). Needs `C62_DMR`; speech with `C62_DMR_VOICE` |
+| `C62_P25_ROAM` | `ON` | On a trunked P25 system, move to a stronger control channel (section 13) |
 | `C62_CHANNELS` | empty | Also build the channel list image `channels.bin` from this list (section 6). The firmware itself holds no channels |
 | `C62_REMOTE` | `OFF` | Remote control over the programming cable, for automated tests (section 8). PTT does not work in these builds |
 | `C62_REG43_SWEEP` | `OFF` | Cycle `REG_43` through 7 test values in M17 RX |
@@ -815,7 +835,8 @@ with the name (ASCII, 12 characters show on screen), the frequency in Hz
 and `OPMODE_FM`, `OPMODE_M17`, `OPMODE_TETRA`, `OPMODE_DMR` or
 `OPMODE_NXDN`. These channels are receive only. `FM_CHANNEL` gives an FM
 channel a transmit frequency, width and tones (section 10);
-`DMR_CHANNEL` and `NXDN_CHANNEL` are in sections 11 and 12.
+`DMR_CHANNEL`, `NXDN_CHANNEL` and `P25_CHANNEL` are in sections 11, 12
+and 13.
 
 Turn the list into an image and check it, with Python 3 and nothing else:
 
@@ -863,7 +884,8 @@ TETRA_ID(9999, "Emergency", TF_EVERY | TF_ALARM)
 
 `TETRA_FILTER` defines a filter, in the order the radio steps through
 them, up to 30. `TETRA_ID` gives an SSI (the decimal ID), a name of up to
-16 characters and the filters it belongs to: `TF()` of each, `TF_EVERY` for
+23 characters (a call shows it large in place of the number; about 20
+fit across the screen) and the filters it belongs to: `TF()` of each, `TF_EVERY` for
 all of them, `0` for none, plus `TF_ALARM` for an alarm talkgroup, whose
 calls turn the screen red and sound three beeps, and `TF_PRIORITY(n)`, n
 from 1 (lowest) to 15, for a talkgroup that comes first (Call following,
@@ -878,6 +900,15 @@ filter is shown in yellow. A call gets through when its talkgroup, or for
 a call between two radios either radio, is in the filter. Its voice, call
 screen and call following go with it. A long **#** holds one talkgroup
 instead, see the quick reference.
+
+The same filters serve N and P mode: give an NXDN or P25 talkgroup its
+filters as a TETRA one's (`NXDN_ID(100, "Dispatch", TF(OPS))`,
+`P25_TG(1201, "Fire", TF(OPS))`, with any `P25_SKIP` or `P25_PRIORITY(n)`
+joined by `|`). There **#** and **\*** step through the filters holding
+talkgroups of that mode, and the top bar shows the one picked. A group
+call to a talkgroup outside it is not shown, played or followed. A filter
+with none of a mode's talkgroups lets all of that mode's calls through.
+The filter picked is the same in every mode.
 
 A range of identities can be named and filtered at once, for radios that
 follow a numbering plan. Entries of their own still come first:
@@ -1158,6 +1189,7 @@ direction:
 | VOX delay | How long VOX keeps transmitting after you stop talking: 0.5, 1 (at first), 1.5, 2 or 3 s. Saved |
 | Scan resume | What scan does after stopping on a signal: Carrier (at first: goes on 2 s after the signal ends), Time (goes on after 5 s, signal or not) or Stop (the scan ends there). Saved |
 | Scan | This mode (at first) or All modes: a memory scan goes through the FM, M17, DMR and NXDN channels |
+| M17 / TETRA / DMR / NXDN / P25 mode | On (at first) or Off: a mode turned off is passed over by a long **5**, by scan with All modes and by the saved calls' * and #; turned off while in use, the radio moves to the next mode on. FM is always on |
 
 **Green** on TX tone or RX tone first asks which kind: Off, CTCSS, DCS
 (normal) or DCS inv (inverted). The kind in use shows its tone on the
@@ -1230,6 +1262,11 @@ frequency and tone into the VFO (both ways, tone mode Both, or no tone),
 **red** stops. From memory mode the copy goes to the VFO, and the radio
 switches to VFO mode.
 
+The same long **\*** works in D, N and P mode, for the frequency only: the
+radio listens in FM while it measures, then **green** puts the frequency
+into that mode's VFO, and **red** goes back to the channel you were on.
+Digital radios carry no CTCSS tone, so none is read.
+
 It only hears a radio a metre or so away: the receiver's front end is off
 while it measures. It reads the frequency the other radio transmits on, so
 for a repeater it gives the input; set the receive frequency afterwards. A
@@ -1239,8 +1276,8 @@ D047N, and so on), which works the same.
 ### Scan
 
 Hold **0** in FM to scan. In memory mode it goes through the memory
-channels, the list's FM channels and the saved ones (TETRA channels are
-skipped); in VFO mode it steps the frequency by the VFO step through the
+channels, the list's FM channels and the saved ones (TETRA channels, and
+NXDN channels marked `CC` or `TRUNK`, are skipped); in VFO mode it steps the frequency by the VFO step through the
 band it is in (137 to 174 or 400 to 480 MHz), wrapping round at the ends.
 In VFO mode **0** must be the first key you press.
 
@@ -1495,6 +1532,7 @@ Select N with a long **5**, or put the frequency in the channel list.
 ```c
 NXDN_CHANNEL("GO Lakeshore", 160830000)
 NXDN_ID(100, "Dispatch")
+NXDN_ID(200, "Yard", TF(OPS))   /* in the talkgroup filter OPS */
 ```
 
 During a call the talkgroup or unit called is large, the talking unit
@@ -1504,6 +1542,29 @@ each voice call to its traffic channel and comes back when it ends. The
 traffic channels' numbers are learnt, not computed: put the system's
 traffic frequencies in the list too (as `NXDN_CHANNEL`), near the control
 channel. **Red** leaves a call and skips that talkgroup until it stops.
+
+For a system with several sites, mark each site's control channels `CC`
+and its traffic channels `TRUNK`, a site's `CC` lines first:
+
+```c
+NXDN_CHANNEL("OnQ CNT CC1", 422200000, CC)
+NXDN_CHANNEL("OnQ CNT CC2", 422300000, CC)
+NXDN_CHANNEL("OnQ CNT 1", 422206250, TRUNK)
+NXDN_CHANNEL("OnQ BAR CC1", 422425000, CC)
+NXDN_CHANNEL("OnQ BAR 1", 422225000, TRUNK)
+```
+
+Then a call is looked for only on its site's `TRUNK` channels, and the
+radio roams: when the control channel it is on fades or is lost, it
+measures the list's other `CC` channels and moves to the strongest that
+decodes (it starts with a look once the first control channel is heard).
+A long **0** on a control channel looks now instead of scanning; the top
+bar shows `SCAN` and the screen `Searching sites` meanwhile, then the
+name of the channel it moved to. Scanning passes over `CC` and `TRUNK`
+channels (they are one system, not conversations), so a scan in N mode
+goes through the conventional channels only, such as Metrolinx GO's, and
+stops on the one with a call. With no channel marked, every N channel of
+the list counts as a traffic channel, as before.
 
 **Menu** > **Settings** > **NXDN**:
 
@@ -1526,7 +1587,73 @@ NXDN_CHANNEL("Home", 462700000, TX)
 The receive log has lines starting with `nxdn`. `-DC62_NXDN=OFF` builds the
 firmware without N mode.
 
-## 13. Browser console
+## 13. P25 mode
+
+P mode is APCO P25, used by public safety, transit and utility networks:
+Phase 1 (C4FM, 12.5 kHz, IMBE voice) on conventional channels and
+trunked control channels, and Phase 2 (two-slot TDMA, AMBE+2 voice) on
+the voice channels of trunked systems.
+
+| | Release firmware | Your own build |
+|---|---|---|
+| Who calls whom, NAC, talkgroup names; trunked calls followed, Phase 1 and Phase 2 | Yes | Yes |
+| Voice | Silent | With `-DC62_DMR_VOICE=ON` |
+| Transmit | No | No |
+
+Select P with a long **5**, or put the frequency in the channel list.
+`P25_TG` names talkgroups:
+
+```c
+P25_CHANNEL("GO P25 CC1", 410212500)
+P25_TG(102, "GO Bus West")
+P25_TG(301, "GO TS OPS 1", P25_ENC)           /* known encrypted */
+P25_TG(114, "GO Emergency", P25_PRIORITY(15))
+P25_TG(500, "Test", P25_SKIP)                 /* never followed */
+P25_TG(250, "GO Lakeshore W", TF(RAIL))       /* in the filter RAIL */
+```
+
+On a conventional channel the screen shows the call: the talkgroup large,
+the talking unit below it, then the NAC. On a trunked system's control
+channel (`P25 trunked` on line 2, with `Ph2` when the site has Phase 2)
+the radio follows each voice call to its channel and comes back when it
+ends. The system announces its channel plan, so the voice channels need
+not be in the list. A Phase 2 call shows `Ph2 TS1` or `TS2` and its
+frequency on line 3. While following one, the radio also reads the
+channel's own messages:
+- the talker, updated mid-call;
+- whether it is encrypted;
+- the end of the call, after which it goes straight back to the control
+  channel;
+- a call of a higher priority (`P25_PRIORITY`, 1 lowest to 15 highest),
+  which it moves to.
+
+`Encrypted` calls are named but not played, and each talkgroup's state is
+remembered. **Red** leaves a call and skips its talkgroup until it stops.
+
+When the control channel fades or is lost, the radio measures the
+neighbour sites the system announces, then the list's other
+`P25_CHANNEL`s, and moves to the strongest that decodes. It only roams
+once a control channel has been heard, never off a conventional channel.
+A long **0** on a control channel searches now; the top bar shows `SCAN`
+and the screen `Searching sites` meanwhile, then `Roamed` with the
+channel it moved to.
+
+The C62 receives up to about 574 MHz, so 700 and 800 MHz P25 systems are
+out of its reach: use an RTL-SDR for those.
+
+**Menu** > **Settings** > **P25**:
+
+| Setting | Values |
+|---|---|
+| Follow calls | On (at first), or Off to stay on the control channel |
+| Encrypted | Show (at first) or Hide: encrypted calls are not shown or played |
+| Talkgroups | All (at first), or Listed: only the talkgroups in your list (and not `P25_SKIP`) are followed |
+| Save calls | Keep the calls heard (section 10). Phase 2 calls only |
+
+The receive log has lines starting with `p25`. `-DC62_P25=OFF` builds the
+firmware without P mode.
+
+## 14. Browser console
 
 With the programming cable plugged in and the radio on (not in burn mode),
 **[jkzhou.ca/projects/c62/listen](https://jkzhou.ca/projects/c62/listen)**
