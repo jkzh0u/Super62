@@ -4878,6 +4878,12 @@ static void _ui_menuBack(uint8_t prev_state)
     }
     else
     {
+#ifdef CONFIG_NVM_SAVE_ON_CHANGE
+        // Leaving the settings: save them soon (core/state.h)
+        if((prev_state == MENU_SETTINGS)
+           || ((state.ui_screen == MENU_SETTINGS) && (prev_state == MENU_TOP)))
+            state_requestQuickSave();
+#endif
         // Return to previous menu
         state.ui_screen = prev_state;
         // On the item it was left from; the main screens start over

@@ -111,6 +111,12 @@ void state_task();
  * save that follows a change (CONFIG_NVM_SAVE_ON_CHANGE).
  */
 extern uint32_t state_nvmSaves;
+
+/**
+ * Save settings and VFO 1 s after they last changed instead of 5 s: on
+ * leaving the settings menu, so a power off soon after keeps them.
+ */
+void state_requestQuickSave();
 #endif
 
 /**

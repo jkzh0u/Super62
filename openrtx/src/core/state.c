@@ -21,6 +21,9 @@
 #ifdef CONFIG_NVM_SAVE_ON_CHANGE
 #include "core/crc.h"
 #endif
+#ifdef CONFIG_VOX
+#include "core/vox.h"
+#endif
 
 state_t state;
 pthread_mutex_t state_mutex;
@@ -30,6 +33,47 @@ static long long int lastUpdate = 0;
 const uint32_t freq_steps[] = { 1000,  5000,  6250,  10000, 12500,
                                 15000, 20000, 25000, 50000, 100000 };
 const size_t n_freq_steps = sizeof(freq_steps) / sizeof(freq_steps[0]);
+
+/*
+ * Settings loaded from flash are brought back into range: a field written
+ * by another firmware, or by an older layout, must not leave a menu or the
+ * receiver with a value it cannot handle. After Ultra62 (ralfstingervip).
+ */
+static void state_sanitiseSettings(void)
+{
+    settings_t *s = &state.settings;
+
+    if (s->brightness > 100)
+        s->brightness = 100;
+    if (s->sqlLevel > 15)
+        s->sqlLevel = 15;
+    if (s->dimTimer > TIMER_1H)
+        s->dimTimer = TIMER_OFF;
+    if (s->dimLevel > DIM_LEVEL_MAX)
+        s->dimLevel = 0;
+    if ((s->utc_timezone < -24) || (s->utc_timezone > 28))
+        s->utc_timezone = 0;
+#ifdef CONFIG_VOX
+    if (s->voxLevel > VOX_LEVELS)
+        s->voxLevel = 0;
+    if (s->voxDelay >= VOX_DELAYS)
+        s->voxDelay = 1;
+#endif
+#ifdef CONFIG_DMR_RX
+    if (s->dmrColourCode > 16)
+        s->dmrColourCode = 0;
+#endif
+    if (s->dmrTxCc > 16)
+        s->dmrTxCc = 0;
+    if (s->nxdnRan > 64)
+        s->nxdnRan = 0;
+    if (s->nxdnTxRan > 64)
+        s->nxdnTxRan = 0;
+
+    s->callsign[sizeof(s->callsign) - 1] = '\0';
+    s->m17_dest[sizeof(s->m17_dest) - 1] = '\0';
+    s->M17_meta_text[sizeof(s->M17_meta_text) - 1] = '\0';
+}
 
 void state_init()
 {
@@ -80,14 +124,7 @@ void state_init()
     state.txDisable = false;
     state.step_index = 4; // Default frequency step 12.5kHz
 
-    // Force brightness field to be in range 0 - 100
-    if (state.settings.brightness > 100) {
-        state.settings.brightness = 100;
-    }
-
-    if (state.settings.dimTimer > TIMER_1H) {
-        state.settings.dimTimer = TIMER_OFF;
-    }
+    state_sanitiseSettings();
 }
 
 /**
@@ -132,6 +169,7 @@ void state_terminate()
  */
 #define SAVE_CHECK_MS 1000
 #define SAVE_DELAY_MS 5000
+#define SAVE_QUICK_MS 1000  /* After state_requestQuickSave() */
 #define SAVE_RETRY_MS 60000 /* After a failed save */
 
 uint32_t state_nvmSaves;
@@ -140,11 +178,18 @@ static uint32_t pendingCrc; /* Changed contents waiting to settle */
 static long long pendingSince;
 static long long lastCheck;
 static bool crcKnown;
+static volatile bool quickSaveReq;
+
+void state_requestQuickSave()
+{
+    quickSaveReq = true;
+}
 
 static void saveOnChange()
 {
     long long now = getTick();
-    if ((now - lastCheck) < SAVE_CHECK_MS)
+    bool quick = quickSaveReq;
+    if (!quick && (now - lastCheck) < SAVE_CHECK_MS)
         return;
     lastCheck = now;
 
@@ -167,16 +212,19 @@ static void saveOnChange()
         crcKnown = true;
         return;
     }
-    if (crc == savedCrc)
+    if (crc == savedCrc) {
+        quickSaveReq = false;
         return;
+    }
     if (crc != pendingCrc) {
         pendingCrc = crc;
         pendingSince = now;
         return;
     }
-    if ((now - pendingSince) < SAVE_DELAY_MS)
+    if ((now - pendingSince) < (quick ? SAVE_QUICK_MS : SAVE_DELAY_MS))
         return;
 
+    quickSaveReq = false;
     if (nvm_writeSettingsAndVfo(&settings, &vfo) == 0) {
         savedCrc = crc;
         state_nvmSaves++;
