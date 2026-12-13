@@ -69,6 +69,8 @@ static void state_sanitiseSettings(void)
         s->nxdnRan = 0;
     if (s->nxdnTxRan > 64)
         s->nxdnTxRan = 0;
+    if (s->spkBoost > 2)
+        s->spkBoost = 0;
 
     s->callsign[sizeof(s->callsign) - 1] = '\0';
     s->m17_dest[sizeof(s->m17_dest) - 1] = '\0';

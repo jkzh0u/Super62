@@ -111,6 +111,9 @@ extern "C" {
  */
 #define CONFIG_NVM_SAVE_ON_CHANGE
 
+/* Settings > Radio > Speaker boost: speaker audio x1, x2 or x4 */
+#define CONFIG_SPK_BOOST
+
 /*
  * TETRA automatic frequency correction, by fine tuning of the BK4819: the
  * phase error is lowest with the carrier off the nominal frequency (the

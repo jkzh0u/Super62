@@ -252,6 +252,9 @@ const char *settings_radio_items[] =
     "Offset",
     "Direction",
     "Step",
+#ifdef CONFIG_SPK_BOOST
+    "Speaker boost",
+#endif
 #ifdef CONFIG_ROGER_BEEP
     "Talk permit",
     "Roger beep",
@@ -2124,6 +2127,12 @@ static void _ui_tonePickKey(kbd_msg_t msg, bool *sync_rtx)
 static void _ui_changeRadioSetting(uint8_t item, int step)
 {
     switch (item) {
+#ifdef CONFIG_SPK_BOOST
+        case R_SPK_BOOST:
+            state.settings.spkBoost =
+                (uint8_t)((state.settings.spkBoost % 3 + 3 + step) % 3);
+            break;
+#endif
 #ifdef CONFIG_ROGER_BEEP
         case R_TALK_PERMIT:
             state.settings.talkPermit =

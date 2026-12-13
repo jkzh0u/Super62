@@ -11,6 +11,7 @@
 #include <zephyr/drivers/uart.h>
 #include <hwconfig.h>
 #include <interfaces/radio.h>
+#include "core/state.h"
 #include "csk6_codec.h"
 #ifdef C62_BASEBAND_DUMP
 #include "baseband_dump_c62.h"
@@ -90,6 +91,15 @@ static void update_mux(enum AudioSource source)
             radio_disableAfOutput();
     }
     gpio_pin_set_dt(&speaker_enable, speaker);
+}
+
+uint8_t audio_speakerBoost(void)
+{
+#ifdef CONFIG_SPK_BOOST
+    return state.settings.spkBoost;
+#else
+    return 0;
+#endif
 }
 
 void audio_init(void)

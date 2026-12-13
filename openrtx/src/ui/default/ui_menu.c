@@ -487,6 +487,11 @@ int _ui_getRadioValueName(char *buf, uint8_t max_len, uint8_t index)
 
     switch(index)
     {
+#ifdef CONFIG_SPK_BOOST
+        case R_SPK_BOOST:
+            sniprintf(buf, max_len, "%u", (last_state.settings.spkBoost % 3) + 1);
+            return 0;
+#endif
 #ifdef CONFIG_ROGER_BEEP
         case R_TALK_PERMIT:
             sniprintf(buf, max_len, "%s",

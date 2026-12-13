@@ -21,6 +21,14 @@ extern "C" {
 extern const struct audioDriver csk6_codec_audio_driver;
 
 /**
+ * Speaker boost from the settings (settings.spkBoost), read by the codec
+ * once a frame. Defined by the board audio driver (audio_c62.c).
+ *
+ * @return 0, 1 or 2: the speaker audio times 1, 2 or 4.
+ */
+uint8_t audio_speakerBoost(void);
+
+/**
  * Configure the codec and start the DSP audio worker.
  * @return zero on success, a negative error code on failure.
  */

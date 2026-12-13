@@ -60,6 +60,9 @@ LOG_MODULE_REGISTER(csk6_codec, LOG_LEVEL_INF);
 #define NO_SOURCE (-1)
 /* Above the rtx thread, below the UI: it paces the DSP streams */
 #define WORKER_PRIORITY 5
+/* Highest speaker boost, settings.spkBoost (0 to 2) */
+#define SPK_BOOST_MAX 2
+
 /* Kept queued at the DSP beyond a frame, ms: the worker's jitter */
 #define PLAY_MARGIN_MS 6
 #define WORKER_STACK_SIZE (48 * 1024)
@@ -187,6 +190,9 @@ static int64_t playback_deadline;
 static uint32_t playback_fraction;
 /* The speaker's DSP FIFO, for the log (csk6codec_speakerStats()) */
 static volatile uint32_t spk_underruns; /* Found empty while playing */
+/* Speaker boost applied to the DAC (settings.spkBoost), none yet */
+static unsigned int spk_boost_set = 0xff;
+
 static volatile uint32_t spk_min_queued = UINT32_MAX; /* Samples */
 static volatile uint32_t spk_max_gap; /* Longest between writes, ms */
 static int64_t spk_last_write;
@@ -413,6 +419,7 @@ static int open_dsp(void)
     ret = configure_dac_gain();
     if (ret != 0)
         goto fail_playback;
+    spk_boost_set = 0xff; /* The boost is applied again */
     return 0;
 fail_playback:
     AudioTrack_dtor(&playback_track);
@@ -704,8 +711,33 @@ static void play_frame(void)
                 queue_pop(q);
         }
     }
+    /*
+     * Speaker boost (settings.spkBoost): 1 is as before; 2 is the speaker
+     * DAC's analog gain up 6 dB; 3 is that and the samples doubled, clipped.
+     */
+    unsigned int boost = audio_speakerBoost();
+    if (boost > SPK_BOOST_MAX)
+        boost = SPK_BOOST_MAX;
+    if (boost != spk_boost_set) {
+        char kv[64];
+        snprintf(kv, sizeof(kv), "DAC_GAIN_A_LEFT=%d;DAC_GAIN_D_LEFT=%d",
+                 C62_DAC_SPK_GAIN_A + ((boost > 0) ? 6 : 0),
+                 C62_DAC_SPK_GAIN_D);
+        /*
+         * No printk() here: it would land in the PC link's framed stream
+         * (the listen page heard noise, 2026-12-12)
+         */
+        if (set_dsp_param(kv) == 0)
+            spk_boost_set = boost;
+    }
+    unsigned int shift = (boost > 1) ? 1 : 0;
     for (size_t n = 0; n < buffer.frameCount; n++) {
-        buffer.i16[2 * n] = output_sample(SINK_SPK);
+        int32_t spk = (int32_t)output_sample(SINK_SPK) * (1 << shift);
+        if (spk > INT16_MAX)
+            spk = INT16_MAX;
+        else if (spk < INT16_MIN)
+            spk = INT16_MIN;
+        buffer.i16[2 * n] = (int16_t)spk;
         buffer.i16[2 * n + 1] = output_sample(SINK_RTX);
 #ifdef C62_PCLINK
         /* The speaker's sound to the PC link, averaged down to 8 kHz */

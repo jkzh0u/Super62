@@ -158,6 +158,8 @@ typedef struct
     /* Modes turned off, zero (all on) as before it was added */
     uint8_t  modesOff;            // Bit (1 << mode): long 5, scan and the
                                   // saved calls pass over it (not FM)
+    /* Speaker boost, zero (none) as before it was added */
+    uint8_t  spkBoost;            // 0, 1, 2: x1, x2, x4 (shown as 1 to 3)
 }
 __attribute__((packed)) settings_t;
 

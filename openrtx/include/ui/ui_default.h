@@ -227,6 +227,9 @@ enum settingsRadioItems
     R_OFFSET,
     R_DIRECTION,
     R_STEP,
+#ifdef CONFIG_SPK_BOOST
+    R_SPK_BOOST,
+#endif
 #ifdef CONFIG_ROGER_BEEP
     R_TALK_PERMIT,
     R_ROGER_BEEP,
