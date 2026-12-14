@@ -285,13 +285,17 @@ docker run --rm -it --user "$(id -u):$(id -g)" \
 | `C62_DMR` | `ON` | DMR receive mode "D" (section 11) |
 | `C62_DMR_VOICE` | `OFF` | Play DMR speech, with mbelib-neo. Left out of the releases: AMBE+2 is patented (section 11) |
 | `C62_DMR_TX` | `OFF` | DMR transmit: PTT in D mode calls a talkgroup, simplex. Add `C62_DMR_VOICE=ON`, or it sends silence (section 11) |
-| `C62_DMR_TX_SRC` | `37271` | With `C62_DMR_TX`: the radio ID sent until one is set in the menu |
-| `C62_DMR_TX_TG` | `37270` | With `C62_DMR_TX`: the talkgroup called until one is set in the menu |
+| `C62_DMR_TX_SRC` | `1` | With `C62_DMR_TX`: the radio ID sent until one is set in the menu |
+| `C62_DMR_TX_TG` | `1` | With `C62_DMR_TX`: the talkgroup called until one is set in the menu |
 | `C62_NXDN` | `ON` | NXDN receive mode "N" (section 12). Needs `C62_DMR` |
 | `C62_NXDN_TX` | `OFF` | NXDN transmit: PTT in N mode calls a talkgroup. Needs `C62_DMR_TX`; add `C62_DMR_VOICE=ON`, or it sends silence (section 12) |
 | `C62_NXDN_ROAM` | `ON` | On a trunked NXDN system, move to a stronger site's control channel (section 12) |
 | `C62_P25` | `ON` | P25 receive mode "P", Phase 1 and Phase 2 (section 13). Needs `C62_DMR`; speech with `C62_DMR_VOICE` |
 | `C62_P25_ROAM` | `ON` | On a trunked P25 system, move to a stronger control channel (section 13) |
+| `C62_P25_TX` | `OFF` | P25 transmit: PTT in P mode calls a talkgroup, conventional. Needs `C62_DMR_TX`; add `C62_DMR_VOICE=ON`, or it sends silence (section 13) |
+| `C62_P25_TX_TG` | `1` | With `C62_P25_TX`: the talkgroup called |
+| `C62_P25_TX_SRC` | `1` | With `C62_P25_TX`: the radio ID sent |
+| `C62_P25_TX_NAC` | `0x293` | With `C62_P25_TX`: the NAC sent when none is heard on the channel |
 | `C62_CHANNELS` | empty | Also build the channel list image `channels.bin` from this list (section 6). The firmware itself holds no channels |
 | `C62_REMOTE` | `OFF` | Remote control over the programming cable, for automated tests (section 8). PTT does not work in these builds |
 | `C62_REG43_SWEEP` | `OFF` | Cycle `REG_43` through 7 test values in M17 RX |
@@ -797,10 +801,11 @@ line, mostly at boot. `-DC62_TETRA_LOG=OFF` builds without the log, and
 ### Saved settings
 
 The radio saves the menu settings (brightness, squelch, timers and so on)
-and the channel in use 5 s after you last changed one, and starts with
-them. The C62 notices power off too late for a reliable flash write, so
-it does not wait for it: turning off within 5 s of a change loses that
-change. The channel comes back in VFO mode: a memory channel you were on
+and the channel in use 5 s after you last changed one, or 1 s after you
+leave the Settings menu, and starts with them. The C62 notices power off
+too late for a reliable flash write, so it does not wait for it: turning
+off sooner loses that change. At power on, settings out of range (left by
+another firmware) go back to safe values. The channel comes back in VFO mode: a memory channel you were on
 returns as its frequency and mode, so T mode on a TETRA cell starts
 receiving again by itself. In T mode it is the cell the radio was last
 locked to that comes back, not the channel picked before cell tracking
@@ -1183,6 +1188,7 @@ direction:
 
 | Setting | Values |
 |---|---|
+| Speaker boost | 1 (at first), 2 or 3: louder at the speaker when full volume is not enough. 2 raises the codec's speaker gain 6 dB, 3 also doubles the audio (about +12 dB; loud parts clip). Every mode but broadcast FM, which goes to the speaker without the codec. Saved |
 | Talk permit | A tone in the radio's own speaker when you press PTT, telling you to talk, as on Motorola radios: Off (at first), Beep, Double, Motorola (Motorola's trunking talk permit: four 910 Hz bursts, getting longer), Triple (three short 1000 Hz beeps), Melody (four quick notes, G C G E) or Chime. Not transmitted; the transmitter keys up just after it, 0.1 to 0.2 s later. Saved |
 | Roger beep | Tones sent when you let go of PTT, so others know you have finished: Off (at first), Classic (two rising tones), Single, Double, Chirp (three quick rising tones), Bloop (falling), Morse K (dah dit dah, "over"), Sweep (a rising whistle) or Moto MDC (the "brrrp" of a Motorola data burst). Saved |
 | VOX | Transmit while you talk, without PTT: Off (at first), or 1 (needs a loud voice) to 10 (most sensitive). Saved. See VOX below |
@@ -1226,30 +1232,52 @@ DCS code as `D023N` (normal) or `D023I` (inverted), or 0 for none. `chlist.py` c
 `--show` prints the result. `CPS_CHANNEL(..., OPMODE_FM)` channels stay
 receive only, 25 kHz, without tones.
 
-### Saving FM channels on the radio
+### Saving channels on the radio (Channel edit)
 
-**Menu** > **Settings** > **FM** > **Memory** keeps FM channels on the
-radio itself, as on the Quansheng UV-K5, in 200 slots (M1 to M200). It
-lists the slots, each with its name and frequency, or `empty`. **Green** on
-a slot shows what can be done with it:
+**Menu** > **Channel edit** keeps your own channels on the radio itself, as
+on the Quansheng UV-K5, in 200 slots (M1 to M200), in any mode the radio
+receives: FM, DMR, NXDN, P25, TETRA and M17. It lists the slots, each with
+its name, the mode's letter (not for FM) and frequency, or `empty`;
+**up** / **down** go through them, **\*** / **#** ten at a time. **Green**
+on a slot shows what can be done with it:
 
 | Action | Does |
 |---|---|
+| Edit (New channel) | The slot's form, below; an empty slot's starts from the channel in use |
 | Go to channel | Memory mode on that channel |
-| Save current here (Replace with current) | Saves the channel in use (the VFO, or a memory channel with any changes made to it) to the slot: frequency, transmit frequency, width, power and tones. Without a name it is named after its frequency |
-| Rename | Type the name on the keypad (up to 15 characters, like the M17 callsign), **green** to keep it |
+| Save current here (Replace with current) | Saves the channel in use (the VFO, or a memory channel with any changes made to it) to the slot, with its mode's codes as the radio has them. Without a name it is named after its frequency |
 | Delete | **Green** twice clears the slot |
 
-An empty slot offers Save only. **Red** goes back a step. The title shows
-what the last action did (`Saved to M5`) until the next key.
+An empty slot offers New channel and Save current here. **Red** goes back a
+step. The title shows what the last action did (`Saved to M5`) until the
+next key.
+
+The form has the rows of the channel's mode: Name, Mode, RX, then for the
+modes that transmit TX, Power and RX only; FM also Width, RX tone and TX
+tone; DMR Colour code, TX colour code and TX talkgroup; NXDN RAN, TX RAN and
+TX talkgroup; M17 CAN. **Up** / **down** choose a row. **Green** on Name
+types the name (up to 15 characters, as the M17 callsign). On RX, TX or TX
+talkgroup, type the number on the keypad (a digit also starts it) and
+**green**: `44600625` is 446.00625 MHz, three digits before the point; a
+new RX frequency takes TX along when they were the same. **Green** on the
+other rows changes them with **up** / **down** until **green** or **red**.
+**Save to M5**, the last row, writes the slot; **red** leaves the form
+without saving.
+
+The codes are radio-wide settings, set when you go to the channel: the
+colour code or RAN received (Any for all), the one sent and the talkgroup
+called (Default: the transmit settings' own), the M17 CAN (Keep leaves
+it).
 
 Saved channels come after the channel list's channels in memory mode, in
-slot order: with the TTC list's 43 channels, M1 is channel 44. Their width,
-power and tones can also be changed on Settings > FM while on them: the
-change is saved to the slot a few seconds later. They are kept in the flash
-area after the settings (0x2b4000, 16 kB) and survive a new firmware or
-channel list; Default Settings does not clear them. FM only: TETRA channels
-come from the channel list.
+slot order: with the TTC list's 43 channels, M1 is channel 44; a mode's
+memory mode shows that mode's ones. An FM channel's width, power and tones
+can also be changed on Settings > FM while on it: the change is saved to
+the slot a few seconds later. They are kept in the flash area after the
+settings (0x2b4000, 16 kB) and survive a new firmware or channel list;
+Default Settings does not clear them. Channels saved by earlier firmware
+(FM only) read as they were. The multi-mode slots follow Ultra62's
+(ralfstingervip).
 
 ### Fast copy
 
@@ -1495,8 +1523,8 @@ Set it up in **Menu** > **Settings** > **DMR**:
 | Setting | Values |
 |---|---|
 | TX colour code | 0 to 15, the same as the radios you call (usually 1) |
-| Talkgroup | The talkgroup called, typed with the number keys. Until set, `C62_DMR_TX_TG` (37270) |
-| Radio ID | Your DMR ID, typed with the number keys. Until set, `C62_DMR_TX_SRC` (37271): set your own |
+| Talkgroup | The talkgroup called, typed with the number keys. Until set, `C62_DMR_TX_TG` (1) |
+| Radio ID | Your DMR ID, typed with the number keys. Until set, `C62_DMR_TX_SRC` (1): set your own |
 | Power | 1, 2.5 or 5 W |
 Talk permit, roger beep and VOX are the ones of **Settings** > **Radio**
 (section 10).
@@ -1514,6 +1542,46 @@ A key as the third field (1 to 10 hex digits) makes the channel's calls
 encrypted, and decrypts calls received on it, with Enhanced Privacy (key
 ID 1). The radio transmits on any frequency you tune: staying within
 your licence is up to you.
+
+### Privacy keys
+
+Scrambled calls play when the radio has their key. `KEY` lines in the
+channel list give it keys for Motorola's DMR Basic Privacy and NXDN's
+scrambler:
+
+```c
+KEY(DMR, BP, 0, 7)                          /* every DMR channel, and the VFO */
+KEY(DMR, BP, 0, 12, "Fire Dispatch")        /* only this channel */
+KEY(NXDN, SCRAMBLER, 1, 1234)               /* NXDN key ID 1, every channel */
+KEY(NXDN, SCRAMBLER, 1, 777, "GO*")         /* every channel named GO... */
+KEY(NXDN, SCRAMBLER, 2, 4321, "GO1 Barrie") /* this one, key ID 2 too */
+```
+
+The fields are the mode, the scheme, the key ID and the key:
+
+| Scheme | Mode | Key ID | Key |
+|---|---|---|---|
+| `BP` | `DMR` | `0` (Basic Privacy sends no key ID) | The key index, 1 to 255 |
+| `SCRAMBLER` | `NXDN` | The key ID the calls send, 0 to 255 | 1 to 32767 |
+
+Without a name, a key serves every channel of that mode and the VFO.
+With a name it serves only that channel; a name ending in `*` serves
+every channel whose name starts that way, such as all the control and
+traffic channels of a trunked system, so following a call keeps the
+system's key. A channel's own key comes first, then the key for every
+channel; a channel named exactly wins over a `*` name. A call whose key
+the radio doesn't have stays silent (DMR) or plays scrambled (NXDN), and
+the receive log says so.
+
+Keys change with the channel list: rebuild `channels.bin` and flash it,
+no new firmware. `python3 scripts/chlist.py --show channels.bin` lists
+them. Firmware built with `-DC62_KEYS=keys.txt` also has a list of its
+own (format in `scripts/c62/channels/keys_example.txt`), used last.
+
+These schemes hide speech from a casual listener; they are not
+encryption, and the radio does not guess keys. Use keys you are entitled
+to, for your own radios and systems. DMR Enhanced Privacy keys stay in
+`DMR_CHANNEL` (above); NXDN DES/AES and DMR AES calls can't be played.
 
 ### Receive log
 
@@ -1550,7 +1618,8 @@ NXDN_ID(200, "Yard", TF(OPS))   /* in the talkgroup filter OPS */
 ```
 
 During a call the talkgroup or unit called is large, the talking unit
-below it, then the RAN; `Encrypted` calls are named but not played. On a
+below it, then the RAN; `Encrypted` calls are named but not played, and
+scrambled calls play with their key (section 11, Privacy keys). On a
 NEXEDGE Type-C control channel (`NXDN CC` on line 1) the radio follows
 each voice call to its traffic channel and comes back when it ends. The
 traffic channels' numbers are learnt, not computed: put the system's
@@ -1612,7 +1681,7 @@ the voice channels of trunked systems.
 |---|---|---|
 | Who calls whom, NAC, talkgroup names; trunked calls followed, Phase 1 and Phase 2 | Yes | Yes |
 | Voice | Silent | With `-DC62_DMR_VOICE=ON` |
-| Transmit | No | No |
+| Transmit | No | With `-DC62_P25_TX=ON -DC62_DMR_TX=ON` (add `-DC62_DMR_VOICE=ON`, or it sends silence) |
 
 Select P with a long **5**, or put the frequency in the channel list.
 `P25_TG` names talkgroups:
@@ -1666,6 +1735,25 @@ out of its reach: use an RTL-SDR for those.
 
 The receive log has lines starting with `p25`. `-DC62_P25=OFF` builds the
 firmware without P mode.
+
+### Transmitting P25
+
+Build with `-DC62_P25_TX=ON -DC62_DMR_TX=ON -DC62_DMR_VOICE=ON`. PTT in P
+mode then sends a conventional Phase 1 group call, simplex, on a channel
+that transmits or in VFO:
+- to the talkgroup `C62_P25_TX_TG` and from the radio ID `C62_P25_TX_SRC`
+  (both build options, 1 if not set);
+- on the NAC heard on the channel, or `C62_P25_TX_NAC` (`0x293`, the
+  default NAC) when none has been heard;
+- your speech in IMBE, from the microphone or the browser console. Without
+  `C62_DMR_VOICE` the call carries silence.
+
+The screen shows `TRANSMITTING`, the talkgroup, the radio ID and the
+microphone level. Letting go sends what you said, then the roger beep,
+then ends the call. It does not transmit on a trunked control channel or
+while following a call, and there is no encryption. P25 is allowed on the
+amateur bands in many countries; transmitting anywhere else without a
+licence is not. Staying within your licence is up to you.
 
 ## 14. Browser console
 

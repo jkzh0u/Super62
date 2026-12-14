@@ -161,6 +161,18 @@ option(C62_NXDN_TX "NXDN transmit test" OFF)
 #   (P25Trunk.h), Phase 2 (TDMA, H-DQPSK, AMBE+2 half rate) ones too
 #   (P25P2.h). Receive only. Needs C62_DMR.
 option(C62_P25 "P25 Phase 1 receive mode" ON)
+# C62_P25_TX: P25 Phase 1 transmit test. PTT in P mode, on a channel that
+#   transmits (or VFO), sends a conventional group call: header, LDU1 and
+#   LDU2 in turn, a terminator, in C4FM, to C62_P25_TX_TG from C62_P25_TX_SRC
+#   on the NAC heard on the channel, else C62_P25_TX_NAC; the speech in IMBE
+#   with C62_DMR_VOICE (mbelib-neo's encoder), else silence. Not on a trunked
+#   control channel, nor while following a call. Needs C62_P25 and
+#   C62_DMR_TX. Off by default; staying within your licence is up to you.
+option(C62_P25_TX "P25 transmit test" OFF)
+set(C62_P25_TX_TG 1 CACHE STRING "P25 transmit test: talkgroup called")
+set(C62_P25_TX_SRC 1 CACHE STRING "P25 transmit test: this radio's ID")
+set(C62_P25_TX_NAC 0x293 CACHE STRING
+    "P25 transmit test: NAC when none is heard on the channel")
 # C62_P25_ROAM: on a trunked system, move to a stronger control channel
 #   (another site, or another control channel of the site) as TETRA moves
 #   between cells (TetraRoam.h): the ones the system announces, then the
@@ -171,8 +183,8 @@ option(C62_P25_ROAM "P25 roaming between control channels" ON)
 #   channels of the list (NXDN_CHANNEL ... CC in scripts/chlist.py); a
 #   search for the strongest when one is first heard, and on long 0.
 option(C62_NXDN_ROAM "NXDN roaming between control channels" ON)
-set(C62_DMR_TX_SRC 37271 CACHE STRING "DMR transmit test: this radio's ID")
-set(C62_DMR_TX_TG 37270 CACHE STRING "DMR transmit test: talkgroup called")
+set(C62_DMR_TX_SRC 1 CACHE STRING "DMR transmit test: this radio's ID")
+set(C62_DMR_TX_TG 1 CACHE STRING "DMR transmit test: talkgroup called")
 set(C62_REG43_SWEEP_MS 1400 CACHE STRING "REG_43 sweep dwell time, ms")
 # C62_CHANNELS: also build the channel list image build_c62/zephyr/
 #   channels.bin from this list, to flash at 0x2c0000 next to the firmware.
@@ -394,6 +406,14 @@ if(C62_DMR)
         ${OPENRTX_ROOT}/openrtx/src/protocols/NXDN/NxdnTx.c)
       target_compile_definitions(app PRIVATE CONFIG_NXDN_TX)
     endif()
+    if(C62_P25 AND C62_P25_TX)
+      target_sources(app PRIVATE
+        ${OPENRTX_ROOT}/openrtx/src/protocols/P25/P25Mod.c
+        ${OPENRTX_ROOT}/openrtx/src/protocols/P25/P25Tx.c)
+      target_compile_definitions(app PRIVATE CONFIG_P25_TX
+        C62_P25_TX_TG=${C62_P25_TX_TG} C62_P25_TX_SRC=${C62_P25_TX_SRC}
+        C62_P25_TX_NAC=${C62_P25_TX_NAC})
+    endif()
     target_compile_definitions(app PRIVATE CONFIG_DMR_TX
       C62_DMR_TX_SRC=${C62_DMR_TX_SRC} C62_DMR_TX_TG=${C62_DMR_TX_TG})
   endif()
@@ -433,6 +453,11 @@ if(C62_DMR)
           ${MBELIB_NEO}/src/core/mbe_speech_analysis.c
           ${MBELIB_NEO}/src/core/mbe_tone_detect.c
           ${MBELIB_NEO}/src/core/mbe_tone_fit.c)
+      # With P25 transmit, the IMBE encoder too
+      if(C62_P25 AND C62_P25_TX)
+        list(APPEND MBELIB_SOURCES
+            ${MBELIB_NEO}/src/imbe/imbe7200x4400_enc.c)
+      endif()
     endif()
     # In single precision (openrtx_float.h): its doubles ran in software on
     # the single-precision FPU, 70% of the decoder's time. Not PFFFT, which
@@ -475,6 +500,10 @@ if(C62_DMR)
     if(C62_DMR_TX)
       target_compile_definitions(mbelib_neo PRIVATE MBE_OPENRTX_ENCODER)
       target_compile_definitions(app PRIVATE CONFIG_DMR_TX_VOICE)
+      # Room for the IMBE encoder as well as the AMBE+2 one (37 kB each)
+      if(C62_P25 AND C62_P25_TX)
+        target_compile_definitions(mbelib_neo PRIVATE MBE_OPENRTX_ENCODER_P25)
+      endif()
     endif()
   endif()
 endif()

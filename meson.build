@@ -1417,6 +1417,16 @@ nxdn_rx_test = executable('nxdn_rx_test',
                                      'tests/unit/nxdn_rx.cpp'],
                           kwargs  : unit_test_opts)
 
+# P25 transmitter: the frames and the C4FM modulator, into the receiver
+p25_tx_test = executable('p25_tx_test',
+                         sources : ['openrtx/src/protocols/P25/P25Coding.c',
+                                    'openrtx/src/protocols/P25/P25Demod.c',
+                                    'openrtx/src/protocols/P25/P25Link.c',
+                                    'openrtx/src/protocols/P25/P25Mod.c',
+                                    'openrtx/src/protocols/P25/P25Tx.c',
+                                    'tests/unit/p25_tx.cpp'],
+                         kwargs  : unit_test_opts)
+
 # P25 receiver: coding, C4FM, link layer, trunking, Phase 2, with a
 # simulated transmitter
 p25_rx_test = executable('p25_rx_test',
@@ -1440,6 +1450,20 @@ dmr_bp_test = executable('dmr_bp_test',
                          sources : ['openrtx/src/protocols/DMR/DmrCrypt.c',
                                     'tests/unit/dmr_bp.cpp'],
                          kwargs  : unit_test_opts)
+
+# Privacy keys in a channel list image (KEY), built by scripts/chlist.py
+chlist_keys_image = custom_target('chlist_keys_image',
+                                  input   : 'tests/unit/chlist_keys_list.h',
+                                  output  : 'chlist_keys_list.bin',
+                                  command : [chlist_py, '@INPUT@', '-o', '@OUTPUT@'])
+chlist_keys_test = executable('chlist_keys_test',
+                              sources : ['openrtx/src/core/chlist.c',
+                                         'openrtx/src/core/keyring.c',
+                                         'tests/unit/chlist_keys.cpp'],
+                              kwargs  : unit_test_opts + {
+                                  'c_args'   : chlist_c_args,
+                                  'cpp_args' : linux_cpp_args + ['-DCONFIG_CHLIST',
+                                      '-DCHLIST_IMAGE="' + chlist_keys_image.full_path() + '"']})
 
 keyring_test = executable('keyring_test',
                           sources : ['openrtx/src/core/keyring.c',
@@ -1513,10 +1537,12 @@ test('TETRA Focus Test',     tetra_focus_test)
 test('DMR Receive Test',     dmr_rx_test)
 test('NXDN Receive Test',    nxdn_rx_test)
 test('P25 Receive Test',     p25_rx_test)
+test('P25 Transmit Test',    p25_tx_test)
 test('Fast Copy IDs Test',  fast_copy_ids_test)
 test('NXDN Scrambler Test',  nxdn_crypt_test)
 test('DMR Basic Privacy Test', dmr_bp_test)
 test('Keyring Test',         keyring_test)
+test('Channel List Keys Test', chlist_keys_test, depends : chlist_keys_image)
 test('M17 Baseband Replay Test', m17_replay_test, timeout : 120) # ~40 s in CI with coverage
 
 # TETRA receive chain on a synthetic cell: libtetra's signal generator,
