@@ -1,0 +1,27 @@
+/*
+ * SPDX-FileCopyrightText: Copyright 2020-2026 OpenRTX Contributors
+ *
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+/*
+ * A channel list with privacy keys, for tests/unit/chlist_keys.cpp: built
+ * by scripts/chlist.py only (KEY is not a C macro).
+ */
+
+DMR_CHANNEL("Home", 462700000, "")                          /* 0 */
+DMR_CHANNEL("Fire Dispatch", 453100000, "", RX_ONLY)        /* 1 */
+NXDN_CHANNEL("GO CN Tower", 160560000, CC)                  /* 2 */
+NXDN_CHANNEL("GO1 Barrie", 160890000, TRUNK)                /* 3 */
+NXDN_CHANNEL("OnQ Site", 422475000)                         /* 4 */
+NXDN_CHANNEL("A channel name thirty-four chars", 422500000) /* 5 */
+NXDN_ID(100, "Yard")
+
+/* Every NXDN channel, key ID 1 */
+KEY(NXDN, SCRAMBLER, 1, 1234)
+/* The GO system, both its channels, but GO1 Barrie has its own */
+KEY(NXDN, SCRAMBLER, 1, 777, "GO*")
+KEY(NXDN, SCRAMBLER, 1, 4321, "GO1 Barrie")
+KEY(NXDN, SCRAMBLER, 2, 0x1a2b, "OnQ Site")
+KEY(DMR, BP, 0, 7, "Fire Dispatch")
+KEY(DMR, BP, 0, 3)

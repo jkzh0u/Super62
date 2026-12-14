@@ -84,6 +84,20 @@ extern "C" {
  *     CHLIST_NXDN_NAME or CHLIST_P25_NAME, as in the DMR extension), u32
  *     filter mask (bit n for filter n of the image's filters)
  *
+ * Privacy keys (KEY in a list) follow the talkgroup filters, at their end
+ * rounded up to 4; a list with keys always has both extensions before them,
+ * empty if need be:
+ *
+ *   keys header, 16 bytes:
+ *     0  magic "KEYS"
+ *     4  u16 version (1), u16 entries
+ *     8  u32 size, header included
+ *    12  u32 CRC-32 (IEEE) of the bytes after the header
+ *   then the entries, 12 bytes each: u16 channel (index, 0 the first;
+ *     CHLIST_KEY_EVERY for every channel and the VFO), u8 protocol (enum
+ *     keyringProto), u8 algorithm (enum keyringAlg), u8 key ID, u8 0, 5 bytes
+ *     of key (normalised as in core/keyring.h), u8 0
+ *
  * Filter masks: bit n for filter n, bit 0 for an alarm talkgroup, bit 31
  * unused. Priorities: 0 none, 1 (lowest) to 15. A range's
  * name format has exactly one %u (with optional flags and width), given
@@ -271,6 +285,38 @@ bool chlist_tgPasses(uint32_t mode, uint32_t id, size_t filter);
  * CRC-32 (IEEE 802.3, as zlib's crc32()).
  */
 uint32_t chlist_crc32(const void *data, size_t len);
+
+/** A key entry's channel for every channel (and the VFO) */
+#define CHLIST_KEY_EVERY 0xffffu
+
+/** \brief Number of privacy keys (KEY entries) in the list. */
+size_t chlist_keyCount(void);
+
+/**
+ * The privacy key for a call: the channel's own key for this protocol and
+ * key ID first, then one for every channel.
+ *
+ * @param channel: the channel's index, or CHLIST_KEY_EVERY for the VFO (only
+ * the keys for every channel).
+ * @param proto: enum keyringProto.
+ * @param keyId: the key ID the call sends (0 where none is sent).
+ * @param alg: destination, enum keyringAlg.
+ * @param key: destination, 5 bytes.
+ * @return false if there is no such key.
+ */
+bool chlist_key(size_t channel, uint8_t proto, uint8_t keyId, uint8_t *alg,
+                uint8_t key[5]);
+
+/**
+ * The index of the channel of this name and mode.
+ *
+ * @param name: the channel's name, maybe a copy cut short to nameSize - 1
+ * characters (as in channel_t).
+ * @param nameSize: the size of the buffer it was copied into.
+ * @param mode: its opmode.
+ * @return the index, or -1 if there is none (or the name is empty).
+ */
+int chlist_find(const char *name, size_t nameSize, uint8_t mode);
 
 #ifdef __cplusplus
 }

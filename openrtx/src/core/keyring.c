@@ -6,6 +6,9 @@
 
 #include "core/keyring.h"
 #include <string.h>
+#ifdef CONFIG_CHLIST
+#include "core/chlist.h"
+#endif
 
 static struct keyringEntry entries[KEYRING_MAX_ENTRIES];
 static size_t nEntries;
@@ -46,6 +49,38 @@ const struct keyringEntry *keyring_lookup(uint8_t proto, uint8_t keyId)
             return &entries[i];
     }
     return NULL;
+}
+
+const struct keyringEntry *keyring_find(uint8_t proto, uint8_t keyId,
+                                        int channel)
+{
+#ifdef CONFIG_CHLIST
+    static struct keyringEntry fromList;
+    uint8_t alg, key[5];
+    size_t ch = (channel < 0) ? CHLIST_KEY_EVERY : (size_t)channel;
+    if (chlist_key(ch, proto, keyId, &alg, key)) {
+        fromList.proto = proto;
+        fromList.keyId = keyId;
+        fromList.alg = alg;
+        switch (alg) {
+            case KEYRING_ALG_NXDN_SCRAMBLER:
+                fromList.keyLen = 2;
+                break;
+            case KEYRING_ALG_MOTO_BP:
+                fromList.keyLen = 1;
+                break;
+            default:
+                fromList.keyLen = KEYRING_KEY_BYTES;
+                break;
+        }
+        memset(fromList.key, 0, sizeof(fromList.key));
+        memcpy(fromList.key, key, fromList.keyLen);
+        return &fromList;
+    }
+#else
+    (void)channel;
+#endif
+    return keyring_lookup(proto, keyId);
 }
 
 /* --- Plain-text parsing ------------------------------------------------- */

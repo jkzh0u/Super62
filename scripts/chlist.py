@@ -33,6 +33,10 @@ openrtx/include/protocols/TETRA/TetraIds.h:
     P25_TG(tg, "Name")                             # a P25 talkgroup; also
                                                    # P25_SKIP | P25_ENC |
                                                    # P25_PRIORITY(n) | TF(ID)
+    KEY(NXDN, SCRAMBLER, key_id, key)              # a privacy key for every
+    KEY(DMR, BP, 0, index, "Name")                 # channel, or the channels
+                                                   # named ("GO*": every one
+                                                   # whose name starts GO)
 
 with C comments. CPS_CHANNEL channels are receive only, 25 kHz, without
 tones. FM_CHANNEL is an FM channel with all its settings: tx_hz the
@@ -64,7 +68,15 @@ Settings > P25 > Talkgroups: Listed, only the talkgroups listed (and not
 skipped) are followed. Kept with the DMR names (bit 25 set). The
 TETRA_FILTER filters serve N and P mode too: TF(ID) puts an NXDN or P25
 talkgroup in one (# and * step through the filters on those screens), and
-a filter none of a mode's talkgroups is in lets all its calls through. The
+a filter none of a mode's talkgroups is in lets all its calls through. KEY gives the radio a privacy key to
+play scrambled calls with: NXDN's scrambler (SCRAMBLER, key 1 to 32767, for
+the key ID the calls send) or Motorola's DMR Basic Privacy (BP, key index 1
+to 255; key ID 0, as BP sends none). Without a name it serves every channel
+of that mode and the VFO; with one, only the channels of that mode named so,
+or, ending in *, every one whose name starts so (a whole trunked system, its
+control and traffic channels), save those named exactly in another KEY. A
+channel's own keys come before those for
+every channel, and those before the firmware's (C62_KEYS). The
 image
 (openrtx/include/core/chlist.h) is flashed apart
 from the firmware, so one firmware serves everyone:
@@ -120,7 +132,7 @@ SSI_MASK = 0xFFFFFF  # SSIs are 24-bit: priority in bits 24-31
 TF_EVERY = 0x7FFFFFFE
 MACROS = ("CPS_CHANNEL", "FM_CHANNEL", "TETRA_FILTER", "TETRA_ID",
           "TETRA_LA", "TETRA_ID_RANGE", "DMR_ID", "DMR_CHANNEL",
-          "NXDN_CHANNEL", "NXDN_ID", "P25_CHANNEL", "P25_TG")
+          "NXDN_CHANNEL", "NXDN_ID", "P25_CHANNEL", "P25_TG", "KEY")
 # NXDN names sit with the DMR ones, marked in the ID's top byte
 NXDN_NAME_FLAG = 1 << 24
 # P25 talkgroups too: bit 25, then their flags above (core/chlist.h)
@@ -136,6 +148,15 @@ TGF_MAGIC = b"TGFM"
 TGF_VERSION = 1
 TGF_HEADER_SIZE = 16
 DMR_KEY_ID = 1
+# Privacy keys: an extension after the talkgroup filters (core/chlist.h)
+KEYS_MAGIC = b"KEYS"
+KEYS_VERSION = 1
+KEYS_HEADER_SIZE = 16
+KEY_EVERY = 0xFFFF
+# enum keyringProto and enum keyringAlg (core/keyring.h)
+KEY_PROTOS = {"DMR": 0, "NXDN": 1}
+KEY_PROTO_MODES = {"DMR": OPMODES["OPMODE_DMR"], "NXDN": OPMODES["OPMODE_NXDN"]}
+KEY_ALGS = {"SCRAMBLER": (1, "NXDN"), "BP": (2, "DMR")}
 FORMAT_RE = re.compile(r"%(%|[0-]*\d{0,2}u|.?)")
 
 
@@ -370,6 +391,8 @@ def parse(text):
         raise ListError(f"{len(filters)} filters: at most {MAX_FILTERS}")
 
     for line, name, args in items:
+        if name == "KEY":
+            continue
         want = {"CPS_CHANNEL": 3, "FM_CHANNEL": 6, "TETRA_FILTER": 2,
                 "TETRA_ID": 3, "TETRA_LA": 2, "TETRA_ID_RANGE": 5,
                 "DMR_ID": 2, "DMR_CHANNEL": 3, "NXDN_CHANNEL": 2,
@@ -501,12 +524,92 @@ def parse(text):
             if tg_mask:
                 tgf[ident | P25_NAME_FLAG] = tg_mask
 
-    return channels, filter_names, ids, las, ranges, (dmr, keys, tgf)
+    pkeys = privacy_keys([i for i in items if i[1] == "KEY"], channels)
+    return (channels, filter_names, ids, las, ranges,
+            (dmr, keys, tgf, pkeys))
 
 
-def build_dmr(dmr, keys):
-    """The DMR contacts and keys extension; empty without either."""
-    if not dmr and not keys:
+def privacy_keys(items, channels):
+    """The KEY entries: (channel index or KEY_EVERY, protocol, algorithm,
+    key ID, 5 key bytes), a channel's own before those for every channel."""
+    out, seen, named = [], set(), set()
+
+    def is_pattern(args):
+        return len(args) == 5 and string(args[4], 0).endswith(b"*")
+
+    prefix_used = is_pattern
+
+    # A channel named exactly wins over a name pattern (KEY "GO*" for a
+    # system, another key for one of its channels)
+    items = [i for i in items if not is_pattern(i[2])] + \
+        [i for i in items if is_pattern(i[2])]
+    for line, _, args in items:
+        if len(args) not in (4, 5):
+            raise ListError(f"line {line}: KEY(NXDN, SCRAMBLER, key_id, key) "
+                            "or KEY(DMR, BP, 0, index), then a channel name")
+        proto, alg = args[0].strip(), args[1].strip()
+        if proto not in KEY_PROTOS:
+            raise ListError(f"line {line}: KEY protocol {proto!r}: "
+                            + " or ".join(KEY_PROTOS))
+        if alg not in KEY_ALGS:
+            raise ListError(f"line {line}: KEY algorithm {alg!r}: "
+                            + " or ".join(KEY_ALGS))
+        alg_code, alg_proto = KEY_ALGS[alg]
+        if alg_proto != proto:
+            raise ListError(f"line {line}: {alg} is {alg_proto}'s, not "
+                            f"{proto}'s")
+        key_id = number(args[2], line)
+        value = number(args[3], line)
+        if alg == "SCRAMBLER":
+            if not 0 <= key_id <= 255:
+                raise ListError(f"line {line}: key ID {args[2]}: 0 to 255")
+            if not 1 <= value <= 32767:
+                raise ListError(f"line {line}: scrambler key {args[3]}: 1 to "
+                                "32767")
+            key = struct.pack("<H3x", value)
+        else:
+            if key_id != 0:
+                raise ListError(f"line {line}: Basic Privacy sends no key ID: "
+                                "use 0")
+            if not 1 <= value <= 255:
+                raise ListError(f"line {line}: Basic Privacy key {args[3]}: "
+                                "1 to 255")
+            key = struct.pack("<B4x", value)
+        if len(args) == 5:
+            pattern = string(args[4], line)
+            mode = KEY_PROTO_MODES[proto]
+            prefix = pattern.endswith(b"*")
+            stem = pattern[:-1] if prefix else pattern
+            targets = [i for i, c in enumerate(channels)
+                       if c[3] == mode and (c[2].startswith(stem) if prefix
+                                            else c[2] == stem)]
+            if not targets:
+                raise ListError(f"line {line}: no {proto} channel named "
+                                f"{pattern.decode()!r}")
+        else:
+            targets = [KEY_EVERY]
+        for t in targets:
+            k = (t, KEY_PROTOS[proto], key_id)
+            if prefix_used(args) and k in named:
+                continue
+            if k in seen:
+                where = "every channel" if t == KEY_EVERY else \
+                    f"channel {channels[t][2].decode()!r}"
+                raise ListError(f"line {line}: a second {proto} key ID "
+                                f"{key_id} for {where}")
+            seen.add(k)
+            if len(args) == 5 and not prefix_used(args):
+                named.add(k)
+            out.append((t, KEY_PROTOS[proto], alg_code, key_id, key))
+    if len(out) > 0xFFFF:
+        raise ListError("too many keys")
+    return out
+
+
+def build_dmr(dmr, keys, force=False):
+    """The DMR contacts and keys extension; empty without either, unless
+    forced (privacy keys follow it)."""
+    if not dmr and not keys and not force:
         return b""
     strings, offsets, body = bytearray(), {}, bytearray()
     for ident in sorted(dmr):
@@ -525,9 +628,10 @@ def build_dmr(dmr, keys):
                        zlib.crc32(rest) & 0xFFFFFFFF, len(keys), 0) + rest
 
 
-def build_tgf(tgf):
-    """The NXDN and P25 talkgroup filters extension; empty without any."""
-    if not tgf:
+def build_tgf(tgf, force=False):
+    """The NXDN and P25 talkgroup filters extension; empty without any,
+    unless forced (privacy keys follow it)."""
+    if not tgf and not force:
         return b""
     body = b"".join(struct.pack("<II", k, tgf[k]) for k in sorted(tgf))
     return struct.pack("<4sHHII", TGF_MAGIC, TGF_VERSION, len(tgf),
@@ -535,8 +639,19 @@ def build_tgf(tgf):
                        zlib.crc32(body) & 0xFFFFFFFF) + body
 
 
+def build_keys(pkeys):
+    """The privacy keys extension; empty without any."""
+    if not pkeys:
+        return b""
+    body = b"".join(struct.pack("<HBBBx5sx", ch, proto, alg, kid, key)
+                    for ch, proto, alg, kid, key in pkeys)
+    return struct.pack("<4sHHII", KEYS_MAGIC, KEYS_VERSION, len(pkeys),
+                       KEYS_HEADER_SIZE + len(body),
+                       zlib.crc32(body) & 0xFFFFFFFF) + body
+
+
 def build(lists):
-    channels, filter_names, ids, las, ranges, (dmr, keys, tgf) = lists
+    channels, filter_names, ids, las, ranges, (dmr, keys, tgf, pkeys) = lists
     strings, offsets = bytearray(), {}
 
     def ref(s):
@@ -569,14 +684,19 @@ def build(lists):
                          len(filter_names), len(ids), len(las), len(ranges),
                          0, str_at)
     image = header + rest
-    ext = build_dmr(dmr, keys)
+    keys_ext = build_keys(pkeys)
+    # The keys follow the talkgroup filters, which follow the DMR extension:
+    # with keys, both are there, empty if need be
+    ext = build_dmr(dmr, keys, force=bool(keys_ext))
     if ext:
         image += b"\0" * (-len(image) % 4) + ext
         # The talkgroup filters follow the DMR extension, which holds the
         # talkgroups they name
-        tgf_ext = build_tgf(tgf)
+        tgf_ext = build_tgf(tgf, force=bool(keys_ext))
         if tgf_ext:
             image += b"\0" * (-len(image) % 4) + tgf_ext
+            if keys_ext:
+                image += b"\0" * (-len(image) % 4) + keys_ext
     return image
 
 
@@ -599,9 +719,11 @@ def show(data):
     print(f"{size} bytes: {nc} channels, {nf} filters, {ni} identities, "
           f"{nl} location areas, {nr} ranges")
     fnames = ["All"]
+    channel_names = {}
     for i in range(nc):
         rx, tx, name, mode, bw, flags, rxt, txt, tflags = struct.unpack_from(
             "<IIIBBBBBB2x", data, at)
+        channel_names[i] = s(name)
         at += 20
         extra = ""
         if mode == OPMODES["OPMODE_FM"]:
@@ -678,6 +800,9 @@ def show(data):
                     tgf_masks[k] = m
             else:
                 print("  talkgroup filters: damaged, not used")
+            keys_at = tgf_at + tsize + (-tsize % 4)
+            if data[keys_at:keys_at + 4] == KEYS_MAGIC:
+                show_keys(data, keys_at, channel_names)
         for i in range(nk):
             channel, kid, key = struct.unpack_from(
                 "<HB5s", data, ext + DMR_HEADER_SIZE + 8 * n + 8 * i)
@@ -701,6 +826,25 @@ def show(data):
                 extra += "  " + masks(tgf_masks[key], 0)
             print(f"  {ident & SSI_MASK:>9} {data[names + ref:end].decode()}"
                   f"{extra}")
+
+
+def show_keys(data, at, channel_names):
+    _, ver, n, ksize, kcrc = struct.unpack_from("<4sHHII", data, at)
+    body = data[at + KEYS_HEADER_SIZE:at + ksize]
+    if ver != KEYS_VERSION or zlib.crc32(body) & 0xFFFFFFFF != kcrc:
+        print("  privacy keys: damaged, not used")
+        return
+    protos = {v: k for k, v in KEY_PROTOS.items()}
+    algs = {v[0]: k for k, v in KEY_ALGS.items()}
+    print(f"  privacy keys: {n}")
+    for i in range(n):
+        ch, proto, alg, kid, key = struct.unpack_from("<HBBBx5sx", body, 12 * i)
+        where = "every channel" if ch == KEY_EVERY else \
+            f"channel {ch + 1} {channel_names.get(ch, '?')}"
+        value = key[0] if algs.get(alg) == "BP" else \
+            struct.unpack_from("<H", key)[0]
+        print(f"    {where}: {protos.get(proto, proto)} "
+              f"{algs.get(alg, alg)} key ID {kid}, key {value}")
 
 
 def main():

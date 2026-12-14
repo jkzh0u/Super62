@@ -4,7 +4,9 @@
 # Descrambler keyring for the C62 (core/keyring.h), compiled in with the
 # C62_KEYS build option. These keys hide meaning from a casual listener but
 # are not secret: tiny key spaces, kept as plain text. Keep your own local
-# copy (e.g. keys.txt), out of git, and point C62_KEYS at it.
+# copy (e.g. keys.txt), out of git, and point C62_KEYS at it. Keys can also
+# go in the channel list, per channel or system, without rebuilding the
+# firmware: KEY lines (scripts/c62/README.md, Privacy keys); those come first.
 #
 # One entry per line: <proto> <algorithm> <id> <key>
 #   proto      dmr | nxdn | p25

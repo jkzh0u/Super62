@@ -86,6 +86,20 @@ bool keyring_add(uint8_t proto, uint8_t keyId, uint8_t alg, const uint8_t *key,
 const struct keyringEntry *keyring_lookup(uint8_t proto, uint8_t keyId);
 
 /**
+ * \brief The key for a call on a channel: the channel list's key for that
+ * channel (KEY in the list), then the list's key for every channel, then this
+ * table's.
+ *
+ * @param proto: enum keyringProto.
+ * @param keyId: the key ID the call sends (0 where none is sent).
+ * @param channel: the channel list index of the channel in use, or -1 for
+ * the VFO or a channel not in the list.
+ * @return the entry (valid until the next call), or NULL for none.
+ */
+const struct keyringEntry *keyring_find(uint8_t proto, uint8_t keyId,
+                                        int channel);
+
+/**
  * \brief Replace the whole table from plain text (hot reload).
  *
  * One entry per line, `#` begins a comment, blank lines ignored:

@@ -390,10 +390,12 @@ static void onEvent(void *user, const struct nxdnEvent *ev)
             break;
         case NXDN_EV_VOICE:
             if (ev->u.voice.cipher == NXDN_CIPHER_SCRAMBLER) {
-                /* Scrambler (not encryption): descramble with the keyring's
-                 * key, or play unmodified if the key ID is unknown */
+                /* Scrambler (not encryption): descramble with the channel's
+                 * key or the keyring's, or play unmodified if the key ID is unknown */
+                int ch = chlist_find(state.channel.name,
+                                     sizeof(state.channel.name), OPMODE_NXDN);
                 const struct keyringEntry *e =
-                    keyring_lookup(KEYRING_PROTO_NXDN, ev->u.voice.keyId);
+                    keyring_find(KEYRING_PROTO_NXDN, ev->u.voice.keyId, ch);
                 if (e != NULL && e->alg == KEYRING_ALG_NXDN_SCRAMBLER
                     && ev->u.voice.pos != 0xFF) {
                     uint16_t k = (uint16_t)(e->key[0]

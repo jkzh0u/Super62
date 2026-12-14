@@ -21,16 +21,21 @@
 #define TGF_SIZE 8
 /* A talkgroup in every filter, as TF_EVERY in scripts/chlist.py */
 #define TGF_EVERY 0x7ffffffeu
+#define KEYS_HEADER_SIZE 16
+#define KEYS_VERSION 1
+#define KEYS_SIZE 12
 
 /* The image in use, NULL if none */
 static const uint8_t *img;
 static uint32_t strOffset;
 static uint16_t nChannels, nFilters, nIds, nLas, nRanges;
 static uint32_t channelsAt, filtersAt, idsAt, lasAt, rangesAt;
-static const uint8_t *dmrImg; /* The DMR contacts extension, NULL if none */
+static const uint8_t *dmrImg;  /* The DMR contacts extension, NULL if none */
 static uint16_t nDmr, nDmrKeys;
-static const uint8_t *tgfImg; /* The talkgroup filters, NULL if none */
+static const uint8_t *tgfImg;  /* The talkgroup filters, NULL if none */
 static uint16_t nTgf;
+static const uint8_t *keysImg; /* The privacy keys, NULL if none */
+static uint16_t nKeys;
 
 static uint16_t rd16(const uint8_t *p)
 {
@@ -150,6 +155,30 @@ static void openTgf(const uint8_t *ext, size_t room)
     nTgf = n;
 }
 
+/**
+ * Use the privacy keys after the talkgroup filters, if valid ones are there.
+ *
+ * @param ext: where they would start.
+ * @param room: bytes readable from ext.
+ */
+static void openKeys(const uint8_t *ext, size_t room)
+{
+    keysImg = NULL;
+    nKeys = 0;
+    if (room < KEYS_HEADER_SIZE || memcmp(ext, "KEYS", 4) != 0
+        || rd16(ext + 4) != KEYS_VERSION)
+        return;
+    uint16_t n = rd16(ext + 6);
+    uint32_t size = rd32(ext + 8);
+    if (size > room || size != KEYS_HEADER_SIZE + (uint32_t)n * KEYS_SIZE)
+        return;
+    if (chlist_crc32(ext + KEYS_HEADER_SIZE, size - KEYS_HEADER_SIZE)
+        != rd32(ext + 12))
+        return;
+    keysImg = ext;
+    nKeys = n;
+}
+
 int chlist_open(const void *image, size_t maxSize)
 {
     const uint8_t *p = image;
@@ -226,6 +255,12 @@ int chlist_open(const void *image, size_t maxSize)
         uint32_t tgfAt = extAt + ((rd32(dmrImg + 8) + 3u) & ~3u);
         if (tgfAt < maxSize)
             openTgf(p + tgfAt, maxSize - tgfAt);
+        if (tgfImg != NULL) {
+            /* The keys follow the talkgroup filters */
+            uint32_t keysAt = tgfAt + ((rd32(tgfImg + 8) + 3u) & ~3u);
+            if (keysAt < maxSize)
+                openKeys(p + keysAt, maxSize - keysAt);
+        }
     }
 
     return 0;
@@ -239,6 +274,8 @@ void chlist_close(void)
     nDmr = nDmrKeys = 0;
     tgfImg = NULL;
     nTgf = 0;
+    keysImg = NULL;
+    nKeys = 0;
 }
 
 bool chlist_valid(void)
@@ -475,4 +512,45 @@ bool chlist_filterUsed(uint32_t mode, size_t filter)
             return true;
     }
     return false;
+}
+
+size_t chlist_keyCount(void)
+{
+    return nKeys;
+}
+
+bool chlist_key(size_t channel, uint8_t proto, uint8_t keyId, uint8_t *alg,
+                uint8_t key[5])
+{
+    /* Pass 0: the channel's own keys; pass 1: those for every channel */
+    for (int pass = 0; pass < 2; pass++) {
+        uint16_t want = (pass == 0) ? (uint16_t)channel : CHLIST_KEY_EVERY;
+        if (pass == 0 && channel >= CHLIST_KEY_EVERY)
+            continue;
+        for (unsigned i = 0; i < nKeys; i++) {
+            const uint8_t *r = keysImg + KEYS_HEADER_SIZE + i * KEYS_SIZE;
+            if (rd16(r) == want && r[2] == proto && r[4] == keyId) {
+                *alg = r[3];
+                memcpy(key, r + 6, 5);
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+int chlist_find(const char *name, size_t nameSize, uint8_t mode)
+{
+    if (name == NULL || nameSize == 0 || name[0] == '\0')
+        return -1;
+    /* The name may be a copy cut short to nameSize - 1 characters */
+    size_t len = strnlen(name, nameSize);
+    bool cut = (len >= nameSize - 1);
+    for (size_t i = 0; i < nChannels; i++) {
+        struct chlistChannel c;
+        if (chlist_channel(i, &c) && c.mode == mode
+            && strncmp(c.name, name, len) == 0 && (cut || c.name[len] == '\0'))
+            return (int)i;
+    }
+    return -1;
 }
