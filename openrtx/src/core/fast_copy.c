@@ -21,7 +21,7 @@ static volatile uint8_t forMode;
 static uint8_t running; /* Session being run, 0 for none */
 static long long since; /* Start of the current stage */
 static uint32_t lastHz;
-static uint32_t sumHz; /* Of the readings counted as the same */
+static uint32_t sumHz;  /* Of the readings counted as the same */
 static uint8_t hits;
 static uint16_t lastTone;
 static uint8_t toneHits;
@@ -95,8 +95,7 @@ bool fastCopy_run(long long now)
             if (hz != 0 && absDiff(hz, lastHz) < same) {
                 hits++;
                 sumHz += hz;
-            }
-            else {
+            } else {
                 hits = 0;
                 sumHz = hz;
             }
