@@ -536,14 +536,38 @@ void radio_fastCopyStart()
     BK4819_writeReg(&c62_bk4819, BK4819_REG_32, FREQ_SCAN_ON);
 }
 
+#ifdef CONFIG_TETRA_LOG
+#include "protocols/TETRA/TetraLog.h"
+#define FCLOG(...) tetraLog_printf(getTick(), __VA_ARGS__)
+#else
+#define FCLOG(...) \
+    do {           \
+    } while (0)
+#endif
+
 bool radio_fastCopyFreq(uint32_t *hz)
 {
+    static long long lastNote;
+    static uint32_t polls;
     uint16_t high = BK4819_readReg(&c62_bk4819, BK4819_REG_0D);
-    if (high & 0x8000)
-        return false; /* Still scanning */
+    if (high & 0x8000) {
+        /* Still scanning: say so once a second, with the signal strength,
+         * to tell a scan that never ends from one that finds nothing */
+        long long now = getTick();
+        polls++;
+        if (now - lastNote >= 1000) {
+            lastNote = now;
+            FCLOG("fastcopy: scanning, rssi %d, %u polls",
+                  (int)bk4819_get_rssi(&c62_bk4819), (unsigned)polls);
+        }
+        return false;
+    }
 
     uint16_t low = BK4819_readReg(&c62_bk4819, BK4819_REG_0E);
     *hz = ((((uint32_t)high & 0x7ff) << 16) | low) * 10;
+    FCLOG("fastcopy: reading %u Hz, rssi %d, after %u polls", (unsigned)*hz,
+          (int)bk4819_get_rssi(&c62_bk4819), (unsigned)polls);
+    polls = 0;
     BK4819_writeReg(&c62_bk4819, BK4819_REG_32, FREQ_SCAN_OFF);
     return true;
 }
