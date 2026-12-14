@@ -32,6 +32,12 @@ extern "C" {
 #define FAST_COPY_TONE_MS 3000
 /** Frequency readings within this of the last one count as the same, Hz */
 #define FAST_COPY_SAME_HZ 1000
+/**
+ * The same for the digital modes: their 4FSK moves the carrier by up to
+ * +-2 kHz from one reading to the next, so the readings are far apart and
+ * the frequency taken is their mean, Hz
+ */
+#define FAST_COPY_SAME_DIGITAL_HZ 4500
 /** Readings in a row that agree before the frequency is taken */
 #define FAST_COPY_FREQ_HITS 3
 

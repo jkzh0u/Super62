@@ -21,6 +21,7 @@ static volatile uint8_t forMode;
 static uint8_t running; /* Session being run, 0 for none */
 static long long since; /* Start of the current stage */
 static uint32_t lastHz;
+static uint32_t sumHz; /* Of the readings counted as the same */
 static uint8_t hits;
 static uint16_t lastTone;
 static uint8_t toneHits;
@@ -86,17 +87,25 @@ bool fastCopy_run(long long now)
                 result.timedOut = (now - since) > FAST_COPY_FREQ_TIMEOUT_MS;
                 break;
             }
-            /* The same frequency several times in a row: not noise */
-            if (hz != 0 && absDiff(hz, lastHz) < FAST_COPY_SAME_HZ)
+            /* The same frequency several times in a row: not noise. The
+             * digital modes' 4FSK wobbles by kHz: wider, and the mean */
+            uint32_t same = (result.mode != OPMODE_FM) ?
+                                FAST_COPY_SAME_DIGITAL_HZ :
+                                FAST_COPY_SAME_HZ;
+            if (hz != 0 && absDiff(hz, lastHz) < same) {
                 hits++;
-            else
+                sumHz += hz;
+            }
+            else {
                 hits = 0;
+                sumHz = hz;
+            }
             lastHz = hz;
             if (hits + 1 < FAST_COPY_FREQ_HITS) {
                 radio_fastCopyStart();
                 break;
             }
-            result.hz = hz;
+            result.hz = (result.mode != OPMODE_FM) ? sumHz / (hits + 1u) : hz;
             /* Digital modes: no tone to read */
             if (result.mode != OPMODE_FM) {
                 result.state = FAST_COPY_FOUND;
