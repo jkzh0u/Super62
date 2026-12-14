@@ -101,6 +101,12 @@ void bcast_halt(void);
 /** @return true between bcast_start() and bcast_stop(). */
 bool bcast_requested(void);
 
+/**
+ * @return true while the broadcast radio is heard (on, not muted for the
+ * channel). Its sound goes to the speaker without the codec.
+ */
+bool bcast_playing(void);
+
 /** Copy the state (UI). */
 void bcast_get(struct bcastStatus *out);
 

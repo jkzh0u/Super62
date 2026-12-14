@@ -60,6 +60,9 @@ static const struct item items[] = {
     { "diml", NUMBER, 0, DIM_LEVEL_MAX, 0 },
     { "bat", NUMBER, 0, 3, 0 },
 /* Radio: every mode */
+#ifdef CONFIG_SPK_BOOST
+    { "spk", NUMBER, 0, 2, 0 },
+#endif
 #ifdef CONFIG_ROGER_BEEP
     { "tp", NUMBER, 0, TALK_PERMIT_STYLES - 1, 0 },
     { "rog", NUMBER, 0, ROGER_BEEP_STYLES - 1, 0 },
@@ -187,6 +190,10 @@ static uint32_t get(const settings_t *s, const struct item *it)
         return s->batteryStyle;
     if (!strcmp(k, "sql"))
         return s->sqlLevel;
+#ifdef CONFIG_SPK_BOOST
+    if (!strcmp(k, "spk"))
+        return s->spkBoost;
+#endif
 #ifdef CONFIG_ROGER_BEEP
     if (!strcmp(k, "tp"))
         return s->talkPermit;
@@ -315,6 +322,10 @@ static void set(settings_t *s, const struct item *it, uint32_t v)
         s->batteryStyle = v;
     else if (!strcmp(k, "sql"))
         s->sqlLevel = v;
+#ifdef CONFIG_SPK_BOOST
+    else if (!strcmp(k, "spk"))
+        s->spkBoost = v;
+#endif
 #ifdef CONFIG_ROGER_BEEP
     else if (!strcmp(k, "tp"))
         s->talkPermit = v;

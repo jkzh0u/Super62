@@ -19,6 +19,7 @@
  *   rx  1 while receiving a call (FM, M17: the squelch open)
  *   tx  1 while transmitting
  *   ad  audio samples dropped since boot (buffer full)
+ *   bc  1 while broadcast FM plays: its sound is not sent, silence is
  * T mode: sync, mcc, mnc, la, lan (its name), call, g (group call), enc,
  *   alarm, voice, cid (call id), dst, dstn, src, srcn, prio (of dst).
  * D mode: lock, cc, call, slot, g, enc, dst, dstn, src, srcn.
@@ -77,6 +78,9 @@
 #include "pclink_c62.h"
 #include "core/graphics.h"
 #include "hwconfig.h"
+#ifdef CONFIG_BCAST_FM
+#include "core/bcast.h"
+#endif
 
 /* The tone as the menus and the FM screen name it (ui_menu.c) */
 extern void _ui_toneName(char *buf, size_t len, uint8_t index, bool dcs,
@@ -156,6 +160,14 @@ static struct p25Status p25 __attribute__((section(".psram_section")));
 
 void pclink_pushSample(int16_t sample)
 {
+#ifdef CONFIG_BCAST_FM
+    /*
+     * The broadcast radio goes to the speaker without the codec, which
+     * then hears only its idle input: silence rather than that noise
+     */
+    if (bcast_playing())
+        sample = 0;
+#endif
     uint32_t head = ringHead;
     uint32_t tail = __atomic_load_n(&ringTail, __ATOMIC_ACQUIRE);
     if (head - tail >= RING_SAMPLES) {
@@ -656,6 +668,11 @@ static bool statusPacket(long long now)
     if (memory)
         field("cn", "%u", (unsigned)state.channel_number);
     field("tx", "%d", rtx.opStatus == TX);
+#ifdef CONFIG_BCAST_FM
+    /* Broadcast FM playing: its sound is not sent (pclink_pushSample()) */
+    if (bcast_playing())
+        field("bc", "1");
+#endif
     field("ad", "%lu", (unsigned long)ringDropped);
     /* Memory mode or VFO, for the page's copy of the screen */
     field("vm", "%d", state.settings.memChannel != 0);

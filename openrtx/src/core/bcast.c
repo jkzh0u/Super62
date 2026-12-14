@@ -65,6 +65,11 @@ bool bcast_requested(void)
     return requested;
 }
 
+bool bcast_playing(void)
+{
+    return requested && powered && !muted;
+}
+
 void bcast_get(struct bcastStatus *out)
 {
     *out = status;
