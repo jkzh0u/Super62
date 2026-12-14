@@ -14,6 +14,9 @@
 #include "interfaces/platform.h"
 #include "interfaces/radio.h"
 #include "protocols/DMR/DmrLink.h"
+#ifdef PLATFORM_C62
+#include "drivers/audio/csk6_codec.h"
+#endif
 #ifdef C62_BASEBAND_DUMP_TRIGGER
 #include "drivers/audio/baseband_dump_c62.h"
 #endif
@@ -25,9 +28,6 @@
 #include "core/audio_path.h"
 #include "core/audio_stream.h"
 #include "core/state.h"
-#ifdef PLATFORM_C62
-#include "drivers/audio/csk6_codec.h"
-#endif
 #ifdef CONFIG_ROGER_BEEP
 #include "core/roger_beep.h"
 #endif
@@ -369,12 +369,14 @@ static void onEvent(void *user, const struct dmrEvent *ev)
             } else if (!ev->u.voice.miKnown) {
                 /* Privacy flagged but no PI header: not RC4/AES Enhanced
                  * Privacy (those send a PI header), so Basic Privacy (a
-                 * scrambler). Descramble with the keyring's DMR key (id 0:
+                 * scrambler). Descramble with the channel's DMR key, else the keyring's (id 0:
                  * Basic Privacy has no key ID over the air). FID is Motorola
                  * (0x10) on Capacity Plus but 0x00 on a conventional call, so
                  * it is not required. An absent key leaves the call silent */
-                const struct keyringEntry *e = keyring_lookup(KEYRING_PROTO_DMR,
-                                                              0);
+                int ch = chlist_find(state.channel.name,
+                                     sizeof(state.channel.name), OPMODE_DMR);
+                const struct keyringEntry *e = keyring_find(KEYRING_PROTO_DMR,
+                                                            0, ch);
                 if (e != NULL && e->alg == KEYRING_ALG_MOTO_BP)
                     dmrSpeech_burstBp(ev->u.voice.slot, ev->u.voice.bits,
                                       ev->u.voice.soft, e->key[0]);
