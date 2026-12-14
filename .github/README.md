@@ -33,17 +33,16 @@ This firmware:
   (section 10);
 - receives **DMR** ("D" mode): who calls whom on each timeslot, the
   colour code, names from your channel list. DMR voice and DMR transmit
-  are only in builds you make yourself: the AMBE+2 codec is patented, so
-  the releases leave it out (section 11);
+  are in the releases since 0.4.1 (section 11);
 - receives **NXDN48** ("N" mode): conventional calls with the RAN and
   names, and calls followed on NEXEDGE trunked systems, roaming between
-  their sites. Its voice uses the same patented codec, so it is in your
-  own builds only (section 12);
+  their sites. Its voice uses the same codec as DMR, and it can transmit
+  too, not yet tested on air (section 12);
 - receives **P25** ("P" mode): Phase 1 conventional channels and trunked
   systems, following calls to their voice channels, Phase 2 (TDMA) ones
   too, with talkgroup names, priorities and roaming between sites. Its
-  voice decoder is left out of the releases with DMR's, so it is in your
-  own builds only (section 13);
+  speech decoder comes with DMR's, so it is in the releases since 0.4.1
+  (section 13). P25 transmit is only in builds you make yourself;
 - talks to a **browser console** over the programming cable: live audio,
   calls, the radio's screen and keys, its settings, and talking from the
   computer's microphone in FM (section 14);
@@ -229,8 +228,10 @@ list images of
 `channels/example.h` and `channels/ttc_tetra.h`, and their SHA-256 sums.
 Flash them as in section 2, or with the
 [flashing guide](https://jkzhou.ca/projects/c62/flashing). Your own channel
-list is built and flashed apart (section 6). The releases have no DMR
-voice or DMR transmit (section 11): for those, build the firmware yourself.
+list is built and flashed apart (section 6). The releases since 0.4.1 have DMR, NXDN and P25 voice and DMR and NXDN
+transmit (sections 11 and 12); P25 transmit is for builds of your own.
+Transmit works on any frequency: staying within your licence is up to you.
+DMR transmit uses radio ID 1 until you set Settings > DMR > Radio ID.
 
 Every push also builds the firmware in GitHub Actions (the "Build C62"
 workflow, with the Docker image below and the default options): the
@@ -292,7 +293,7 @@ docker run --rm -it --user "$(id -u):$(id -g)" \
 | `C62_TETRA_LOG_HISTORY` | `262144` | Bytes of log kept in PSRAM |
 | `C62_PCLINK` | `ON` | Send what the speaker plays (8 kHz ADPCM) and what is being received (mode, talkgroup, names) to a computer over the programming cable, between the log lines, for the browser page jkzhou.ca/projects/c62/listen (`platform/targets/c62/pclink_c62.h`). Needs `C62_TETRA_LOG`; `scripts/c62_log.py` leaves its packets out |
 | `C62_DMR` | `ON` | DMR receive mode "D" (section 11) |
-| `C62_DMR_VOICE` | `OFF` | Play DMR speech, with mbelib-neo. Left out of the releases: AMBE+2 is patented (section 11) |
+| `C62_DMR_VOICE` | `OFF` | Play DMR speech, with mbelib-neo. In the releases since 0.4.1; AMBE+2 is patented (section 11) |
 | `C62_DMR_TX` | `OFF` | DMR transmit: PTT in D mode calls a talkgroup, simplex. Add `C62_DMR_VOICE=ON`, or it sends silence (section 11) |
 | `C62_DMR_TX_SRC` | `1` | With `C62_DMR_TX`: the radio ID sent until one is set in the menu |
 | `C62_DMR_TX_TG` | `1` | With `C62_DMR_TX`: the talkgroup called until one is set in the menu |
@@ -1464,13 +1465,14 @@ repeaters and many business and public service networks.
 | | Release firmware | Your own build |
 |---|---|---|
 | Who calls whom, timeslot, colour code, names | Yes | Yes |
-| Voice | Silent | With `-DC62_DMR_VOICE=ON` |
-| Transmit | No | With `-DC62_DMR_TX=ON` (add `-DC62_DMR_VOICE=ON`, or it sends silence) |
+| Voice | Yes (0.4.1 and later) | `-DC62_DMR_VOICE=ON` |
+| Transmit | Yes (0.4.1 and later) | `-DC62_DMR_TX=ON` (add `-DC62_DMR_VOICE=ON`, or it sends silence) |
 
-DMR speech is coded with AMBE+2, which is patented, so the releases
-leave out its decoder and encoder (mbelib-neo, see
-`lib/mbelib-neo/README.OpenRTX`). Build the firmware yourself (section 1)
-to hear and transmit DMR voice.
+DMR speech is coded with AMBE+2, which is patented. The releases since
+0.4.1 carry its decoder and encoder (mbelib-neo, see
+`lib/mbelib-neo/README.OpenRTX`): whether that is allowed where you live
+is up to you. To build without it, leave out `-DC62_DMR_VOICE=ON`
+(section 1).
 
 ### Listening
 
