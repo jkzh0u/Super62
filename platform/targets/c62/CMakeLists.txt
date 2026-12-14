@@ -130,17 +130,17 @@ set(C62_TETRA_LOG_HISTORY 262144 CACHE STRING
 #   (C62_TETRA_LOG).
 option(C62_DMR "DMR receive mode" ON)
 # C62_DMR_VOICE: play DMR speech, AMBE+2, decoded by mbelib-neo
-#   (lib/mbelib-neo, DmrSpeech.h). Off by default and left out of the release
-#   binaries: executables built from it may be covered by patents
+#   (lib/mbelib-neo, DmrSpeech.h). On by default, and in the release
+#   binaries since 0.4.1: executables built from it may be covered by patents
 #   (lib/mbelib-neo/README.OpenRTX). Needs C62_DMR.
-option(C62_DMR_VOICE "DMR speech, with mbelib-neo (see lib/mbelib-neo)" OFF)
+option(C62_DMR_VOICE "DMR speech, with mbelib-neo (see lib/mbelib-neo)" ON)
 # C62_DMR_TX: DMR transmit test. PTT in D mode sends a call (header,
 #   voice superframes, terminator), the microphone's speech encoded by
 #   mbelib-neo with C62_DMR_VOICE, else silence, to C62_DMR_TX_TG from
 #   C62_DMR_TX_SRC on colour code 1, carrier on throughout, at the channel's
 #   power (OpMode_DMR.cpp), on any frequency: staying within your licence
-#   is up to you. Needs C62_DMR. Off by default.
-option(C62_DMR_TX "DMR transmit test" OFF)
+#   is up to you. Needs C62_DMR. On by default.
+option(C62_DMR_TX "DMR transmit test" ON)
 # C62_NXDN: NXDN48 receive mode ("N" after D under key 5), conventional:
 #   who calls whom and the RAN (openrtx/include/protocols/NXDN/NxdnLink.h),
 #   and the speech with C62_DMR_VOICE (the same AMBE+2 decoder). On a
@@ -151,9 +151,9 @@ option(C62_NXDN "NXDN receive mode" ON)
 #   transmits (or VFO), sends a conventional group call: header, voice
 #   frames, TX_REL, to the talkgroup, from the unit ID and on the RAN of
 #   Settings > NXDN; the speech as DMR's (C62_DMR_VOICE), else silence. Not
-#   on a trunked control channel. Needs C62_NXDN and C62_DMR_TX. Off by
+#   on a trunked control channel. Needs C62_NXDN and C62_DMR_TX. On by
 #   default; staying within your licence is up to you.
-option(C62_NXDN_TX "NXDN transmit test" OFF)
+option(C62_NXDN_TX "NXDN transmit test" ON)
 # C62_P25: P25 Phase 1 receive mode ("P" after N under key 5): C4FM, who
 #   calls whom and the NAC (openrtx/include/protocols/P25/P25Link.h), the
 #   speech with C62_DMR_VOICE (mbelib-neo's IMBE decoder). On a trunked
@@ -167,7 +167,8 @@ option(C62_P25 "P25 Phase 1 receive mode" ON)
 #   on the NAC heard on the channel, else C62_P25_TX_NAC; the speech in IMBE
 #   with C62_DMR_VOICE (mbelib-neo's encoder), else silence. Not on a trunked
 #   control channel, nor while following a call. Needs C62_P25 and
-#   C62_DMR_TX. Off by default; staying within your licence is up to you.
+#   C62_DMR_TX. Off by default (P25 transmit stays out of the releases);
+#   staying within your licence is up to you.
 option(C62_P25_TX "P25 transmit test" OFF)
 set(C62_P25_TX_TG 1 CACHE STRING "P25 transmit test: talkgroup called")
 set(C62_P25_TX_SRC 1 CACHE STRING "P25 transmit test: this radio's ID")

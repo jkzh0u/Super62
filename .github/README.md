@@ -293,12 +293,12 @@ docker run --rm -it --user "$(id -u):$(id -g)" \
 | `C62_TETRA_LOG_HISTORY` | `262144` | Bytes of log kept in PSRAM |
 | `C62_PCLINK` | `ON` | Send what the speaker plays (8 kHz ADPCM) and what is being received (mode, talkgroup, names) to a computer over the programming cable, between the log lines, for the browser page jkzhou.ca/projects/c62/listen (`platform/targets/c62/pclink_c62.h`). Needs `C62_TETRA_LOG`; `scripts/c62_log.py` leaves its packets out |
 | `C62_DMR` | `ON` | DMR receive mode "D" (section 11) |
-| `C62_DMR_VOICE` | `OFF` | Play DMR speech, with mbelib-neo. In the releases since 0.4.1; AMBE+2 is patented (section 11) |
-| `C62_DMR_TX` | `OFF` | DMR transmit: PTT in D mode calls a talkgroup, simplex. Add `C62_DMR_VOICE=ON`, or it sends silence (section 11) |
+| `C62_DMR_VOICE` | `ON` | Play DMR speech, with mbelib-neo. In the releases since 0.4.1; AMBE+2 is patented (section 11) |
+| `C62_DMR_TX` | `ON` | DMR transmit: PTT in D mode calls a talkgroup, simplex. Add `C62_DMR_VOICE=ON`, or it sends silence (section 11) |
 | `C62_DMR_TX_SRC` | `1` | With `C62_DMR_TX`: the radio ID sent until one is set in the menu |
 | `C62_DMR_TX_TG` | `1` | With `C62_DMR_TX`: the talkgroup called until one is set in the menu |
 | `C62_NXDN` | `ON` | NXDN receive mode "N" (section 12). Needs `C62_DMR` |
-| `C62_NXDN_TX` | `OFF` | NXDN transmit: PTT in N mode calls a talkgroup. Needs `C62_DMR_TX`; add `C62_DMR_VOICE=ON`, or it sends silence (section 12) |
+| `C62_NXDN_TX` | `ON` | NXDN transmit: PTT in N mode calls a talkgroup. Needs `C62_DMR_TX`; add `C62_DMR_VOICE=ON`, or it sends silence (section 12) |
 | `C62_NXDN_ROAM` | `ON` | On a trunked NXDN system, move to a stronger site's control channel (section 12) |
 | `C62_P25` | `ON` | P25 receive mode "P", Phase 1 and Phase 2 (section 13). Needs `C62_DMR`; speech with `C62_DMR_VOICE` |
 | `C62_P25_ROAM` | `ON` | On a trunked P25 system, move to a stronger control channel (section 13) |
@@ -1465,13 +1465,13 @@ repeaters and many business and public service networks.
 | | Release firmware | Your own build |
 |---|---|---|
 | Who calls whom, timeslot, colour code, names | Yes | Yes |
-| Voice | Yes (0.4.1 and later) | `-DC62_DMR_VOICE=ON` |
-| Transmit | Yes (0.4.1 and later) | `-DC62_DMR_TX=ON` (add `-DC62_DMR_VOICE=ON`, or it sends silence) |
+| Voice | Yes (0.4.1 and later) | On by default; `-DC62_DMR_VOICE=OFF` to leave it out |
+| Transmit | Yes (0.4.1 and later) | On by default; `-DC62_DMR_TX=OFF` to leave it out |
 
 DMR speech is coded with AMBE+2, which is patented. The releases since
 0.4.1 carry its decoder and encoder (mbelib-neo, see
 `lib/mbelib-neo/README.OpenRTX`): whether that is allowed where you live
-is up to you. To build without it, leave out `-DC62_DMR_VOICE=ON`
+is up to you. To build without it, add `-DC62_DMR_VOICE=OFF`
 (section 1).
 
 ### Listening
@@ -1523,9 +1523,9 @@ talking to another directly (simplex) has no timeslot and always shows.
 Trunked systems (Capacity Plus, Connect Plus, Tier III) move calls
 between frequencies: only the frequency tuned is received.
 
-### Transmitting (your own build)
+### Transmitting
 
-Build with `-DC62_DMR_TX=ON -DC62_DMR_VOICE=ON`. The radio then calls a
+The release and a default build have this. The radio then calls a
 talkgroup, radio to radio (simplex, direct mode), not through a
 repeater. It has been heard and decoded by a commercial DMR radio.
 
@@ -1616,8 +1616,8 @@ IDAS business and rail networks.
 | | Release firmware | Your own build |
 |---|---|---|
 | Who calls whom, RAN, names; trunked calls followed | Yes | Yes |
-| Voice | Silent | With `-DC62_DMR_VOICE=ON` |
-| Transmit | No | With `-DC62_NXDN_TX=ON -DC62_DMR_TX=ON` (add `-DC62_DMR_VOICE=ON`, or it sends silence) |
+| Voice | Yes (0.4.1 and later) | On by default; `-DC62_DMR_VOICE=OFF` to leave it out |
+| Transmit | Yes (0.4.1 and later), not tested on air | On by default; `-DC62_NXDN_TX=OFF` to leave it out |
 
 Select N with a long **5**, or put the frequency in the channel list.
 `NXDN_ID` names talkgroups and units:
@@ -1691,7 +1691,7 @@ the voice channels of trunked systems.
 | | Release firmware | Your own build |
 |---|---|---|
 | Who calls whom, NAC, talkgroup names; trunked calls followed, Phase 1 and Phase 2 | Yes | Yes |
-| Voice | Silent | With `-DC62_DMR_VOICE=ON` |
+| Voice | Yes (0.4.1 and later) | On by default |
 | Transmit | No | With `-DC62_P25_TX=ON -DC62_DMR_TX=ON` (add `-DC62_DMR_VOICE=ON`, or it sends silence) |
 
 Select P with a long **5**, or put the frequency in the channel list.
