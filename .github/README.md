@@ -1320,9 +1320,13 @@ filters (colour code, RAN, encrypted) are read too. A DMR radio on a
 repeater's input carries no timeslot, so the slot is not read.
 
 The frequency counter needs a steady carrier. NXDN and P25 Phase 1 are
-steady; DMR and P25 Phase 2 are TDMA bursts with gaps, and the counter
-reads a wrong frequency for them. For a DMR radio, set it to analog FM and
-use fast copy in FM, then switch to D.
+steady; DMR sends bursts with gaps, which the counter reads wrong. So in D
+mode the radio searches the band for the other radio's signal instead,
+from the frequency it is on outwards (both ways), then narrows it down:
+the screen shows the frequency being searched. Keep the other radio keyed
+until it is found: a few seconds when it is close to the frequency you were
+on, up to about 40 s across the whole band. P25 Phase 2 (also bursts) is
+not searched for.
 
 It only hears a radio a metre or so away: the receiver's front end is off
 while it measures. It reads the frequency the other radio transmits on, so

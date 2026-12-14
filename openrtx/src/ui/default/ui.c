@@ -2377,7 +2377,7 @@ static bool _ui_fastCopyKey(kbd_msg_t msg, bool *sync_rtx)
 
     ui_state.last_main_state = state.ui_screen;
     fastCopyDigital = (state.channel.mode != OPMODE_FM);
-    fastCopy_start(state.channel.mode);
+    fastCopy_startAt(state.channel.mode, state.channel.rx_frequency);
     if(fastCopyDigital)
     {
         fastCopyFrom = state.channel;

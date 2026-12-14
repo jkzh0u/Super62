@@ -50,13 +50,15 @@ enum fastCopyState {
 
 struct fastCopyResult {
     enum fastCopyState state;
-    uint32_t hz;    /**< Frequency measured, Hz */
-    bool toneFound; /**< A tone was found */
-    uint16_t tone;  /**< In the rtx encoding: CTCSS in tenths of Hz, or a
+    uint32_t hz;      /**< Frequency measured, Hz */
+    bool toneFound;   /**< A tone was found */
+    uint16_t tone;    /**< In the rtx encoding: CTCSS in tenths of Hz, or a
                           DCS code with RTX_TONE_DCS (core/cps.h) */
-    bool timedOut;  /**< FAST_COPY_FREQ: nothing found for a long time */
-    uint8_t mode;   /**< Mode the copy is for (rtx.h OPMODE_...): FM looks
+    bool timedOut;    /**< FAST_COPY_FREQ: nothing found for a long time */
+    uint8_t mode;     /**< Mode the copy is for (rtx.h OPMODE_...): FM looks
                           for a tone, the others do not */
+    uint32_t sweepHz; /**< DMR: the frequency being searched, Hz
+                           (core/fast_copy_sweep.h), 0 if none */
 };
 
 /**
@@ -83,6 +85,16 @@ static inline uint32_t fastCopy_channel(uint32_t hz)
  * only FM looks for a tone once the frequency is known.
  */
 void fastCopy_start(uint8_t mode);
+
+/**
+ * As fastCopy_start(), for DMR: its bursts fool the frequency counter, so
+ * the radio is found by sweeping the band for its signal, from hz on
+ * (core/fast_copy_sweep.h).
+ *
+ * @param mode: the mode the copy is for.
+ * @param hz: where to start sweeping (the radio's frequency), Hz.
+ */
+void fastCopy_startAt(uint8_t mode, uint32_t hz);
 
 /** Stop, and give the radio back to normal reception (UI). */
 void fastCopy_stop(void);

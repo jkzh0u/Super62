@@ -139,6 +139,17 @@ bool radio_fastCopyToneResult(uint16_t *tone);
 
 /** Stop the scanners. Reception is set up again with radio_enableRx(). */
 void radio_fastCopyStop();
+
+/**
+ * Fast copy of a DMR radio (core/fast_copy_sweep.h), after
+ * radio_fastCopyStart(): tune the receiver there, the frequency counter
+ * off, and read the signal strength once it has settled.
+ *
+ * @param hz: frequency, Hz.
+ * @param wide: the 25 kHz channel filter, else 12.5 kHz.
+ * @return the signal strength, dBm.
+ */
+rssi_t radio_fastCopySweepRssi(uint32_t hz, bool wide);
 #endif
 
 #ifdef CONFIG_BCAST_FM

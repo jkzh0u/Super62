@@ -2083,6 +2083,16 @@ static void channelScenes(void)
  */
 static void fastCopyReadScenes(void)
 {
+    /* DMR: searching the band for the other radio, then still nothing */
+    memset(&fastCopy, 0, sizeof(fastCopy));
+    fastCopyReadOn = false;
+    fastCopy.state = FAST_COPY_FREQ;
+    fastCopy.mode = OPMODE_DMR;
+    fastCopy.sweepHz = 452375000;
+    draw("dmr-8-fast-copy-search", SCREEN_FAST_COPY);
+    fastCopy.timedOut = true;
+    draw("dmr-8b-fast-copy-search-none", SCREEN_FAST_COPY);
+
     memset(&fastCopy, 0, sizeof(fastCopy));
     fastCopyReadOn = true;
 

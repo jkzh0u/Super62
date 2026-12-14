@@ -8,7 +8,18 @@
 #include "hwconfig.h"
 #include "core/cps.h"
 #include "core/fast_copy.h"
+#include "core/fast_copy_sweep.h"
+#include "interfaces/delays.h"
+#include "interfaces/platform.h"
 #include "interfaces/radio.h"
+#ifdef CONFIG_TETRA_LOG
+#include "protocols/TETRA/TetraLog.h"
+#define FCLOG(...) tetraLog_printf(getTick(), __VA_ARGS__)
+#else
+#define FCLOG(...) \
+    do {           \
+    } while (0)
+#endif
 
 #ifdef CONFIG_FAST_COPY
 
@@ -16,6 +27,7 @@
 static volatile bool requested;
 static volatile uint8_t session;
 static volatile uint8_t forMode;
+static volatile uint32_t forHz; /* DMR: where the sweep starts, 0: none */
 
 /* The rtx thread's state */
 static uint8_t running; /* Session being run, 0 for none */
@@ -26,10 +38,18 @@ static uint8_t hits;
 static uint16_t lastTone;
 static uint8_t toneHits;
 static struct fastCopyResult result;
+static bool sweeping; /* DMR: searching by signal strength */
+static struct fcSweep sweep;
 
 void fastCopy_start(uint8_t mode)
 {
+    fastCopy_startAt(mode, 0);
+}
+
+void fastCopy_startAt(uint8_t mode, uint32_t hz)
+{
     forMode = mode;
+    forHz = (mode == OPMODE_DMR) ? hz : 0;
     uint8_t s = (uint8_t)(session + 1);
     session = (s == 0) ? 1 : s;
     requested = true;
@@ -77,12 +97,56 @@ bool fastCopy_run(long long now)
         lastHz = 0;
         since = now;
         radio_fastCopyStart();
+        sweeping = (forHz != 0);
+        if (sweeping) {
+            /* The band the radio is on */
+            const hwInfo_t *hw = platform_getHwInfo();
+            uint32_t lo = (uint32_t)hw->uhf_minFreq * 1000000u;
+            uint32_t hi = (uint32_t)hw->uhf_maxFreq * 1000000u;
+            if (forHz < (uint32_t)hw->vhf_maxFreq * 1000000u) {
+                lo = (uint32_t)hw->vhf_minFreq * 1000000u;
+                hi = (uint32_t)hw->vhf_maxFreq * 1000000u;
+            }
+            fcSweep_init(&sweep, forHz, lo, hi, now);
+            result.sweepHz = sweep.start;
+            FCLOG("fastcopy: DMR sweep %lu to %lu from %lu Hz",
+                  (unsigned long)lo, (unsigned long)hi,
+                  (unsigned long)sweep.start);
+        }
         return true;
     }
 
     switch (result.state) {
         case FAST_COPY_FREQ: {
             uint32_t hz;
+            if (sweeping) {
+                long long t0 = getTick();
+                (void)t0;
+                for (int k = 0; k < sweep.n; k++)
+                    fcSweep_read(&sweep, k,
+                                 radio_fastCopySweepRssi(sweep.hz[k],
+                                                         sweep.wide));
+                /* Once: how long a group takes to read (FCSWEEP_GROUP) */
+                if (now - since < 100)
+                    FCLOG("fastcopy: %d steps read in %d ms", (int)sweep.n,
+                          (int)(getTick() - t0));
+                enum fcSweepPhase was = sweep.phase;
+                bool done = fcSweep_endCall(&sweep, now);
+                if (was == FCSWEEP_COARSE && sweep.phase == FCSWEEP_FINE)
+                    FCLOG("fastcopy: strongest %d dBm at %lu Hz",
+                          (int)sweep.best, (unsigned long)sweep.bestHz);
+                result.timedOut = sweep.passes > 0;
+                if (sweep.n > 0)
+                    result.sweepHz = sweep.hz[0];
+                if (done) {
+                    FCLOG("fastcopy: found %lu Hz", (unsigned long)sweep.found);
+                    result.hz = sweep.found;
+                    result.sweepHz = 0;
+                    result.state = FAST_COPY_FOUND;
+                    radio_fastCopyStop();
+                }
+                break;
+            }
             if (!radio_fastCopyFreq(&hz)) {
                 result.timedOut = (now - since) > FAST_COPY_FREQ_TIMEOUT_MS;
                 break;

@@ -910,6 +910,18 @@ void _ui_drawFastCopy(ui_state_t *ui_state)
         return;
     }
 
+    if (r.state == FAST_COPY_FREQ && r.sweepHz != 0) {
+        /* DMR: searching the band for the other radio's signal */
+        gfx_print(l1, FONT_SIZE_6PT, TEXT_ALIGN_CENTER, mdMuted,
+                  "keep the other radio keyed");
+        _ui_mdFreq(freq, sizeof(freq), r.sweepHz);
+        _ui_mdBigLine(big, FONT_SIZE_16PT, 0, NULL, mdMuted, freq, mdMuted);
+        gfx_print(small, layout.line4_font, TEXT_ALIGN_CENTER,
+                  r.timedOut ? mdTx : mdMuted, "%s",
+                  r.timedOut ? "nothing heard yet" : "searching, red to stop");
+        return;
+    }
+
     if (r.state == FAST_COPY_FREQ || r.state == FAST_COPY_OFF) {
         gfx_print(l1, FONT_SIZE_6PT, TEXT_ALIGN_CENTER, mdMuted,
                   "key the other radio nearby");

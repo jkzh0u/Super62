@@ -522,6 +522,9 @@ rssi_t radio_getRssi()
 #define FREQ_SCAN_ON ((290u << 1) | 1u) /* Scan time 0.2 s */
 #define FREQ_SCAN_OFF (290u << 1)
 
+/* The sweep's channel filter (1 wide, 0 narrow), -1 until it reads */
+static int8_t sweepWidth = -1;
+
 void radio_fastCopyStart()
 {
     /*
@@ -541,6 +544,7 @@ void radio_fastCopyStart()
         bk4819_rx_on(&c62_bk4819);
         radioStatus = RX;
     }
+    sweepWidth = -1;
     BK4819_SetAF(&c62_bk4819, 0);
     BK4819_writeReg(&c62_bk4819, BK4819_REG_32, FREQ_SCAN_OFF);
     BK4819_writeReg(&c62_bk4819, BK4819_REG_32, FREQ_SCAN_ON);
@@ -612,6 +616,24 @@ bool radio_fastCopyToneResult(uint16_t *tone)
         return true;
     }
     return false;
+}
+
+/* Settling time after a retune before the signal strength is read, us */
+#define FAST_COPY_SETTLE_US 1500
+
+rssi_t radio_fastCopySweepRssi(uint32_t hz, bool wide)
+{
+    if (sweepWidth < 0) {
+        /* First read since radio_fastCopyStart(): the counter off */
+        BK4819_writeReg(&c62_bk4819, BK4819_REG_32, FREQ_SCAN_OFF);
+    }
+    if (sweepWidth != (int8_t)wide) {
+        bk4819_SetFilterBandwidth(&c62_bk4819, wide ? BW_25 : BW_12_5);
+        sweepWidth = (int8_t)wide;
+    }
+    bk4819_set_freq(&c62_bk4819, hz + rxOffset);
+    delayUs(FAST_COPY_SETTLE_US);
+    return bk4819_get_rssi(&c62_bk4819);
 }
 
 void radio_fastCopyStop()

@@ -1478,6 +1478,11 @@ fast_copy_ids_test = executable('fast_copy_ids_test',
                                            'tests/unit/fast_copy_ids.cpp'],
                                 kwargs  : unit_test_opts)
 
+# Fast copy of a DMR radio: the signal strength sweep
+fast_copy_sweep_test = executable('fast_copy_sweep_test',
+                                  sources : ['tests/unit/fast_copy_sweep.cpp'],
+                                  kwargs  : unit_test_opts)
+
 tetra_focus_test = executable('tetra_focus_test',
                               sources : ['openrtx/src/protocols/TETRA/TetraFocus.c',
                                          'tests/unit/tetra_focus.cpp'],
@@ -1539,6 +1544,7 @@ test('NXDN Receive Test',    nxdn_rx_test)
 test('P25 Receive Test',     p25_rx_test)
 test('P25 Transmit Test',    p25_tx_test)
 test('Fast Copy IDs Test',  fast_copy_ids_test)
+test('Fast Copy Sweep Test', fast_copy_sweep_test)
 test('NXDN Scrambler Test',  nxdn_crypt_test)
 test('DMR Basic Privacy Test', dmr_bp_test)
 test('Keyring Test',         keyring_test)
