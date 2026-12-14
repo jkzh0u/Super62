@@ -1215,12 +1215,6 @@ int _ui_getFMValueName(char* buf, uint8_t max_len, uint8_t index)
             break;
 #endif
 
-#ifdef CONFIG_MEMCH
-        case FM_MEMORY:
-            sniprintf(buf, max_len, "%u saved", memch_count());
-            break;
-#endif
-
         case FM_TX_TONE:
         case FM_RX_TONE: {
             // Off unless tone mode sends (TX) or waits for (RX) a tone
@@ -1245,7 +1239,68 @@ int _ui_getFMValueName(char* buf, uint8_t max_len, uint8_t index)
 /* Set by _ui_drawSettingsMemory() for the entry functions below */
 static const ui_state_t *memUi;
 
-/** A slot of the list: "M5  Home"; empty ones say so */
+/** A mode's name, as Menu > Channel edit shows it */
+static const char *_ui_memModeName(uint8_t mode)
+{
+    switch (mode) {
+        case OPMODE_FM:
+            return "FM";
+        case OPMODE_DMR:
+            return "DMR";
+        case OPMODE_M17:
+            return "M17";
+        case OPMODE_TETRA:
+            return "TETRA";
+        case OPMODE_NXDN:
+            return "NXDN";
+        case OPMODE_P25:
+            return "P25";
+        default:
+            return "?";
+    }
+}
+
+/** A frequency with five decimals: 446.00625 */
+static void _ui_memFreq(char *buf, uint8_t max_len, freq_t hz)
+{
+    sniprintf(buf, max_len, "%lu.%05lu", (unsigned long)(hz / 1000000),
+              (unsigned long)(hz % 1000000 / 10));
+}
+
+uint8_t _ui_memFormRows(const channel_t *ch, uint8_t *out)
+{
+    uint8_t n = 0;
+    uint8_t mode = ch->mode;
+    bool tx = (mode == OPMODE_FM) || (mode == OPMODE_DMR)
+           || (mode == OPMODE_NXDN) || (mode == OPMODE_M17);
+
+    out[n++] = MF_NAME;
+    out[n++] = MF_MODE;
+    out[n++] = MF_RX;
+    if (tx)
+        out[n++] = MF_TX;
+    if (mode == OPMODE_FM)
+        out[n++] = MF_WIDTH;
+    if (tx)
+        out[n++] = MF_POWER;
+    if (mode == OPMODE_FM) {
+        out[n++] = MF_RX_TONE;
+        out[n++] = MF_TX_TONE;
+    }
+    if ((mode == OPMODE_DMR) || (mode == OPMODE_NXDN)) {
+        out[n++] = MF_RX_CODE;
+        out[n++] = MF_TX_CODE;
+        out[n++] = MF_TX_TG;
+    }
+    if (mode == OPMODE_M17)
+        out[n++] = MF_RX_CODE;
+    if (tx)
+        out[n++] = MF_RX_ONLY;
+    out[n++] = MF_SAVE;
+    return n;
+}
+
+/** A slot of the list: "M5 Home"; empty ones say so */
 static int _ui_getMemorySlotName(char *buf, uint8_t max_len, uint8_t index)
 {
     if (index >= MEMCH_SLOTS)
@@ -1258,33 +1313,190 @@ static int _ui_getMemorySlotName(char *buf, uint8_t max_len, uint8_t index)
     return 0;
 }
 
-/** Its frequency, on the right */
+/** Its frequency on the right, after the mode's letter if not FM */
 static int _ui_getMemorySlotFreq(char *buf, uint8_t max_len, uint8_t index)
 {
     if (index >= MEMCH_SLOTS)
         return -1;
     channel_t ch;
     buf[0] = '\0';
-    if (memch_read(index, &ch))
-        sniprintf(buf, max_len, "%lu.%03lu",
+    if (memch_read(index, &ch)) {
+        char tag[3] = { 0 };
+        if (ch.mode != OPMODE_FM) {
+            tag[0] = _ui_memModeName(ch.mode)[0];
+            tag[1] = ' ';
+        }
+        sniprintf(buf, max_len, "%s%lu.%03lu", tag,
                   (unsigned long)(ch.rx_frequency / 1000000),
                   (unsigned long)(ch.rx_frequency % 1000000 / 1000));
+    }
     return 0;
 }
 
-/** The actions of the slot selected: Save alone for an empty one */
+/** The actions of the slot selected: New and Save for an empty one */
 static int _ui_getMemoryActionName(char *buf, uint8_t max_len, uint8_t index)
 {
     bool used = memch_used(memUi->mem_slot);
-    if (index >= (used ? settings_memory_num : 1))
+    if (index >= (used ? settings_memory_num : 2))
         return -1;
-    uint8_t action = used ? index : MEM_SAVE;
-    if (action == MEM_SAVE && used)
+    if (!used) {
+        sniprintf(buf, max_len, "%s",
+                  (index == 0) ? "New channel" : "Save current here");
+        return 0;
+    }
+    if (index == MEM_SAVE)
         sniprintf(buf, max_len, "Replace with current");
-    else if (action == MEM_DELETE && memUi->mem_delete_armed)
+    else if (index == MEM_DELETE && memUi->mem_delete_armed)
         sniprintf(buf, max_len, "Green again: delete");
     else
-        sniprintf(buf, max_len, "%s", settings_memory_items[action]);
+        sniprintf(buf, max_len, "%s", settings_memory_items[index]);
+    return 0;
+}
+
+/** A row of the form: its name on the left */
+static int _ui_getMemFormName(char *buf, uint8_t max_len, uint8_t index)
+{
+    uint8_t rows[MF_NUM];
+    uint8_t n = _ui_memFormRows(&memUi->mem_ch, rows);
+    if (index >= n)
+        return -1;
+    uint8_t mode = memUi->mem_ch.mode;
+    const char *name = "";
+    switch (rows[index]) {
+        case MF_NAME:
+            name = "Name";
+            break;
+        case MF_MODE:
+            name = "Mode";
+            break;
+        case MF_RX:
+            name = "RX";
+            break;
+        case MF_TX:
+            name = "TX";
+            break;
+        case MF_WIDTH:
+            name = "Width";
+            break;
+        case MF_POWER:
+            name = "Power";
+            break;
+        case MF_RX_TONE:
+            name = "RX tone";
+            break;
+        case MF_TX_TONE:
+            name = "TX tone";
+            break;
+        case MF_RX_CODE:
+            name = (mode == OPMODE_DMR)  ? "Colour code"
+                 : (mode == OPMODE_NXDN) ? "RAN"
+                                         : "CAN";
+            break;
+        case MF_TX_CODE:
+            name = (mode == OPMODE_DMR) ? "TX colour code" : "TX RAN";
+            break;
+        case MF_TX_TG:
+            name = "TX talkgroup";
+            break;
+        case MF_RX_ONLY:
+            name = "RX only";
+            break;
+        case MF_SAVE:
+            sniprintf(buf, max_len, "Save to M%u", memUi->mem_slot + 1);
+            return 0;
+    }
+    sniprintf(buf, max_len, "%s", name);
+    return 0;
+}
+
+/** A row of the form: its value on the right; a number being typed */
+static int _ui_getMemFormValue(char *buf, uint8_t max_len, uint8_t index)
+{
+    uint8_t rows[MF_NUM];
+    uint8_t n = _ui_memFormRows(&memUi->mem_ch, rows);
+    if (index >= n)
+        return -1;
+    const channel_t *ch = &memUi->mem_ch;
+    const struct memchCodes *c = &memUi->mem_codes;
+    uint8_t row = rows[index];
+    buf[0] = '\0';
+
+    if ((memUi->mem_typing != 0) && (memUi->mem_typing == row)) {
+        const char *d = memUi->mem_digits;
+        if (row == MF_TX_TG) {
+            sniprintf(buf, max_len, "%s_", d);
+        } else {
+            // Three digits, the point, the rest: 446.006_
+            size_t len = strlen(d);
+            if (len <= 3)
+                sniprintf(buf, max_len, "%s_", d);
+            else
+                sniprintf(buf, max_len, "%.3s.%s_", d, d + 3);
+        }
+        return 0;
+    }
+
+    switch (row) {
+        case MF_NAME:
+            sniprintf(buf, max_len, "%s", ch->name[0] ? ch->name : "-");
+            break;
+        case MF_MODE:
+            sniprintf(buf, max_len, "%s", _ui_memModeName(ch->mode));
+            break;
+        case MF_RX:
+            _ui_memFreq(buf, max_len, ch->rx_frequency);
+            break;
+        case MF_TX:
+            _ui_memFreq(buf, max_len, ch->tx_frequency);
+            break;
+        case MF_WIDTH:
+            sniprintf(buf, max_len, "%s",
+                      (ch->bandwidth == BW_25) ? "25 kHz" : "12.5 kHz");
+            break;
+        case MF_POWER:
+            sniprintf(buf, max_len, "%lu.%lu W",
+                      (unsigned long)(ch->power / 1000),
+                      (unsigned long)(ch->power % 1000 / 100));
+            break;
+        case MF_RX_TONE:
+            if (!ch->fm.rxToneEn)
+                sniprintf(buf, max_len, "%s", currentLanguage->off);
+            else
+                _ui_toneName(buf, max_len, ch->fm.rxTone, ch->rxDcs,
+                             ch->rxDcsInv);
+            break;
+        case MF_TX_TONE:
+            if (!ch->fm.txToneEn)
+                sniprintf(buf, max_len, "%s", currentLanguage->off);
+            else
+                _ui_toneName(buf, max_len, ch->fm.txTone, ch->txDcs,
+                             ch->txDcsInv);
+            break;
+        case MF_RX_CODE:
+            if (c->rx == 0)
+                sniprintf(buf, max_len, "%s",
+                          (ch->mode == OPMODE_M17) ? "Keep" : "Any");
+            else
+                sniprintf(buf, max_len, "%u", c->rx - 1);
+            break;
+        case MF_TX_CODE:
+            if (c->tx == 0)
+                sniprintf(buf, max_len, "Default");
+            else
+                sniprintf(buf, max_len, "%u", c->tx - 1);
+            break;
+        case MF_TX_TG:
+            if (c->txTg == 0)
+                sniprintf(buf, max_len, "Default");
+            else
+                sniprintf(buf, max_len, "%lu", (unsigned long)c->txTg);
+            break;
+        case MF_RX_ONLY:
+            sniprintf(buf, max_len, "%s", ch->rx_only ? "Yes" : "No");
+            break;
+        default:
+            break;
+    }
     return 0;
 }
 
@@ -1309,6 +1521,24 @@ void _ui_drawSettingsMemory(ui_state_t *ui_state)
         return;
     }
 
+    if (ui_state->mem_form) {
+        // The slot's form; a problem with the number typed in the title
+        if (ui_state->mem_status != NULL)
+            gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
+                      yellow_fab413, "%s", ui_state->mem_status);
+        else if (ui_state->mem_typing != 0)
+            gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
+                      yellow_fab413, "Type, green keeps");
+        else
+            gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
+                      color_white, "%s M%u",
+                      memch_used(ui_state->mem_slot) ? "Edit" : "New",
+                      ui_state->mem_slot + 1);
+        _ui_drawMenuListValue(ui_state, ui_state->mem_row, _ui_getMemFormName,
+                              _ui_getMemFormValue);
+        return;
+    }
+
     if (ui_state->mem_actions) {
         // What to do with the slot: its name on top
         channel_t ch;
@@ -1329,7 +1559,7 @@ void _ui_drawSettingsMemory(ui_state_t *ui_state)
                   yellow_fab413, "%s", ui_state->mem_status);
     else
         gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
-                  color_white, "Memory channels");
+                  color_white, "Channel edit");
     _ui_drawMenuListValue(ui_state, ui_state->mem_slot, _ui_getMemorySlotName,
                           _ui_getMemorySlotFreq);
 }

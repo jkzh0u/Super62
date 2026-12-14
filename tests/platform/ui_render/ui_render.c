@@ -205,27 +205,37 @@ bool _ui_fastCopyReading(uint32_t *hz, uint8_t *mode)
     return fastCopyReadOn;
 }
 
-/* Saved channels: slot M1 holds a repeater */
+/* Saved channels: slot M1 holds a repeater, M2 a DMR channel */
 bool memch_read(uint16_t slot, channel_t *ch)
 {
-    if (slot != 0)
+    if (slot > 1)
         return false;
     memset(ch, 0, sizeof(*ch));
-    ch->mode = OPMODE_FM;
-    ch->rx_frequency = 443150000;
-    ch->tx_frequency = 448150000;
-    strcpy(ch->name, "Repeater");
+    ch->power = 5000;
+    if (slot == 0) {
+        ch->mode = OPMODE_FM;
+        ch->rx_frequency = 443150000;
+        ch->tx_frequency = 448150000;
+        ch->fm.txToneEn = 1;
+        ch->fm.txTone = 12;
+        strcpy(ch->name, "Repeater");
+    } else {
+        ch->mode = OPMODE_DMR;
+        ch->rx_frequency = 462700000;
+        ch->tx_frequency = 462700000;
+        strcpy(ch->name, "Site DMR");
+    }
     return true;
 }
 
 bool memch_used(uint16_t slot)
 {
-    return slot == 0;
+    return slot <= 1;
 }
 
 uint16_t memch_count(void)
 {
-    return 1;
+    return 2;
 }
 
 void fastCopy_get(struct fastCopyResult *out)
@@ -1809,11 +1819,11 @@ static void selfTestRegs(ui_state_t *ui_state)
     _ui_drawSelfTest(ui_state);
 }
 
-/** Settings > FM > Memory channels after saving to slot M2 */
+/** Menu > Channel edit after saving to slot M3 */
 static void memorySaved(ui_state_t *ui_state)
 {
-    ui_state->mem_slot = 1;
-    ui_state->mem_status = "Saved to M2";
+    ui_state->mem_slot = 2;
+    ui_state->mem_status = "Saved to M3";
     _ui_drawSettingsMemory(ui_state);
 }
 
@@ -1824,6 +1834,45 @@ static void memoryActions(ui_state_t *ui_state)
     ui_state->mem_actions = true;
     ui_state->mem_action = 3;
     ui_state->mem_delete_armed = true;
+    _ui_drawSettingsMemory(ui_state);
+}
+
+/** The form of M1, an FM repeater, on its TX tone */
+static void memoryFormFm(ui_state_t *ui_state)
+{
+    ui_state->mem_slot = 0;
+    ui_state->mem_form = true;
+    memch_read(0, &ui_state->mem_ch);
+    memset(&ui_state->mem_codes, 0, sizeof(ui_state->mem_codes));
+    ui_state->mem_row = 7;
+    _ui_drawSettingsMemory(ui_state);
+}
+
+/** The form of M2, a DMR channel, its talkgroup being typed */
+static void memoryFormDmr(ui_state_t *ui_state)
+{
+    ui_state->mem_slot = 1;
+    ui_state->mem_form = true;
+    memch_read(1, &ui_state->mem_ch);
+    ui_state->mem_codes.rx = 2;
+    ui_state->mem_codes.tx = 2;
+    ui_state->mem_codes.txTg = 0;
+    ui_state->mem_row = 7;
+    ui_state->mem_typing = MF_TX_TG;
+    strcpy(ui_state->mem_digits, "3020");
+    _ui_drawSettingsMemory(ui_state);
+}
+
+/** The form of a new channel in M3, its RX frequency being typed */
+static void memoryFormTyping(ui_state_t *ui_state)
+{
+    ui_state->mem_slot = 2;
+    ui_state->mem_form = true;
+    memch_read(0, &ui_state->mem_ch);
+    ui_state->mem_ch.name[0] = '\0';
+    ui_state->mem_row = 2;
+    ui_state->mem_typing = MF_RX;
+    strcpy(ui_state->mem_digits, "44600");
     _ui_drawSettingsMemory(ui_state);
 }
 
@@ -1954,6 +2003,9 @@ static void menuScenes(void)
     menu("menu-07e-memory", _ui_drawSettingsMemory, 0);
     menu("menu-07f-memory-save", memorySaved, 1);
     menu("menu-07f2-memory-actions", memoryActions, 0);
+    menu("menu-07f3-memory-form-fm", memoryFormFm, 0);
+    menu("menu-07f4-memory-form-dmr", memoryFormDmr, 0);
+    menu("menu-07f5-memory-form-typing", memoryFormTyping, 0);
     menu("menu-07g-memory-name", memoryNaming, 0);
     menu("menu-08c-dmr", _ui_drawSettingsDmr, 0);
     menu("menu-09-reset", _ui_drawSettingsReset2Defaults, 0);

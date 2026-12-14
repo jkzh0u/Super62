@@ -35,6 +35,7 @@
 #ifdef CONFIG_MEMCH
 #include <stdio.h>
 #include "core/memch.h"
+#include "rtx/rtx.h"
 #endif
 
 #define C62_EEEP_OFFSET FIXED_PARTITION_OFFSET(storage_partition)
@@ -92,7 +93,7 @@ const struct nvmTable nvmTab = {
 
 #ifdef CONFIG_MEMCH
 /*
- * Saved FM channels (core/memch.h), after the eeep area in
+ * Saved channels (core/memch.h), after the eeep area in
  * storage_partition: two banks of 8 KiB, written in turn. A bank is the
  * slot table then, written last, a header with a sequence number and the
  * table's CRC: at power on the valid bank with the highest sequence number
@@ -116,8 +117,18 @@ struct memchRecord {
     uint8_t rxTone;
     uint8_t txTone;
     uint8_t power; /* Hundreds of mW */
-    uint8_t reserved[4];
+    /*
+     * Was reserved (zero), so a slot from before is an FM one:
+     * mode: enum opmode, 0 for FM, | MEMCH_M_RX_ONLY.
+     * DMR, NXDN, M17: rxTone and txTone the codes of struct memchCodes
+     * (rx, tx), tg its talkgroup (24 bits, little endian). FM: unused.
+     */
+    uint8_t mode;
+    uint8_t tg[3];
 } __attribute__((packed));
+
+#define MEMCH_M_MODE 0x7f
+#define MEMCH_M_RX_ONLY 0x80
 
 #define MEMCH_F_USED 0x01
 #define MEMCH_F_WIDE 0x02
@@ -222,6 +233,44 @@ bool memch_used(uint16_t slot)
     return slot < MEMCH_SLOTS && (memTable[slot].flags & MEMCH_F_USED);
 }
 
+/** A mode a slot can hold */
+static bool memchMode(uint8_t mode)
+{
+    switch (mode) {
+        case OPMODE_FM:
+#ifdef CONFIG_DMR_RX
+        case OPMODE_DMR:
+#endif
+#ifdef CONFIG_M17
+        case OPMODE_M17:
+#endif
+#ifdef CONFIG_TETRA
+        case OPMODE_TETRA:
+#endif
+#ifdef CONFIG_NXDN_RX
+        case OPMODE_NXDN:
+#endif
+#ifdef CONFIG_P25_RX
+        case OPMODE_P25:
+#endif
+            return true;
+        default:
+            return false;
+    }
+}
+
+/** The modes whose slots keep codes (struct memchCodes) */
+static bool memchHasCodes(uint8_t mode)
+{
+    return mode == OPMODE_DMR || mode == OPMODE_NXDN || mode == OPMODE_M17;
+}
+
+static uint8_t memchSlotMode(const struct memchRecord *r)
+{
+    uint8_t mode = r->mode & MEMCH_M_MODE;
+    return (mode == 0) ? OPMODE_FM : mode;
+}
+
 bool memch_read(uint16_t slot, channel_t *ch)
 {
     if (!memch_used(slot))
@@ -229,41 +278,78 @@ bool memch_read(uint16_t slot, channel_t *ch)
 
     const struct memchRecord *r = &memTable[slot];
     memset(ch, 0, sizeof(*ch));
-    ch->mode = OPMODE_FM;
+    ch->mode = memchSlotMode(r);
+    ch->rx_only = (r->mode & MEMCH_M_RX_ONLY) ? 1 : 0;
     ch->bandwidth = (r->flags & MEMCH_F_WIDE) ? BW_25 : BW_12_5;
     ch->rx_frequency = r->rx;
     ch->tx_frequency = r->tx;
     ch->power = (uint32_t)r->power * 100;
-    ch->fm.rxToneEn = (r->flags & MEMCH_F_RX_TONE) ? 1 : 0;
-    ch->fm.txToneEn = (r->flags & MEMCH_F_TX_TONE) ? 1 : 0;
-    ch->fm.rxTone = r->rxTone & 0x7f;
-    ch->fm.txTone = r->txTone & 0x7f;
-    ch->rxDcs = (r->flags & MEMCH_F_RX_DCS) ? 1 : 0;
-    ch->txDcs = (r->flags & MEMCH_F_TX_DCS) ? 1 : 0;
-    ch->rxDcsInv = (r->flags & MEMCH_F_RX_INV) ? 1 : 0;
-    ch->txDcsInv = (r->flags & MEMCH_F_TX_INV) ? 1 : 0;
+    if (ch->mode == OPMODE_FM) {
+        ch->fm.rxToneEn = (r->flags & MEMCH_F_RX_TONE) ? 1 : 0;
+        ch->fm.txToneEn = (r->flags & MEMCH_F_TX_TONE) ? 1 : 0;
+        ch->fm.rxTone = r->rxTone & 0x7f;
+        ch->fm.txTone = r->txTone & 0x7f;
+        ch->rxDcs = (r->flags & MEMCH_F_RX_DCS) ? 1 : 0;
+        ch->txDcs = (r->flags & MEMCH_F_TX_DCS) ? 1 : 0;
+        ch->rxDcsInv = (r->flags & MEMCH_F_RX_INV) ? 1 : 0;
+        ch->txDcsInv = (r->flags & MEMCH_F_TX_INV) ? 1 : 0;
+    }
     strncpy(ch->name, r->name, sizeof(ch->name) - 1);
     return true;
 }
 
-int memch_save(uint16_t slot, const channel_t *ch)
+bool memch_codes(uint16_t slot, struct memchCodes *codes)
 {
-    if (slot >= MEMCH_SLOTS || ch->mode != OPMODE_FM)
+    memset(codes, 0, sizeof(*codes));
+    if (!memch_used(slot))
+        return false;
+
+    const struct memchRecord *r = &memTable[slot];
+    if (memchHasCodes(memchSlotMode(r))) {
+        codes->rx = r->rxTone;
+        codes->tx = r->txTone;
+        codes->txTg = (uint32_t)r->tg[0] | ((uint32_t)r->tg[1] << 8)
+                    | ((uint32_t)r->tg[2] << 16);
+    }
+    return true;
+}
+
+int memch_write(uint16_t slot, const channel_t *ch,
+                const struct memchCodes *codes)
+{
+    if (slot >= MEMCH_SLOTS || !memchMode(ch->mode))
         return -1;
 
     struct memchRecord r;
     memset(&r, 0, sizeof(r));
     r.rx = ch->rx_frequency;
     r.tx = ch->tx_frequency;
-    r.flags = MEMCH_F_USED | ((ch->bandwidth == BW_25) ? MEMCH_F_WIDE : 0)
-            | (ch->fm.rxToneEn ? MEMCH_F_RX_TONE : 0)
-            | (ch->fm.txToneEn ? MEMCH_F_TX_TONE : 0)
-            | (ch->rxDcs ? MEMCH_F_RX_DCS : 0)
-            | (ch->txDcs ? MEMCH_F_TX_DCS : 0)
-            | (ch->rxDcsInv ? MEMCH_F_RX_INV : 0)
-            | (ch->txDcsInv ? MEMCH_F_TX_INV : 0);
-    r.rxTone = ch->fm.rxTone;
-    r.txTone = ch->fm.txTone;
+    r.mode = (uint8_t)(((ch->mode == OPMODE_FM) ? 0 : ch->mode)
+                       | (ch->rx_only ? MEMCH_M_RX_ONLY : 0));
+    r.flags = MEMCH_F_USED | ((ch->bandwidth == BW_25) ? MEMCH_F_WIDE : 0);
+    if (ch->mode == OPMODE_FM) {
+        r.flags |= (ch->fm.rxToneEn ? MEMCH_F_RX_TONE : 0)
+                 | (ch->fm.txToneEn ? MEMCH_F_TX_TONE : 0)
+                 | (ch->rxDcs ? MEMCH_F_RX_DCS : 0)
+                 | (ch->txDcs ? MEMCH_F_TX_DCS : 0)
+                 | (ch->rxDcsInv ? MEMCH_F_RX_INV : 0)
+                 | (ch->txDcsInv ? MEMCH_F_TX_INV : 0);
+        r.rxTone = ch->fm.rxTone;
+        r.txTone = ch->fm.txTone;
+    } else if (memchHasCodes(ch->mode)) {
+        struct memchCodes kept;
+        if (codes == NULL) {
+            memch_codes(slot, &kept);
+            if (!memch_used(slot) || memchSlotMode(&memTable[slot]) != ch->mode)
+                memset(&kept, 0, sizeof(kept));
+            codes = &kept;
+        }
+        r.rxTone = codes->rx;
+        r.txTone = codes->tx;
+        r.tg[0] = (uint8_t)codes->txTg;
+        r.tg[1] = (uint8_t)(codes->txTg >> 8);
+        r.tg[2] = (uint8_t)(codes->txTg >> 16);
+    }
     uint32_t p = (ch->power + 50) / 100;
     r.power = (uint8_t)((p > 255) ? 255 : p);
     if (ch->name[0] != '\0')
@@ -280,6 +366,11 @@ int memch_save(uint16_t slot, const channel_t *ch)
         return -1;
     }
     return 0;
+}
+
+int memch_save(uint16_t slot, const channel_t *ch)
+{
+    return memch_write(slot, ch, NULL);
 }
 
 int memch_rename(uint16_t slot, const char *name)

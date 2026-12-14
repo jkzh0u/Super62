@@ -170,6 +170,9 @@ const char *menu_items[] =
     "Banks",
 #endif
     "Channels",
+#ifdef CONFIG_MEMCH
+    "Channel edit",
+#endif
     "Contacts",
 #ifdef CONFIG_GPS
     "GPS",
@@ -305,9 +308,6 @@ const char* settings_fm_items[] =
     "RX tone",
 #ifdef CONFIG_DTMF
     "# in TX",
-#endif
-#ifdef CONFIG_MEMCH
-    "Memory",
 #endif
 #ifdef CONFIG_TETRA_CALLREC
     "Save calls",
@@ -601,9 +601,9 @@ const uint8_t settings_fm_num = sizeof(settings_fm_items) / sizeof(settings_fm_i
 #ifdef CONFIG_MEMCH
 const char *settings_memory_items[] =
 {
+    "Edit",
     "Go to channel",
     "Save current here",
-    "Rename",
     "Delete"
 };
 const uint8_t settings_memory_num = sizeof(settings_memory_items) / sizeof(settings_memory_items[0]);
@@ -1028,6 +1028,11 @@ static int32_t _ui_indexOfNumber(uint16_t number, uint8_t mode)
 #endif
 }
 
+#ifdef CONFIG_MEMCH
+/** A saved channel chosen: its codes (struct memchCodes) become the radio's */
+static void _ui_memApplyCodes(uint16_t slot, uint8_t mode);
+#endif
+
 static int _ui_fsm_loadChannel(int16_t channel_index, bool *sync_rtx)
 {
     channel_t channel;
@@ -1059,6 +1064,15 @@ static int _ui_fsm_loadChannel(int16_t channel_index, bool *sync_rtx)
         // Copy channel read to state
         state.channel = channel;
         *sync_rtx = true;
+#if defined(CONFIG_MEMCH) && defined(CONFIG_CHLIST)
+        if((size_t)channel_index >= chlist_channelCount())
+        {
+            int slot = memch_nth((uint16_t)(channel_index
+                                            - chlist_channelCount()));
+            if(slot >= 0)
+                _ui_memApplyCodes((uint16_t)slot, channel.mode);
+        }
+#endif
     }
 
     return result;
@@ -3733,34 +3747,54 @@ static void _ui_textInputKeypad(char *buf, uint8_t max_len, kbd_msg_t msg,
                                 bool callsign);
 static void _ui_textInputConfirm(char *buf);
 static void _ui_textInputDel(char *buf);
-static void _ui_menuUp(uint8_t menu_entries);
-static void _ui_menuDown(uint8_t menu_entries);
 static void _ui_menuBack(uint8_t prev_state);
 
-/* Settings > FM > Memory channels: status shown in the title for a while */
+/* Menu > Channel edit: status shown in the title for a while */
 static char memStatusText[24];
 
-/** Open the memory channels, on the first slot or the one used last */
+/* The modes a slot can hold, in the order Mode steps through them */
+static const uint8_t memModes[] = {
+    OPMODE_FM,
+#ifdef CONFIG_DMR_RX
+    OPMODE_DMR,
+#endif
+#ifdef CONFIG_NXDN_RX
+    OPMODE_NXDN,
+#endif
+#ifdef CONFIG_P25_RX
+    OPMODE_P25,
+#endif
+#ifdef CONFIG_TETRA
+    OPMODE_TETRA,
+#endif
+#ifdef CONFIG_M17
+    OPMODE_M17,
+#endif
+};
+
+/** Open Menu > Channel edit, on the slot used last */
 static void _ui_memoryOpen(void)
 {
     state.ui_screen = SETTINGS_MEMORY;
     ui_state.mem_actions = false;
     ui_state.mem_naming = false;
+    ui_state.mem_form = false;
+    ui_state.mem_typing = 0;
     ui_state.mem_delete_armed = false;
     ui_state.mem_status = NULL;
 }
 
-/** The actions offered for a slot: all of them, or Save alone if empty */
+/** The actions offered for a slot: New and Save alone if empty */
 static uint8_t _ui_memoryActionCount(uint8_t slot)
 {
-    return memch_used(slot) ? 4 : 1;
+    return memch_used(slot) ? 4 : 2;
 }
 
 /** The n-th action offered for a slot */
 static uint8_t _ui_memoryActionAt(uint8_t slot, uint8_t n)
 {
     if (!memch_used(slot))
-        return MEM_SAVE;
+        return (n == 0) ? MEM_EDIT : MEM_SAVE;
     return n;
 }
 
@@ -3771,121 +3805,423 @@ static void _ui_memoryStatus(const char *what, uint8_t slot)
     ui_state.mem_status = memStatusText;
 }
 
-/** Back from a slot's actions (or its name) to the list */
+/** Back from a slot's actions or form to the list */
 static void _ui_memoryToList(void)
 {
+    ui_state.edit_mode = false;
     ui_state.mem_actions = false;
     ui_state.mem_naming = false;
+    ui_state.mem_form = false;
+    ui_state.mem_typing = 0;
     ui_state.mem_delete_armed = false;
 }
 
 /**
- * Settings > FM > Memory channels, the 200 slots of FM channels kept on the
- * radio (core/memch.h): the slots listed with their names and frequencies;
- * green on one shows what can be done with it: go to it, save the channel
- * in use to it, name it, clear it (green twice). Red goes back a step.
+ * The radio's codes for a mode (struct memchCodes): what a channel saved
+ * from the one in use keeps.
+ */
+static void _ui_memCodesNow(uint8_t mode, struct memchCodes *c)
+{
+    memset(c, 0, sizeof(*c));
+    switch (mode) {
+#ifdef CONFIG_DMR_RX
+        case OPMODE_DMR:
+            c->rx = state.settings.dmrColourCode;
+            c->tx = state.settings.dmrTxCc;
+            c->txTg = state.settings.dmrTxTg;
+            break;
+#endif
+#ifdef CONFIG_NXDN_RX
+        case OPMODE_NXDN:
+            c->rx = state.settings.nxdnRan;
+            c->tx = state.settings.nxdnTxRan;
+            c->txTg = state.settings.nxdnTxTg;
+            break;
+#endif
+#ifdef CONFIG_M17
+        case OPMODE_M17:
+            c->rx = (uint8_t)(state.settings.m17_can + 1);
+            break;
+#endif
+        default:
+            break;
+    }
+}
+
+static void _ui_memApplyCodes(uint16_t slot, uint8_t mode)
+{
+    struct memchCodes c;
+    if (!memch_codes(slot, &c))
+        return;
+    switch (mode) {
+#ifdef CONFIG_DMR_RX
+        case OPMODE_DMR:
+            state.settings.dmrColourCode = (c.rx <= 16) ? c.rx : 0;
+            state.settings.dmrTxCc = (c.tx <= 16) ? c.tx : 0;
+            state.settings.dmrTxTg = c.txTg;
+            _ui_dmrApplySettings();
+            break;
+#endif
+#ifdef CONFIG_NXDN_RX
+        case OPMODE_NXDN:
+            state.settings.nxdnRan = (c.rx <= 64) ? c.rx : 0;
+            state.settings.nxdnTxRan = (c.tx <= 64) ? c.tx : 0;
+            state.settings.nxdnTxTg = (uint16_t)c.txTg;
+            _ui_nxdnApplySettings();
+            break;
+#endif
+#ifdef CONFIG_M17
+        case OPMODE_M17:
+            if (c.rx != 0)
+                state.settings.m17_can = (uint8_t)((c.rx - 1) & 0x0f);
+            break;
+#endif
+        default:
+            break;
+    }
+}
+
+/** Go to a saved channel: memory mode on it (after the list's channels) */
+static void _ui_memoryGo(uint8_t slot, bool *sync_rtx)
+{
+    uint16_t n = 0;
+    for (uint8_t s = 0; s < slot; s++)
+        if (memch_used(s))
+            n++;
+    int base = 0;
+#ifdef CONFIG_CHLIST
+    base = (int)chlist_channelCount();
+#endif
+    _ui_memoryToList();
+    if (_ui_fsm_loadChannel((int16_t)(base + n), sync_rtx) != -1) {
+        ui_state.last_main_state = MAIN_MEM;
+        state.ui_screen = MAIN_MEM;
+    }
+}
+
+/** A mode with a transmit side, so a TX frequency, power and RX only */
+static bool _ui_memTransmits(uint8_t mode)
+{
+    return (mode == OPMODE_FM) || (mode == OPMODE_DMR)
+        || (mode == OPMODE_NXDN) || (mode == OPMODE_M17)
+#ifdef CONFIG_P25_TX
+        || (mode == OPMODE_P25)
+#endif
+        ;
+}
+
+/** Open the form of a slot: its channel, or a new one from the one in use */
+static void _ui_memFormOpen(uint8_t slot)
+{
+    channel_t *ch = &ui_state.mem_ch;
+    if (memch_read(slot, ch)) {
+        memch_codes(slot, &ui_state.mem_codes);
+    } else {
+        *ch = state.channel;
+        ch->name[0] = '\0';
+        bool known = false;
+        for (size_t i = 0; i < sizeof(memModes); i++)
+            known |= (memModes[i] == ch->mode);
+        if (!known)
+            ch->mode = OPMODE_FM;
+        _ui_memCodesNow(ch->mode, &ui_state.mem_codes);
+    }
+    if (!_ui_memTransmits(ch->mode)) {
+        ch->tx_frequency = ch->rx_frequency;
+        ch->rx_only = 1;
+    }
+    ui_state.mem_form = true;
+    ui_state.mem_actions = false;
+    ui_state.edit_mode = false;
+    ui_state.mem_row = 0;
+    ui_state.mem_typing = 0;
+}
+
+/** Change a row of the form one step: Mode, Width, Power, tones, codes... */
+static void _ui_memFormStep(uint8_t row, int step)
+{
+    static const uint32_t powers[] = { 1000, 2500, 5000 };
+    channel_t *ch = &ui_state.mem_ch;
+    struct memchCodes *c = &ui_state.mem_codes;
+    size_t i;
+
+    switch (row) {
+        case MF_MODE: {
+            size_t n = sizeof(memModes);
+            for (i = 0; i < n && memModes[i] != ch->mode; i++)
+                ;
+            i = (i < n) ? i : 0;
+            ch->mode = memModes[(i + n + step) % n];
+            memset(&ch->fm, 0, sizeof(ch->fm));
+            ch->rxDcs = ch->txDcs = ch->rxDcsInv = ch->txDcsInv = 0;
+            _ui_memCodesNow(ch->mode, c);
+            if (_ui_memTransmits(ch->mode)) {
+                ch->rx_only = 0;
+            } else {
+                ch->tx_frequency = ch->rx_frequency;
+                ch->rx_only = 1;
+            }
+            break;
+        }
+        case MF_WIDTH:
+            ch->bandwidth = (ch->bandwidth == BW_25) ? BW_12_5 : BW_25;
+            break;
+        case MF_POWER:
+            for (i = 0; i < 2 && ch->power > powers[i]; i++)
+                ;
+            i = (i + 3 + step) % 3;
+            ch->power = powers[i];
+            break;
+        case MF_RX_TONE:
+        case MF_TX_TONE: {
+            // Off, then the tones and codes, around (the tone picker's)
+            bool tx = (row == MF_TX_TONE);
+            uint16_t count = _ui_tonePickCount();
+            uint16_t pos = tx ? _ui_tonePickPos(ch->fm.txToneEn, ch->fm.txTone,
+                                                ch->txDcs, ch->txDcsInv)
+                              : _ui_tonePickPos(ch->fm.rxToneEn, ch->fm.rxTone,
+                                                ch->rxDcs, ch->rxDcsInv);
+            pos = (uint16_t)((pos + count + step) % count);
+            bool on, dcs, inv;
+            uint8_t idx;
+            _ui_tonePickGet(pos, &on, &idx, &dcs, &inv);
+            if (tx) {
+                ch->fm.txToneEn = on;
+                ch->fm.txTone = idx;
+                ch->txDcs = dcs;
+                ch->txDcsInv = inv;
+            } else {
+                ch->fm.rxToneEn = on;
+                ch->fm.rxTone = idx;
+                ch->rxDcs = dcs;
+                ch->rxDcsInv = inv;
+            }
+            break;
+        }
+        case MF_RX_CODE:
+        case MF_TX_CODE: {
+            // 0 (any or default), then the codes + 1
+            int count = (ch->mode == OPMODE_NXDN) ? 65 : 17;
+            uint8_t *v = (row == MF_RX_CODE) ? &c->rx : &c->tx;
+            *v = (uint8_t)((*v + count + step) % count);
+            break;
+        }
+        case MF_RX_ONLY:
+            ch->rx_only = !ch->rx_only;
+            break;
+        default:
+            break;
+    }
+}
+
+/** The digits typed in a frequency row, as Hz: three before the point */
+static freq_t _ui_memTypedHz(void)
+{
+    char d[10] = "000000000";
+    size_t n = strlen(ui_state.mem_digits);
+    memcpy(d, ui_state.mem_digits, (n > 9) ? 9 : n);
+    return (freq_t)strtoul(d, NULL, 10);
+}
+
+/** Take the number typed in a row */
+static void _ui_memTypedApply(void)
+{
+    channel_t *ch = &ui_state.mem_ch;
+    if (ui_state.mem_typing == MF_TX_TG) {
+        uint32_t tg = (uint32_t)strtoul(ui_state.mem_digits, NULL, 10);
+        if (ch->mode == OPMODE_NXDN && tg > 65535)
+            tg = 65535;
+        if (tg > 16777215)
+            tg = 16777215;
+        ui_state.mem_codes.txTg = tg;
+        return;
+    }
+    if (ui_state.mem_digits[0] == '\0')
+        return;
+    freq_t hz = _ui_memTypedHz();
+    if (!_ui_freq_check_limits(hz)) {
+        ui_state.mem_status = "Out of band";
+        return;
+    }
+    if (ui_state.mem_typing == MF_RX) {
+        // The TX frequency follows when it was the same (simplex)
+        if (ch->tx_frequency == ch->rx_frequency
+            || !_ui_memTransmits(ch->mode))
+            ch->tx_frequency = hz;
+        ch->rx_frequency = hz;
+    } else {
+        ch->tx_frequency = hz;
+    }
+}
+
+/**
+ * A slot's form: up and down choose a row; green on it types a name, a
+ * frequency or a talkgroup (digits also start typing in those rows), on
+ * Save writes the slot, on the others changes it with up and down until
+ * green or red (edit mode, as the settings). Red leaves without saving.
+ */
+static void _ui_memFormKeys(kbd_msg_t msg)
+{
+    uint8_t rows[MF_NUM];
+    uint8_t n = _ui_memFormRows(&ui_state.mem_ch, rows);
+    if (ui_state.mem_row >= n)
+        ui_state.mem_row = (uint8_t)(n - 1);
+    uint8_t row = rows[ui_state.mem_row];
+    uint8_t slot = ui_state.mem_slot;
+
+    // A number being typed
+    if (ui_state.mem_typing != 0) {
+        size_t len = strlen(ui_state.mem_digits);
+        size_t max = (ui_state.mem_typing == MF_TX_TG) ? 8 : 9;
+        if (msg.keys & KEY_ENTER) {
+            _ui_memTypedApply();
+            ui_state.mem_typing = 0;
+        } else if (msg.keys & KEY_ESC) {
+            ui_state.mem_typing = 0;
+        } else if (msg.keys & (KEY_UP | KEY_DOWN | KEY_LEFT | KEY_RIGHT)) {
+            if (len > 0)
+                ui_state.mem_digits[len - 1] = '\0';
+        } else if (input_isNumberPressed(msg) && (len < max)) {
+            ui_state.mem_digits[len] = (char)('0' + input_getPressedNumber(msg));
+            ui_state.mem_digits[len + 1] = '\0';
+        }
+        return;
+    }
+
+    if (msg.long_press)
+        return;
+
+    // Changing a row's value
+    if (ui_state.edit_mode) {
+        if (msg.keys & (KEY_UP | KEY_RIGHT | KNOB_RIGHT))
+            _ui_memFormStep(row, 1);
+        else if (msg.keys & (KEY_DOWN | KEY_LEFT | KNOB_LEFT))
+            _ui_memFormStep(row, -1);
+        else if (msg.keys & (KEY_ENTER | KEY_ESC))
+            ui_state.edit_mode = false;
+        return;
+    }
+
+    bool numberRow = (row == MF_RX) || (row == MF_TX) || (row == MF_TX_TG);
+    ui_state.mem_status = NULL;
+    if (msg.keys & (KEY_UP | KNOB_LEFT)) {
+        if (ui_state.mem_row > 0)
+            ui_state.mem_row--;
+    } else if (msg.keys & (KEY_DOWN | KNOB_RIGHT)) {
+        if (ui_state.mem_row + 1 < n)
+            ui_state.mem_row++;
+    } else if (msg.keys & KEY_ESC) {
+        // Back to the slot's actions (a new one: the list), unsaved
+        bool used = memch_used(slot);
+        _ui_memoryToList();
+        ui_state.mem_actions = used;
+    } else if (numberRow && input_isNumberPressed(msg)) {
+        ui_state.mem_typing = row;
+        ui_state.mem_digits[0] = (char)('0' + input_getPressedNumber(msg));
+        ui_state.mem_digits[1] = '\0';
+    } else if (msg.keys & KEY_ENTER) {
+        switch (row) {
+            case MF_NAME:
+                _ui_textInputReset(ui_state.new_name,
+                                   sizeof(ui_state.new_name));
+                ui_state.mem_naming = true;
+                break;
+            case MF_RX:
+            case MF_TX:
+            case MF_TX_TG:
+                ui_state.mem_typing = row;
+                ui_state.mem_digits[0] = '\0';
+                break;
+            case MF_SAVE:
+                if (memch_write(slot, &ui_state.mem_ch, &ui_state.mem_codes)
+                    == 0)
+                    _ui_memoryStatus("Saved", slot);
+                else
+                    ui_state.mem_status = "Write failed";
+                _ui_memoryToList();
+                break;
+            default:
+                ui_state.edit_mode = true;
+                break;
+        }
+    }
+}
+
+/**
+ * Menu > Channel edit, the 200 slots kept on the radio (core/memch.h): the
+ * slots listed with their names, modes and frequencies; green on one shows
+ * what can be done with it: edit it (or a new one), go to it, save the
+ * channel in use to it, clear it (green twice). Red goes back a step.
  */
 static void _ui_memoryKeys(kbd_msg_t msg, bool *sync_rtx)
 {
     uint8_t slot = ui_state.mem_slot;
 
-    // Typing a name
-    if(ui_state.mem_naming)
-    {
-        if(msg.keys & KEY_ENTER)
-        {
+    // Typing a name: the form's, kept when the form is saved
+    if (ui_state.mem_naming) {
+        if (msg.keys & KEY_ENTER) {
             _ui_textInputConfirm(ui_state.new_name);
             char *p = ui_state.new_name;
-            if(p[0] == '_')
+            if (p[0] == '_')
                 p[0] = '\0';
-            if(memch_rename(slot, p) == 0)
-                _ui_memoryStatus("Named", slot);
-            else
-                ui_state.mem_status = "Write failed";
-            _ui_memoryToList();
-        }
-        else if(msg.keys & KEY_ESC)
-        {
+            memset(ui_state.mem_ch.name, 0, sizeof(ui_state.mem_ch.name));
+            strncpy(ui_state.mem_ch.name, p, MEMCH_NAME_LEN);
             ui_state.mem_naming = false;
-        }
-        else if(msg.keys & (KEY_UP | KEY_DOWN | KEY_LEFT | KEY_RIGHT))
-        {
+        } else if (msg.keys & KEY_ESC) {
+            ui_state.mem_naming = false;
+        } else if (msg.keys & (KEY_UP | KEY_DOWN | KEY_LEFT | KEY_RIGHT)) {
             _ui_textInputDel(ui_state.new_name);
-        }
-        else if(input_isCharPressed(msg))
-        {
+        } else if (input_isCharPressed(msg)) {
             _ui_textInputKeypad(ui_state.new_name, MEMCH_NAME_LEN, msg, false);
         }
         return;
     }
 
-    if(msg.long_press)
+    if (ui_state.mem_form) {
+        _ui_memFormKeys(msg);
+        return;
+    }
+
+    if (msg.long_press)
         return;
 
     // A slot's actions
-    if(ui_state.mem_actions)
-    {
+    if (ui_state.mem_actions) {
         uint8_t count = _ui_memoryActionCount(slot);
-        if(msg.keys & (KEY_UP | KNOB_LEFT))
-        {
-            if(ui_state.mem_action > 0)
+        if (msg.keys & (KEY_UP | KNOB_LEFT)) {
+            if (ui_state.mem_action > 0)
                 ui_state.mem_action--;
             ui_state.mem_delete_armed = false;
-        }
-        else if(msg.keys & (KEY_DOWN | KNOB_RIGHT))
-        {
-            if(ui_state.mem_action + 1 < count)
+        } else if (msg.keys & (KEY_DOWN | KNOB_RIGHT)) {
+            if (ui_state.mem_action + 1 < count)
                 ui_state.mem_action++;
             ui_state.mem_delete_armed = false;
-        }
-        else if(msg.keys & KEY_ESC)
-        {
+        } else if (msg.keys & KEY_ESC) {
             _ui_memoryToList();
-        }
-        else if(msg.keys & KEY_ENTER)
-        {
-            switch(_ui_memoryActionAt(slot, ui_state.mem_action))
-            {
-                case MEM_GO:
-                {
-                    // Saved channels come after the list's, in slot order
-                    uint16_t n = 0;
-                    for(uint8_t s = 0; s < slot; s++)
-                        if(memch_used(s))
-                            n++;
-                    int base = 0;
-#ifdef CONFIG_CHLIST
-                    base = (int)chlist_channelCount();
-#endif
-                    _ui_memoryToList();
-                    if(_ui_fsm_loadChannel((int16_t)(base + n), sync_rtx) != -1)
-                    {
-                        ui_state.last_main_state = MAIN_MEM;
-                        state.ui_screen = MAIN_MEM;
-                    }
+        } else if (msg.keys & KEY_ENTER) {
+            switch (_ui_memoryActionAt(slot, ui_state.mem_action)) {
+                case MEM_EDIT:
+                    _ui_memFormOpen(slot);
                     break;
-                }
-                case MEM_SAVE:
-                    if(state.channel.mode != OPMODE_FM)
-                        ui_state.mem_status = "FM channels only";
-                    else if(memch_save(slot, &state.channel) == 0)
+                case MEM_GO:
+                    _ui_memoryGo(slot, sync_rtx);
+                    break;
+                case MEM_SAVE: {
+                    struct memchCodes codes;
+                    _ui_memCodesNow(state.channel.mode, &codes);
+                    if (memch_write(slot, &state.channel, &codes) == 0)
                         _ui_memoryStatus("Saved to", slot);
                     else
-                        ui_state.mem_status = "Write failed";
+                        ui_state.mem_status = "Can't save this mode";
                     _ui_memoryToList();
                     break;
-                case MEM_RENAME:
-                    _ui_textInputReset(ui_state.new_name,
-                                       sizeof(ui_state.new_name));
-                    ui_state.mem_naming = true;
-                    break;
+                }
                 case MEM_DELETE:
-                    if(!ui_state.mem_delete_armed)
-                    {
+                    if (!ui_state.mem_delete_armed) {
                         ui_state.mem_delete_armed = true;
                         break;
                     }
-                    if(memch_delete(slot) == 0)
+                    if (memch_delete(slot) == 0)
                         _ui_memoryStatus("Cleared", slot);
                     else
                         ui_state.mem_status = "Write failed";
@@ -3898,21 +4234,21 @@ static void _ui_memoryKeys(kbd_msg_t msg, bool *sync_rtx)
 
     // The list of slots
     ui_state.mem_status = NULL;
-    if(msg.keys & (KEY_UP | KNOB_LEFT))
+    if (msg.keys & (KEY_UP | KNOB_LEFT)) {
         ui_state.mem_slot = (uint8_t)((slot + MEMCH_SLOTS - 1) % MEMCH_SLOTS);
-    else if(msg.keys & (KEY_DOWN | KNOB_RIGHT))
+    } else if (msg.keys & (KEY_DOWN | KNOB_RIGHT)) {
         ui_state.mem_slot = (uint8_t)((slot + 1) % MEMCH_SLOTS);
-    else if(msg.keys & KEY_ENTER)
-    {
+    } else if (msg.keys & (KEY_STAR | KEY_HASH)) {
+        // Ten slots at a time
+        int step = (msg.keys & KEY_HASH) ? 10 : -10;
+        ui_state.mem_slot = (uint8_t)((slot + MEMCH_SLOTS + step)
+                                      % MEMCH_SLOTS);
+    } else if (msg.keys & KEY_ENTER) {
         ui_state.mem_actions = true;
         ui_state.mem_action = 0;
         ui_state.mem_delete_armed = false;
-    }
-    else if(msg.keys & KEY_ESC)
-    {
-        // Back to Settings > FM, on Memory channels
-        state.ui_screen = SETTINGS_FM;
-        ui_state.menu_selected = FM_MEMORY;
+    } else if (msg.keys & KEY_ESC) {
+        _ui_menuBack(MENU_TOP);
     }
 }
 #endif
@@ -6420,6 +6756,11 @@ void ui_updateFSM(bool *sync_rtx)
                         case M_CONTACTS:
                             state.ui_screen = MENU_CONTACTS;
                             break;
+#ifdef CONFIG_MEMCH
+                        case M_CHEDIT:
+                            _ui_memoryOpen();
+                            break;
+#endif
 #ifdef CONFIG_GPS
                         case M_GPS:
                             state.ui_screen = MENU_GPS;
@@ -7225,11 +7566,6 @@ void ui_updateFSM(bool *sync_rtx)
                         && ((ui_state.menu_selected == FM_TX_TONE)
                             || (ui_state.menu_selected == FM_RX_TONE)))
                     _ui_tonePickOpen(ui_state.menu_selected == FM_TX_TONE);
-#ifdef CONFIG_MEMCH
-                else if((msg.keys & KEY_ENTER) && !ui_state.edit_mode
-                        && (ui_state.menu_selected == FM_MEMORY))
-                    _ui_memoryOpen();
-#endif
                 else if(msg.keys & KEY_ENTER)
                     ui_state.edit_mode = !ui_state.edit_mode;
                 else if(msg.keys & KEY_ESC)

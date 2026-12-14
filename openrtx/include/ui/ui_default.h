@@ -15,6 +15,9 @@
 #include "core/event.h"
 #include "hwconfig.h"
 #include "core/ui.h"
+#ifdef CONFIG_MEMCH
+#include "core/memch.h"
+#endif
 #ifdef CONFIG_SELFTEST
 #include "interfaces/selftest.h"
 
@@ -114,6 +117,9 @@ enum menuItems
     M_BANK,   /* The channel list has no banks */
 #endif
     M_CHANNEL,
+#ifdef CONFIG_MEMCH
+    M_CHEDIT,
+#endif
     M_CONTACTS,
 #ifdef CONFIG_GPS
     M_GPS,
@@ -272,14 +278,45 @@ enum settingsM17Items
 };
 
 #ifdef CONFIG_MEMCH
-/* What can be done with a memory channel slot (Settings > FM > Memory) */
+/*
+ * What can be done with a slot (Menu > Channel edit): a saved channel's
+ * four, an empty slot's MEM_EDIT (New) and MEM_SAVE
+ */
 enum memoryActions
 {
-    MEM_GO = 0,  // Go to it (a saved channel only)
-    MEM_SAVE,    // Save the channel in use to it
-    MEM_RENAME,  // Name it (a saved channel only)
-    MEM_DELETE   // Clear it, after a second green (a saved channel only)
+    MEM_EDIT = 0, // Its form (New: one from the channel in use)
+    MEM_GO,       // Go to it (a saved channel only)
+    MEM_SAVE,     // Save the channel in use to it
+    MEM_DELETE    // Clear it, after a second green (a saved channel only)
 };
+
+/* The rows of a slot's form, those of its mode (_ui_memFormRows()) */
+enum memFormRows
+{
+    MF_NAME = 0,
+    MF_MODE,
+    MF_RX,
+    MF_TX,
+    MF_WIDTH,
+    MF_POWER,
+    MF_RX_TONE,
+    MF_TX_TONE,
+    MF_RX_CODE,   // DMR colour code, NXDN RAN, M17 CAN
+    MF_TX_CODE,   // The one sent: DMR, NXDN
+    MF_TX_TG,     // Talkgroup called: DMR, NXDN
+    MF_RX_ONLY,
+    MF_SAVE,
+    MF_NUM
+};
+
+/**
+ * The rows of a channel's form in Menu > Channel edit.
+ *
+ * @param ch: the channel.
+ * @param out: MF_NUM entries, enum memFormRows.
+ * @return how many.
+ */
+uint8_t _ui_memFormRows(const channel_t *ch, uint8_t *out);
 #endif
 
 enum settingsFMItems
@@ -292,9 +329,6 @@ enum settingsFMItems
     FM_RX_TONE,
 #ifdef CONFIG_DTMF
     FM_TX_HASH,
-#endif
-#ifdef CONFIG_MEMCH
-    FM_MEMORY,
 #endif
 #ifdef CONFIG_TETRA_CALLREC
     FM_SAVE_CALLS,
@@ -441,9 +475,11 @@ typedef struct ui_state_t
     uint8_t history_mode;
     uint8_t history_back;
 #ifdef CONFIG_MEMCH
-    // Settings > FM > Memory channels: the slot selected in the list, its
-    // actions open and the one selected, a name being typed, and what the
-    // last action did
+    // Menu > Channel edit: the slot selected in the list, its actions open
+    // and the one selected, a name being typed, and what the last action
+    // did; its form open, the row selected, the channel and codes edited,
+    // a number being typed in a row (MF_RX, MF_TX, MF_TX_TG, else 0) and
+    // its digits
     uint8_t mem_slot;
     bool mem_actions;
     uint8_t mem_action;
@@ -451,6 +487,12 @@ typedef struct ui_state_t
     bool mem_naming;
     bool mem_delete_armed;
     const char *mem_status;
+    bool mem_form;
+    uint8_t mem_row;
+    channel_t mem_ch;
+    struct memchCodes mem_codes;
+    uint8_t mem_typing;
+    char mem_digits[10];
 #endif
     // Tone picker: TX or RX tone, the kind selected (TP_KIND_...), whether
     // its list is open, the choice selected in it (_ui_tonePick...()),
