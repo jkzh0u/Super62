@@ -59,6 +59,7 @@ private:
     void stopSampling();
 
     bool startRx;
+    bool startTx;        // P25 transmit (CONFIG_P25_TX): a call to start
     unsigned dataErrors; // Consecutive failed reads of the sample stream
     size_t settle;       // Samples still to drop after a start
     uint32_t freq;       // Frequency received, Hz

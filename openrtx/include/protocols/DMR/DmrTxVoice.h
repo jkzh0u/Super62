@@ -49,6 +49,21 @@ bool dmrTxVoice_burst(uint8_t *speech, const uint8_t *key, uint32_t mi,
                       unsigned pos);
 
 /**
+ * Start for P25 (CONFIG_P25_TX): as dmrTxVoice_start(), the speech encoded
+ * to IMBE (P25 Phase 1 full rate).
+ * @return true if started.
+ */
+bool dmrTxVoice_startImbe(void);
+
+/**
+ * The speech of the next P25 voice frame (dmrTxVoice_startImbe()): one
+ * frame encoded, its FEC added.
+ * @param bits: 144 bits, one bit per byte, codeword order (P25Tx.h).
+ * @return false if the frame is not ready yet (bits left untouched).
+ */
+bool dmrTxVoice_imbe(uint8_t *bits);
+
+/**
  * The speech of the next NXDN voice frame: four frames encoded, each as 72
  * bits (dmrVoice_packFrame()), not encrypted.
  *

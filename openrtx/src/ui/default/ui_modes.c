@@ -2268,11 +2268,64 @@ static void _ui_drawP25Meter(const struct p25Status *ps)
  * or frequency large, and below it the frequency, or the Phase 2 call
  * granted last (not followed: its frequency and slot).
  */
+#if defined(CONFIG_P25_TX) && defined(CONFIG_UI_STATUS_BAR)
+/**
+ * While transmitting (C62_P25_TX): who is called, as whom, on what, for how
+ * long; the power and the microphone below.
+ *
+ * @param memory: memory mode (the channel's name), else VFO.
+ * @param since: tick the transmission began.
+ */
+static void _ui_drawP25Tx(bool memory, long long since)
+{
+    const channel_t *ch = &last_state.channel;
+    char dst[24], id[24], freq[16], place[40], d[24];
+    const char *name = NULL;
+
+    snprintf(dst, sizeof(dst), "TG %u", (unsigned)C62_P25_TX_TG);
+#ifdef CONFIG_CHLIST
+    chlist_p25Talkgroup(C62_P25_TX_TG, &name, NULL, NULL, NULL);
+#endif
+    snprintf(id, sizeof(id), "ID %u", (unsigned)C62_P25_TX_SRC);
+    _ui_mdFreq(freq, sizeof(freq), ch->tx_frequency);
+    snprintf(place, sizeof(place), "%.16s", memory ? ch->name : freq);
+    _ui_mdDuration(d, sizeof(d), getTick() - since);
+    struct uiCallCard card = {
+        .label = "TRANSMITTING",
+        .labelColor = mdTx,
+        .state = d,
+        .stateColor = mdTx,
+        .dst = dst,
+        .dstColor = mdTx,
+        .name = name,
+        .src = id,
+        .place = place,
+    };
+    _ui_drawCallCard(&card);
+    _ui_mdMeter("PWR", ch->power / 100, 50, mdTx, 0, "MIC", _ui_micBar(), 255,
+                mdTx);
+}
+#endif
+
 void _ui_drawP25Main(ui_state_t *ui_state, bool memory)
 {
     struct p25Status ps;
     long long now = getTick();
     char text[40], freq[16];
+
+#if defined(CONFIG_P25_TX) && defined(CONFIG_UI_STATUS_BAR)
+    static bool wasTx;
+    static long long txSince;
+    bool tx = (rtx_getCurrentStatus().opStatus == TX);
+    if (tx && !wasTx)
+        txSince = now;
+    wasTx = tx;
+    if (tx) {
+        (void)ui_state;
+        _ui_drawP25Tx(memory, txSince);
+        return;
+    }
+#endif
 
     p25_getStatus(&ps);
 

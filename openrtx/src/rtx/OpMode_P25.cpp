@@ -37,6 +37,19 @@
 #ifdef C62_P25_CAPTURE
 #include "drivers/audio/baseband_dump_c62.h"
 #endif
+#ifdef CONFIG_P25_TX
+#include "core/audio_path.h"
+#include "core/audio_stream.h"
+#include "protocols/DMR/DmrMod.h"
+#include "protocols/DMR/DmrTxVoice.h"
+#include "protocols/M17/DSP.hpp"
+#include "protocols/P25/P25Mod.h"
+#include "protocols/P25/P25Tx.h"
+#include "rtx/OpMode_DMR.hpp"
+#ifdef CONFIG_ROGER_BEEP
+#include "core/roger_beep.h"
+#endif
+#endif
 
 /* 30 ms per half buffer */
 #define HALF_SAMPLES 1440
@@ -675,8 +688,225 @@ static void roamInit(uint32_t home)
 }
 #endif
 
+#ifdef CONFIG_P25_TX
+/*
+ * Transmission (C62_P25_TX): on PTT or VOX, a conventional P25 Phase 1 group
+ * call: the header (HDU), LDU1 and LDU2 in turn while keyed and until the
+ * speech said by then is sent and the roger beep (whole superframes), then
+ * a terminator with the link control (TDULC). To the talkgroup and from the
+ * radio ID of the build (C62_P25_TX_TG, C62_P25_TX_SRC), on the NAC heard on
+ * the channel, else C62_P25_TX_NAC; a talk permit tone in the speaker first
+ * when keyed with PTT. The voice frames carry the microphone's speech in
+ * IMBE (DmrTxVoice.h), or silence without C62_DMR_VOICE or while the encoder
+ * is behind. Not on a trunked control channel, nor while following a call.
+ * Staying within your licence is up to you.
+ */
+#ifndef C62_P25_TX_TG
+#define C62_P25_TX_TG 1
+#endif
+#ifndef C62_P25_TX_SRC
+#define C62_P25_TX_SRC 1
+#endif
+#ifndef C62_P25_TX_NAC
+#define C62_P25_TX_NAC 0x293 /* The default NAC */
+#endif
+#define TX_FINISH_MAX_MS 3000
+/* Outer deviation 1800 Hz (C4FM: +-600 and +-1800 Hz), as M17's 2400 Hz is
+ * reached (OpMode_DMR.cpp), scaled */
+#define M17_RRC_GAIN 23000.0f
+#define P25_OVER_M17 (1800.0f / 2400.0f)
+
+/* DMR's transmit buffer (OpMode_DMR.cpp): two periods of 60 ms fit */
+extern int16_t dmrTxBuffer[2 * DMR_MOD_PERIOD_SAMPLES];
+static_assert(P25_MOD_PERIOD_SAMPLES <= DMR_MOD_PERIOD_SAMPLES,
+              "P25 periods in DMR's transmit buffer");
+
+static struct p25Mod txMod;
+/* The symbols to send: what is left of the last frame and the next one */
+static uint8_t txSym[P25_MOD_PERIOD_SYMBOLS + P25_FRAME_MAX];
+static unsigned txFill;
+static uint8_t txVoice[P25_LDU_VOICE][P25_IMBE_BITS];
+static uint8_t txLc[9];
+static uint16_t txNac;
+static struct p25TxCrypt txCrypt;
+static unsigned txLdus;   /* LDUs built in this call */
+static unsigned txSilent; /* Voice frames sent with silence */
+static bool txHeader;     /* The HDU built */
+static bool txFinishing;  /* Let go: the rest of the speech going out */
+static bool txDone;       /* The terminator built */
+static long long txFinishStart;
+static long long txStart;
+static pathId txPath = -1;
+static streamId txStream = -1;
+static stream_sample_t *txIdle;
+static bool txByPtt; /* Keyed with PTT, not VOX */
+
+/**
+ * @return true while PTT or VOX keys the transmitter (VOX: not while a P25
+ * signal is heard).
+ */
+static bool txKeyed(const rtxStatus_t *rtx)
+{
+    bool ptt = platform_getPttStatus();
+    bool vox = false;
+#ifdef CONFIG_VOX
+    vox = dmrTxVox(rtx, rxLocked() || trunk.ccSeen);
+#else
+    (void)rtx;
+#endif
+    if ((rtx->opStatus != TX) && (ptt || vox))
+        txByPtt = ptt;
+    return ptt || vox;
+}
+
+/** @return true if PTT or VOX asks for a transmission allowed here */
+static bool txWanted(const rtxStatus_t *rtx)
+{
+    return txKeyed(rtx) && !rtx->txDisable && !trunk.ccSeen && !trunk.away
+        && !phase2;
+}
+
+/** Start a call: the transmitter on, the modulator's output stream open */
+static bool txBegin(const rtxStatus_t *rtx)
+{
+    float dc = 0;
+    for (size_t i = 0; i < M17::rrc_taps_48k.size(); i += DMR_MOD_SPS)
+        dc += M17::rrc_taps_48k[i];
+    float outer = 3.0f * M17_RRC_GAIN * dc * P25_OVER_M17;
+#if defined(PLATFORM_C62)
+    /* The modulator inverts, as for M17 and DMR */
+    outer = -outer;
+#endif
+    p25Mod_init(&txMod, outer);
+
+    txNac = rx.p1.nacKnown ? rx.p1.nac : (uint16_t)C62_P25_TX_NAC;
+    p25Tx_lcGroup((uint16_t)C62_P25_TX_TG, (uint32_t)C62_P25_TX_SRC, 0, txLc);
+    memset(&txCrypt, 0, sizeof(txCrypt));
+    txCrypt.algId = P25_ALG_CLEAR;
+    txFill = 0;
+    txLdus = 0;
+    txSilent = 0;
+    txHeader = false;
+    txFinishing = false;
+    txDone = false;
+    txStart = getTick();
+
+    memset(dmrTxBuffer, 0, sizeof(dmrTxBuffer));
+    bool voice = dmrTxVoice_startImbe();
+    radio_enableTx();
+    txPath = audioPath_request(SOURCE_MCU, SINK_RTX, PRIO_TX);
+    if (txPath < 0)
+        return false;
+    txStream = audioStream_start(txPath, dmrTxBuffer,
+                                 2 * P25_MOD_PERIOD_SAMPLES, P25_MOD_RATE,
+                                 STREAM_OUTPUT | BUF_CIRC_DOUBLE);
+    if (txStream < 0)
+        return false;
+    txIdle = outputStream_getIdleBuffer(txStream);
+    PLOG("p25 tx on %s: TG %u from %u, NAC %03x, %s", mhz(rtx->txFrequency),
+         (unsigned)C62_P25_TX_TG, (unsigned)C62_P25_TX_SRC, txNac,
+         voice ? "speech" : "silence");
+    return true;
+}
+
+/** End the call: the stream, the transmitter */
+static void txEnd(void)
+{
+    if (txStream >= 0)
+        audioStream_stop(txStream);
+    if (txPath >= 0)
+        audioPath_release(txPath);
+    txStream = -1;
+    txPath = -1;
+    radio_disableRtx();
+    dmrTxVoice_stop();
+    uint32_t frames, underruns, encodeUs;
+    dmrTxVoice_stats(&frames, &underruns, &encodeUs);
+    PLOG("p25 tx off: %u LDUs, %lu ms; speech %lu frames, %u voice frames "
+         "silent, encode up to %lu us",
+         txLdus, (unsigned long)(getTick() - txStart), (unsigned long)frames,
+         txSilent, (unsigned long)encodeUs);
+}
+
+/**
+ * Add the call's next frame to the symbols to send.
+ *
+ * @return false once the call is over.
+ */
+static bool txNextFrame(const rtxStatus_t *rtx)
+{
+    /* Let go (or VOX quiet): the speech said by then and the roger beep go
+     * out, then the call ends at the end of a superframe */
+    if (!txFinishing && !txKeyed(rtx)) {
+#ifdef CONFIG_ROGER_BEEP
+        static uint16_t tones[ROGER_BEEP_MAX_FRAMES];
+        size_t n = rogerBeep_frames(state.settings.rogerBeep, tones,
+                                    ROGER_BEEP_MAX_FRAMES);
+        dmrTxVoice_finish(tones, n);
+#else
+        dmrTxVoice_finish(NULL, 0);
+#endif
+        txFinishing = true;
+        txFinishStart = getTick();
+    }
+
+    uint8_t *out = &txSym[txFill];
+    unsigned n;
+    if (!txHeader) {
+        n = p25Tx_hdu(txNac, (uint16_t)C62_P25_TX_TG, 0, &txCrypt, out);
+        txHeader = true;
+    } else if (txDone) {
+        return false;
+    } else if (txLdus % 2 == 0 && txFinishing
+               && (dmrTxVoice_drained()
+                   || (getTick() - txFinishStart > TX_FINISH_MAX_MS))) {
+        /* A superframe ended and nothing more to say */
+        n = p25Tx_tdulc(txNac, txLc, out);
+        txDone = true;
+    } else {
+        for (unsigned j = 0; j < P25_LDU_VOICE; j++) {
+            if (!dmrTxVoice_imbe(txVoice[j])) {
+                p25Tx_silence(txVoice[j]);
+                txSilent++;
+            }
+        }
+        n = (txLdus % 2 == 0) ? p25Tx_ldu1(txNac, txLc, txVoice, out) :
+                                p25Tx_ldu2(txNac, &txCrypt, txVoice, out);
+        txLdus++;
+    }
+    txFill += n;
+    return true;
+}
+
+/**
+ * Send the next period, 40 ms.
+ *
+ * @return false once the call is over.
+ */
+static bool txNext(const rtxStatus_t *rtx)
+{
+    while (txFill < P25_MOD_PERIOD_SYMBOLS) {
+        if (!txNextFrame(rtx)) {
+            if (txFill == 0)
+                return false;
+            /* After the terminator: the period filled out, -1 and +1 */
+            for (unsigned k = txFill; k < P25_MOD_PERIOD_SYMBOLS; k++)
+                txSym[k] = (k & 1) ? 0 : 2;
+            txFill = P25_MOD_PERIOD_SYMBOLS;
+        }
+    }
+    p25Mod_period(&txMod, txSym, txIdle);
+    txFill -= P25_MOD_PERIOD_SYMBOLS;
+    memmove(txSym, &txSym[P25_MOD_PERIOD_SYMBOLS], txFill);
+    outputStream_sync(txStream, true);
+    txIdle = outputStream_getIdleBuffer(txStream);
+    return true;
+}
+#endif /* CONFIG_P25_TX */
+
 OpMode_P25::OpMode_P25()
     : startRx(false)
+    , startTx(false)
     , dataErrors(0)
     , settle(SETTLE_SAMPLES)
     , freq(0)
@@ -783,6 +1013,9 @@ void OpMode_P25::disable()
     dmrSpeech_stop();
     stopSampling();
     radio_disableRtx();
+#if defined(CONFIG_P25_TX) && defined(CONFIG_VOX)
+    dmrTxVoxOff();
+#endif
     platform_ledOff(GREEN);
     useReceiver(false);
     p25Status_reset(0);
@@ -1063,6 +1296,14 @@ void OpMode_P25::update(rtxStatus_t *const rtx, const bool newCfg)
     switch (rtx->opStatus) {
         case OFF:
             radio_disableRtx();
+#ifdef CONFIG_P25_TX
+            rtxCfg = rtx;
+            if (txWanted(rtx)) {
+                rtx->opStatus = TX;
+                startTx = true;
+                return;
+            }
+#endif
             if (startRx) {
                 rtx->opStatus = RX;
                 return;
@@ -1071,7 +1312,46 @@ void OpMode_P25::update(rtxStatus_t *const rtx, const bool newCfg)
             return;
 
         case RX:
+#ifdef CONFIG_P25_TX
+            if (txWanted(rtx)) {
+                stopSampling();
+                useReceiver(false);
+                rtx->opStatus = TX;
+                startTx = true;
+                return;
+            }
+#endif
             break;
+
+#ifdef CONFIG_P25_TX
+        case TX:
+            if (startTx) {
+                startTx = false;
+#ifdef CONFIG_ROGER_BEEP
+                /* Not for VOX: it would delay the start of what is said */
+                if (txByPtt)
+                    dmrTxTalkPermit(state.settings.talkPermit);
+#endif
+                platform_ledOn(RED);
+                if (!txBegin(rtx)) {
+                    PLOG("p25 tx: no output stream");
+                    txEnd();
+                    platform_ledOff(RED);
+                    rtx->opStatus = OFF;
+                    startRx = true;
+                    settle = SETTLE_SAMPLES;
+                    return;
+                }
+            }
+            if (!txNext(rtx)) {
+                txEnd();
+                platform_ledOff(RED);
+                rtx->opStatus = OFF;
+                startRx = true;
+                settle = SETTLE_SAMPLES;
+            }
+            return;
+#endif
 
         default:
             /* Receive only */

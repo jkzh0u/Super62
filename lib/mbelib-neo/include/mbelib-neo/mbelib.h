@@ -1163,6 +1163,16 @@ MBE_API int mbe_encodeImbe4400ParmsShort(mbe_imbe4400_encoder* enc, const short*
  */
 MBE_API int mbe_encodeImbe7200x4400Frame(const char imbe_d[88], char imbe_fr[8][23]);
 
+/**
+ * @brief OpenRTX: encode a single tone (hz, rounded to 31.25 Hz steps; peak
+ *        amplitude on the 16-bit scale) as an IMBE 4400 tone frame, with the
+ *        calling sequence of mbe_encodeImbe4400Parms(). Built with MBE_OPENRTX
+ *        only.
+ * @return 0, or a negative `MBE_STATUS_*` code.
+ */
+MBE_API int mbe_openrtxImbe4400Tone(mbe_imbe4400_encoder* enc, unsigned hz, float amplitude, char imbe_d[88],
+                                    mbe_parms* cur_mp, const mbe_parms* prev_mp);
+
 /* Prototypes from imbe7100x4400.c */
 /** @brief Print IMBE 7100x4400 parameter bits to stderr (debug). */
 MBE_API void mbe_dumpImbe7100x4400Data(const char* imbe_d);

@@ -5,8 +5,9 @@ commit ac99e75f58d5c291c4fc5a0bc5b592c1ee20da8e (the version mbelib-neo pins,
 archive SHA-256 fafa45d3...31f9 checked). GPL-2.0-or-later, with the original
 mbelib's ISC notice and PFFFT's notice: see LICENSE and LICENSES/.
 
-Only the sources the AMBE+2 (3600x2450, DMR) decoder and encoder link with
-are kept: not the other encoders' front ends (dstar_frame.c, IMBE), the
+Only the sources the AMBE+2 (3600x2450, DMR) decoder and encoder and the
+IMBE (P25) encoder link with are kept: not the other front ends
+(dstar_frame.c), the
 TETRA decoder (its codebook data is ETSI's, under terms of its own), the AVX2
 sources, the tests or the build files. The encoder sources (src/ambe/
 ambe3600x2450_enc.c, ambe3600x2400_enc.c, ambe_encoder.c, ambe_enc_search.c,
@@ -34,6 +35,12 @@ Changes for OpenRTX, marked "OpenRTX" in the sources:
 - src/ambe/ambe3600x2450_enc.c: with MBE_OPENRTX, no tone frames (DTMF,
   call progress): the tone detector, in double precision, kept the encoder
   behind real time on the C62. Every frame is coded as speech.
+- src/imbe/imbe7200x4400_enc.c (the IMBE encoder, built with the C62's
+  C62_P25_TX, C62_DMR_TX and C62_DMR_VOICE options together): with
+  MBE_OPENRTX, no tone detection, every frame coded as speech, as the AMBE+2
+  encoder; mbe_openrtxImbe4400Tone() (new, declared in mbelib.h) codes a
+  single tone on request, for the roger beep. openrtx_alloc.c's pool is
+  112 kB with both encoders (MBE_OPENRTX_ENCODER_P25).
 - include/mbelib-neo/version.h: made from version.h.in.
 - openrtx_float.h (new), included before each source but PFFFT's (the
   C62's CMakeLists.txt), with -fsingle-precision-constant: the library in

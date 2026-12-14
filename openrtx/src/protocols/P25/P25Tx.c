@@ -162,6 +162,21 @@ unsigned p25Tx_ldu2(uint16_t nac, const struct p25TxCrypt *crypt,
     return ldu(nac, P25_DUID_LDU2, hb, voice, out);
 }
 
+void p25Tx_silence(uint8_t voice[P25_IMBE_BITS])
+{
+    /*
+     * Silence (zero samples) through mbelib-neo's IMBE encoder and its FEC
+     * (mbe_encodeImbe4400Parms(), mbe_encodeImbe7200x4400Frame()), the
+     * codewords c0 to c7 one after the other, each from its first bit
+     */
+    static const uint8_t bytes[P25_IMBE_BITS / 8] = {
+        0x7c, 0x52, 0xd8, 0xfd, 0x71, 0x2e, 0x68, 0xa9, 0x33,
+        0x99, 0xcc, 0x2b, 0x15, 0xbb, 0x82, 0x31, 0x15, 0x66,
+    };
+    for (unsigned i = 0; i < P25_IMBE_BITS; i++)
+        voice[i] = (uint8_t)((bytes[i / 8] >> (7 - i % 8)) & 1);
+}
+
 unsigned p25Tx_tdu(uint16_t nac, uint8_t *out)
 {
     frameStart(nac, P25_DUID_TDU, P25_TDU_SYMBOLS, out);

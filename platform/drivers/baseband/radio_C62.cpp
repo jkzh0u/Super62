@@ -383,10 +383,14 @@ void radio_enableRx()
 
 void radio_enableTx()
 {
-    /* TETRA and P25 receive only */
-    if (config->txDisable == 1 || radioMode == OPMODE_TETRA
-        || radioMode == OPMODE_P25)
+    /* TETRA receives only */
+    if (config->txDisable == 1 || radioMode == OPMODE_TETRA)
         return;
+#ifndef CONFIG_P25_TX
+    /* P25 transmits only in the transmit test build (C62_P25_TX) */
+    if (radioMode == OPMODE_P25)
+        return;
+#endif
 #ifndef CONFIG_NXDN_TX
     /* NXDN transmits only in the transmit test build (C62_NXDN_TX) */
     if (radioMode == OPMODE_NXDN)

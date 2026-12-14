@@ -14,7 +14,10 @@
 #include <string.h>
 
 /* The decoder's plans take about 8 kB, the encoder's context about 38 kB */
-#ifdef MBE_OPENRTX_ENCODER
+#if defined(MBE_OPENRTX_ENCODER_P25)
+/* Both encoders, AMBE+2 and IMBE (P25 transmit), 37 kB each */
+#define POOL_BYTES (112 * 1024)
+#elif defined(MBE_OPENRTX_ENCODER)
 #define POOL_BYTES (64 * 1024)
 #else
 #define POOL_BYTES (16 * 1024)

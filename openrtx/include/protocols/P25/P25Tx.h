@@ -60,6 +60,13 @@ unsigned p25Tx_ldu2(uint16_t nac, const struct p25TxCrypt *crypt,
                     const uint8_t voice[P25_LDU_VOICE][P25_IMBE_BITS],
                     uint8_t *out);
 
+/**
+ * IMBE silence: a voice frame (144 bits, codeword order, one bit a byte)
+ * that plays as quiet, for a frame the speech encoder has not given in time
+ * or a call sent with no speech.
+ */
+void p25Tx_silence(uint8_t voice[P25_IMBE_BITS]);
+
 unsigned p25Tx_tdu(uint16_t nac, uint8_t *out);
 unsigned p25Tx_tdulc(uint16_t nac, const uint8_t lc[9], uint8_t *out);
 
