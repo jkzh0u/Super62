@@ -21,6 +21,9 @@
 #ifdef CONFIG_NXDN_TX
 #include "protocols/NXDN/NxdnTx.h"
 #endif
+#ifdef CONFIG_P25_TX
+#include "protocols/P25/P25Tx.h"
+#endif
 #include "protocols/TETRA/TetraCallRec.h"
 #include "interfaces/audio.h"
 #ifdef CONFIG_MEMCH
@@ -2573,6 +2576,25 @@ static int _ui_getP25ValueName(char *buf, uint8_t max_len, uint8_t index)
             sniprintf(buf, max_len, "%s",
                       last_state.settings.p25Listed ? "Listed" : "All");
             break;
+#ifdef CONFIG_P25_TX
+        case P25_TX_TG:
+            sniprintf(buf, max_len, "%u",
+                      p25Tx_talkgroup(last_state.settings.p25TxTg));
+            break;
+        case P25_TX_ID:
+            sniprintf(buf, max_len, "%lu", (unsigned long)
+                      p25Tx_radioId(last_state.settings.p25TxId));
+            break;
+        case P25_POWER: {
+            uint32_t p = last_state.channel.power;
+            if (p % 1000 == 0)
+                sniprintf(buf, max_len, "%lu W", (unsigned long)(p / 1000));
+            else
+                sniprintf(buf, max_len, "%lu.%lu W", (unsigned long)(p / 1000),
+                          (unsigned long)(p % 1000 / 100));
+            break;
+        }
+#endif
 #ifdef CONFIG_TETRA_CALLREC
         case P25_SAVE_CALLS:
             sniprintf(buf, max_len, "%s",

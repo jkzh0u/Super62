@@ -694,19 +694,14 @@ static void roamInit(uint32_t home)
  * call: the header (HDU), LDU1 and LDU2 in turn while keyed and until the
  * speech said by then is sent and the roger beep (whole superframes), then
  * a terminator with the link control (TDULC). To the talkgroup and from the
- * radio ID of the build (C62_P25_TX_TG, C62_P25_TX_SRC), on the NAC heard on
+ * radio ID in Settings > P25 (p25TxTg, p25TxId; 0: C62_P25_TX_TG,
+ * C62_P25_TX_SRC), on the NAC heard on
  * the channel, else C62_P25_TX_NAC; a talk permit tone in the speaker first
  * when keyed with PTT. The voice frames carry the microphone's speech in
  * IMBE (DmrTxVoice.h), or silence without C62_DMR_VOICE or while the encoder
  * is behind. Not on a trunked control channel, nor while following a call.
  * Staying within your licence is up to you.
  */
-#ifndef C62_P25_TX_TG
-#define C62_P25_TX_TG 1
-#endif
-#ifndef C62_P25_TX_SRC
-#define C62_P25_TX_SRC 1
-#endif
 #ifndef C62_P25_TX_NAC
 #define C62_P25_TX_NAC 0x293 /* The default NAC */
 #endif
@@ -728,6 +723,8 @@ static unsigned txFill;
 static uint8_t txVoice[P25_LDU_VOICE][P25_IMBE_BITS];
 static uint8_t txLc[9];
 static uint16_t txNac;
+static uint16_t txTg;     /* Talkgroup called, read at key up */
+static uint32_t txSrc;    /* This radio's ID, read at key up */
 static struct p25TxCrypt txCrypt;
 static unsigned txLdus;   /* LDUs built in this call */
 static unsigned txSilent; /* Voice frames sent with silence */
@@ -780,7 +777,9 @@ static bool txBegin(const rtxStatus_t *rtx)
     p25Mod_init(&txMod, outer);
 
     txNac = rx.p1.nacKnown ? rx.p1.nac : (uint16_t)C62_P25_TX_NAC;
-    p25Tx_lcGroup((uint16_t)C62_P25_TX_TG, (uint32_t)C62_P25_TX_SRC, 0, txLc);
+    txTg = p25Tx_talkgroup(state.settings.p25TxTg);
+    txSrc = p25Tx_radioId(state.settings.p25TxId);
+    p25Tx_lcGroup(txTg, txSrc, 0, txLc);
     memset(&txCrypt, 0, sizeof(txCrypt));
     txCrypt.algId = P25_ALG_CLEAR;
     txFill = 0;
@@ -804,8 +803,7 @@ static bool txBegin(const rtxStatus_t *rtx)
         return false;
     txIdle = outputStream_getIdleBuffer(txStream);
     PLOG("p25 tx on %s: TG %u from %u, NAC %03x, %s", mhz(rtx->txFrequency),
-         (unsigned)C62_P25_TX_TG, (unsigned)C62_P25_TX_SRC, txNac,
-         voice ? "speech" : "silence");
+         (unsigned)txTg, (unsigned)txSrc, txNac, voice ? "speech" : "silence");
     return true;
 }
 
@@ -853,7 +851,7 @@ static bool txNextFrame(const rtxStatus_t *rtx)
     uint8_t *out = &txSym[txFill];
     unsigned n;
     if (!txHeader) {
-        n = p25Tx_hdu(txNac, (uint16_t)C62_P25_TX_TG, 0, &txCrypt, out);
+        n = p25Tx_hdu(txNac, txTg, 0, &txCrypt, out);
         txHeader = true;
     } else if (txDone) {
         return false;

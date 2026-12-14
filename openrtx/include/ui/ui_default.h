@@ -359,6 +359,11 @@ enum settingsP25Items
     P25_FOLLOW = 0,
     P25_ENCRYPTED,
     P25_LISTED,
+#ifdef CONFIG_P25_TX
+    P25_TX_TG,
+    P25_TX_ID,
+    P25_POWER,
+#endif
 #ifdef CONFIG_TETRA_CALLREC
     P25_SAVE_CALLS,
 #endif

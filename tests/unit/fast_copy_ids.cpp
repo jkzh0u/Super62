@@ -158,7 +158,7 @@ TEST_CASE("Fast copy reads an NXDN call the RAN filter hides", "[fastcopy]")
     nxdnStatus_setFilter(0, false, true);
 }
 
-TEST_CASE("Fast copy reads a hidden encrypted P25 call, keeps nothing",
+TEST_CASE("Fast copy reads a hidden encrypted P25 call, keeps its talkgroup",
           "[fastcopy]")
 {
     static struct p25Status st;
@@ -177,7 +177,8 @@ TEST_CASE("Fast copy reads a hidden encrypted P25 call, keeps nothing",
     REQUIRE(ids.src == 1612345);
 
     memset(&s, 0, sizeof(s));
-    REQUIRE(!fastCopyIds_keep(&s, OPMODE_P25, &ids));
+    REQUIRE(fastCopyIds_keep(&s, OPMODE_P25, &ids)); // The talkgroup
+    REQUIRE(s.p25TxTg == 102);
     p25Status_setFilter(false, true);
 }
 

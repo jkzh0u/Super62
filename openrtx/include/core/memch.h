@@ -41,6 +41,7 @@ extern "C" {
  *   sent (dmrTxCc), txTg the talkgroup called (dmrTxTg, 0 the built-in one).
  * NXDN: rx the RAN received (nxdnRan), tx the one sent (nxdnTxRan), txTg
  *   the talkgroup called (nxdnTxTg, 0 for 1).
+ * P25: txTg the talkgroup called (p25TxTg, 0 the built-in one).
  * M17: rx the CAN (settings.m17_can, 0 leaves it).
  */
 struct memchCodes {

@@ -161,6 +161,15 @@ static inline bool fastCopyIds_keep(settings_t *s, uint8_t mode,
         }
     }
 #endif
+#ifdef CONFIG_P25_RX
+    if (mode == OPMODE_P25) {
+        if (ids->dstKnown && ids->group && ids->dst != 0
+            && ids->dst <= 0xFFFF) {
+            s->p25TxTg = (uint16_t)ids->dst;
+            changed = true;
+        }
+    }
+#endif
     (void)mode;
     return changed;
 }

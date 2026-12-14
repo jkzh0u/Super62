@@ -42,7 +42,7 @@ This firmware:
   systems, following calls to their voice channels, Phase 2 (TDMA) ones
   too, with talkgroup names, priorities and roaming between sites. Its
   speech decoder comes with DMR's, so it is in the releases since 0.4.1
-  (section 13). P25 transmit is only in builds you make yourself;
+  (section 13). It can transmit too, not yet tested on air;
 - talks to a **browser console** over the programming cable: live audio,
   calls, the radio's screen and keys, its settings, and talking from the
   computer's microphone in FM (section 14);
@@ -229,7 +229,7 @@ list images of
 Flash them as in section 2, or with the
 [flashing guide](https://jkzhou.ca/projects/c62/flashing). Your own channel
 list is built and flashed apart (section 6). The releases since 0.4.1 have DMR, NXDN and P25 voice and DMR and NXDN
-transmit (sections 11 and 12); P25 transmit is for builds of your own.
+transmit (sections 11 and 12); P25 transmit comes after 0.4.1 (section 13).
 Transmit works on any frequency: staying within your licence is up to you.
 DMR transmit uses radio ID 1 until you set Settings > DMR > Radio ID.
 
@@ -302,9 +302,9 @@ docker run --rm -it --user "$(id -u):$(id -g)" \
 | `C62_NXDN_ROAM` | `ON` | On a trunked NXDN system, move to a stronger site's control channel (section 12) |
 | `C62_P25` | `ON` | P25 receive mode "P", Phase 1 and Phase 2 (section 13). Needs `C62_DMR`; speech with `C62_DMR_VOICE` |
 | `C62_P25_ROAM` | `ON` | On a trunked P25 system, move to a stronger control channel (section 13) |
-| `C62_P25_TX` | `OFF` | P25 transmit: PTT in P mode calls a talkgroup, conventional. Needs `C62_DMR_TX`; add `C62_DMR_VOICE=ON`, or it sends silence (section 13) |
-| `C62_P25_TX_TG` | `1` | With `C62_P25_TX`: the talkgroup called |
-| `C62_P25_TX_SRC` | `1` | With `C62_P25_TX`: the radio ID sent |
+| `C62_P25_TX` | `ON` | P25 transmit: PTT in P mode calls a talkgroup, conventional. Needs `C62_DMR_TX`; add `C62_DMR_VOICE=ON`, or it sends silence (section 13) |
+| `C62_P25_TX_TG` | `1` | With `C62_P25_TX`: the talkgroup called until Settings > P25 > Talkgroup is set |
+| `C62_P25_TX_SRC` | `1` | With `C62_P25_TX`: the radio ID sent until Settings > P25 > Radio ID is set |
 | `C62_P25_TX_NAC` | `0x293` | With `C62_P25_TX`: the NAC sent when none is heard on the channel |
 | `C62_CHANNELS` | empty | Also build the channel list image `channels.bin` from this list (section 6). The firmware itself holds no channels |
 | `C62_REMOTE` | `OFF` | Remote control over the programming cable, for automated tests (section 8). PTT does not work in these builds |
@@ -1701,7 +1701,7 @@ the voice channels of trunked systems.
 |---|---|---|
 | Who calls whom, NAC, talkgroup names; trunked calls followed, Phase 1 and Phase 2 | Yes | Yes |
 | Voice | Yes (0.4.1 and later) | On by default |
-| Transmit | No | With `-DC62_P25_TX=ON -DC62_DMR_TX=ON` (add `-DC62_DMR_VOICE=ON`, or it sends silence) |
+| Transmit | After 0.4.1, not yet tested on air | On by default (needs `C62_DMR_TX`; without `C62_DMR_VOICE` it sends silence) |
 
 Select P with a long **5**, or put the frequency in the channel list.
 `P25_TG` names talkgroups:
@@ -1751,6 +1751,9 @@ out of its reach: use an RTL-SDR for those.
 | Follow calls | On (at first), or Off to stay on the control channel |
 | Encrypted | Show (at first) or Hide: encrypted calls are not shown or played |
 | Talkgroups | All (at first), or Listed: only the talkgroups in your list (and not `P25_SKIP`) are followed |
+| Talkgroup | The talkgroup transmit calls, 1 to 65535 (1 at first) |
+| Radio ID | The ID transmit sends, 1 to 16777215 (1 at first) |
+| Power | Transmit power, as in FM |
 | Save calls | Keep the calls heard (section 10). Phase 2 calls only |
 
 The receive log has lines starting with `p25`. `-DC62_P25=OFF` builds the
@@ -1758,11 +1761,14 @@ firmware without P mode.
 
 ### Transmitting P25
 
-Build with `-DC62_P25_TX=ON -DC62_DMR_TX=ON -DC62_DMR_VOICE=ON`. PTT in P
-mode then sends a conventional Phase 1 group call, simplex, on a channel
+In the releases after 0.4.1 and in your own builds by default (not yet
+tested on air), PTT in P mode sends a conventional Phase 1 group call, simplex, on a channel
 that transmits or in VFO:
-- to the talkgroup `C62_P25_TX_TG` and from the radio ID `C62_P25_TX_SRC`
-  (both build options, 1 if not set);
+- to the talkgroup and from the radio ID in **Settings > P25** (Talkgroup,
+  Radio ID; type the number or step it with Up / Down). Until you set them
+  it uses the build options `C62_P25_TX_TG` and `C62_P25_TX_SRC`, 1 if not
+  set. A P25 channel saved from the menu keeps its talkgroup, and fast
+  copy takes the talkgroup it hears;
 - on the NAC heard on the channel, or `C62_P25_TX_NAC` (`0x293`, the
   default NAC) when none has been heard;
 - your speech in IMBE, from the microphone or the browser console. Without

@@ -104,6 +104,9 @@
 #ifdef CONFIG_NXDN_TX
 #include "protocols/NXDN/NxdnTx.h"
 #endif
+#ifdef CONFIG_P25_TX
+#include "protocols/P25/P25Tx.h"
+#endif
 #ifdef CONFIG_CHLIST
 #include "core/chlist.h"
 #endif
@@ -355,6 +358,11 @@ const char *settings_p25_items[] =
     "Follow calls",
     "Encrypted",
     "Talkgroups",
+#ifdef CONFIG_P25_TX
+    "Talkgroup",
+    "Radio ID",
+    "Power",
+#endif
 #ifdef CONFIG_TETRA_CALLREC
     "Save calls",
 #endif
@@ -1544,6 +1552,28 @@ static void _ui_changeP25Setting(uint8_t item, int step)
         case P25_LISTED:
             state.settings.p25Listed = !state.settings.p25Listed;
             break;
+#ifdef CONFIG_P25_TX
+        case P25_TX_TG:
+            state.settings.p25TxTg = (uint16_t)
+                (p25Tx_talkgroup(state.settings.p25TxTg) + step);
+            if (state.settings.p25TxTg == 0)
+                state.settings.p25TxTg = (step > 0) ? 1 : 65535;
+            return;
+        case P25_TX_ID: {
+            uint32_t id = p25Tx_radioId(state.settings.p25TxId);
+            if ((step < 0) && (id <= 1))
+                id = P25_TX_ID_MAX;
+            else if ((step > 0) && (id >= P25_TX_ID_MAX))
+                id = 1;
+            else
+                id += step;
+            state.settings.p25TxId = id;
+            return;
+        }
+        case P25_POWER:
+            _ui_changeFmSetting(FM_POWER, step);
+            return;
+#endif
 #ifdef CONFIG_TETRA_CALLREC
         case P25_SAVE_CALLS:
             _ui_toggleSaveMode(OPMODE_P25);
@@ -3838,6 +3868,11 @@ static void _ui_memCodesNow(uint8_t mode, struct memchCodes *c)
             c->txTg = state.settings.nxdnTxTg;
             break;
 #endif
+#ifdef CONFIG_P25_RX
+        case OPMODE_P25:
+            c->txTg = state.settings.p25TxTg;
+            break;
+#endif
 #ifdef CONFIG_M17
         case OPMODE_M17:
             c->rx = (uint8_t)(state.settings.m17_can + 1);
@@ -3868,6 +3903,11 @@ static void _ui_memApplyCodes(uint16_t slot, uint8_t mode)
             state.settings.nxdnTxRan = (c.tx <= 64) ? c.tx : 0;
             state.settings.nxdnTxTg = (uint16_t)c.txTg;
             _ui_nxdnApplySettings();
+            break;
+#endif
+#ifdef CONFIG_P25_RX
+        case OPMODE_P25:
+            state.settings.p25TxTg = (uint16_t)c.txTg;
             break;
 #endif
 #ifdef CONFIG_M17
@@ -5815,6 +5855,26 @@ static bool _ui_menuNumberRange(uint32_t *min, uint32_t *max, bool *zero)
                     return false;
             }
 #endif
+#ifdef CONFIG_P25_TX
+        case SETTINGS_P25:
+            switch (ui_state.menu_selected)
+            {
+                case P25_TX_TG:
+                    *min = 1;
+                    *max = 65535;
+                    return true;
+                case P25_TX_ID:
+                    *min = 1;
+                    *max = P25_TX_ID_MAX;
+                    return true;
+                case P25_POWER:
+                    *min = 1;
+                    *max = 5;
+                    return true;
+                default:
+                    return false;
+            }
+#endif
         default:
             return false;
     }
@@ -5926,6 +5986,25 @@ static void _ui_menuNumberSet(uint32_t value, bool *sync_rtx)
                     state.channel.power = _ui_powerFromTyped(value);
                     break;
 #endif
+                default:
+                    break;
+            }
+            *sync_rtx = true;
+            break;
+#endif
+#ifdef CONFIG_P25_TX
+        case SETTINGS_P25:
+            switch (ui_state.menu_selected)
+            {
+                case P25_TX_TG:
+                    state.settings.p25TxTg = (uint16_t)value;
+                    break;
+                case P25_TX_ID:
+                    state.settings.p25TxId = value;
+                    break;
+                case P25_POWER:
+                    state.channel.power = _ui_powerFromTyped(value);
+                    break;
                 default:
                     break;
             }

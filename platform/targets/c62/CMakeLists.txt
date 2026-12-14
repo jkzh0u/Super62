@@ -167,9 +167,9 @@ option(C62_P25 "P25 Phase 1 receive mode" ON)
 #   on the NAC heard on the channel, else C62_P25_TX_NAC; the speech in IMBE
 #   with C62_DMR_VOICE (mbelib-neo's encoder), else silence. Not on a trunked
 #   control channel, nor while following a call. Needs C62_P25 and
-#   C62_DMR_TX. Off by default (P25 transmit stays out of the releases);
-#   staying within your licence is up to you.
-option(C62_P25_TX "P25 transmit test" OFF)
+#   C62_DMR_TX. On by default, in the releases after 0.4.1, not yet tested
+#   on air; staying within your licence is up to you.
+option(C62_P25_TX "P25 transmit test" ON)
 set(C62_P25_TX_TG 1 CACHE STRING "P25 transmit test: talkgroup called")
 set(C62_P25_TX_SRC 1 CACHE STRING "P25 transmit test: this radio's ID")
 set(C62_P25_TX_NAC 0x293 CACHE STRING

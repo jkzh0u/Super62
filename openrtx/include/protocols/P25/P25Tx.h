@@ -24,6 +24,28 @@ extern "C" {
 /** Status symbol sent: "unknown", as a subscriber unit sends */
 #define P25_TX_STATUS 2
 
+#ifndef C62_P25_TX_TG
+#define C62_P25_TX_TG 1
+#endif
+#ifndef C62_P25_TX_SRC
+#define C62_P25_TX_SRC 1
+#endif
+
+#define P25_TX_ID_MAX 16777215u /**< Largest 24-bit radio ID */
+
+/** @return the talkgroup called, from its setting (0: the built-in one) */
+static inline uint16_t p25Tx_talkgroup(uint16_t setting)
+{
+    return (setting != 0) ? setting : (uint16_t)C62_P25_TX_TG;
+}
+
+/** @return this radio's ID, from its setting (0: the built-in one) */
+static inline uint32_t p25Tx_radioId(uint32_t setting)
+{
+    return (setting != 0) ? (setting & P25_TX_ID_MAX) :
+                            (uint32_t)C62_P25_TX_SRC;
+}
+
 /** Encryption sync: message indicator, algorithm, key */
 struct p25TxCrypt {
     uint8_t mi[9];

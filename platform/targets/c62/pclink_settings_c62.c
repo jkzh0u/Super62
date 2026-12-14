@@ -154,6 +154,10 @@ static const struct item items[] = {
     { "pfol", ON, 0, 1, 0 },
     { "phide", ON, 0, 1, 0 },
     { "plist", ON, 0, 1, 0 },
+#ifdef CONFIG_P25_TX
+    { "ptxtg", NUMBER, 0, 65535, 0 },
+    { "ptxid", NUMBER, 0, 16777215, 0 },
+#endif
 #ifdef CONFIG_TETRA_CALLREC
     { "psave", SAVED, 0, 1, OPMODE_P25 },
 #endif
@@ -281,6 +285,12 @@ static uint32_t get(const settings_t *s, const struct item *it)
         return s->p25HideEnc;
     if (!strcmp(k, "plist"))
         return s->p25Listed;
+#ifdef CONFIG_P25_TX
+    if (!strcmp(k, "ptxtg"))
+        return s->p25TxTg;
+    if (!strcmp(k, "ptxid"))
+        return s->p25TxId;
+#endif
 #endif
     if (!strcmp(k, "latch"))
         return s->macroMenuLatch;
@@ -413,6 +423,12 @@ static void set(settings_t *s, const struct item *it, uint32_t v)
         s->p25HideEnc = v;
     else if (!strcmp(k, "plist"))
         s->p25Listed = v;
+#ifdef CONFIG_P25_TX
+    else if (!strcmp(k, "ptxtg"))
+        s->p25TxTg = v;
+    else if (!strcmp(k, "ptxid"))
+        s->p25TxId = v;
+#endif
 #endif
     else if (!strcmp(k, "latch"))
         s->macroMenuLatch = v;

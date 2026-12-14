@@ -160,6 +160,9 @@ typedef struct
                                   // saved calls pass over it (not FM)
     /* Speaker boost, zero (none) as before it was added */
     uint8_t  spkBoost;            // 0, 1, 2: x1, x2, x4 (shown as 1 to 3)
+    /* P25 transmission, in every build; zero means the built-in one */
+    uint16_t p25TxTg;             // Talkgroup called, 0 the built-in one
+    uint32_t p25TxId;             // This radio's ID, 0 the built-in one
 }
 __attribute__((packed)) settings_t;
 

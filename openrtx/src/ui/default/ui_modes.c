@@ -49,6 +49,9 @@ extern bool _ui_fastCopyReading(uint32_t *hz, uint8_t *mode);
 #ifdef CONFIG_NXDN_TX
 #include "protocols/NXDN/NxdnTx.h"
 #endif
+#ifdef CONFIG_P25_TX
+#include "protocols/P25/P25Tx.h"
+#endif
 #ifdef CONFIG_P25_RX
 #include "protocols/P25/P25Status.h"
 #endif
@@ -2294,11 +2297,13 @@ static void _ui_drawP25Tx(bool memory, long long since)
     char dst[24], id[24], freq[16], place[40], d[24];
     const char *name = NULL;
 
-    snprintf(dst, sizeof(dst), "TG %u", (unsigned)C62_P25_TX_TG);
+    uint16_t tg = p25Tx_talkgroup(last_state.settings.p25TxTg);
+    snprintf(dst, sizeof(dst), "TG %u", (unsigned)tg);
 #ifdef CONFIG_CHLIST
-    chlist_p25Talkgroup(C62_P25_TX_TG, &name, NULL, NULL, NULL);
+    chlist_p25Talkgroup(tg, &name, NULL, NULL, NULL);
 #endif
-    snprintf(id, sizeof(id), "ID %u", (unsigned)C62_P25_TX_SRC);
+    snprintf(id, sizeof(id), "ID %lu",
+             (unsigned long)p25Tx_radioId(last_state.settings.p25TxId));
     _ui_mdFreq(freq, sizeof(freq), ch->tx_frequency);
     snprintf(place, sizeof(place), "%.16s", memory ? ch->name : freq);
     _ui_mdDuration(d, sizeof(d), getTick() - since);
