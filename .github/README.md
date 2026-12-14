@@ -1319,6 +1319,11 @@ VFO:
 filters (colour code, RAN, encrypted) are read too. A DMR radio on a
 repeater's input carries no timeslot, so the slot is not read.
 
+The frequency counter needs a steady carrier. NXDN and P25 Phase 1 are
+steady; DMR and P25 Phase 2 are TDMA bursts with gaps, and the counter
+reads a wrong frequency for them. For a DMR radio, set it to analog FM and
+use fast copy in FM, then switch to D.
+
 It only hears a radio a metre or so away: the receiver's front end is off
 while it measures. It reads the frequency the other radio transmits on, so
 for a repeater it gives the input; set the receive frequency afterwards. A
