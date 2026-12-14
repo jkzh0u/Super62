@@ -531,6 +531,16 @@ void radio_fastCopyStart()
      */
     gpioDev_set(&c62_bk4819_gpio, GPIO_VHF_RX_LNA);
     gpioDev_set(&c62_bk4819_gpio, GPIO_UHF_RX_LNA);
+    /*
+     * Coming from a digital mode the receiver is off (the mode change shut
+     * it down): the counter then reads noise and the RSSI sits at its floor.
+     * From FM it is already on.
+     */
+    if (radioStatus != RX) {
+        bk4819_set_freq(&c62_bk4819, config->rxFrequency + rxOffset);
+        bk4819_rx_on(&c62_bk4819);
+        radioStatus = RX;
+    }
     BK4819_SetAF(&c62_bk4819, 0);
     BK4819_writeReg(&c62_bk4819, BK4819_REG_32, FREQ_SCAN_OFF);
     BK4819_writeReg(&c62_bk4819, BK4819_REG_32, FREQ_SCAN_ON);
