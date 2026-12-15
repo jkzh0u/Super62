@@ -45,6 +45,7 @@
 #include "protocols/DMR/DmrStatus.h"
 #include "protocols/NXDN/NxdnStatus.h"
 #include "protocols/P25/P25Status.h"
+#include "protocols/DV/DvStatus.h"
 #include "core/settings.h"
 #include "core/fast_copy.h"
 #include "core/spectrum.h"
@@ -122,6 +123,7 @@ state_t state;
 bool macro_latched;
 const uint32_t freq_steps[] = { 1000,  5000,  6250,  10000, 12500,
                                 15000, 20000, 25000, 50000, 100000 };
+const size_t n_freq_steps = sizeof(freq_steps) / sizeof(freq_steps[0]);
 
 unsigned int getHeapSize()
 {
@@ -197,6 +199,16 @@ static struct fastCopyResult fastCopy;
 static bool fastCopyReadOn;
 static uint32_t fastCopyReadHz;
 static uint8_t fastCopyReadMode;
+
+/* The channels next to the one found, tried in turn (ui.c) */
+static uint8_t fastCopyTryN, fastCopyTryOf;
+
+bool _ui_fastCopyTrying(uint8_t *n, uint8_t *of)
+{
+    *n = fastCopyTryN;
+    *of = fastCopyTryOf;
+    return fastCopyTryOf > 1;
+}
 
 bool _ui_fastCopyReading(uint32_t *hz, uint8_t *mode)
 {
@@ -609,13 +621,17 @@ void spectrum_get(struct spectrumSweep *out)
 static void fakeSweep(uint32_t center, uint32_t step)
 {
     static const int16_t skirt[] = { 0, -14, -26, -34 };
+    static unsigned calls;
 
     memset(&sweep, 0, sizeof(sweep));
     sweep.center = center;
     sweep.step = step;
     sweep.count = 12;
+    /* Noise as the C62 reads it: about -114 dBm, jumping a few dB from
+     * point to point and sweep to sweep */
+    calls++;
     for (int i = 0; i < SPECTRUM_BINS; i++)
-        sweep.rssi[i] = (int16_t)(-127 + (i * 7 % 5));
+        sweep.rssi[i] = (int16_t)(-118 + ((i * 37 + calls * 13) % 9));
     for (int k = -3; k <= 3; k++) {
         int a = 70 + k, b = 30 + k, d = (k < 0) ? -k : k;
         if (-68 + skirt[d] > sweep.rssi[a])
@@ -817,9 +833,11 @@ static const char *bcastDigits = "";
 
 /* FM scan shown on the next scenes: 0 off, 1 scanning, 2 paused */
 static int scanShown;
+static bool dwHold; /* Dual-Watch stopped on its frequency */
 /* The spectrum view shown */
 static uint32_t specCenter;
 static uint8_t specZoom;
+static const char *specTyped = "";
 
 /* Memory channel number being typed, drawn on the next scene */
 static uint16_t chEntry;
@@ -870,8 +888,10 @@ static void draw(const char *name, enum screen screen)
     ui.scan_on = scanShown != 0;
     ui.scan_stopped = scanShown == 2;
     ui.scan_dir = 1;
+    ui.dw.phase = dwHold ? DW_HOLD : DW_IDLE;
     ui.spec_center = specCenter;
     ui.spec_zoom = specZoom;
+    strncpy(ui.spec_digits, specTyped, sizeof(ui.spec_digits) - 1);
     if (screen == SCREEN_MEM)
         _ui_drawMainMEM(&ui);
     else if (screen == SCREEN_RECENT)
@@ -1312,15 +1332,54 @@ static void fmScenes(void)
     scene("fm-7d-scan-paused", true);
     scanShown = 0;
 
+    /* Dual-Watch on, then stopped on 462.5625 with a signal there */
+    last_state.settings.dwEnabled = 1;
+    last_state.settings.dwFreq = 462562500;
+    scene("fm-7e-dual-watch", false);
+    last_state.watchHz = 462562500;
+    dwHold = true;
+    fmRxOpen = true;
+    last_state.rssi = -70;
+    scene("fm-7f-dual-watch-heard", true);
+    fmRxOpen = false;
+    dwHold = false;
+    last_state.watchHz = 0;
+    last_state.settings.dwEnabled = 0;
+    last_state.settings.dwFreq = 0;
+    last_state.rssi = -124;
+
     /* Spectrum: 1 MHz around 146.520, then zoomed out, then the first
      * sweep not done yet */
     specCenter = 146520000;
     specZoom = SPECTRUM_ZOOM_START;
+    /* Earlier sweeps for the waterfall: the strong signal steady, the weak
+     * one keyed now and then, a short burst at the left */
+    for (int k = 0; k < 24; k++) {
+        static ui_state_t u;
+        fakeSweep(specCenter, _ui_spectrumStep(specZoom));
+        sweep.count = (uint32_t)(k + 1);
+        if ((k / 4) % 2 == 0)
+            for (int b = 28; b <= 32; b++)
+                sweep.rssi[b] = (int16_t)(-118 + (b * 5 % 7));
+        if (k >= 6 && k < 9)
+            sweep.rssi[12] = -80;
+        memset(&u, 0, sizeof(u));
+        u.spec_center = specCenter;
+        u.spec_zoom = specZoom;
+        _ui_drawSpectrum(&u);
+    }
     fakeSweep(specCenter, _ui_spectrumStep(specZoom));
+    sweep.count = 25;
     draw("fm-8-spectrum", SCREEN_SPECTRUM);
     specZoom = SPECTRUM_ZOOM_START + 2;
     fakeSweep(specCenter, _ui_spectrumStep(specZoom));
     draw("fm-8b-spectrum-wide", SCREEN_SPECTRUM);
+    specZoom = SPECTRUM_ZOOM_START;
+    fakeSweep(specCenter, _ui_spectrumStep(specZoom));
+    sweep.count = 25;
+    specTyped = "4627";
+    draw("fm-8d-spectrum-typing", SCREEN_SPECTRUM);
+    specTyped = "";
     memset(&sweep, 0, sizeof(sweep));
     draw("fm-8c-spectrum-sweeping", SCREEN_SPECTRUM);
 
@@ -1478,6 +1537,74 @@ static void p25CallEvent(enum p25CallWhat what, uint32_t dst, uint32_t src,
 
 /** P25: listening, a carrier, a call, encrypted, a control channel with a
  *  Phase 2 grant, a call followed from it */
+/* D-STAR and YSF: listening, a call through a repeater with its message,
+ * a YSF call with its DG-ID */
+static void dvScenes(void)
+{
+    long long now = getTick();
+    char savedName[sizeof(last_state.channel.name)];
+    struct dvStatus dv;
+
+    strcpy(savedName, last_state.channel.name);
+    last_state.channel.mode = OPMODE_DSTAR;
+    last_state.channel.rx_frequency = 145670000;
+    last_state.channel.tx_frequency = 145670000;
+    strcpy(last_state.channel.name, "VE3TWR B");
+    last_state.channel_index = 130;
+
+    dvStatus_reset(OPMODE_DSTAR, 145670000);
+    last_state.rssi = -127;
+    scene("dstar-1-listening", false);
+
+    memset(&dv, 0, sizeof(dv));
+    dv.mode = OPMODE_DSTAR;
+    dv.locked = true;
+    dv.call.active = true;
+    dv.call.start = now - 9000;
+    dv.call.last = now;
+    strcpy(dv.call.src, "VE3XYZ/ID51");
+    strcpy(dv.call.dst, "CQCQCQ");
+    strcpy(dv.call.rpt1, "VE3TWR B");
+    strcpy(dv.call.rpt2, "VE3TWR G");
+    strcpy(dv.call.text, "Sam in Toronto");
+    dvStatus_set(&dv);
+    last_state.rssi = -85;
+    scene("dstar-2-call", true);
+
+    dv.call.active = false;
+    dv.call.last = now - 40000;
+    dvStatus_set(&dv);
+    scene("dstar-3-last-heard", false);
+
+    last_state.channel.mode = OPMODE_YSF;
+    last_state.channel.rx_frequency = 446500000;
+    strcpy(last_state.channel.name, "YSF Simplex");
+    memset(&dv, 0, sizeof(dv));
+    dv.mode = OPMODE_YSF;
+    dv.locked = true;
+    dv.call.active = true;
+    dv.call.start = now - 4000;
+    dv.call.last = now;
+    strcpy(dv.call.src, "VA3ABC");
+    strcpy(dv.call.dst, "ALL");
+    dv.call.dgid = 0;
+    dvStatus_set(&dv);
+    scene("ysf-1-call", true);
+
+    /* Transmitting in Y, then in S (C62_DV_TX) */
+    strcpy(last_state.settings.callsign, "VA3JKZ");
+    pttStatus = true;
+    scene("ysf-2-tx", true);
+    last_state.channel.mode = OPMODE_DSTAR;
+    strcpy(last_state.channel.name, "VE3TWR B");
+    scene("dstar-4-tx", true);
+    pttStatus = false;
+
+    dvStatus_reset(0, 0);
+    last_state.channel.mode = OPMODE_FM;
+    strcpy(last_state.channel.name, savedName);
+}
+
 static void p25Scenes(void)
 {
     channel_t saved = last_state.channel;
@@ -1649,6 +1776,12 @@ static void dmrScenes(void)
     dmrCallEvent(DMR_CALL_START, 1, 3020, 3021234, true, false, false,
                  now - 14000);
     scene("dmr-3-group-call", false);
+    memset(&ev, 0, sizeof(ev));
+    ev.type = DMR_EV_ALIAS;
+    ev.u.alias.slot = 1;
+    ev.u.alias.text = "VE3XYZ Sam";
+    dmrEvent(&ev, now - 1000);
+    scene("dmr-3b-talker-alias", false);
     dmrCallEvent(DMR_CALL_END, 1, 3020, 3021234, true, false, false,
                  now - 9000);
 
@@ -1971,6 +2104,20 @@ static void menuScenes(void)
     menu("menu-05b-radio-modes", _ui_drawSettingsRadio, R_MODE_DMR - 2);
     last_state.settings.modesOff = 0;
 #endif
+#ifdef CONFIG_SCAN
+    /* Range scan from 462.5500 to 462.7250, Dual-Watch on 146.5200 */
+    last_state.settings.scanRangeLo = 462550000;
+    last_state.settings.scanRangeHi = 462725000;
+    last_state.settings.scanRangeStep = 8;
+    last_state.settings.dwEnabled = 1;
+    last_state.settings.dwFreq = 146520000;
+    menu("menu-05c-radio-scan", _ui_drawSettingsRadio, R_SCAN_LO - 2);
+    last_state.settings.scanRangeLo = 0;
+    last_state.settings.scanRangeHi = 0;
+    last_state.settings.scanRangeStep = 0;
+    last_state.settings.dwEnabled = 0;
+    last_state.settings.dwFreq = 0;
+#endif
     menu("menu-06-m17", _ui_drawSettingsM17, 0);
     /* FM settings on a repeater channel with a tone */
     channel_t before = last_state.channel;
@@ -2028,6 +2175,15 @@ static void menuScenes(void)
     last_state.channel.fm.rxToneEn = 1;
     last_state.channel.fm.txTone = 0; /* the only tone of this file */
     menu("menu-12b-shortcuts-fm", macroMenu, 0);
+
+    /* D-STAR: the mode name and, with transmit, the power */
+    last_state.channel.mode = OPMODE_DSTAR;
+    menu("menu-12c-shortcuts-dstar", macroMenu, 0);
+    /* DMR: the colour code sent on 2-/+3, the timeslot on 4 */
+    last_state.channel.mode = OPMODE_DMR;
+    last_state.settings.dmrTxCc = 4;
+    menu("menu-12d-shortcuts-dmr", macroMenu, 0);
+    last_state.settings.dmrTxCc = 0;
     last_state.channel = saved;
 }
 
@@ -2089,9 +2245,19 @@ static void fastCopyReadScenes(void)
     fastCopy.state = FAST_COPY_FREQ;
     fastCopy.mode = OPMODE_DMR;
     fastCopy.sweepHz = 452375000;
+    fastCopy.bestRssi = -104;
+    fastCopy.bestHz = 459025000;
+    fastCopy.percent = 37;
     draw("dmr-8-fast-copy-search", SCREEN_FAST_COPY);
     fastCopy.timedOut = true;
     draw("dmr-8b-fast-copy-search-none", SCREEN_FAST_COPY);
+    fastCopy.timedOut = false;
+    fastCopy.fine = true;
+    fastCopy.bestRssi = -38;
+    fastCopy.bestHz = 462700000;
+    fastCopy.percent = 100;
+    fastCopy.sweepHz = 462690000;
+    draw("dmr-8c-fast-copy-narrowing", SCREEN_FAST_COPY);
 
     memset(&fastCopy, 0, sizeof(fastCopy));
     fastCopyReadOn = true;
@@ -2099,7 +2265,10 @@ static void fastCopyReadScenes(void)
     fastCopyReadMode = OPMODE_DMR;
     fastCopyReadHz = 446081250;
     dmrStatus_reset(fastCopyReadHz);
+    fastCopyTryN = 2;
+    fastCopyTryOf = 5;
     draw("dmr-9-fast-copy-reading", SCREEN_FAST_COPY);
+    fastCopyTryOf = 0;
     dmrCallEvent(DMR_CALL_START, 1, 3020, 3021234, true, false, false,
                  now - 1000);
     draw("dmr-9b-fast-copy-read", SCREEN_FAST_COPY);
@@ -2184,6 +2353,7 @@ int main(int argc, char *argv[])
     dmrScenes();
     nxdnScenes();
     p25Scenes();
+    dvScenes();
     fastCopyReadScenes();
     menuScenes();
     if (tetraIds_filterCount() > 1)

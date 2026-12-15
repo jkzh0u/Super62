@@ -2684,6 +2684,14 @@ static const char *_ui_frameModeName(uint8_t mode)
         case OPMODE_P25:
             return "P25";
 #endif
+#ifdef CONFIG_DSTAR
+        case OPMODE_DSTAR:
+            return "D-STAR";
+#endif
+#ifdef CONFIG_YSF
+        case OPMODE_YSF:
+            return "YSF";
+#endif
         default:
             return "";
     }
@@ -3845,6 +3853,9 @@ extern void _ui_drawNxdnMain(ui_state_t *ui_state, bool memory);
 #ifdef CONFIG_P25_RX
 extern void _ui_drawP25Main(ui_state_t *ui_state, bool memory);
 #endif
+#if defined(CONFIG_DSTAR) || defined(CONFIG_YSF)
+extern void _ui_drawDvMain(ui_state_t *ui_state, bool memory);
+#endif
 
 /**
  * Main screens drawn by ui_modes.c: FM, M17 and DMR.
@@ -3873,6 +3884,12 @@ static bool _ui_drawModeMain(ui_state_t *ui_state, bool memory)
         #ifdef CONFIG_P25_RX
         case OPMODE_P25:
             _ui_drawP25Main(ui_state, memory);
+            return true;
+        #endif
+        #if defined(CONFIG_DSTAR) || defined(CONFIG_YSF)
+        case OPMODE_DSTAR:
+        case OPMODE_YSF:
+            _ui_drawDvMain(ui_state, memory);
             return true;
         #endif
         #if defined(CONFIG_UI_FM_SCREEN) && defined(CONFIG_M17)

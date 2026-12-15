@@ -131,6 +131,18 @@ void *ui_threadFunc(void *arg)
             // Enable Tx if channel allows it and we are in UI main screen
             rtx_cfg.txDisable = state.channel.rx_only || state.txDisable;
 
+#ifdef CONFIG_SCAN
+            // Dual-Watch looking at, or stopped on, its frequency
+            if (state.watchHz != 0) {
+                rtx_cfg.rxFrequency = state.watchHz;
+                rtx_cfg.txFrequency = state.watchHz;
+                rtx_cfg.rxToneEn = false;
+                rtx_cfg.txToneEn = false;
+                if (!state.watchTxOk)
+                    rtx_cfg.txDisable = true;
+            }
+#endif
+
             // Copy new M17 CAN, source and destination addresses
             rtx_cfg.can = state.settings.m17_can;
             rtx_cfg.canRxEn = state.settings.m17_can_rx;

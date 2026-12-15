@@ -1393,6 +1393,7 @@ tetra_log_test = executable('tetra_log_test',
 dmr_rx_test = executable('dmr_rx_test',
                          sources : ['openrtx/src/protocols/DMR/DmrFec.c',
                                     'openrtx/src/protocols/DMR/DmrDemod.c',
+                                    'openrtx/src/protocols/DMR/DmrAlias.c',
                                     'openrtx/src/protocols/DMR/DmrLink.c',
                                     'openrtx/src/protocols/DMR/DmrStatus.c',
                                     'openrtx/src/protocols/DMR/DmrVoice.c',
@@ -1483,6 +1484,44 @@ fast_copy_sweep_test = executable('fast_copy_sweep_test',
                                   sources : ['tests/unit/fast_copy_sweep.cpp'],
                                   kwargs  : unit_test_opts)
 
+# DMR talker alias
+dmr_alias_test = executable('dmr_alias_test',
+                            sources : ['openrtx/src/protocols/DMR/DmrAlias.c',
+                                       'tests/unit/dmr_alias.cpp'],
+                            kwargs  : unit_test_opts)
+
+# D-STAR receiver: header coding, GMSK bits, frames, slow data, late entry
+dstar_rx_test = executable('dstar_rx_test',
+                           sources : ['openrtx/src/protocols/conv.c',
+                                      'openrtx/src/protocols/DSTAR/DstarRx.c',
+                                      'tests/unit/dstar_rx.cpp'],
+                           kwargs  : unit_test_opts)
+
+# YSF receiver: FICH and data channels, C4FM from the discriminator
+ysf_rx_test = executable('ysf_rx_test',
+                         sources : ['openrtx/src/protocols/conv.c',
+                                    'openrtx/src/protocols/P25/P25Coding.c',
+                                    'openrtx/src/protocols/YSF/YsfDemod.c',
+                                    'openrtx/src/protocols/YSF/YsfLink.c',
+                                    'tests/unit/ysf_rx.cpp'],
+                         kwargs  : unit_test_opts)
+
+# D-STAR and YSF transmit: through their modulators into the receivers
+dv_tx_test = executable('dv_tx_test',
+                        sources : ['openrtx/src/protocols/conv.c',
+                                   'openrtx/src/protocols/DSTAR/DstarRx.c',
+                                   'openrtx/src/protocols/P25/P25Coding.c',
+                                   'openrtx/src/protocols/YSF/YsfDemod.c',
+                                   'openrtx/src/protocols/YSF/YsfLink.c',
+                                   'openrtx/src/protocols/DV/DvTx.c',
+                                   'tests/unit/dv_tx.cpp'],
+                        kwargs  : unit_test_opts)
+
+# Range scan and Dual-Watch
+scan_watch_test = executable('scan_watch_test',
+                             sources : ['tests/unit/scan_watch.cpp'],
+                             kwargs  : unit_test_opts)
+
 tetra_focus_test = executable('tetra_focus_test',
                               sources : ['openrtx/src/protocols/TETRA/TetraFocus.c',
                                          'tests/unit/tetra_focus.cpp'],
@@ -1545,6 +1584,11 @@ test('P25 Receive Test',     p25_rx_test)
 test('P25 Transmit Test',    p25_tx_test)
 test('Fast Copy IDs Test',  fast_copy_ids_test)
 test('Fast Copy Sweep Test', fast_copy_sweep_test)
+test('Scan Watch Test', scan_watch_test)
+test('DMR Talker Alias Test', dmr_alias_test)
+test('D-STAR Receiver Test', dstar_rx_test)
+test('YSF Receiver Test',    ysf_rx_test)
+test('D-STAR and YSF Transmit Test', dv_tx_test)
 test('NXDN Scrambler Test',  nxdn_crypt_test)
 test('DMR Basic Privacy Test', dmr_bp_test)
 test('Keyring Test',         keyring_test)

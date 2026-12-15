@@ -127,7 +127,32 @@ struct chlistChannel {
     uint8_t rxTone;
     uint8_t txTone;
     uint8_t toneFlags; /**< CHLIST_RX_DCS... */
+    uint16_t spare;    /**< P25: the radio ID's high 16 bits (below) */
 };
+
+/*
+ * A P25 channel that transmits (P25_CHANNEL(..., TX, tg, id)) may have its
+ * own talkgroup, in rxTone (low byte) and txTone (high byte), and radio ID,
+ * in toneFlags (low byte) and spare (high 16 bits). 0: Settings > P25's.
+ */
+
+/** A channel's mode for P mode (OPMODE_P25 in rtx.h, as chlist.py) */
+#define CHLIST_MODE_P25 6
+
+/** Channel names compared up to this many characters (CPS_STR_SIZE) */
+#define CHLIST_NAME_CMP 32
+
+/**
+ * The talkgroup and radio ID of the list's P25 channel of this name and
+ * frequency, if it has its own.
+ *
+ * @param name: the channel's name (state.channel.name).
+ * @param hz: its frequency.
+ * @return false if there is no such channel or it has none: then the
+ *         settings' apply.
+ */
+bool chlist_p25ChannelTx(const char *name, uint32_t hz, uint16_t *tg,
+                         uint32_t *id);
 
 /* Tone flags of a channel: its tones are DCS codes, and inverted */
 #define CHLIST_RX_DCS 0x01
@@ -203,6 +228,17 @@ size_t chlist_dmrCount(void);
  * @return false past the last one.
  */
 bool chlist_dmrContact(size_t i, uint32_t *id, const char **name);
+
+/**
+ * Any name of the list (DMR_ID, NXDN_ID, P25_TG) by index, in table order.
+ *
+ * @param i: 0 onwards.
+ * @param key: destination, the ID with its type bits (CHLIST_NXDN_NAME,
+ *             CHLIST_P25_NAME and the P25 flags above them).
+ * @param name: destination, its name.
+ * @return false past the last one.
+ */
+bool chlist_nameAt(size_t i, uint32_t *key, const char **name);
 
 /**
  * The privacy key of a DMR channel.

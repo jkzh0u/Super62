@@ -53,6 +53,13 @@ typedef struct {
     bool restore_eflash;
     bool txDisable;
     uint8_t step_index;
+#ifdef CONFIG_SCAN
+    // Dual-Watch (core/scan_watch.h): while not 0, the radio is on this
+    // frequency instead of the channel's, no tones; txOk: PTT may transmit
+    // there (something was heard)
+    uint32_t watchHz;
+    bool watchTxOk;
+#endif
 #ifdef CONFIG_TETRA
     // T mode: main carrier of the cell received last, Hz, 0 if none since
     // the channel was picked. Stored as the VFO, so that the radio starts on

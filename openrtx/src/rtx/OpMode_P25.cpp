@@ -779,6 +779,18 @@ static bool txBegin(const rtxStatus_t *rtx)
     txNac = rx.p1.nacKnown ? rx.p1.nac : (uint16_t)C62_P25_TX_NAC;
     txTg = p25Tx_talkgroup(state.settings.p25TxTg);
     txSrc = p25Tx_radioId(state.settings.p25TxId);
+#ifdef CONFIG_CHLIST
+    /* A list channel with its own (P25_CHANNEL(..., TX, tg, id)) */
+    {
+        uint16_t chTg;
+        uint32_t chId;
+        if (chlist_p25ChannelTx(state.channel.name,
+                                state.channel.rx_frequency, &chTg, &chId)) {
+            txTg = chTg;
+            txSrc = chId;
+        }
+    }
+#endif
     p25Tx_lcGroup(txTg, txSrc, 0, txLc);
     memset(&txCrypt, 0, sizeof(txCrypt));
     txCrypt.algId = P25_ALG_CLEAR;

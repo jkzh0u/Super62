@@ -383,6 +383,11 @@ static void onEvent(void *user, const struct dmrEvent *ev)
             }
             break;
         }
+        case DMR_EV_ALIAS:
+            DLOG("dmr TS%u talker alias \"%s\"", ev->u.alias.slot,
+                 ev->u.alias.text);
+            break;
+
         case DMR_EV_DATA:
             if (ev->u.data.dataType == DMR_DT_CSBK && ev->u.data.crcOk)
                 DLOG("dmr TS%u CC%u CSBK opcode %u", ev->u.data.slot,

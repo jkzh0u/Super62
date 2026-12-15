@@ -40,6 +40,9 @@
 #define CONFIG_DMR_TX
 #define CONFIG_NXDN_RX
 #define CONFIG_P25_RX
+#define CONFIG_DSTAR
+#define CONFIG_YSF
+#define CONFIG_DV_TX
 #define CONFIG_TETRA_LOG
 #define CONFIG_TETRA_AFC
 #define CONFIG_BAT_LIION

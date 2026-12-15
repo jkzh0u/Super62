@@ -328,7 +328,28 @@ bool chlist_channel(size_t i, struct chlistChannel *out)
     out->rxTone = r[15];
     out->txTone = r[16];
     out->toneFlags = r[17]; /* 0 in images from before DCS */
+    out->spare = (uint16_t)(r[18] | (r[19] << 8)); /* 0 in older images */
     return true;
+}
+
+bool chlist_p25ChannelTx(const char *name, uint32_t hz, uint16_t *tg,
+                         uint32_t *id)
+{
+    if (name == NULL || name[0] == '\0')
+        return false;
+    for (size_t i = 0; i < nChannels; i++) {
+        struct chlistChannel c;
+        if (!chlist_channel(i, &c) || c.mode != CHLIST_MODE_P25 || c.rxHz != hz
+            || strncmp(c.name, name, CHLIST_NAME_CMP) != 0)
+            continue;
+        uint16_t t = (uint16_t)(c.rxTone | (c.txTone << 8));
+        if (t == 0)
+            return false;
+        *tg = t;
+        *id = (uint32_t)c.toneFlags | ((uint32_t)c.spare << 8);
+        return true;
+    }
+    return false;
 }
 
 const char *chlist_filterName(size_t i)
@@ -401,6 +422,18 @@ bool chlist_dmrContact(size_t i, uint32_t *id, const char **name)
         }
     }
     return false;
+}
+
+bool chlist_nameAt(size_t i, uint32_t *key, const char **name)
+{
+    uint32_t strAt = DMR_HEADER_SIZE + (uint32_t)nDmr * DMR_SIZE
+                   + (uint32_t)nDmrKeys * DMR_KEY_SIZE;
+    if (dmrImg == NULL || i >= nDmr)
+        return false;
+    const uint8_t *r = dmrImg + DMR_HEADER_SIZE + i * DMR_SIZE;
+    *key = rd32(r);
+    *name = (const char *)dmrImg + strAt + rd32(r + 4);
+    return true;
 }
 
 bool chlist_dmrKey(size_t channel, uint8_t key[5], uint8_t *keyId)

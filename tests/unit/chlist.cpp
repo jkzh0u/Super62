@@ -172,6 +172,12 @@ TEST_CASE("DMR contacts follow the channel list image", "[chlist]")
     REQUIRE(chlist_dmrContact(1, &cid, &cname));
     REQUIRE(cid == 7654321);
     REQUIRE_FALSE(chlist_dmrContact(2, &cid, &cname));
+    /* The same two through chlist_nameAt, which lists every type */
+    REQUIRE(chlist_nameAt(0, &cid, &cname));
+    REQUIRE(cid == 1234567);
+    REQUIRE(chlist_nameAt(1, &cid, &cname));
+    REQUIRE(std::strcmp(cname, "Radio Two") == 0);
+    REQUIRE_FALSE(chlist_nameAt(2, &cid, &cname));
 
     uint8_t k[5], kid = 0;
     REQUIRE(chlist_dmrKey(2, k, &kid));

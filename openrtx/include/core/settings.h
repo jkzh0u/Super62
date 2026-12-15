@@ -46,6 +46,16 @@ enum batteryStyle
     BATTERY_PERCENT_IN_ICON = 3,
 };
 
+/** What the P1 key does (settings.p1Key) */
+enum p1Key
+{
+    P1_TORCH = 0,   // The torch on top of the radio
+    P1_HOLD,        // T mode: hold the talkgroup heard, or release it;
+                    // the torch in the other modes
+    P1_NONE,        // Nothing
+    P1_KEYS
+};
+
 typedef struct
 {
     uint8_t brightness;           // Display brightness
@@ -163,8 +173,44 @@ typedef struct
     /* P25 transmission, in every build; zero means the built-in one */
     uint16_t p25TxTg;             // Talkgroup called, 0 the built-in one
     uint32_t p25TxId;             // This radio's ID, 0 the built-in one
+    /* Range scan and Dual-Watch (core/scan_watch.h), zero (off) as before
+     * they were added */
+    uint32_t scanRangeLo;         // VFO scan from, Hz; 0: the band's start
+    uint32_t scanRangeHi;         // VFO scan to, Hz; 0: the band's end
+    uint8_t  scanRangeStep;       // VFO scan step: freq_steps[n - 1], 0 the
+                                  // VFO's own
+    uint8_t  dwEnabled;           // Dual-Watch on
+    uint32_t dwFreq;              // Dual-Watch frequency, Hz; 0 none
+    /* Modes 8 and up turned off (YSF), zero (all on) as before it was
+     * added: modesOff holds modes 0 to 7 */
+    uint8_t  modesOff2;           // Bit (1 << (mode - 8))
+    /* The P1 key, zero (the torch) as before it was added */
+    uint8_t  p1Key;               // enum p1Key
 }
 __attribute__((packed)) settings_t;
+
+/** Whether a mode is turned off (modesOff, modesOff2) */
+static inline bool settings_modeOff(const settings_t *s, uint8_t mode)
+{
+    if (mode < 8)
+        return (s->modesOff >> mode) & 1;
+    if (mode < 16)
+        return (s->modesOff2 >> (mode - 8)) & 1;
+    return false;
+}
+
+/** Turn a mode off or on (modesOff, modesOff2) */
+static inline void settings_setModeOff(settings_t *s, uint8_t mode, bool off)
+{
+    uint8_t *bits = (mode < 8) ? &s->modesOff : &s->modesOff2;
+    uint8_t bit = (uint8_t)(1u << (mode & 7));
+    if (mode >= 16)
+        return;
+    if (off)
+        *bits |= bit;
+    else
+        *bits &= (uint8_t)~bit;
+}
 
 
 static const settings_t default_settings =

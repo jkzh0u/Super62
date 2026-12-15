@@ -482,6 +482,19 @@ int _ui_getRadioEntryName(char *buf, uint8_t max_len, uint8_t index)
     return 0;
 }
 
+#ifdef CONFIG_SCAN
+/** A frequency of Settings > Radio in MHz (462.5625), or what 0 means */
+static void _ui_menuFreq(char *buf, uint8_t max_len, uint32_t hz,
+                         const char *none)
+{
+    if (hz == 0)
+        sniprintf(buf, max_len, "%s", none);
+    else
+        sniprintf(buf, max_len, "%lu.%04lu", (unsigned long)(hz / 1000000),
+                  (unsigned long)(hz % 1000000 / 100));
+}
+#endif
+
 int _ui_getRadioValueName(char *buf, uint8_t max_len, uint8_t index)
 {
     if(index >= _ui_radioRows(last_state.ui_screen))
@@ -490,10 +503,25 @@ int _ui_getRadioValueName(char *buf, uint8_t max_len, uint8_t index)
 
     switch(index)
     {
+        case R_CALLSIGN:
+            sniprintf(buf, max_len, "%s",
+                      (last_state.settings.callsign[0] != '\0')
+                          ? last_state.settings.callsign : "-");
+            return 0;
 #ifdef CONFIG_SPK_BOOST
         case R_SPK_BOOST:
             sniprintf(buf, max_len, "%u", (last_state.settings.spkBoost % 3) + 1);
             return 0;
+#endif
+#ifdef CONFIG_TORCH
+        case R_P1_KEY:
+        {
+            static const char *const p1Names[P1_KEYS] = {"Torch", "TG hold",
+                                                         "Nothing"};
+            sniprintf(buf, max_len, "%s",
+                      p1Names[last_state.settings.p1Key % P1_KEYS]);
+            return 0;
+        }
 #endif
 #ifdef CONFIG_ROGER_BEEP
         case R_TALK_PERMIT:
@@ -534,6 +562,37 @@ int _ui_getRadioValueName(char *buf, uint8_t max_len, uint8_t index)
                       names[(r < SCAN_RESUME_NUM) ? r : 0]);
             return 0;
         }
+        case R_SCAN_LO:
+            _ui_menuFreq(buf, max_len, last_state.settings.scanRangeLo,
+                         "Band start");
+            return 0;
+        case R_SCAN_HI:
+            _ui_menuFreq(buf, max_len, last_state.settings.scanRangeHi,
+                         "Band end");
+            return 0;
+        case R_SCAN_STEP: {
+            uint8_t n = last_state.settings.scanRangeStep;
+            if ((n == 0) || (n > n_freq_steps)) {
+                sniprintf(buf, max_len, "VFO step");
+            } else {
+                uint32_t st = freq_steps[n - 1];
+                if (st % 1000 == 0)
+                    sniprintf(buf, max_len, "%lu kHz",
+                              (unsigned long)(st / 1000));
+                else
+                    sniprintf(buf, max_len, "%lu.%02lu kHz",
+                              (unsigned long)(st / 1000),
+                              (unsigned long)(st % 1000 / 10));
+            }
+            return 0;
+        }
+        case R_DW:
+            sniprintf(buf, max_len, "%s",
+                      last_state.settings.dwEnabled ? "On" : "Off");
+            return 0;
+        case R_DW_FREQ:
+            _ui_menuFreq(buf, max_len, last_state.settings.dwFreq, "Not set");
+            return 0;
 #endif
         default:
             break;
@@ -543,8 +602,8 @@ int _ui_getRadioValueName(char *buf, uint8_t max_len, uint8_t index)
     uint8_t mode = _ui_radioItemMode(index);
     if(mode != OPMODE_NONE)
     {
-        sniprintf(buf, max_len, "%s", (last_state.settings.modesOff
-                                       & (1u << mode)) ? "Off" : "On");
+        sniprintf(buf, max_len, "%s",
+                  settings_modeOff(&last_state.settings, mode) ? "Off" : "On");
         return 0;
     }
 
@@ -621,10 +680,6 @@ int _ui_getM17ValueName(char *buf, uint8_t max_len, uint8_t index)
 
     switch(index)
     {
-        case M17_CALLSIGN:
-            sniprintf(buf, max_len, "%s", last_state.settings.callsign);
-            break;
-
         case M17_METATEXT:
             // limit display to 8 characters
             if (strlen(last_state.settings.M17_meta_text) > 7)
@@ -1933,15 +1988,78 @@ static int _ui_getChannelOfModeName(char *buf, uint8_t max_len, uint8_t index)
     return 0;
 }
 
+#if defined(CONFIG_CHLIST) && defined(CONFIG_DMR_RX)
+/**
+ * A contact of the channel list for a mode, the talkgroups transmit can
+ * call: in P mode the P25 talkgroups (P25_TG), in N mode the NXDN names
+ * (NXDN_ID), else the DMR contacts.
+ *
+ * @param mode: the mode in use.
+ * @param index: 0 onwards, among that mode's.
+ * @param tg: destination, the talkgroup or ID.
+ * @param name: destination, its name.
+ * @return false past the last one.
+ */
+bool _ui_contactAt(uint8_t mode, uint8_t index, uint32_t *tg,
+                   const char **name)
+{
+    uint32_t want = (mode == OPMODE_P25)  ? CHLIST_P25_NAME :
+                    (mode == OPMODE_NXDN) ? CHLIST_NXDN_NAME :
+                                            0;
+    uint32_t id;
+    uint8_t n = 0;
+
+    /* Talkgroups only mean something in D, N and P */
+    if ((mode != OPMODE_DMR) && (mode != OPMODE_NXDN) && (mode != OPMODE_P25))
+        return false;
+
+    /* All the list's names: DMR_ID, and NXDN_ID / P25_TG by their type bits
+     * (chlist_dmrContact() gives only the DMR ones) */
+    for (size_t i = 0; chlist_nameAt(i, &id, name); i++) {
+        if ((id & (CHLIST_P25_NAME | CHLIST_NXDN_NAME)) != want)
+            continue;
+        if (n++ == index) {
+            *tg = (want == 0) ? (id & 0xFFFFFFu) : (id & 0xFFFFu);
+            return true;
+        }
+    }
+    return false;
+}
+
+/** @return the talkgroup transmit calls in a mode now */
+static uint32_t _ui_txTalkgroup(uint8_t mode)
+{
+    switch (mode) {
+#ifdef CONFIG_DMR_TX
+        case OPMODE_DMR:
+            return dmrTx_talkgroup(last_state.settings.dmrTxTg);
+#endif
+#ifdef CONFIG_NXDN_TX
+        case OPMODE_NXDN:
+            return nxdnTx_talkgroup(last_state.settings.nxdnTxTg);
+#endif
+#ifdef CONFIG_P25_TX
+        case OPMODE_P25:
+            return p25Tx_talkgroup(last_state.settings.p25TxTg);
+#endif
+        default:
+            return 0;
+    }
+}
+#endif
+
 int _ui_getContactName(char *buf, uint8_t max_len, uint8_t index)
 {
 #if defined(CONFIG_CHLIST) && defined(CONFIG_DMR_RX)
-    /* The DMR contacts of the channel list: name and ID */
-    uint32_t id;
+    /* The channel list's talkgroups of the mode in use: name and number,
+     * marked if transmit calls it */
+    uint8_t mode = last_state.channel.mode;
+    uint32_t tg;
     const char *name;
-    if (!chlist_dmrContact(index, &id, &name))
+    if (!_ui_contactAt(mode, index, &tg, &name))
         return -1;
-    sniprintf(buf, max_len, "%s  %lu", name, (unsigned long)id);
+    sniprintf(buf, max_len, "%s%s  %lu", (tg == _ui_txTalkgroup(mode)) ?
+              "> " : "", name, (unsigned long)tg);
     return 0;
 #else
     contact_t contact;
@@ -2047,6 +2165,25 @@ void _ui_drawMenuContacts(ui_state_t* ui_state)
     // Print "Contacts" on top bar
     gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
               color_white, currentLanguage->contacts);
+    char first[2];
+    if (_ui_getContactName(first, sizeof(first), 0) < 0) {
+        /* Nothing to list: say why, not a blank screen */
+#if defined(CONFIG_CHLIST) && defined(CONFIG_DMR_RX)
+        uint8_t mode = last_state.channel.mode;
+        bool tgMode = (mode == OPMODE_DMR) || (mode == OPMODE_NXDN) ||
+                      (mode == OPMODE_P25);
+#else
+        bool tgMode = true;
+#endif
+        point_t p1 = {0, (int16_t)(CONFIG_SCREEN_HEIGHT * 2 / 5)};
+        point_t p2 = {0, (int16_t)(CONFIG_SCREEN_HEIGHT * 3 / 5)};
+        gfx_print(p1, layout.menu_font, TEXT_ALIGN_CENTER, color_white,
+                  "No talkgroups");
+        gfx_print(p2, FONT_SIZE_6PT, TEXT_ALIGN_CENTER, color_grey,
+                  tgMode ? "None in the channel list for this mode"
+                         : "Contacts list D, N and P talkgroups");
+        return;
+    }
     // Print contact entries
     _ui_drawMenuList(ui_state->menu_selected, _ui_getContactName);
 }
@@ -2373,23 +2510,6 @@ void _ui_drawSettingsM17(ui_state_t* ui_state)
     // Print "M17 Settings" on top bar
     gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
               color_white, currentLanguage->m17settings);
-    if((ui_state->edit_mode) && (ui_state->menu_selected == M17_CALLSIGN))
-    {
-        uint16_t rect_width = CONFIG_SCREEN_WIDTH - (layout.horizontal_pad * 2);
-        uint16_t rect_height = (CONFIG_SCREEN_HEIGHT - (layout.top_h + layout.bottom_h))/2;
-        point_t rect_origin = {(CONFIG_SCREEN_WIDTH - rect_width) / 2,
-                               (CONFIG_SCREEN_HEIGHT - rect_height) / 2};
-
-        gfx_printLine(1, 4, layout.top_h, CONFIG_SCREEN_HEIGHT - layout.bottom_h,
-                    layout.horizontal_pad, layout.menu_font,
-                    TEXT_ALIGN_LEFT, color_white, currentLanguage->callsign);
-        gfx_drawRect(rect_origin, rect_width, rect_height, color_white, false);
-        // Print M17 callsign being typed
-        gfx_printLine(1, 1, layout.top_h, CONFIG_SCREEN_HEIGHT - layout.bottom_h,
-                      layout.horizontal_pad, layout.input_font,
-                      TEXT_ALIGN_CENTER, color_white, ui_state->new_callsign);
-    }
-    else
     if((ui_state->edit_meta_text) && (ui_state->menu_selected == M17_METATEXT))
     {
         const uint8_t BOX_PAD = 2;
@@ -2693,6 +2813,23 @@ void _ui_drawSettingsRadio(ui_state_t* ui_state)
                       layout.horizontal_pad, layout.input_font,
                       TEXT_ALIGN_CENTER, color_white, "%s%cHz", buf, prefix);
     }
+    else if (!repeater && (ui_state->edit_mode) &&
+             (_ui_radioItemAt(SETTINGS_RADIO, ui_state->menu_selected) ==
+              R_CALLSIGN))
+    {
+        uint16_t rect_width = CONFIG_SCREEN_WIDTH - (layout.horizontal_pad * 2);
+        uint16_t rect_height = (CONFIG_SCREEN_HEIGHT - (layout.top_h + layout.bottom_h))/2;
+        point_t rect_origin = {(CONFIG_SCREEN_WIDTH - rect_width) / 2,
+                               (CONFIG_SCREEN_HEIGHT - rect_height) / 2};
+
+        gfx_printLine(1, 4, layout.top_h, CONFIG_SCREEN_HEIGHT - layout.bottom_h,
+                    layout.horizontal_pad, layout.menu_font,
+                    TEXT_ALIGN_LEFT, color_white, currentLanguage->callsign);
+        gfx_drawRect(rect_origin, rect_width, rect_height, color_white, false);
+        gfx_printLine(1, 1, layout.top_h, CONFIG_SCREEN_HEIGHT - layout.bottom_h,
+                      layout.horizontal_pad, layout.input_font,
+                      TEXT_ALIGN_CENTER, color_white, ui_state->new_callsign);
+    }
     else
     {
         // Print radio settings entries
@@ -2846,14 +2983,22 @@ static bool _ui_drawMacroGrid(ui_state_t *ui_state)
     // whether the side key is held or latched
     const channel_t *ch = &last_state.channel;
     bool fm = (ch->mode == OPMODE_FM);
-    // Power for the modes that transmit: T and NXDN only receive, DMR
-    // transmits in its own build
+    // Power for the modes that transmit: T only receives
     bool tx = fm;
 #ifdef CONFIG_M17
     tx = tx || (ch->mode == OPMODE_M17);
 #endif
 #ifdef CONFIG_DMR_TX
     tx = tx || (ch->mode == OPMODE_DMR);
+#endif
+#ifdef CONFIG_NXDN_TX
+    tx = tx || (ch->mode == OPMODE_NXDN);
+#endif
+#ifdef CONFIG_P25_TX
+    tx = tx || (ch->mode == OPMODE_P25);
+#endif
+#ifdef CONFIG_DV_TX
+    tx = tx || (ch->mode == OPMODE_DSTAR) || (ch->mode == OPMODE_YSF);
 #endif
     // 4: the width in FM, the timeslot shown in DMR
     bool dmr = (ch->mode == OPMODE_DMR);
@@ -2868,6 +3013,38 @@ static bool _ui_drawMacroGrid(ui_state_t *ui_state)
 
     uint16_t t = ctcss_tone[ch->fm.txTone];
     sniprintf(tone, sizeof(tone), "%u.%u", t / 10, t % 10);
+    // 1: the tone on or off in FM; in DMR the colour code received, any or
+    // one
+    const char *key1 = "tone";
+    const char *val1 =
+        _ui_getToneEnabledString(ch->fm.txToneEn, ch->fm.rxToneEn, false);
+    char rxcc[8] = "";
+    bool cc1 = false;
+#ifdef CONFIG_DMR_RX
+    if(ch->mode == OPMODE_DMR)
+    {
+        cc1  = true;
+        key1 = "rx cc";
+        if(last_state.settings.dmrColourCode == 0)
+            sniprintf(rxcc, sizeof(rxcc), "Any");
+        else
+            sniprintf(rxcc, sizeof(rxcc), "CC%u",
+                      last_state.settings.dmrColourCode - 1);
+        val1 = rxcc;
+    }
+#endif
+    // 2-/+3: the tone in FM, the colour code sent in DMR
+    const char *key2 = "tone";
+    bool cc = false;
+#ifdef CONFIG_DMR_TX
+    if(ch->mode == OPMODE_DMR)
+    {
+        cc   = true;
+        key2 = "tx cc";
+        sniprintf(tone, sizeof(tone), "CC%u",
+                  dmrTx_colourCode(last_state.settings.dmrTxCc));
+    }
+#endif
     sniprintf(width, sizeof(width), "%s",
               (ch->bandwidth == BW_25) ? "25k" : "12.5k");
 #ifdef CONFIG_DMR_RX
@@ -2909,6 +3086,12 @@ static bool _ui_drawMacroGrid(ui_state_t *ui_state)
 #ifdef CONFIG_TETRA
         case OPMODE_TETRA: mode = "TETRA"; break;
 #endif
+#ifdef CONFIG_DSTAR
+        case OPMODE_DSTAR: mode = "D-STAR"; break;
+#endif
+#ifdef CONFIG_YSF
+        case OPMODE_YSF:   mode = "YSF";   break;
+#endif
         default: break;
     }
 
@@ -2920,10 +3103,8 @@ static bool _ui_drawMacroGrid(ui_state_t *ui_state)
 
     const macroCell_t cells[] =
     {
-        {0, 0, 1, "1", NULL, "tone",
-         _ui_getToneEnabledString(ch->fm.txToneEn, ch->fm.rxToneEn, false),
-         fm, 0},
-        {1, 0, 2, "2-", "+3", "tone", tone, fm, 1},
+        {0, 0, 1, "1", NULL, key1, val1, fm || cc1, 0},
+        {1, 0, 2, "2-", "+3", key2, tone, fm || cc, 1},
         {0, 1, 1, "4", NULL, key4, width, fm || dmr, 3},
         {1, 1, 1, "5", NULL, "mode", mode, true, 4},
         {2, 1, 1, "6", NULL, "power", power, tx, 5},

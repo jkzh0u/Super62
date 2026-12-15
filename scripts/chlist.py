@@ -29,7 +29,14 @@ openrtx/include/protocols/TETRA/TetraIds.h:
     NXDN_ID(id, "Name")                            # an NXDN group or unit;
                                                    # then TF(ID) | ... for
                                                    # its filters
-    P25_CHANNEL("Name", frequency_hz)              # P25 Phase 1, receive only
+    P25_CHANNEL("Name", frequency_hz)              # P25 Phase 1, receive only;
+                                                   # then TX to transmit, and
+                                                   # tg, radio_id for its own
+    DSTAR_CHANNEL("Name", frequency_hz)            # D-STAR, receive only;
+                                                   # then TX to transmit
+    YSF_CHANNEL("Name", frequency_hz)              # Yaesu System Fusion,
+                                                   # receive only; then TX
+                                                   # to transmit
     P25_TG(tg, "Name")                             # a P25 talkgroup; also
                                                    # P25_SKIP | P25_ENC |
                                                    # P25_PRIORITY(n) | TF(ID)
@@ -59,7 +66,11 @@ on the traffic channels, and its scan passes over both. NXDN_ID names
 an NXDN talkgroup or unit (1 to 65535), as DMR_ID does for DMR: kept with
 the DMR names, apart from them (bit 24 set). P25_CHANNEL is a P25 Phase 1
 channel (a conventional one, or a trunked system's control channel),
-12.5 kHz filter, for P mode, receive only. P25_TG names a P25 talkgroup
+12.5 kHz filter, for P mode, receive only unless TX follows the frequency;
+then a talkgroup (1 to 65535) and radio ID (1 to 16777215) are the ones
+its transmissions use, in place of Settings > P25's. DSTAR_CHANNEL and YSF_CHANNEL
+are D-STAR and Yaesu System Fusion channels, for S and Y mode, receive
+only unless TX follows (firmware with C62_DV_TX). P25_TG names a P25 talkgroup
 (1 to 65535) for P mode's screens and log; its flags: P25_SKIP not
 followed on a trunked system, P25_ENC known encrypted (as when its grants
 say so), P25_PRIORITY(n) from 1 (lowest) to 15: a call to it is followed
@@ -97,7 +108,8 @@ READ_VERSIONS = (1, 2)  # 1: no priorities
 HEADER_SIZE = 32
 MAX_FILTERS = 30
 OPMODES = {"OPMODE_FM": 1, "OPMODE_DMR": 2, "OPMODE_M17": 3,
-           "OPMODE_TETRA": 4, "OPMODE_NXDN": 5, "OPMODE_P25": 6}
+           "OPMODE_TETRA": 4, "OPMODE_NXDN": 5, "OPMODE_P25": 6,
+           "OPMODE_DSTAR": 7, "OPMODE_YSF": 8}
 MODE_NAMES = {v: k[7:] for k, v in OPMODES.items()}
 BW_12_5 = 0
 BW_25 = 1
@@ -132,7 +144,8 @@ SSI_MASK = 0xFFFFFF  # SSIs are 24-bit: priority in bits 24-31
 TF_EVERY = 0x7FFFFFFE
 MACROS = ("CPS_CHANNEL", "FM_CHANNEL", "TETRA_FILTER", "TETRA_ID",
           "TETRA_LA", "TETRA_ID_RANGE", "DMR_ID", "DMR_CHANNEL",
-          "NXDN_CHANNEL", "NXDN_ID", "P25_CHANNEL", "P25_TG", "KEY")
+          "NXDN_CHANNEL", "NXDN_ID", "P25_CHANNEL", "P25_TG", "KEY",
+          "DSTAR_CHANNEL", "YSF_CHANNEL")
 # NXDN names sit with the DMR ones, marked in the ID's top byte
 NXDN_NAME_FLAG = 1 << 24
 # P25 talkgroups too: bit 25, then their flags above (core/chlist.h)
@@ -396,7 +409,8 @@ def parse(text):
         want = {"CPS_CHANNEL": 3, "FM_CHANNEL": 6, "TETRA_FILTER": 2,
                 "TETRA_ID": 3, "TETRA_LA": 2, "TETRA_ID_RANGE": 5,
                 "DMR_ID": 2, "DMR_CHANNEL": 3, "NXDN_CHANNEL": 2,
-                "NXDN_ID": 2, "P25_CHANNEL": 2, "P25_TG": 2}[name]
+                "NXDN_ID": 2, "P25_CHANNEL": 2, "P25_TG": 2,
+                "DSTAR_CHANNEL": 2, "YSF_CHANNEL": 2}[name]
         # DMR and NXDN channels: TX or RX_ONLY may follow
         tx_word = None
         p25_flags = 0
@@ -410,7 +424,25 @@ def parse(text):
                 raise ListError(f"line {line}: an NXDN talkgroup takes only "
                                 f"filters, TF(ID) or TF_EVERY")
             args = args[:-1]
-        if name in ("DMR_CHANNEL", "NXDN_CHANNEL") and len(args) == want + 1:
+        # P25 channels: TX may follow, then the talkgroup and radio ID
+        p25_tx = None
+        if name == "P25_CHANNEL" and len(args) in (want + 1, want + 3):
+            if args[want].strip() != "TX":
+                raise ListError(f"line {line}: {args[want].strip()!r}: TX")
+            p25_tg = p25_id = 0
+            if len(args) == want + 3:
+                p25_tg = number(args[want + 1], line)
+                p25_id = number(args[want + 2], line)
+                if not 1 <= p25_tg <= 65535:
+                    raise ListError(f"line {line}: talkgroup {p25_tg}: 1 to "
+                                    "65535")
+                if not 1 <= p25_id < 1 << 24:
+                    raise ListError(f"line {line}: radio ID {p25_id}: 1 to "
+                                    "16777215")
+            p25_tx = (p25_tg, p25_id)
+            args = args[:want]
+        if name in ("DMR_CHANNEL", "NXDN_CHANNEL", "DSTAR_CHANNEL",
+                    "YSF_CHANNEL") and len(args) == want + 1:
             tx_word = args[-1].strip()
             words = ("TX", "RX_ONLY", "CC", "TRUNK") \
                 if name == "NXDN_CHANNEL" else ("TX", "RX_ONLY")
@@ -428,7 +460,7 @@ def parse(text):
             if not 1 <= freq < 1 << 32:
                 raise ListError(f"line {line}: bad frequency {args[1]}")
             channels.append((freq, freq, string(args[0], line), mode, BW_25,
-                             RX_ONLY, 0, 0, 0))
+                             RX_ONLY, 0, 0, 0, 0))
         elif name == "FM_CHANNEL":
             rx = number(args[1], line)
             tx = number(args[2], line)
@@ -447,7 +479,7 @@ def parse(text):
             channels.append((rx, tx if tx else rx, string(args[0], line),
                              OPMODES["OPMODE_FM"],
                              BW_12_5 if width == 12500 else BW_25,
-                             0 if tx else RX_ONLY, rxt, txt, tflags))
+                             0 if tx else RX_ONLY, rxt, txt, tflags, 0))
         elif name == "TETRA_ID":
             v = number(args[2], line, filters)
             ids.append((ssi(args[0], line), string(args[1], line),
@@ -478,7 +510,7 @@ def parse(text):
                 keys.append((len(channels), int(key, 16).to_bytes(5, "big")))
             channels.append((freq, freq, string(args[0], line),
                              OPMODES["OPMODE_DMR"], BW_12_5,
-                             RX_ONLY if tx_word == "RX_ONLY" else 0, 0, 0, 0))
+                             RX_ONLY if tx_word == "RX_ONLY" else 0, 0, 0, 0, 0))
         elif name == "NXDN_CHANNEL":
             freq = number(args[1], line)
             if not 1 <= freq < 1 << 32:
@@ -488,13 +520,26 @@ def parse(text):
                              0 if tx_word == "TX" else
                              RX_ONLY | CONTROL if tx_word == "CC" else
                              RX_ONLY | TRAFFIC if tx_word == "TRUNK" else
-                             RX_ONLY, 0, 0, 0))
-        elif name == "P25_CHANNEL":
+                             RX_ONLY, 0, 0, 0, 0))
+        elif name in ("P25_CHANNEL", "DSTAR_CHANNEL", "YSF_CHANNEL"):
             freq = number(args[1], line)
             if not 1 <= freq < 1 << 32:
                 raise ListError(f"line {line}: bad frequency {args[1]}")
+            mode = {"P25_CHANNEL": "OPMODE_P25", "DSTAR_CHANNEL": "OPMODE_DSTAR",
+                    "YSF_CHANNEL": "OPMODE_YSF"}[name]
+            flags = 0 if (name != "P25_CHANNEL" and tx_word == "TX") \
+                else RX_ONLY
+            rxt = txt = tflags = ext = 0
+            if name == "P25_CHANNEL" and p25_tx is not None:
+                # Transmits; its talkgroup in the tone bytes, its radio ID in
+                # the tone flags and the 2 spare bytes (0: Settings > P25)
+                flags = 0
+                tg, ident = p25_tx
+                rxt, txt = tg & 0xFF, tg >> 8
+                tflags, ext = ident & 0xFF, ident >> 8
             channels.append((freq, freq, string(args[0], line),
-                             OPMODES["OPMODE_P25"], BW_12_5, RX_ONLY, 0, 0, 0))
+                             OPMODES[mode], BW_12_5, flags, rxt, txt, tflags,
+                             ext))
         elif name == "DMR_ID":
             ident = number(args[0], line)
             if not 1 <= ident < 1 << 24:
@@ -661,9 +706,9 @@ def build(lists):
         return offsets[s]
 
     body = bytearray()
-    for rx, tx, name, mode, bw, flags, rxt, txt, tflags in channels:
-        body += struct.pack("<IIIBBBBBB2x", rx, tx, ref(name), mode, bw, flags,
-                            rxt, txt, tflags)
+    for rx, tx, name, mode, bw, flags, rxt, txt, tflags, ext in channels:
+        body += struct.pack("<IIIBBBBBBH", rx, tx, ref(name), mode, bw, flags,
+                            rxt, txt, tflags, ext)
     for name in filter_names:
         body += struct.pack("<I", ref(name))
     for ident, name, mask, prio in ids:
@@ -721,8 +766,8 @@ def show(data):
     fnames = ["All"]
     channel_names = {}
     for i in range(nc):
-        rx, tx, name, mode, bw, flags, rxt, txt, tflags = struct.unpack_from(
-            "<IIIBBBBBB2x", data, at)
+        rx, tx, name, mode, bw, flags, rxt, txt, tflags, ext = \
+            struct.unpack_from("<IIIBBBBBBH", data, at)
         channel_names[i] = s(name)
         at += 20
         extra = ""
@@ -750,6 +795,8 @@ def show(data):
                 extra += " control"
             if flags & TRAFFIC:
                 extra += " traffic"
+            if mode == OPMODES["OPMODE_P25"] and (rxt or txt):
+                extra += f" TG {rxt | txt << 8} ID {tflags | ext << 8}"
         print(f"  {i + 1:3}. {s(name):16} {rx / 1e6:11.5f} "
               f"{MODE_NAMES.get(mode, mode)}{extra}")
     for i in range(nf):

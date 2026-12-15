@@ -64,6 +64,8 @@ struct dmrStatus {
      * fast copy reads (core/fast_copy_ids.h) */
     bool heardKnown;
     struct dmrCall heard;
+    /** Talker alias of each timeslot's call (index as slot), "" if none */
+    char alias[3][DMR_ALIAS_LEN];
 };
 
 /**

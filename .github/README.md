@@ -43,9 +43,12 @@ This firmware:
   too, with talkgroup names, priorities and roaming between sites. Its
   speech decoder comes with DMR's, so it is in the releases since 0.4.1
   (section 13). It can transmit too, not yet tested on air;
+- receives **D-STAR** ("S" mode) and **Yaesu System Fusion** ("Y" mode):
+  callsigns, the repeater, the D-STAR message and the YSF DG-ID, with the
+  speech (section 14). Not yet tested on air;
 - talks to a **browser console** over the programming cable: live audio,
   calls, the radio's screen and keys, its settings, and talking from the
-  computer's microphone in FM (section 14);
+  computer's microphone in FM (section 15);
 - reads a **channel list** you flash next to the firmware, with FM channels
   complete with tones and repeater shift, TETRA **talkgroup names** and
   **filters** chosen on the radio (section 6): one
@@ -63,8 +66,8 @@ This firmware:
 - builds with Docker (section 1), and its screens can be previewed on a
   computer (section 7).
 
-T and P modes are receive only. D and N modes are too, unless you build
-them with transmit (sections 11 and 12).
+T mode is receive only. D, N, P, S and Y modes transmit too (sections 11
+to 14); N, P, S and Y transmit is not yet tested on air.
 
 ## Quick start
 
@@ -125,8 +128,8 @@ On the main screen, in any mode:
 | **1** to **9** | VFO: type a frequency, on the big line; it tunes after the 7th digit, **Enter** tunes early. Memory: type a channel number, see below. Both act when the key is let go |
 | Long **1** to **9** | VFO and memory: the side key shortcut of that number, without the side key, and nothing typed. Long **9** also unlocks the keypad |
 | Long **\*** | FM, D, N, P: fast copy, read the frequency (and tone, or colour code, RAN or NAC and talkgroup) of a radio keyed next to this one (section 10) |
-| Long **0** | FM: scan the memory channels, or in VFO mode the band (section 10) |
-| **P1** | Torch (the white LED on top) on / off, on any screen, even with the display asleep |
+| Long **0** | FM: scan the memory channels, or in VFO mode the band or the range set (section 10) |
+| **P1** | Torch (the white LED on top) on / off, on any screen, even with the display asleep. Settings > Radio > P1 key can make it the TETRA talkgroup hold instead, or nothing |
 | **P2** | Instant replay of the last transmission received, in any mode; again while it plays, the one before; held, stop (section 10) |
 | Side key + number | Shortcut, see below |
 
@@ -147,7 +150,7 @@ own does the same, without the side key.
 | Side key + | Does |
 |---|---|
 | **5** | Change mode: FM, M17, T (TETRA), D (DMR), N (NXDN), P (P25) |
-| **1** / **2** / **3** | FM: CTCSS off, encode, decode or both / tone down / tone up |
+| **1** / **2** / **3** | FM: CTCSS off, encode, decode or both / tone down / tone up. D: the colour code received, any or one (1, the one heard last, else the one sent) / colour code sent down (2) / up (3) |
 | **4** | FM: bandwidth 12.5 or 25 kHz |
 | **6** | Transmit power |
 | **7** / **8** | Brightness down / up |
@@ -306,6 +309,8 @@ docker run --rm -it --user "$(id -u):$(id -g)" \
 | `C62_P25_TX_TG` | `1` | With `C62_P25_TX`: the talkgroup called until Settings > P25 > Talkgroup is set |
 | `C62_P25_TX_SRC` | `1` | With `C62_P25_TX`: the radio ID sent until Settings > P25 > Radio ID is set |
 | `C62_P25_TX_NAC` | `0x293` | With `C62_P25_TX`: the NAC sent when none is heard on the channel |
+| `C62_DV` | `ON` | D-STAR and YSF receive modes "S" and "Y" (section 14). Needs `C62_DMR`; speech with `C62_DMR_VOICE` |
+| `C62_DV_TX` | `ON` | D-STAR and YSF transmit (section 14), not yet tested on air. Needs `C62_DV` and `C62_DMR_TX` |
 | `C62_CHANNELS` | empty | Also build the channel list image `channels.bin` from this list (section 6). The firmware itself holds no channels |
 | `C62_REMOTE` | `OFF` | Remote control over the programming cable, for automated tests (section 8). PTT does not work in these builds |
 | `C62_REG43_SWEEP` | `OFF` | Cycle `REG_43` through 7 test values in M17 RX |
@@ -1198,14 +1203,20 @@ direction:
 
 | Setting | Values |
 |---|---|
+| Callsign | Your callsign, up to 9 characters, typed on the keypad as a text message. M17, D-STAR and YSF send it; empty sends `N0CALL` in D-STAR and YSF. Saved |
 | Speaker boost | 1 (at first), 2 or 3: louder at the speaker when full volume is not enough. 2 raises the codec's speaker gain 6 dB, 3 also doubles the audio (about +12 dB; loud parts clip). Every mode but broadcast FM, which goes to the speaker without the codec. Saved |
+| P1 key | What **P1** does: **Torch** (at first), **TG hold** (in T mode, hold the talkgroup of the call heard or the last one, as long **#**, and again to release; the torch in the other modes) or **Nothing**. Saved |
 | Talk permit | A tone in the radio's own speaker when you press PTT, telling you to talk, as on Motorola radios: Off (at first), Beep, Double, Motorola (Motorola's trunking talk permit: four 910 Hz bursts, getting longer), Triple (three short 1000 Hz beeps), Melody (four quick notes, G C G E) or Chime. Not transmitted; the transmitter keys up just after it, 0.1 to 0.2 s later. Saved |
 | Roger beep | Tones sent when you let go of PTT, so others know you have finished: Off (at first), Classic (two rising tones), Single, Double, Chirp (three quick rising tones), Bloop (falling), Morse K (dah dit dah, "over"), Sweep (a rising whistle) or Moto MDC (the "brrrp" of a Motorola data burst). Saved |
 | VOX | Transmit while you talk, without PTT: Off (at first), or 1 (needs a loud voice) to 10 (most sensitive). Saved. See VOX below |
 | VOX delay | How long VOX keeps transmitting after you stop talking: 0.5, 1 (at first), 1.5, 2 or 3 s. Saved |
 | Scan resume | What scan does after stopping on a signal: Carrier (at first: goes on 2 s after the signal ends), Time (goes on after 5 s, signal or not) or Stop (the scan ends there). Saved |
 | Scan | This mode (at first) or All modes: a memory scan goes through the FM, M17, DMR and NXDN channels |
-| M17 / TETRA / DMR / NXDN / P25 mode | On (at first) or Off: a mode turned off is passed over by a long **5**, by scan with All modes and by the saved calls' * and #; turned off while in use, the radio moves to the next mode on. FM is always on |
+| Scan from / Scan to | Range scan: the VFO scan goes between these two frequencies instead of the whole band (Band start / Band end at first). See Range scan below. Saved |
+| Scan step | The step of the VFO scan: VFO step (at first, the step you tune with) or 1 to 100 kHz. Saved |
+| Dual-Watch | Off (at first) or On: in FM, listen to a second frequency (Watch freq) as well as the one in use. See Dual-Watch below. Saved |
+| Watch freq | The frequency Dual-Watch looks at (Not set at first). Saved |
+| M17 / TETRA / DMR / NXDN / P25 / D-STAR / YSF mode | On (at first) or Off: a mode turned off is passed over by a long **5**, by scan with All modes and by the saved calls' * and #; turned off while in use, the radio moves to the next mode on. FM is always on |
 
 **Green** on TX tone or RX tone first asks which kind: Off, CTCSS, DCS
 (normal) or DCS inv (inverted). The kind in use shows its tone on the
@@ -1266,7 +1277,7 @@ The form has the rows of the channel's mode: Name, Mode, RX, then for the
 modes that transmit TX, Power and RX only; FM also Width, RX tone and TX
 tone; DMR Colour code, TX colour code and TX talkgroup; NXDN RAN, TX RAN and
 TX talkgroup; M17 CAN. **Up** / **down** choose a row. **Green** on Name
-types the name (up to 15 characters, as the M17 callsign). On RX, TX or TX
+types the name (up to 15 characters, as the callsign in Settings > Radio). On RX, TX or TX
 talkgroup, type the number on the keypad (a digit also starts it) and
 **green**: `44600625` is 446.00625 MHz, three digits before the point; a
 new RX frequency takes TX along when they were the same. **Green** on the
@@ -1323,10 +1334,21 @@ The frequency counter needs a steady carrier. NXDN and P25 Phase 1 are
 steady; DMR sends bursts with gaps, which the counter reads wrong. So in D
 mode the radio searches the band for the other radio's signal instead,
 from the frequency it is on outwards (both ways), then narrows it down:
-the screen shows the frequency being searched. Keep the other radio keyed
-until it is found: a few seconds when it is close to the frequency you were
-on, up to about 40 s across the whole band. P25 Phase 2 (also bursts) is
-not searched for.
+the screen shows the frequency being searched, and at the bottom how much
+of the band is done and the strongest signal heard so far. It first reads the
+frequencies of your channel list (DMR channels first) and the last one it
+found, about a second, and takes one only if the signal there is strong
+(-55 dBm or more, a radio right next to it). Keep the other radio keyed
+until it is found: under a second when it is on the frequency you were on
+or on a channel of your list, a few seconds when it is close, up to about
+25 s across the whole band. While reading, the bottom line shows the signal, and whether
+DMR is decoding (`direct TS1`, `repeater`) or not (`no sync`). If nothing
+decodes in 0.7 s, the radio tries the channels next to the frequency found
+in turn (the nearest 12.5 and 6.25 kHz channels, then 2.5 and 5 kHz either
+side), shown as `(2/5)`, and stays on the first one that decodes. In P mode the radio first
+reads the frequency as in N mode, which works for Phase 1; if that finds
+nothing in 3 s (a Phase 2 radio, which also sends bursts) it searches as
+in D mode.
 
 It only hears a radio a metre or so away: the receiver's front end is off
 while it measures. It reads the frequency the other radio transmits on, so
@@ -1358,6 +1380,40 @@ at once, PTT talks on the channel it stopped on and ends the scan,
 **green** while it waits on a signal ends it there, and any other key ends
 it back on the channel where it started. In VFO mode a full band at 12.5 kHz steps
 takes about 5 minutes; a wider step is quicker.
+
+### Range scan
+
+To scan only part of a band, set **Settings** > **Radio** > Scan from and
+Scan to; the VFO scan (hold **0** in VFO mode) then goes between them,
+round from one end to the other, in steps of Scan step. If the frequency
+in use is outside the range, the scan starts at Scan from.
+
+Setting a frequency: **green** on the row, then
+- type it in full, without the point: `4` `6` `2` `5` `5` `0` `0` is
+  462.5500 MHz, and `1` `4` `6` `5` `2` `0` `0` is 146.5200 (always seven
+  digits). **0** alone clears it;
+- or **Up** / **Down**: from Not set it takes the frequency in use, then
+  moves one VFO step at a time.
+
+Both ends must be in the same band (137 to 174 or 400 to 480 MHz), or the
+scan goes through the whole band as before. Only one end set: from it to
+the band's end, or from the band's start to it.
+
+### Dual-Watch
+
+With **Settings** > **Radio** > Dual-Watch on and a Watch freq set, the
+radio in FM listens to the channel or frequency in use and, every 2 s, takes
+a quarter of a second to look at the Watch freq. If its squelch opens there,
+the radio stays on it: you hear it, the line under the name shows
+`Watch 462.5625` in green, and PTT answers on that frequency (no tone). Once
+it has been quiet there for 2 s the radio goes back. `DW` shows in amber at
+the top while Dual-Watch is on.
+
+- It does not look while something is heard on the channel in use, nor
+  while scanning, transmitting, in a menu or in a digital mode.
+- The Watch freq is listened to with no tone squelch, at the squelch level
+  in use.
+- Each look mutes the channel in use for about a quarter of a second.
 
 ### VOX
 
@@ -1450,12 +1506,18 @@ Side key + **0** in FM shows the signal strength across a band, as the
 UV-K5 spectrum mod does: 80 bars, several sweeps a second,
 starting 1 MHz wide around the frequency in use. Bars above the squelch
 level are green, the strongest is white, and the dotted line marks the
-middle.
+middle. Under the bars, a waterfall keeps the last 14 sweeps, the newest
+on top, the signal as a colour from blue (weak) through green and yellow
+to red (strong): a radio keyed now and then, or short bursts like DMR's,
+show up there even when the bars have moved on. Moving or zooming starts
+it again. The scale follows the noise: it starts a few dB above the middle
+reading of each sweep, so noise stays black and any signal stands out.
 
 | Key | Does |
 |---|---|
 | **Up** / **Down** | Move a quarter of the width up or down |
 | **\*** / **#** | Zoom in / out: 200 kHz to 20 MHz wide (2.5 to 250 kHz between bars) |
+| **0** to **9** | Type a frequency to look at, MHz first: `4627` is 462.7 MHz. **Green** goes there (8 digits go at once), **red** clears it |
 | **Green** | Tune the VFO to the strongest signal, shown at the bottom |
 | **Red** | Back |
 
@@ -1548,6 +1610,13 @@ Set it up in **Menu** > **Settings** > **DMR**:
 | Power | 1, 2.5 or 5 W |
 Talk permit, roger beep and VOX are the ones of **Settings** > **Radio**
 (section 10).
+
+**Menu** > **Contacts** picks the talkgroup from your channel list
+instead of typing it: in D mode it lists the `DMR_ID` names, in N mode
+the `NXDN_ID` ones and in P mode the `P25_TG` talkgroups, each with its
+number; `>` marks the one transmit calls now. **Green** on one makes it
+the talkgroup of that mode's transmit (Settings > DMR, NXDN or P25 >
+Talkgroup).
 
 PTT transmits in D mode on the VFO or on a `DMR_CHANNEL` of the channel
 list; `CPS_CHANNEL` channels, and a `DMR_CHANNEL` ending in `RX_ONLY`,
@@ -1751,8 +1820,8 @@ out of its reach: use an RTL-SDR for those.
 | Follow calls | On (at first), or Off to stay on the control channel |
 | Encrypted | Show (at first) or Hide: encrypted calls are not shown or played |
 | Talkgroups | All (at first), or Listed: only the talkgroups in your list (and not `P25_SKIP`) are followed |
-| Talkgroup | The talkgroup transmit calls, 1 to 65535 (1 at first) |
-| Radio ID | The ID transmit sends, 1 to 16777215 (1 at first) |
+| Talkgroup | The talkgroup transmit calls, 1 to 65535. The first start with this firmware copies the DMR Talkgroup (Settings > DMR) here if it is set and fits; separate from then on. Not set: `C62_P25_TX_TG` (1) |
+| Radio ID | The ID transmit sends, 1 to 16777215. Copied from the DMR Radio ID the same way, then separate. Not set: `C62_P25_TX_SRC` (1) |
 | Power | Transmit power, as in FM |
 | Save calls | Keep the calls heard (section 10). Phase 2 calls only |
 
@@ -1768,7 +1837,14 @@ that transmits or in VFO:
   Radio ID; type the number or step it with Up / Down). Until you set them
   it uses the build options `C62_P25_TX_TG` and `C62_P25_TX_SRC`, 1 if not
   set. A P25 channel saved from the menu keeps its talkgroup, and fast
-  copy takes the talkgroup it hears;
+  copy takes the talkgroup it hears. A `P25_CHANNEL` in the list can carry
+  its own talkgroup and radio ID after `TX`, used on that channel in place
+  of Settings > P25:
+
+  ```c
+  P25_CHANNEL("Home", 462700000, TX)                  /* Settings > P25 */
+  P25_CHANNEL("Home Channel", 462700000, TX, 37270, 11629) /* TG, ID */
+  ```
 - on the NAC heard on the channel, or `C62_P25_TX_NAC` (`0x293`, the
   default NAC) when none has been heard;
 - your speech in IMBE, from the microphone or the browser console. Without
@@ -1781,7 +1857,49 @@ while following a call, and there is no encryption. P25 is allowed on the
 amateur bands in many countries; transmitting anywhere else without a
 licence is not. Staying within your licence is up to you.
 
-## 14. Browser console
+## 14. D-STAR and YSF modes
+
+Not yet tested on air. Two more modes, after P on long **5**:
+
+- **S, D-STAR** (ICOM's digital voice, GMSK at 4800 bit/s). A call shows
+  who it is for (`CQCQCQ`, everyone) large, the caller's callsign with its
+  suffix (`VE3XYZ/ID51`), the repeater it went through (`via VE3TWR B`),
+  and on the top line the caller's 20 character message once it is in.
+  Tuned in mid-call, the radio finds the frame timing from the data sync
+  and reads the callsigns from the slow data the voice carries: it says
+  `late`.
+- **Y, Yaesu System Fusion** (C4FM, 4800 symbols/s). A call shows who it
+  is for (usually `ALL`), the caller's callsign and the DG-ID. The speech
+  of V/D mode 2 ("DN", what most Yaesu radios send) is played; voice full
+  rate ("VW") calls are named but not played.
+
+Both play their speech with `C62_DMR_VOICE` (mbelib-neo: D-STAR's AMBE
+and YSF's AMBE+2, patented codecs as DMR's), show the last caller when
+idle, and **red** silences a call until it ends. A channel list takes
+them as `DSTAR_CHANNEL("Name", frequency_hz)` and
+`YSF_CHANNEL("Name", frequency_hz)`, receive only; add `, TX` to transmit
+on one. Menu > Channel edit saves them. The receive log has `dstar` and
+`ysf` lines: each call, its end, and a signal summary every 10 s.
+`-DC62_DV=OFF` builds without them.
+
+**Transmit** (`C62_DV_TX`, on by default, not yet tested on air). PTT (or
+VOX) in VFO, or on a channel with `TX`, sends a direct (simplex) call from
+the callsign in Settings > Radio (Callsign, the same one M17 sends):
+
+- **S:** the header to `CQCQCQ` through `DIRECT`, the slow data carrying
+  the message `Super62` and the header again (for a radio that tunes in
+  late), then the end pattern. GMSK at +-1.2 kHz. Not through a repeater
+  yet: there is no setting for its callsign (RPT1/RPT2).
+- **Y:** a V/D mode 2 ("DN") call to `ALL`, DG-ID 0. C4FM with its outer
+  symbols at +-2.7 kHz, a figure not yet measured against a Yaesu radio.
+
+The speech is the microphone's with `C62_DMR_VOICE` (mbelib-neo's AMBE
+and AMBE+2 encoders), else silence; the roger beep and talk permit tone
+as for DMR. If another radio shows the callsign but the speech is garbled,
+the voice bit order is the suspect: send the log. Transmit works on any
+frequency; staying within your licence is up to you.
+
+## 15. Browser console
 
 With the programming cable plugged in and the radio on (not in burn mode),
 **[jkzhou.ca/projects/c62/listen](https://jkzhou.ca/projects/c62/listen)**

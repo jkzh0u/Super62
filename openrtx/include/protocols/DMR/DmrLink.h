@@ -9,6 +9,7 @@
 
 #include <stdbool.h>
 #include <stdint.h>
+#include "protocols/DMR/DmrAlias.h"
 #include "protocols/DMR/DmrDemod.h"
 
 #ifdef __cplusplus
@@ -84,6 +85,7 @@ enum dmrEventType {
     DMR_EV_CALL,  /**< A call started, was named, or ended */
     DMR_EV_DATA,  /**< A data burst (CSBK, data, idle...) */
     DMR_EV_VOICE, /**< A voice burst, A to F */
+    DMR_EV_ALIAS, /**< The talking radio's talker alias, complete */
 };
 
 enum dmrCallWhat {
@@ -123,6 +125,10 @@ struct dmrEvent {
             uint32_t mi;         /**< This superframe's MI */
             uint8_t fid;         /**< The call's feature set ID (LC FID) */
         } voice;
+        struct {
+            uint8_t slot;
+            const char *text; /**< Printable ASCII, DMR_ALIAS_LEN at most */
+        } alias;
     } u;
 };
 
@@ -142,6 +148,7 @@ struct dmrLinkSlot {
     uint8_t alg;         /**< PI header algorithm */
     uint8_t keyId;       /**< PI header key ID */
     uint32_t mi;
+    struct dmrAlias alias; /**< Talker alias of the call, so far */
     bool active;         /**< A call is on */
     uint32_t lastActive; /**< Burst index of the call's last burst */
     struct dmrCall call;

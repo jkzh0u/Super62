@@ -184,6 +184,22 @@ option(C62_P25_ROAM "P25 roaming between control channels" ON)
 #   channels of the list (NXDN_CHANNEL ... CC in scripts/chlist.py); a
 #   search for the strongest when one is first heard, and on long 0.
 option(C62_NXDN_ROAM "NXDN roaming between control channels" ON)
+# C62_DV: D-STAR and Yaesu System Fusion receive modes (S and Y on the
+#   mode key): who calls whom (D-STAR's header, repeaters and slow data
+#   message; YSF's callsigns and DG-ID), and the speech with C62_DMR_VOICE:
+#   D-STAR's AMBE and YSF's V/D mode 2 (DN) AMBE+2, decoded by mbelib-neo.
+#   YSF voice full rate (VW) is named but not played. Receive only. Needs
+#   C62_DMR.
+option(C62_DV "D-STAR and YSF receive modes" ON)
+# C62_DV_TX: D-STAR and YSF transmit. PTT in S mode, on a channel that
+#   transmits (or VFO), sends a direct (simplex) call: header, voice frames
+#   with the message "Super62" and the header in the slow data, the end
+#   pattern; from Settings > M17's callsign to CQCQCQ. In Y mode a V/D mode
+#   2 (DN) call to ALL, DG-ID 0, from the same callsign. The speech with
+#   C62_DMR_VOICE (mbelib-neo's AMBE and AMBE+2 encoders), else silence.
+#   Needs C62_DV and C62_DMR_TX. On by default, not yet tested on air;
+#   staying within your licence is up to you.
+option(C62_DV_TX "D-STAR and YSF transmit" ON)
 set(C62_DMR_TX_SRC 1 CACHE STRING "DMR transmit test: this radio's ID")
 set(C62_DMR_TX_TG 1 CACHE STRING "DMR transmit test: talkgroup called")
 set(C62_REG43_SWEEP_MS 1400 CACHE STRING "REG_43 sweep dwell time, ms")
@@ -352,6 +368,7 @@ if(C62_DMR)
   target_sources(app PRIVATE
     ${OPENRTX_ROOT}/openrtx/src/protocols/DMR/DmrFec.c
     ${OPENRTX_ROOT}/openrtx/src/protocols/DMR/DmrDemod.c
+    ${OPENRTX_ROOT}/openrtx/src/protocols/DMR/DmrAlias.c
     ${OPENRTX_ROOT}/openrtx/src/protocols/DMR/DmrLink.c
     ${OPENRTX_ROOT}/openrtx/src/protocols/DMR/DmrStatus.c
     ${OPENRTX_ROOT}/openrtx/src/protocols/DMR/DmrVoice.c
@@ -397,6 +414,21 @@ if(C62_DMR)
       target_compile_definitions(app PRIVATE CONFIG_P25_ROAM)
     endif()
   endif()
+  if(C62_DV)
+    target_sources(app PRIVATE
+      ${OPENRTX_ROOT}/openrtx/src/protocols/conv.c
+      ${OPENRTX_ROOT}/openrtx/src/protocols/DSTAR/DstarRx.c
+      ${OPENRTX_ROOT}/openrtx/src/protocols/YSF/YsfDemod.c
+      ${OPENRTX_ROOT}/openrtx/src/protocols/YSF/YsfLink.c
+      ${OPENRTX_ROOT}/openrtx/src/protocols/DV/DvStatus.c
+      ${OPENRTX_ROOT}/openrtx/src/rtx/OpMode_DV.cpp)
+    # YSF's FICH uses P25's Golay(24,12)
+    if(NOT C62_P25)
+      target_sources(app PRIVATE
+        ${OPENRTX_ROOT}/openrtx/src/protocols/P25/P25Coding.c)
+    endif()
+    target_compile_definitions(app PRIVATE CONFIG_DSTAR CONFIG_YSF)
+  endif()
   if(C62_DMR_TX)
     target_sources(app PRIVATE
       ${OPENRTX_ROOT}/openrtx/src/protocols/DMR/DmrTx.c
@@ -406,6 +438,11 @@ if(C62_DMR)
       target_sources(app PRIVATE
         ${OPENRTX_ROOT}/openrtx/src/protocols/NXDN/NxdnTx.c)
       target_compile_definitions(app PRIVATE CONFIG_NXDN_TX)
+    endif()
+    if(C62_DV AND C62_DV_TX)
+      target_sources(app PRIVATE
+        ${OPENRTX_ROOT}/openrtx/src/protocols/DV/DvTx.c)
+      target_compile_definitions(app PRIVATE CONFIG_DV_TX)
     endif()
     if(C62_P25 AND C62_P25_TX)
       target_sources(app PRIVATE
@@ -504,6 +541,10 @@ if(C62_DMR)
       # Room for the IMBE encoder as well as the AMBE+2 one (37 kB each)
       if(C62_P25 AND C62_P25_TX)
         target_compile_definitions(mbelib_neo PRIVATE MBE_OPENRTX_ENCODER_P25)
+      endif()
+      # Room for D-STAR's AMBE encoder too
+      if(C62_DV AND C62_DV_TX)
+        target_compile_definitions(mbelib_neo PRIVATE MBE_OPENRTX_ENCODER_DV)
       endif()
     endif()
   endif()

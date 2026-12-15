@@ -98,6 +98,9 @@
 #ifdef CONFIG_P25_RX
 #include "protocols/P25/P25Status.h"
 #endif
+#if defined(CONFIG_DSTAR) || defined(CONFIG_YSF)
+#include "protocols/DV/DvStatus.h"
+#endif
 #ifdef CONFIG_DMR_TX
 #include "protocols/DMR/DmrTx.h"
 #endif
@@ -141,6 +144,10 @@ extern int _ui_channelOfMode(uint8_t mode, uint8_t n);
 extern int _ui_channelModeAt(uint8_t n);
 extern int _ui_channelModeIndex(uint8_t mode);
 extern int _ui_getContactName(char *buf, uint8_t max_len, uint8_t index);
+#if defined(CONFIG_CHLIST) && defined(CONFIG_DMR_RX)
+extern bool _ui_contactAt(uint8_t mode, uint8_t index, uint32_t *tg,
+                          const char **name);
+#endif
 extern void _ui_drawMenuContacts(ui_state_t* ui_state);
 #ifdef CONFIG_GPS
 extern void _ui_drawMenuGPS();
@@ -257,9 +264,13 @@ const char *settings_radio_items[] =
 {
     "Offset",
     "Direction",
+    "Callsign",
     "Step",
 #ifdef CONFIG_SPK_BOOST
     "Speaker boost",
+#endif
+#ifdef CONFIG_TORCH
+    "P1 key",
 #endif
 #ifdef CONFIG_ROGER_BEEP
     "Talk permit",
@@ -272,6 +283,11 @@ const char *settings_radio_items[] =
 #ifdef CONFIG_SCAN
     "Scan resume",
     "Scan",
+    "Scan from",
+    "Scan to",
+    "Scan step",
+    "Dual-Watch",
+    "Watch freq",
 #endif
 #ifdef CONFIG_M17
     "M17 mode",
@@ -288,11 +304,16 @@ const char *settings_radio_items[] =
 #ifdef CONFIG_P25_RX
     "P25 mode",
 #endif
+#ifdef CONFIG_DSTAR
+    "D-STAR mode",
+#endif
+#ifdef CONFIG_YSF
+    "YSF mode",
+#endif
 };
 
 const char * settings_m17_items[] =
 {
-    "Callsign",
     "Meta Txt",
     "CAN",
     "CAN RX Check",
@@ -584,6 +605,14 @@ uint8_t _ui_radioItemMode(uint8_t item)
         case R_MODE_P25:
             return OPMODE_P25;
 #endif
+#ifdef CONFIG_DSTAR
+        case R_MODE_DSTAR:
+            return OPMODE_DSTAR;
+#endif
+#ifdef CONFIG_YSF
+        case R_MODE_YSF:
+            return OPMODE_YSF;
+#endif
         default:
             return OPMODE_NONE;
     }
@@ -591,9 +620,9 @@ uint8_t _ui_radioItemMode(uint8_t item)
 
 bool _ui_modeOn(uint8_t mode)
 {
-    if((mode == OPMODE_FM) || (mode > 7))
+    if(mode == OPMODE_FM)
         return true;
-    return (state.settings.modesOff & (1u << mode)) == 0;
+    return !settings_modeOff(&state.settings, mode);
 }
 
 uint8_t _ui_radioRows(uint8_t screen)
@@ -959,6 +988,33 @@ static bool _ui_freq_check_limits(freq_t freq)
 #endif
     return valid;
 }
+
+#ifdef CONFIG_SCAN
+/**
+ * The band a frequency is in: its limits in Hz.
+ *
+ * @return false if it is in none.
+ */
+static bool _ui_bandOf(freq_t f, freq_t *lo, freq_t *hi)
+{
+    const hwInfo_t *hw = platform_getHwInfo();
+    if(hw->vhf_band && (f >= hw->vhf_minFreq * 1000000u)
+       && (f <= hw->vhf_maxFreq * 1000000u))
+    {
+        *lo = hw->vhf_minFreq * 1000000u;
+        *hi = hw->vhf_maxFreq * 1000000u;
+        return true;
+    }
+    if(hw->uhf_band && (f >= hw->uhf_minFreq * 1000000u)
+       && (f <= hw->uhf_maxFreq * 1000000u))
+    {
+        *lo = hw->uhf_minFreq * 1000000u;
+        *hi = hw->uhf_maxFreq * 1000000u;
+        return true;
+    }
+    return false;
+}
+#endif
 
 static bool _ui_channel_valid(channel_t* channel)
 {
@@ -1863,6 +1919,15 @@ static bool _ui_dmrKeys(kbd_msg_t msg)
         if((state.channel.mode == OPMODE_P25) && _ui_p25ClosePopup())
             return true;
 #endif
+#if defined(CONFIG_DSTAR) || defined(CONFIG_YSF)
+        if(((state.channel.mode == OPMODE_DSTAR)
+            || (state.channel.mode == OPMODE_YSF))
+           && dvStatus_stopCall())
+        {
+            dmrSpeech_drop();
+            return true;
+        }
+#endif
     }
 
 #ifdef CONFIG_NXDN_RX
@@ -2162,6 +2227,26 @@ static void _ui_tonePickKey(kbd_msg_t msg, bool *sync_rtx)
  * @param item: enum settingsFMItems.
  * @param step: +1 or -1.
  */
+#ifdef CONFIG_SCAN
+/**
+ * A frequency of Settings > Radio (Scan from, Scan to, Watch freq) one VFO
+ * step up or down. Not set (0): the frequency in use. Down past the bottom
+ * of its band, or up past the top: not set again.
+ */
+static uint32_t _ui_stepWatchFreq(uint32_t f, int step)
+{
+    if(f == 0)
+        return state.channel.rx_frequency;
+    freq_t lo, hi;
+    freq_t s = freq_steps[state.step_index];
+    if(!_ui_bandOf(f, &lo, &hi))
+        return 0;
+    if(step > 0)
+        return (f + s > hi) ? 0 : f + s;
+    return (f < lo + s) ? 0 : f - s;
+}
+#endif
+
 /**
  * Change a setting of Settings > Radio that steps (not the offset).
  *
@@ -2175,6 +2260,13 @@ static void _ui_changeRadioSetting(uint8_t item, int step)
         case R_SPK_BOOST:
             state.settings.spkBoost =
                 (uint8_t)((state.settings.spkBoost % 3 + 3 + step) % 3);
+            break;
+#endif
+#ifdef CONFIG_TORCH
+        case R_P1_KEY:
+            state.settings.p1Key =
+                (uint8_t)((state.settings.p1Key % P1_KEYS + P1_KEYS + step)
+                          % P1_KEYS);
             break;
 #endif
 #ifdef CONFIG_ROGER_BEEP
@@ -2210,13 +2302,34 @@ static void _ui_changeRadioSetting(uint8_t item, int step)
         case R_SCAN_MODES:
             state.settings.scanAllModes = !state.settings.scanAllModes;
             break;
+        case R_SCAN_LO:
+            state.settings.scanRangeLo =
+                _ui_stepWatchFreq(state.settings.scanRangeLo, step);
+            break;
+        case R_SCAN_HI:
+            state.settings.scanRangeHi =
+                _ui_stepWatchFreq(state.settings.scanRangeHi, step);
+            break;
+        case R_SCAN_STEP:
+            state.settings.scanRangeStep =
+                (uint8_t)((state.settings.scanRangeStep + n_freq_steps + 1
+                           + step) % (n_freq_steps + 1));
+            break;
+        case R_DW:
+            state.settings.dwEnabled = !state.settings.dwEnabled;
+            break;
+        case R_DW_FREQ:
+            state.settings.dwFreq =
+                _ui_stepWatchFreq(state.settings.dwFreq, step);
+            break;
 #endif
         default:
         {
             // A mode on or off; leaving the one in use: _ui_leaveModeOff()
             uint8_t mode = _ui_radioItemMode(item);
             if(mode != OPMODE_NONE)
-                state.settings.modesOff ^= (uint8_t)(1u << mode);
+                settings_setModeOff(&state.settings, mode,
+                                    !settings_modeOff(&state.settings, mode));
             (void)step;
             break;
         }
@@ -2340,18 +2453,85 @@ bool _ui_fastCopyReading(uint32_t *hz, uint8_t *mode)
     return true;
 }
 
-/* In ui_modes.c: what a digital copy has read so far */
-extern void _ui_fastCopyReadIds(uint32_t hz, uint8_t mode,
-                                struct fastCopyIds *ids);
 
 /**
  * Status tick: a digital copy that has found its frequency goes there, in
  * its own mode, to read the codes and the call.
  */
+/*
+ * Reading: the frequencies tried, in turn, until one decodes. The one
+ * measured first, then the channels next to it: a search by signal strength
+ * can be a few kHz off, too far for a digital mode to decode.
+ */
+#define FAST_COPY_TRIES 7
+#define FAST_COPY_TRY_MS 700
+static freq_t fastCopyTry[FAST_COPY_TRIES];
+static uint8_t fastCopyTries;    // Frequencies in fastCopyTry
+static uint8_t fastCopyTryNext;  // The one tried now
+static long long fastCopyTryAt;  // Tick it was tuned
+static bool fastCopyDecoded;     // Something decoded: stay there
+
+static void _ui_fastCopyAddTry(freq_t hz)
+{
+    for(uint8_t i = 0; i < fastCopyTries; i++)
+        if(fastCopyTry[i] == hz)
+            return;
+    if(fastCopyTries < FAST_COPY_TRIES)
+        fastCopyTry[fastCopyTries++] = hz;
+}
+
+/** On a digital copy's frequency: tune to hz to read there */
+static void _ui_fastCopyTune(freq_t hz, bool *sync_rtx)
+{
+    fastCopyHz = hz;
+    fastCopyTryAt = getTick();
+    state.channel = fastCopyFrom;
+    state.channel.rx_frequency = hz;
+    state.channel.tx_frequency = hz;
+    state.channel.rx_only = 1; // No transmitting while it reads
+    *sync_rtx = true;
+}
+
+/* In ui_modes.c: what a digital copy has read so far */
+extern void _ui_fastCopyReadIds(uint32_t hz, uint8_t mode,
+                                struct fastCopyIds *ids);
+
+/** Reading, nothing decoded yet: the next frequency to try, in turn */
+static void _ui_fastCopyRetry(bool *sync_rtx)
+{
+    if(fastCopyDecoded || (fastCopyTries < 2))
+        return;
+    struct fastCopyIds ids;
+    _ui_fastCopyReadIds(fastCopyHz, fastCopyFrom.mode, &ids);
+    if(ids.codeKnown || ids.dstKnown)
+    {
+        fastCopyDecoded = true;
+        return;
+    }
+    if(getTick() - fastCopyTryAt < FAST_COPY_TRY_MS)
+        return;
+    fastCopyTryNext = (uint8_t)((fastCopyTryNext + 1) % fastCopyTries);
+    _ui_fastCopyTune(fastCopyTry[fastCopyTryNext], sync_rtx);
+}
+
+bool _ui_fastCopyTrying(uint8_t *n, uint8_t *of)
+{
+    if(!fastCopyReading || fastCopyDecoded || (fastCopyTries < 2))
+        return false;
+    *n = (uint8_t)(fastCopyTryNext + 1);
+    *of = fastCopyTries;
+    return true;
+}
+
 static void _ui_fastCopyTick(bool *sync_rtx)
 {
-    if(!fastCopyDigital || fastCopyReading || (state.ui_screen != FAST_COPY))
+    if(!fastCopyDigital || (state.ui_screen != FAST_COPY))
         return;
+    if(fastCopyReading)
+    {
+        _ui_fastCopyRetry(sync_rtx);
+        return;
+    }
 
     struct fastCopyResult r;
     fastCopy_get(&r);
@@ -2361,6 +2541,22 @@ static void _ui_fastCopyTick(bool *sync_rtx)
     fastCopyHz = fastCopy_channel(r.hz);
     fastCopy_stop();
     fastCopyReading = true;
+    fastCopyDecoded = false;
+    fastCopyTries = 0;
+    fastCopyTryNext = 0;
+    fastCopyTryAt = getTick();
+    {
+        // The measurement, then the 12.5 and 6.25 kHz channels next to it,
+        // then 2.5 and 5 kHz either side
+        freq_t m = fastCopyHz;
+        _ui_fastCopyAddTry(m);
+        _ui_fastCopyAddTry(((r.hz + 6250) / 12500) * 12500);
+        _ui_fastCopyAddTry(((r.hz + 3125) / 6250) * 6250);
+        _ui_fastCopyAddTry(m + 2500);
+        _ui_fastCopyAddTry(m - 2500);
+        _ui_fastCopyAddTry(m + 5000);
+        _ui_fastCopyAddTry(m - 5000);
+    }
     state.channel = fastCopyFrom;
     state.channel.rx_frequency = fastCopyHz;
     state.channel.tx_frequency = fastCopyHz;
@@ -2638,13 +2834,16 @@ static int32_t _ui_memoryChannelOfMode(int32_t from, int dir, uint8_t mode)
     return -1;
 }
 
+/* The highest radio mode with a place of its own */
+#define UI_MODE_MAX OPMODE_YSF
+
 /* Last memory channel used in each mode, -1 for none yet */
-static int16_t memoryIndexOfMode[OPMODE_P25 + 1] = { -1, -1, -1, -1, -1,
-                                                   -1, -1 };
+static int16_t memoryIndexOfMode[UI_MODE_MAX + 1] = { [0 ... UI_MODE_MAX] =
+                                                          -1 };
 
 /* Last VFO of each mode: red keeps to the mode it is in, both ways */
-static channel_t vfoOfMode[OPMODE_P25 + 1];
-static bool vfoOfModeSet[OPMODE_P25 + 1];
+static channel_t vfoOfMode[UI_MODE_MAX + 1];
+static bool vfoOfModeSet[UI_MODE_MAX + 1];
 
 /**
  * The VFO to go back to from memory mode: the last one of the memory
@@ -2653,7 +2852,7 @@ static bool vfoOfModeSet[OPMODE_P25 + 1];
 static void _ui_fsm_vfoOfMode(void)
 {
     uint8_t mode = state.channel.mode;
-    if((mode > OPMODE_P25) || (state.vfo_channel.mode == mode))
+    if((mode > UI_MODE_MAX) || (state.vfo_channel.mode == mode))
         return;
 
     if(vfoOfModeSet[mode])
@@ -2679,7 +2878,7 @@ static int _ui_fsm_enterMemory(bool *sync_rtx)
 {
     uint8_t mode = state.channel.mode;
     int32_t from = state.channel_index;
-    if((mode <= OPMODE_P25) && (memoryIndexOfMode[mode] >= 0))
+    if((mode <= UI_MODE_MAX) && (memoryIndexOfMode[mode] >= 0))
         from = memoryIndexOfMode[mode];
 
     int32_t idx = _ui_memoryChannelOfMode(from, 1, mode);
@@ -2700,7 +2899,7 @@ static int _ui_fsm_enterMemory(bool *sync_rtx)
  */
 static bool _ui_fsm_toModePlace(uint8_t from, uint8_t to, bool *sync_rtx)
 {
-    if((from > OPMODE_P25) || (to > OPMODE_P25))
+    if((from > UI_MODE_MAX) || (to > UI_MODE_MAX))
         return false;
 
     if(state.ui_screen == MAIN_MEM)
@@ -2932,26 +3131,55 @@ static bool _ui_trunkSearch(void)
     }
 }
 
-/** The next frequency, one step on, within the band of the current one */
-static void _ui_scanHopVfo(bool *sync_rtx)
+/**
+ * What the VFO scan goes through: Settings > Radio > Scan from / Scan to
+ * when they are set and in one band (Scan from alone: up to the band's end,
+ * Scan to alone: from its start), else the band of the frequency rx.
+ */
+static void _ui_scanRange(freq_t rx, freq_t *lo, freq_t *hi, freq_t *step)
 {
     const hwInfo_t *hw = platform_getHwInfo();
-    freq_t rx = state.channel.rx_frequency;
-    int32_t shift = (int32_t)(state.channel.tx_frequency - rx);
-    freq_t step = freq_steps[state.step_index];
-    freq_t lo = hw->uhf_minFreq * 1000000u;
-    freq_t hi = hw->uhf_maxFreq * 1000000u;
+    freq_t from = state.settings.scanRangeLo;
+    freq_t to = state.settings.scanRangeHi;
+    freq_t blo, bhi;
 
-    if(hw->vhf_band && (rx <= hw->vhf_maxFreq * 1000000u))
+    *step = freq_steps[state.step_index];
+    if((state.settings.scanRangeStep != 0)
+       && (state.settings.scanRangeStep <= n_freq_steps))
+        *step = freq_steps[state.settings.scanRangeStep - 1];
+
+    if((from != 0) && (to != 0) && (from > to))
     {
-        lo = hw->vhf_minFreq * 1000000u;
-        hi = hw->vhf_maxFreq * 1000000u;
+        freq_t t = from;
+        from = to;
+        to = t;
+    }
+    freq_t ref = (from != 0) ? from : to;
+    if((ref != 0) && _ui_bandOf(ref, &blo, &bhi)
+       && ((from == 0) || ((from >= blo) && (from <= bhi)))
+       && ((to == 0) || ((to >= blo) && (to <= bhi))))
+    {
+        *lo = (from != 0) ? from : blo;
+        *hi = (to != 0) ? to : bhi;
+        return;
     }
 
-    if(ui_state.scan_dir > 0)
-        rx = (rx + step > hi) ? lo : rx + step;
-    else
-        rx = (rx < lo + step) ? hi : rx - step;
+    if(!_ui_bandOf(rx, lo, hi))
+    {
+        *lo = hw->uhf_minFreq * 1000000u;
+        *hi = hw->uhf_maxFreq * 1000000u;
+    }
+}
+
+/** The next frequency, one step on, within the range scanned */
+static void _ui_scanHopVfo(bool *sync_rtx)
+{
+    freq_t rx = state.channel.rx_frequency;
+    int32_t shift = (int32_t)(state.channel.tx_frequency - rx);
+    freq_t lo, hi, step;
+
+    _ui_scanRange(rx, &lo, &hi, &step);
+    rx = scanRange_next(rx, ui_state.scan_dir, step, lo, hi);
 
     state.channel.rx_frequency = rx;
     state.channel.tx_frequency = rx + shift;
@@ -3055,6 +3283,35 @@ static bool _ui_scanKey(kbd_msg_t msg, bool *sync_rtx)
         _ui_scanStopBack(sync_rtx);
     }
     return true;
+}
+
+/**
+ * Dual-Watch, on each status update (core/scan_watch.h): in FM on the main
+ * screens, not scanning, now and then a look at Settings > Radio > Watch
+ * freq; the radio stays there while something is heard. The channel shown
+ * stays the same: the frequency goes to rtx as state.watchHz.
+ */
+static void _ui_dualWatchTick(long long now, bool *sync_rtx)
+{
+    uint32_t hz = state.settings.dwFreq;
+    bool main = (state.ui_screen == MAIN_MEM) || (state.ui_screen == MAIN_VFO);
+    bool on = state.settings.dwEnabled && (hz != 0) && main && !macro_menu
+              && (state.channel.mode == OPMODE_FM) && !ui_state.scan_on
+              && (hz != state.channel.rx_frequency)
+              && _ui_freq_check_limits(hz);
+    bool tx = platform_getPttStatus()
+           || (rtx_getCurrentStatus().opStatus == TX);
+    bool there = dualWatch_tick(&ui_state.dw, now, on, tx,
+                                rtx_rxSquelchOpen());
+    uint32_t want = there ? hz : 0;
+    bool txOk = there && (ui_state.dw.phase == DW_HOLD);
+
+    if((want != state.watchHz) || (txOk != state.watchTxOk))
+    {
+        state.watchHz = want;
+        state.watchTxOk = txOk;
+        *sync_rtx = true;
+    }
 }
 
 /**
@@ -3173,6 +3430,7 @@ static void _ui_spectrumOpen(void)
     ui_state.last_main_state = state.ui_screen;
     ui_state.spec_center = state.channel.rx_frequency;
     ui_state.spec_zoom = SPECTRUM_ZOOM_START;
+    ui_state.spec_digits[0] = '\0';
     _ui_spectrumView();
     spectrum_start(ui_state.spec_center,
                    _ui_spectrumStep(ui_state.spec_zoom));
@@ -3205,8 +3463,31 @@ static void _ui_spectrumTune(bool *sync_rtx)
 }
 
 /**
+ * The frequency typed in the spectrum view, MHz digits first (462700 is
+ * 462.700 MHz): the view goes there.
+ */
+static void _ui_spectrumTyped(void)
+{
+    const char *d = ui_state.spec_digits;
+    size_t n = strlen(d);
+    if(n == 0)
+        return;
+    uint32_t hz = 0;
+    // Three MHz digits, then 100 kHz down to 10 Hz
+    static const uint32_t place[8] = {
+        100000000u, 10000000u, 1000000u, 100000u, 10000u, 1000u, 100u, 10u,
+    };
+    for(size_t i = 0; i < n && i < 8; i++)
+        hz += (uint32_t)(d[i] - '0') * place[i];
+    ui_state.spec_digits[0] = '\0';
+    ui_state.spec_center = hz;
+    _ui_spectrumView();
+}
+
+/**
  * Keys of the spectrum view: up and down move it a quarter of its width,
- * * and # zoom in and out, green tunes the VFO to the strongest signal,
+ * * and # zoom in and out, the numbers type a frequency to look at (green
+ * goes there, red clears it), green tunes the VFO to the strongest signal,
  * red goes back.
  */
 static void _ui_spectrumKey(kbd_msg_t msg, bool *sync_rtx)
@@ -3216,6 +3497,28 @@ static void _ui_spectrumKey(kbd_msg_t msg, bool *sync_rtx)
 
     if(msg.keys == 0)
         return;
+
+    // A frequency typed: the digits, green goes there, red clears them
+    if(!msg.long_press && input_isNumberPressed(msg))
+    {
+        size_t n = strlen(ui_state.spec_digits);
+        if(n + 1 < sizeof(ui_state.spec_digits))
+        {
+            ui_state.spec_digits[n] = (char)('0' + input_getPressedNumber(msg));
+            ui_state.spec_digits[n + 1] = '\0';
+        }
+        if(strlen(ui_state.spec_digits) == 8)
+            _ui_spectrumTyped();
+        return;
+    }
+    if(ui_state.spec_digits[0] != '\0')
+    {
+        if(msg.keys & KEY_ENTER)
+            _ui_spectrumTyped();
+        else if(msg.keys & KEY_ESC)
+            ui_state.spec_digits[0] = '\0';
+        return;
+    }
 
     if(msg.keys & (KEY_UP | KNOB_RIGHT))
     {
@@ -3487,8 +3790,9 @@ static bool _ui_dtmfKey(kbd_msg_t msg)
 #ifdef CONFIG_REPLAY
 #ifdef CONFIG_TORCH
 /**
- * P1, on any screen: the torch on top of the radio on or off. Acts when
- * let go; held, nothing.
+ * P1, on any screen, as Settings > Radio > P1 key says: the torch on top of
+ * the radio on or off, or in T mode the talkgroup heard held or released
+ * (as long #), or nothing. Acts when let go; held, nothing.
  *
  * @return true if the key was used.
  */
@@ -3497,8 +3801,23 @@ static bool _ui_torchKey(kbd_msg_t msg)
     static bool pending;
     static bool on;
 
+    if (state.settings.p1Key == P1_NONE) {
+        pending = false;
+        return false;
+    }
+
     if (pending && (msg.keys & KEY_F1) == 0) {
         pending = false;
+#ifdef CONFIG_TETRA
+        if (state.settings.p1Key == P1_HOLD
+            && state.channel.mode == OPMODE_TETRA) {
+            if (tetraIds_held() != 0)
+                tetraIds_release();
+            else
+                tetraIds_hold(_ui_tetraHoldCandidate());
+            return msg.keys == 0;
+        }
+#endif
         on = !on;
         if (on)
             platform_ledOn(WHITE);
@@ -3799,6 +4118,12 @@ static const uint8_t memModes[] = {
 #endif
 #ifdef CONFIG_M17
     OPMODE_M17,
+#endif
+#ifdef CONFIG_DSTAR
+    OPMODE_DSTAR,
+#endif
+#ifdef CONFIG_YSF
+    OPMODE_YSF,
 #endif
 };
 
@@ -4653,6 +4978,12 @@ static const uint8_t uiModes[] = {
         #ifdef CONFIG_P25_RX
         OPMODE_P25,
         #endif
+        #ifdef CONFIG_DSTAR
+        OPMODE_DSTAR,
+        #endif
+        #ifdef CONFIG_YSF
+        OPMODE_YSF,
+        #endif
 };
 #define UI_MODE_COUNT (sizeof(uiModes) / sizeof(uiModes[0]))
 
@@ -4675,7 +5006,8 @@ static void _ui_setMode(uint8_t next, bool *sync_rtx,
 }
 
 /**
- * Next radio mode: FM, M17, TETRA, DMR, NXDN, P25 (the ones built in). Side key + 5,
+ * Next radio mode: FM, M17, TETRA, DMR, NXDN, P25, D-STAR, YSF (the ones
+ * built in). Side key + 5,
  * or a long 5 on the main screens.
  */
 static void _ui_cycleMode(bool *sync_rtx, enum vpQueueFlags queueFlags)
@@ -5086,6 +5418,30 @@ static void _ui_fsm_menuMacro(kbd_msg_t msg, bool *sync_rtx)
                     state.channel.fm.txToneEn, state.channel.fm.txTone,
                     queueFlags | vpqIncludeDescriptions);
             }
+#ifdef CONFIG_DMR_RX
+            // DMR: the colour code received, any or one: the one heard
+            // last, else the one sent
+            else if(state.channel.mode == OPMODE_DMR)
+            {
+                if(state.settings.dmrColourCode != 0)
+                {
+                    state.settings.dmrColourCode = 0;
+                }
+                else
+                {
+                    struct dmrStatus ds;
+                    dmr_getStatus(&ds);
+                    uint8_t c = 1;
+                    #ifdef CONFIG_DMR_TX
+                    c = dmrTx_colourCode(state.settings.dmrTxCc);
+                    #endif
+                    if(ds.ccKnown)
+                        c = ds.colourCode;
+                    state.settings.dmrColourCode = (uint8_t)(c + 1);
+                }
+                _ui_dmrApplySettings();
+            }
+#endif
             break;
         case 2:
             if (state.channel.mode == OPMODE_FM)
@@ -5108,6 +5464,11 @@ static void _ui_fsm_menuMacro(kbd_msg_t msg, bool *sync_rtx)
                                  state.channel.fm.txTone,
                                  queueFlags);
             }
+#ifdef CONFIG_DMR_TX
+            // DMR: the colour code sent, down
+            else if(state.channel.mode == OPMODE_DMR)
+                _ui_changeDmrSetting(DMR_TX_CC, -1);
+#endif
             break;
 
         case 3:
@@ -5123,6 +5484,11 @@ static void _ui_fsm_menuMacro(kbd_msg_t msg, bool *sync_rtx)
                                  state.channel.fm.txTone,
                                  queueFlags |vpqIncludeDescriptions);
             }
+#ifdef CONFIG_DMR_TX
+            // DMR: the colour code sent, up
+            else if(state.channel.mode == OPMODE_DMR)
+                _ui_changeDmrSetting(DMR_TX_CC, 1);
+#endif
             break;
         case 4:
             if(state.channel.mode == OPMODE_FM)
@@ -5721,6 +6087,16 @@ static uint8_t _ui_voxDelayFromTyped(uint32_t seconds)
 }
 #endif
 
+#ifdef CONFIG_SCAN
+/** A frequency typed in 100 Hz, in Hz; 0 if not in a band */
+static uint32_t _ui_typedFreq(uint32_t typed)
+{
+    uint32_t hz = typed * 100u;
+    freq_t lo, hi;
+    return _ui_bandOf(hz, &lo, &hi) ? hz : 0;
+}
+#endif
+
 /**
  * The squelch level from a level typed in dBm, without its minus sign
  * (110 for -110 dBm): the nearest level; 0 is off.
@@ -5795,10 +6171,11 @@ static bool _ui_menuNumberRange(uint32_t *min, uint32_t *max, bool *zero)
                 default:
                     return false;
             }
-#ifdef CONFIG_VOX
+#if defined(CONFIG_VOX) || defined(CONFIG_SCAN)
         case SETTINGS_RADIO:
             switch (_ui_radioItemAt(SETTINGS_RADIO, ui_state.menu_selected))
             {
+#ifdef CONFIG_VOX
                 case R_VOX:
                     *max = VOX_LEVELS;
                     return true;
@@ -5806,6 +6183,17 @@ static bool _ui_menuNumberRange(uint32_t *min, uint32_t *max, bool *zero)
                     *min = 1;
                     *max = 3;
                     return true;
+#endif
+#ifdef CONFIG_SCAN
+                case R_SCAN_LO:
+                case R_SCAN_HI:
+                case R_DW_FREQ:
+                    /* In 100 Hz: 4625625 is 462.5625 MHz */
+                    *min = 1000000;
+                    *max = 9999999;
+                    *zero = true;
+                    return true;
+#endif
                 default:
                     return false;
             }
@@ -5926,16 +6314,30 @@ static void _ui_menuNumberSet(uint32_t value, bool *sync_rtx)
             }
             *sync_rtx = true;
             break;
-#ifdef CONFIG_VOX
+#if defined(CONFIG_VOX) || defined(CONFIG_SCAN)
         case SETTINGS_RADIO:
             switch (_ui_radioItemAt(SETTINGS_RADIO, ui_state.menu_selected))
             {
+#ifdef CONFIG_VOX
                 case R_VOX:
                     state.settings.voxLevel = value;
                     break;
                 case R_VOX_DELAY:
                     state.settings.voxDelay = _ui_voxDelayFromTyped(value);
                     break;
+#endif
+#ifdef CONFIG_SCAN
+                /* Typed in 100 Hz; 0 or out of the bands: not set */
+                case R_SCAN_LO:
+                    state.settings.scanRangeLo = _ui_typedFreq(value);
+                    break;
+                case R_SCAN_HI:
+                    state.settings.scanRangeHi = _ui_typedFreq(value);
+                    break;
+                case R_DW_FREQ:
+                    state.settings.dwFreq = _ui_typedFreq(value);
+                    break;
+#endif
                 default:
                     break;
             }
@@ -6347,7 +6749,7 @@ void ui_updateFSM(bool *sync_rtx)
                         // Save VFO channel
                         state.vfo_channel = state.channel;
                         #ifdef UI_MEMORY_BY_MODE
-                        if(state.channel.mode <= OPMODE_P25)
+                        if(state.channel.mode <= UI_MODE_MAX)
                         {
                             vfoOfMode[state.channel.mode] = state.channel;
                             vfoOfModeSet[state.channel.mode] = true;
@@ -6631,7 +7033,7 @@ void ui_updateFSM(bool *sync_rtx)
                     {
                         #ifdef UI_MEMORY_BY_MODE
                         // Remembered for coming back in this mode
-                        if(state.channel.mode <= OPMODE_P25)
+                        if(state.channel.mode <= UI_MODE_MAX)
                             memoryIndexOfMode[state.channel.mode] =
                                 state.channel_index;
                         _ui_fsm_vfoOfMode();
@@ -7000,13 +7402,30 @@ void ui_updateFSM(bool *sync_rtx)
 #if defined(CONFIG_CHLIST) && defined(CONFIG_DMR_TX)
                     if(state.ui_screen == MENU_CONTACTS)
                     {
-                        // A DMR contact picked: the talkgroup called
-                        uint32_t id;
+                        // A contact picked: the talkgroup transmit calls in
+                        // the mode in use
+                        uint32_t tg;
                         const char *name;
-                        if(chlist_dmrContact(ui_state.menu_selected, &id,
-                                             &name))
+                        uint8_t mode = state.channel.mode;
+                        if(_ui_contactAt(mode, ui_state.menu_selected, &tg,
+                                         &name))
                         {
-                            state.settings.dmrTxTg = id;
+                            switch(mode)
+                            {
+#ifdef CONFIG_NXDN_TX
+                                case OPMODE_NXDN:
+                                    state.settings.nxdnTxTg = (uint16_t)tg;
+                                    break;
+#endif
+#ifdef CONFIG_P25_TX
+                                case OPMODE_P25:
+                                    state.settings.p25TxTg = (uint16_t)tg;
+                                    break;
+#endif
+                                default:
+                                    state.settings.dmrTxTg = tg;
+                                    break;
+                            }
                             *sync_rtx = true;
                             _ui_menuBack(ui_state.last_main_state);
                         }
@@ -7408,6 +7827,40 @@ void ui_updateFSM(bool *sync_rtx)
                                 f1Handled=true;
                             }
                             break;
+                        case R_CALLSIGN:
+                            // Text input for the callsign
+                            if(msg.keys & KEY_ENTER)
+                            {
+                                _ui_textInputConfirm(ui_state.new_callsign);
+                                // Save selected callsign and disable input mode
+                                strncpy(state.settings.callsign, ui_state.new_callsign, 10);
+                                ui_state.edit_mode = false;
+                                vp_announceBuffer(&currentLanguage->callsign,
+                                                  false, true, state.settings.callsign);
+                            }
+                            else if(msg.keys & KEY_ESC)
+                            {
+                                // Discard selected callsign and disable input mode
+                                ui_state.edit_mode = false;
+                                vp_announceBuffer(&currentLanguage->callsign,
+                                                  false, true, state.settings.callsign);
+                            }
+                            else if(msg.keys & KEY_UP || msg.keys & KEY_DOWN ||
+                                     msg.keys & KEY_LEFT || msg.keys & KEY_RIGHT)
+                            {
+                                _ui_textInputDel(ui_state.new_callsign);
+                            }
+                            else if(input_isCharPressed(msg))
+                            {
+                                _ui_textInputKeypad(ui_state.new_callsign, 9, msg, true);
+                            }
+                            else if (msg.long_press && (msg.keys & KEY_F1) && (state.settings.vpLevel > vpBeep))
+                            {
+                                vp_announceBuffer(&currentLanguage->callsign,
+                                                  true, true, ui_state.new_callsign);
+                                f1Handled=true;
+                            }
+                            break;
                         case R_DIRECTION:
                             if(msg.keys & KEY_UP || msg.keys & KEY_DOWN ||
                                msg.keys & KEY_LEFT || msg.keys & KEY_RIGHT ||
@@ -7456,6 +7909,13 @@ void ui_updateFSM(bool *sync_rtx)
                     // If we are entering R_OFFSET clear temp offset
                     if (item == R_OFFSET)
                         ui_state.new_offset = 0;
+                    if (item == R_CALLSIGN)
+                    {
+                        _ui_textInputReset(ui_state.new_callsign,
+                                           sizeof(ui_state.new_callsign));
+                        vp_announceBuffer(&currentLanguage->callsign,
+                                          true, true, ui_state.new_callsign);
+                    }
                     // Reset input position
                     ui_state.input_position = 0;
                 }
@@ -7470,40 +7930,6 @@ void ui_updateFSM(bool *sync_rtx)
                 {
                     switch (ui_state.menu_selected)
                     {
-                        case M17_CALLSIGN:
-                            // Handle text input for M17 callsign
-                            if(msg.keys & KEY_ENTER)
-                            {
-                                _ui_textInputConfirm(ui_state.new_callsign);
-                                // Save selected callsign and disable input mode
-                                strncpy(state.settings.callsign, ui_state.new_callsign, 10);
-                                ui_state.edit_mode = false;
-                                vp_announceBuffer(&currentLanguage->callsign,
-                                                  false, true, state.settings.callsign);
-                            }
-                            else if(msg.keys & KEY_ESC)
-                            {
-                                // Discard selected callsign and disable input mode
-                                ui_state.edit_mode = false;
-                                vp_announceBuffer(&currentLanguage->callsign,
-                                                  false, true, state.settings.callsign);
-                            }
-                            else if(msg.keys & KEY_UP || msg.keys & KEY_DOWN ||
-                                     msg.keys & KEY_LEFT || msg.keys & KEY_RIGHT)
-                            {
-                                _ui_textInputDel(ui_state.new_callsign);
-                            }
-                            else if(input_isCharPressed(msg))
-                            {
-                                _ui_textInputKeypad(ui_state.new_callsign, 9, msg, true);
-                            }
-                            else if (msg.long_press && (msg.keys & KEY_F1) && (state.settings.vpLevel > vpBeep))
-                            {
-                                vp_announceBuffer(&currentLanguage->callsign,
-                                                  true, true, ui_state.new_callsign);
-                                f1Handled=true;
-                            }
-                            break;
                         case M17_METATEXT:
                             // Handle text input for the M17 meta text
                             if(msg.keys & KEY_ENTER)
@@ -7585,14 +8011,6 @@ void ui_updateFSM(bool *sync_rtx)
                         // Enable edit mode
                         ui_state.edit_mode = true;
 
-                        // If callsign input, reset text input variables
-                        if(ui_state.menu_selected == M17_CALLSIGN)
-                        {
-                            _ui_textInputReset(ui_state.new_callsign,
-                                    sizeof(ui_state.new_callsign));
-                            vp_announceBuffer(&currentLanguage->callsign,
-                                            true, true, ui_state.new_callsign);
-                        }
                         // If message input, reset text input variables
                         if(ui_state.menu_selected == M17_METATEXT)
                         {
@@ -7930,6 +8348,7 @@ void ui_updateFSM(bool *sync_rtx)
     {
 #ifdef CONFIG_SCAN
         _ui_scanTick(now, sync_rtx);
+        _ui_dualWatchTick(now, sync_rtx);
 #endif
 #ifdef CONFIG_NXDN_RX
         _ui_nxdnStrongestTick(sync_rtx);
@@ -7979,6 +8398,15 @@ void ui_updateFSM(bool *sync_rtx)
             struct p25Status ps;
             p25_getStatus(&ps);
             tetraCall = tetraCall || ps.current.active;
+        }
+        #endif
+        #if defined(CONFIG_DSTAR) || defined(CONFIG_YSF)
+        if((state.channel.mode == OPMODE_DSTAR)
+           || (state.channel.mode == OPMODE_YSF))
+        {
+            struct dvStatus dv;
+            dv_getStatus(&dv);
+            tetraCall = tetraCall || dv.call.active;
         }
         #endif
 

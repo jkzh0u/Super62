@@ -115,6 +115,25 @@ void dmrSpeech_burstBp(uint8_t slot, const uint8_t *bits, const uint8_t *soft,
 void dmrSpeech_imbe(const uint8_t *bits, const uint8_t *soft);
 
 /**
+ * Queue one D-STAR voice frame: AMBE 3600x2400, the 72 bits as sent
+ * (DstarRx.h), decoded by mbelib-neo. Not saved as a call.
+ */
+void dmrSpeech_dstar(const uint8_t *bits);
+
+/**
+ * An AMBE 3600x2400 frame (mbelib-neo's rows) as the 9 voice bytes of a
+ * D-STAR frame, each byte's lowest bit first: the inverse of
+ * dmrSpeech_dstar()'s bit order (CONFIG_DSTAR with CONFIG_DMR_VOICE).
+ */
+void dmrSpeech_dstarPack(const char fr[4][24], uint8_t bytes[9]);
+
+/**
+ * Queue one YSF V/D mode 2 voice frame: AMBE+2's 49 bits, their repetition
+ * already voted on (YsfLink.h). Not saved as a call.
+ */
+void dmrSpeech_ambe49(const uint8_t *bits);
+
+/**
  * The mode the speech is recorded under for replay (core/replay.h):
  * OPMODE_DMR, the default, OPMODE_NXDN or OPMODE_P25.
  */

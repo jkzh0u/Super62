@@ -73,6 +73,30 @@ bool dmrTxVoice_imbe(uint8_t *bits);
 bool dmrTxVoice_frames72(uint8_t *vch);
 
 /**
+ * Start for D-STAR (CONFIG_DV_TX): as dmrTxVoice_start(), the speech
+ * encoded to AMBE 3600x2400 (D-STAR's AMBE, not AMBE+2).
+ * @return true if started.
+ */
+bool dmrTxVoice_startDstar(void);
+
+/**
+ * The speech of the next D-STAR voice frame (dmrTxVoice_startDstar()): one
+ * frame encoded, its FEC added.
+ * @param bytes: 9 bytes as sent, each byte's lowest bit first.
+ * @return false if the frame is not ready yet (bytes left untouched).
+ */
+bool dmrTxVoice_dstar(uint8_t bytes[9]);
+
+/**
+ * The speech of the next AMBE+2 frames without their FEC, as YSF's V/D
+ * mode 2 sends them (dmrTxVoice_start()).
+ * @param bits: n frames of 49 bits, one bit per byte.
+ * @param n: 1 to 5.
+ * @return false if n frames are not ready yet (bits left untouched).
+ */
+bool dmrTxVoice_ambe49(uint8_t *bits, unsigned n);
+
+/**
  * End the speech: what the microphone has given so far is encoded, then
  * silence, then tones sent as AMBE+2 tone frames (the roger beep).
  * dmrTxVoice_drained() tells when all of it has been taken by

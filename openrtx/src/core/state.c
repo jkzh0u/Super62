@@ -71,6 +71,11 @@ static void state_sanitiseSettings(void)
         s->nxdnTxRan = 0;
     if (s->spkBoost > 2)
         s->spkBoost = 0;
+    if (s->p1Key >= P1_KEYS)
+        s->p1Key = P1_TORCH;
+    if (s->scanRangeStep > n_freq_steps)
+        s->scanRangeStep = 0;
+    s->dwEnabled = (s->dwEnabled != 0);
 
     s->callsign[sizeof(s->callsign) - 1] = '\0';
     s->m17_dest[sizeof(s->m17_dest) - 1] = '\0';
@@ -88,6 +93,19 @@ void state_init()
     if (nvm_readSettings(&state.settings) < 0) {
         state.settings = default_settings;
     }
+
+#ifdef CONFIG_P25_TX
+    /*
+     * P25 transmit's talkgroup and radio ID, not set yet: start from DMR's
+     * (Settings > DMR), copied once. They are separate settings from then
+     * on; with DMR's not set either they stay 0, the built-in ones.
+     */
+    if ((state.settings.p25TxTg == 0) && (state.settings.dmrTxTg != 0)
+        && (state.settings.dmrTxTg <= 65535u))
+        state.settings.p25TxTg = (uint16_t)state.settings.dmrTxTg;
+    if ((state.settings.p25TxId == 0) && (state.settings.dmrTxId != 0))
+        state.settings.p25TxId = state.settings.dmrTxId & 0xFFFFFFu;
+#endif
 
     /*
      * Try loading VFO configuration from nonvolatile memory and default to sane

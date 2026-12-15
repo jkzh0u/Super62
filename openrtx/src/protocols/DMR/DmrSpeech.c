@@ -81,8 +81,11 @@ struct frame {
     union {
         dmrAmbeSoftFrame f;      /* With each bit's reliability */
         mbe_soft_bit p25[8][23]; /* A P25 frame (isImbe) */
+        char d49[49];            /* YSF: AMBE+2's 49 bits (isAmbe49) */
     };
     bool isImbe;
+    bool isDstar;  /* D-STAR: AMBE 3600x2400 in f */
+    bool isAmbe49; /* YSF: d49, its FEC already done */
     uint8_t algo;      /* FRAME_ALG_x */
     uint8_t idx;       /* In the superframe: DMR 0-17, NXDN position 0-15 */
     uint32_t mi;
@@ -239,7 +242,14 @@ static void decode(struct frame *fr, stream_sample_t *out)
      */
     const mbe_soft_bit(*soft)[24] = (const mbe_soft_bit(*)[24])fr->f;
     int errs;
-    if (fr->isImbe) {
+    if (fr->isDstar) {
+        errs = mbe_processAmbe3600x2400SoftFramef(
+            aout, &result, soft, ambeD, &curMp, &prevMp, &prevMpEnhanced);
+    } else if (fr->isAmbe49) {
+        memcpy(ambeD, fr->d49, sizeof(ambeD));
+        errs = mbe_processAmbe2450Dataf(aout, &result, ambeD, &curMp, &prevMp,
+                                        &prevMpEnhanced);
+    } else if (fr->isImbe) {
         /* P25 (IMBE, full rate): no call saving for it yet */
         char imbeD[88];
         errs = mbe_processImbe7200x4400SoftFramef(
@@ -280,7 +290,7 @@ static void decode(struct frame *fr, stream_sample_t *out)
         statErrors += (uint32_t)errs;
 #ifdef CONFIG_TETRA_CALLREC
     /* Saved as these 49 bits, decrypted: played again by mbelib alone */
-    if (!fr->isImbe)
+    if (!fr->isImbe && !fr->isDstar && !fr->isAmbe49)
         callRec_ambe(recMode, ambeD);
 #endif
     /*
@@ -647,6 +657,8 @@ static void push(const dmrAmbeSoftFrame f, uint8_t algo, uint8_t idx,
     struct frame *q = &queue[(queueHead + queueCount) % QUEUE_FRAMES];
     memcpy(q->f, f, sizeof(dmrAmbeSoftFrame));
     q->isImbe = false;
+    q->isDstar = false;
+    q->isAmbe49 = false;
     q->queuedAt = (uint32_t)getTick();
     q->algo = algo;
     q->idx = idx;
@@ -722,6 +734,8 @@ void dmrSpeech_imbe(const uint8_t *bits, const uint8_t *soft)
         }
     }
     q->isImbe = true;
+    q->isDstar = false;
+    q->isAmbe49 = false;
     q->algo = FRAME_ALG_NONE;
     q->idx = 0;
     q->mi = 0;
@@ -735,6 +749,90 @@ void dmrSpeech_burst(uint8_t slot, const uint8_t *bits, const uint8_t *soft)
 {
     dmrSpeech_burstCrypt(slot, bits, soft, NULL, 0, 0);
 }
+
+#if defined(CONFIG_DSTAR) || defined(CONFIG_YSF)
+/** A free place at the queue's tail, the oldest dropped if full; locked */
+static struct frame *tailFrame(void)
+{
+    if (queueCount == QUEUE_FRAMES) {
+        queueHead = (queueHead + 1) % QUEUE_FRAMES;
+        queueCount--;
+        statDropped++;
+    }
+    struct frame *q = &queue[(queueHead + queueCount) % QUEUE_FRAMES];
+    q->isImbe = false;
+    q->isDstar = false;
+    q->isAmbe49 = false;
+    q->algo = FRAME_ALG_NONE;
+    q->idx = 0;
+    q->mi = 0;
+    q->queuedAt = (uint32_t)getTick();
+    return q;
+}
+#endif
+
+#ifdef CONFIG_DSTAR
+/*
+ * D-STAR's 72 voice bits to AMBE 3600x2400's rows (as DSD reads them):
+ * voice bit k is row dW[k], place dX[k]
+ */
+static const uint8_t dW[72] = {
+    0, 0, 3, 2, 1, 1, 0, 0, 1, 1, 0, 0, 3, 2, 1, 1, 3, 2, 1, 1, 0, 0, 3, 2,
+    0, 0, 3, 2, 1, 1, 0, 0, 1, 1, 0, 0, 3, 2, 1, 1, 3, 2, 1, 1, 0, 0, 3, 2,
+    0, 0, 3, 2, 1, 1, 0, 0, 1, 1, 0, 0, 3, 2, 1, 1, 3, 3, 2, 1, 0, 0, 3, 3
+};
+static const uint8_t dX[72] = {
+    10, 22, 11, 9,  10, 22, 11, 23, 8,  20, 9,  21, 10, 8,  9,  21, 8,  6,
+    7,  19, 8,  20, 9,  7,  6,  18, 7,  5,  6,  18, 7,  19, 4,  16, 5,  17,
+    6,  4,  5,  17, 4,  2,  3,  15, 4,  16, 5,  3,  2,  14, 3,  1,  2,  14,
+    3,  15, 0,  12, 1,  13, 2,  0,  1,  13, 0,  12, 10, 11, 0,  12, 1,  13
+};
+
+void dmrSpeech_dstar(const uint8_t *bits)
+{
+    if (!running || !follow(0))
+        return;
+
+    pthread_mutex_lock(&queueMutex);
+    struct frame *q = tailFrame();
+    memset(q->f, 0, sizeof(q->f));
+    for (unsigned k = 0; k < 72; k++) {
+        q->f[dW[k]][dX[k]].bit = bits[k] & 1;
+        q->f[dW[k]][dX[k]].reliability = 255;
+    }
+    q->isDstar = true;
+    queueCount++;
+    statFrames++;
+    pthread_mutex_unlock(&queueMutex);
+}
+
+void dmrSpeech_dstarPack(const char fr[4][24], uint8_t bytes[9])
+{
+    /* As received above, the other way: voice bit k from row dW[k], place
+     * dX[k]; sent each byte's lowest bit first */
+    memset(bytes, 0, 9);
+    for (unsigned k = 0; k < 72; k++)
+        if (fr[dW[k]][dX[k]] & 1)
+            bytes[k / 8] |= (uint8_t)(1u << (k % 8));
+}
+#endif
+
+#ifdef CONFIG_YSF
+void dmrSpeech_ambe49(const uint8_t *bits)
+{
+    if (!running || !follow(0))
+        return;
+
+    pthread_mutex_lock(&queueMutex);
+    struct frame *q = tailFrame();
+    for (unsigned k = 0; k < 49; k++)
+        q->d49[k] = (char)(bits[k] & 1);
+    q->isAmbe49 = true;
+    queueCount++;
+    statFrames++;
+    pthread_mutex_unlock(&queueMutex);
+}
+#endif
 
 void dmrSpeech_burstCrypt(uint8_t slot, const uint8_t *bits,
                           const uint8_t *soft, const uint8_t *cryptKey,
@@ -909,6 +1007,16 @@ void dmrSpeech_imbe(const uint8_t *bits, const uint8_t *soft)
 {
     (void)bits;
     (void)soft;
+}
+
+void dmrSpeech_dstar(const uint8_t *bits)
+{
+    (void)bits;
+}
+
+void dmrSpeech_ambe49(const uint8_t *bits)
+{
+    (void)bits;
 }
 
 void dmrSpeech_alert(void)

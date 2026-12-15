@@ -17,6 +17,7 @@
 #include "core/roger_beep.h"
 #include "hwconfig.h" /* CONFIG_DMR_SECTION */
 #include "protocols/DMR/DmrCrypt.h"
+#include "protocols/DMR/DmrSpeech.h"
 #ifdef CONFIG_REMOTE_AUDIO
 #include "interfaces/remote_audio.h"
 #endif
@@ -95,7 +96,14 @@ static mbe_ambe2450_encoder *encoder;
 /* P25's IMBE encoder, made on the first P25 call and kept, as the other */
 static mbe_imbe4400_encoder *imbeEncoder;
 #endif
-static bool imbe; /* This call's speech is IMBE (P25) */
+#ifdef CONFIG_DV_TX
+/* D-STAR's AMBE encoder, made on the first D-STAR call and kept */
+static mbe_ambe2400_encoder *dstarEncoder;
+#endif
+/* This call's codec */
+enum codec { CODEC_AMBE2 = 0, CODEC_IMBE, CODEC_DSTAR };
+static enum codec codec;
+#define imbe (codec == CODEC_IMBE)
 static mbe_parms curMp LARGE, prevMp LARGE, prevMpEnhanced LARGE;
 static float in[FRAME_SAMPLES] LARGE;
 static stream_sample_t micBuf[2 * MIC_FRAME] LARGE __attribute__((aligned(4)));
@@ -311,6 +319,11 @@ static void encodeRaw(bool quiet)
         status = mbe_encodeImbe4400Parms(imbeEncoder, in, f, &curMp, &prevMp);
     else
 #endif
+#ifdef CONFIG_DV_TX
+        if (codec == CODEC_DSTAR)
+        status = mbe_encodeAmbe2400Parms(dstarEncoder, in, f, &curMp, &prevMp);
+    else
+#endif
         status = mbe_encodeAmbe2450Parms(encoder, in, f, &curMp, &prevMp);
     if (status < 0)
         return;
@@ -368,6 +381,20 @@ static void encodeTail(void)
 
     size_t len = tailLen;
     for (size_t i = 0; i < len; i++) {
+#ifdef CONFIG_DV_TX
+        if (codec == CODEC_DSTAR) {
+            /* D-STAR: the tone itself, which the encoder sends as a tone
+             * frame; a pause as silence */
+            for (unsigned k = 0; k < FRAME_SAMPLES; k++)
+                in[k] = (tail[i] == 0) ?
+                            0.0f :
+                            0.33f * sinf(2.0f * (float)M_PI * (float)tail[i]
+                                         * (float)(i * FRAME_SAMPLES + k)
+                                         / 8000.0f);
+            encodeRaw(false);
+            continue;
+        }
+#endif
 #ifdef CONFIG_P25_TX
         if (imbe) {
             /* IMBE tone frames from the encoder; a pause as silence */
@@ -481,14 +508,23 @@ static void *encodeThread(void *arg)
     return NULL;
 }
 
-/** Start, for AMBE+2 (DMR, NXDN) or IMBE (P25) */
-static bool start(bool withImbe)
+/** Start, for AMBE+2 (DMR, NXDN, YSF), IMBE (P25) or AMBE (D-STAR) */
+static bool start(enum codec want)
 {
     if (running)
-        return imbe == withImbe;
+        return codec == want;
 
+#ifdef CONFIG_DV_TX
+    if (want == CODEC_DSTAR) {
+        if (dstarEncoder == NULL)
+            dstarEncoder = mbe_ambe2400EncoderAlloc();
+        if (dstarEncoder == NULL)
+            return false;
+        mbe_ambe2400EncoderReset(dstarEncoder);
+    } else
+#endif
 #ifdef CONFIG_P25_TX
-    if (withImbe) {
+    if (want == CODEC_IMBE) {
         if (imbeEncoder == NULL)
             imbeEncoder = mbe_imbe4400EncoderAlloc();
         if (imbeEncoder == NULL)
@@ -497,7 +533,7 @@ static bool start(bool withImbe)
     } else
 #endif
     {
-        if (withImbe)
+        if (want != CODEC_AMBE2)
             return false;
         if (encoder == NULL)
             encoder = mbe_ambe2450EncoderAlloc();
@@ -505,7 +541,7 @@ static bool start(bool withImbe)
             return false;
         mbe_ambe2450EncoderReset(encoder);
     }
-    imbe = withImbe;
+    codec = want;
     mbe_initMbeParms(&curMp, &prevMp, &prevMpEnhanced);
 
     pthread_mutex_lock(&queueMutex);
@@ -555,12 +591,21 @@ static bool start(bool withImbe)
 
 bool dmrTxVoice_start(void)
 {
-    return start(false);
+    return start(CODEC_AMBE2);
 }
 
 bool dmrTxVoice_startImbe(void)
 {
-    return start(true);
+    return start(CODEC_IMBE);
+}
+
+bool dmrTxVoice_startDstar(void)
+{
+#ifdef CONFIG_DV_TX
+    return start(CODEC_DSTAR);
+#else
+    return false;
+#endif
 }
 
 void dmrTxVoice_stop(void)
@@ -607,7 +652,7 @@ bool dmrTxVoice_frames72(uint8_t *vch)
     static ambeBits bits[4];
     static dmrAmbeFrame frame;
 
-    if (imbe || !take(bits[0], sizeof(ambeBits), 4)) {
+    if (codec != CODEC_AMBE2 || !take(bits[0], sizeof(ambeBits), 4)) {
         statUnderruns++;
         return false;
     }
@@ -625,7 +670,8 @@ bool dmrTxVoice_burst(uint8_t *speech, const uint8_t *key, uint32_t mi,
     static ambeBits bits[DMR_VOICE_FRAMES];
     static dmrAmbeFrame frames[DMR_VOICE_FRAMES];
 
-    bool ready = !imbe && take(bits[0], sizeof(ambeBits), DMR_VOICE_FRAMES);
+    bool ready = (codec == CODEC_AMBE2)
+              && take(bits[0], sizeof(ambeBits), DMR_VOICE_FRAMES);
 
     if (!ready) {
         statUnderruns++;
@@ -667,6 +713,42 @@ bool dmrTxVoice_imbe(uint8_t *bits)
     return true;
 #else
     (void)bits;
+    return false;
+#endif
+}
+
+bool dmrTxVoice_ambe49(uint8_t *bits, unsigned n)
+{
+    /* Static: the rtx thread calls this, and its stack is small */
+    static ambeBits f[5];
+
+    if (n > 5 || codec != CODEC_AMBE2 || !take(f[0], sizeof(ambeBits), n)) {
+        statUnderruns++;
+        return false;
+    }
+    for (unsigned i = 0; i < n; i++)
+        for (unsigned k = 0; k < sizeof(ambeBits); k++)
+            bits[i * sizeof(ambeBits) + k] = (uint8_t)(f[i][k] & 1);
+    return true;
+}
+
+bool dmrTxVoice_dstar(uint8_t bytes[9])
+{
+#ifdef CONFIG_DV_TX
+    /* Static: the rtx thread calls this, and its stack is small */
+    static ambeBits d;
+    static char fr[4][24];
+
+    if (codec != CODEC_DSTAR || !take(d, sizeof(ambeBits), 1)) {
+        statUnderruns++;
+        return false;
+    }
+    mbe_encodeAmbe3600x2400Frame(d, fr);
+    /* In the receiver's bit order (DmrSpeech.c) */
+    dmrSpeech_dstarPack((const char(*)[24])fr, bytes);
+    return true;
+#else
+    (void)bytes;
     return false;
 #endif
 }
@@ -732,6 +814,24 @@ bool dmrTxVoice_start(void)
 
 bool dmrTxVoice_startImbe(void)
 {
+    return false;
+}
+
+bool dmrTxVoice_startDstar(void)
+{
+    return false;
+}
+
+bool dmrTxVoice_ambe49(uint8_t *bits, unsigned n)
+{
+    (void)bits;
+    (void)n;
+    return false;
+}
+
+bool dmrTxVoice_dstar(uint8_t bytes[9])
+{
+    (void)bytes;
     return false;
 }
 

@@ -15,6 +15,9 @@
 #include "core/event.h"
 #include "hwconfig.h"
 #include "core/ui.h"
+#ifdef CONFIG_SCAN
+#include "core/scan_watch.h"
+#endif
 #ifdef CONFIG_MEMCH
 #include "core/memch.h"
 #endif
@@ -232,9 +235,13 @@ enum settingsRadioItems
 {
     R_OFFSET,
     R_DIRECTION,
+    R_CALLSIGN,    // settings.callsign, used by every mode that sends one
     R_STEP,
 #ifdef CONFIG_SPK_BOOST
     R_SPK_BOOST,
+#endif
+#ifdef CONFIG_TORCH
+    R_P1_KEY,      // What P1 does (settings.p1Key)
 #endif
 #ifdef CONFIG_ROGER_BEEP
     R_TALK_PERMIT,
@@ -247,6 +254,11 @@ enum settingsRadioItems
 #ifdef CONFIG_SCAN
     R_SCAN_RESUME,
     R_SCAN_MODES,
+    R_SCAN_LO,     // Range scan: from (settings.scanRangeLo)
+    R_SCAN_HI,     // ... to
+    R_SCAN_STEP,   // ... in steps of
+    R_DW,          // Dual-Watch on or off
+    R_DW_FREQ,     // Dual-Watch frequency
 #endif
     /* Modes on or off (settings.modesOff) */
 #ifdef CONFIG_M17
@@ -264,12 +276,17 @@ enum settingsRadioItems
 #ifdef CONFIG_P25_RX
     R_MODE_P25,
 #endif
+#ifdef CONFIG_DSTAR
+    R_MODE_DSTAR,
+#endif
+#ifdef CONFIG_YSF
+    R_MODE_YSF,
+#endif
 };
 
 enum settingsM17Items
 {
-    M17_CALLSIGN = 0,
-    M17_METATEXT,
+    M17_METATEXT = 0,
     M17_CAN,
     M17_CAN_RX,
 #ifdef CONFIG_TETRA_CALLREC
@@ -550,6 +567,7 @@ typedef struct ui_state_t
     bool scan_switched;    // The last hop changed the mode: longer settle
     int16_t scan_from_index; // Where it started: memory channel, or ...
     channel_t scan_from;     // ... the VFO channel
+    struct dualWatch dw;     // Dual-Watch (core/scan_watch.h)
 #endif
 #ifdef CONFIG_BCAST_FM
     // Broadcast FM screen: digits of a frequency being typed, a number or
@@ -564,6 +582,8 @@ typedef struct ui_state_t
     // Spectrum view: the frequency in the middle and the zoom
     uint32_t spec_center;
     uint8_t spec_zoom;
+    // A frequency being typed on the keypad, MHz digits then the rest
+    char spec_digits[9];
 #endif
 #if defined(CONFIG_UI_NO_KEYBOARD)
     uint8_t macro_menu_selected;

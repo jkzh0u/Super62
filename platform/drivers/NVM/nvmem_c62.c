@@ -253,6 +253,12 @@ static bool memchMode(uint8_t mode)
 #ifdef CONFIG_P25_RX
         case OPMODE_P25:
 #endif
+#ifdef CONFIG_DSTAR
+        case OPMODE_DSTAR:
+#endif
+#ifdef CONFIG_YSF
+        case OPMODE_YSF:
+#endif
             return true;
         default:
             return false;

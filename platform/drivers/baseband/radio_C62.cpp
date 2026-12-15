@@ -168,13 +168,14 @@ static void applyTetraRxGain(void)
 
 /**
  * Digital modes receive through the flat, wide M17 audio path: M17, and
- * TETRA, DMR, NXDN and P25.
+ * TETRA, DMR, NXDN, P25, D-STAR and YSF.
  */
 static bool flatMode(enum opmode mode)
 {
     return (mode == OPMODE_M17) || (mode == OPMODE_TETRA)
         || (mode == OPMODE_DMR) || (mode == OPMODE_NXDN)
-        || (mode == OPMODE_P25);
+        || (mode == OPMODE_P25) || (mode == OPMODE_DSTAR)
+        || (mode == OPMODE_YSF);
 }
 
 /**
@@ -383,9 +384,13 @@ void radio_enableRx()
 
 void radio_enableTx()
 {
-    /* TETRA receives only */
+    /* TETRA receive only; D-STAR and YSF in the transmit build */
     if (config->txDisable == 1 || radioMode == OPMODE_TETRA)
         return;
+#ifndef CONFIG_DV_TX
+    if (radioMode == OPMODE_DSTAR || radioMode == OPMODE_YSF)
+        return;
+#endif
 #ifndef CONFIG_P25_TX
     /* P25 transmits only in the transmit test build (C62_P25_TX) */
     if (radioMode == OPMODE_P25)
@@ -524,6 +529,8 @@ rssi_t radio_getRssi()
 
 /* The sweep's channel filter (1 wide, 0 narrow), -1 until it reads */
 static int8_t sweepWidth = -1;
+static uint32_t sweepTuned; /* Where the sweep has the receiver, Hz */
+static bool sweepVhf; /* The LNA the sweep reads with */
 
 void radio_fastCopyStart()
 {
@@ -540,11 +547,13 @@ void radio_fastCopyStart()
      * From FM it is already on.
      */
     if (radioStatus != RX) {
-        bk4819_set_freq(&c62_bk4819, config->rxFrequency + rxOffset);
-        bk4819_rx_on(&c62_bk4819);
-        radioStatus = RX;
+        /* The whole receive path, as for receiving: one LNA, the filter */
+        radio_enableRx();
+        gpioDev_set(&c62_bk4819_gpio, GPIO_VHF_RX_LNA);
+        gpioDev_set(&c62_bk4819_gpio, GPIO_UHF_RX_LNA);
     }
     sweepWidth = -1;
+    sweepTuned = 0;
     BK4819_SetAF(&c62_bk4819, 0);
     BK4819_writeReg(&c62_bk4819, BK4819_REG_32, FREQ_SCAN_OFF);
     BK4819_writeReg(&c62_bk4819, BK4819_REG_32, FREQ_SCAN_ON);
@@ -623,16 +632,39 @@ bool radio_fastCopyToneResult(uint16_t *tone)
 
 rssi_t radio_fastCopySweepRssi(uint32_t hz, bool wide)
 {
+    bool vhf = vhfLna(hz);
     if (sweepWidth < 0) {
-        /* First read since radio_fastCopyStart(): the counter off */
+        /*
+         * First read since radio_fastCopyStart(): the counter off, and only
+         * the LNA of the band read, as receiving and the spectrum view do.
+         * The counter has both on; tuned with both, the C62 read noise
+         * (-102 dBm at most) with a radio keyed next to it.
+         */
         BK4819_writeReg(&c62_bk4819, BK4819_REG_32, FREQ_SCAN_OFF);
+        gpioDev_clear(&c62_bk4819_gpio, vhf ? GPIO_UHF_RX_LNA : GPIO_VHF_RX_LNA);
+        gpioDev_set(&c62_bk4819_gpio, vhf ? GPIO_VHF_RX_LNA : GPIO_UHF_RX_LNA);
+        sweepVhf = vhf;
+        sweepTuned = 0;
+        delayMs(2);
+    } else if (vhf != sweepVhf) {
+        gpioDev_clear(&c62_bk4819_gpio, vhf ? GPIO_UHF_RX_LNA : GPIO_VHF_RX_LNA);
+        gpioDev_set(&c62_bk4819_gpio, vhf ? GPIO_VHF_RX_LNA : GPIO_UHF_RX_LNA);
+        sweepVhf = vhf;
     }
     if (sweepWidth != (int8_t)wide) {
         bk4819_SetFilterBandwidth(&c62_bk4819, wide ? BW_25 : BW_12_5);
         sweepWidth = (int8_t)wide;
+        sweepTuned = 0;
     }
-    bk4819_set_freq(&c62_bk4819, hz + rxOffset);
-    delayUs(FAST_COPY_SETTLE_US);
+    /* Already there: read again without retuning, which would start the
+     * strength measurement over */
+    if (hz != sweepTuned) {
+        bk4819_set_freq(&c62_bk4819, hz + rxOffset);
+        delayUs(FAST_COPY_SETTLE_US);
+        sweepTuned = hz;
+    } else {
+        delayUs(500);
+    }
     return bk4819_get_rssi(&c62_bk4819);
 }
 

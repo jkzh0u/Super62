@@ -14,11 +14,20 @@
 #include <string.h>
 
 /* The decoder's plans take about 8 kB, the encoder's context about 38 kB */
+#if defined(MBE_OPENRTX_ENCODER)
+/* With IMBE (P25 transmit) and D-STAR's AMBE (D-STAR transmit) as well,
+ * 37 kB or so each, with room */
 #if defined(MBE_OPENRTX_ENCODER_P25)
-/* Both encoders, AMBE+2 and IMBE (P25 transmit), 37 kB each */
-#define POOL_BYTES (112 * 1024)
-#elif defined(MBE_OPENRTX_ENCODER)
-#define POOL_BYTES (64 * 1024)
+#define POOL_P25 48
+#else
+#define POOL_P25 0
+#endif
+#if defined(MBE_OPENRTX_ENCODER_DV)
+#define POOL_DV 48
+#else
+#define POOL_DV 0
+#endif
+#define POOL_BYTES ((64 + POOL_P25 + POOL_DV) * 1024)
 #else
 #define POOL_BYTES (16 * 1024)
 #endif

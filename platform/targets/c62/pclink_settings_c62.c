@@ -74,6 +74,12 @@ static const struct item items[] = {
 #ifdef CONFIG_SCAN
     { "scanr", NUMBER, 0, 2, 0 },
     { "scanall", ON, 0, 1, 0 },
+    /* Range scan and Dual-Watch: frequencies in Hz, 0 not set */
+    { "scanlo", NUMBER, 0, 999999999, 0 },
+    { "scanhi", NUMBER, 0, 999999999, 0 },
+    { "scanst", NUMBER, 0, 10, 0 },
+    { "dw", ON, 0, 1, 0 },
+    { "dwf", NUMBER, 0, 999999999, 0 },
 #endif
 /* Modes on or off */
 #ifdef CONFIG_M17
@@ -90,6 +96,12 @@ static const struct item items[] = {
 #endif
 #ifdef CONFIG_P25_RX
     { "pon", MODE, 0, 1, OPMODE_P25 },
+#endif
+#ifdef CONFIG_DSTAR
+    { "son", MODE, 0, 1, OPMODE_DSTAR },
+#endif
+#ifdef CONFIG_YSF
+    { "yon", MODE, 0, 1, OPMODE_YSF },
 #endif
     /* FM */
     { "sql", NUMBER, 0, 15, 0 },
@@ -181,7 +193,7 @@ static uint32_t get(const settings_t *s, const struct item *it)
     if (it->kind == SAVED)
         return (s->saveModes >> it->mode) & 1;
     if (it->kind == MODE)
-        return !((s->modesOff >> it->mode) & 1);
+        return !settings_modeOff(s, it->mode);
     if (!strcmp(k, "bri"))
         return s->brightness;
     if (!strcmp(k, "tmr"))
@@ -198,6 +210,10 @@ static uint32_t get(const settings_t *s, const struct item *it)
     if (!strcmp(k, "spk"))
         return s->spkBoost;
 #endif
+#ifdef CONFIG_TORCH
+    if (!strcmp(k, "p1"))
+        return s->p1Key;
+#endif
 #ifdef CONFIG_ROGER_BEEP
     if (!strcmp(k, "tp"))
         return s->talkPermit;
@@ -209,6 +225,16 @@ static uint32_t get(const settings_t *s, const struct item *it)
         return s->scanResume;
     if (!strcmp(k, "scanall"))
         return s->scanAllModes;
+    if (!strcmp(k, "scanlo"))
+        return s->scanRangeLo;
+    if (!strcmp(k, "scanhi"))
+        return s->scanRangeHi;
+    if (!strcmp(k, "scanst"))
+        return s->scanRangeStep;
+    if (!strcmp(k, "dw"))
+        return s->dwEnabled;
+    if (!strcmp(k, "dwf"))
+        return s->dwFreq;
 #endif
 #ifdef CONFIG_VOX
     if (!strcmp(k, "vox"))
@@ -313,10 +339,7 @@ static void set(settings_t *s, const struct item *it, uint32_t v)
         return;
     }
     if (it->kind == MODE) {
-        if (v)
-            s->modesOff &= (uint8_t) ~(1u << it->mode);
-        else
-            s->modesOff |= (uint8_t)(1u << it->mode);
+        settings_setModeOff(s, it->mode, !v);
         return;
     }
     if (!strcmp(k, "bri"))
@@ -336,6 +359,10 @@ static void set(settings_t *s, const struct item *it, uint32_t v)
     else if (!strcmp(k, "spk"))
         s->spkBoost = v;
 #endif
+#ifdef CONFIG_TORCH
+    else if (!strcmp(k, "p1"))
+        s->p1Key = (v < P1_KEYS) ? v : P1_TORCH;
+#endif
 #ifdef CONFIG_ROGER_BEEP
     else if (!strcmp(k, "tp"))
         s->talkPermit = v;
@@ -347,6 +374,16 @@ static void set(settings_t *s, const struct item *it, uint32_t v)
         s->scanResume = v;
     else if (!strcmp(k, "scanall"))
         s->scanAllModes = v;
+    else if (!strcmp(k, "scanlo"))
+        s->scanRangeLo = v;
+    else if (!strcmp(k, "scanhi"))
+        s->scanRangeHi = v;
+    else if (!strcmp(k, "scanst"))
+        s->scanRangeStep = (v <= n_freq_steps) ? v : 0;
+    else if (!strcmp(k, "dw"))
+        s->dwEnabled = v;
+    else if (!strcmp(k, "dwf"))
+        s->dwFreq = v;
 #endif
 #ifdef CONFIG_VOX
     else if (!strcmp(k, "vox"))

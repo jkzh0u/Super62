@@ -75,6 +75,9 @@
 #ifdef CONFIG_P25_RX
 #include "protocols/P25/P25Status.h"
 #endif
+#if defined(CONFIG_DSTAR) || defined(CONFIG_YSF)
+#include "protocols/DV/DvStatus.h"
+#endif
 #include "pclink_c62.h"
 #include "core/graphics.h"
 #include "hwconfig.h"
@@ -437,8 +440,8 @@ static void infoPacket(long long now)
     field("bat", "%u", state.charge);
 #ifdef C62_PCLINK_CMD
     {
-        static const char letters[] = "?FDMTNP";
-        uint8_t modes[8];
+        static const char letters[] = "?FDMTNPSY";
+        uint8_t modes[10];
         char ctl[sizeof(modes) + 1];
         uint8_t n = ui_modesBuiltIn(modes, sizeof(modes));
         for (uint8_t i = 0; i < n; i++)
@@ -615,7 +618,7 @@ static bool statusPacket(long long now)
 
     uint8_t mode = state.channel.mode;
     rtxStatus_t rtx = rtx_getCurrentStatus();
-    static const char modes[] = "?FDMTNP";
+    static const char modes[] = "?FDMTNPSY";
     char nameBuf[CPS_STR_SIZE + 1];
     memcpy(nameBuf, state.channel.name, CPS_STR_SIZE);
     nameBuf[CPS_STR_SIZE] = '\0';
@@ -696,6 +699,12 @@ static bool statusPacket(long long now)
                          ch->rxDcsInv);
             field("rt", "%s", tone);
             field("tdcs", "%d", ch->txDcs);
+#ifdef CONFIG_SCAN
+            /* Dual-Watch stopped on its frequency (heard there): only
+             * then may the radio answer on it (threads.c) */
+            if (state.watchHz != 0 && state.watchTxOk)
+                field("wf", "%lu", (unsigned long)state.watchHz);
+#endif
         }
     }
 
@@ -779,6 +788,8 @@ static bool statusPacket(long long now)
                 name("dstn", chlist_dmrName(c->call.dst));
                 field("src", "%lu", (unsigned long)c->call.src);
                 name("srcn", chlist_dmrName(c->call.src));
+                /* Talker alias, sent by the talking radio */
+                name("ta", dmr.alias[c->call.slot <= 2 ? c->call.slot : 0]);
             }
             break;
         }
@@ -887,6 +898,34 @@ static bool statusPacket(long long now)
             }
             if (c->call.ids)
                 field("src", "%lu", (unsigned long)c->call.src);
+            break;
+        }
+#endif
+#if defined(CONFIG_DSTAR) || defined(CONFIG_YSF)
+        case OPMODE_DSTAR:
+        case OPMODE_YSF: {
+            static struct dvStatus dv;
+            dv_getStatus(&dv);
+            const struct dvCall *c = dv_shownCall(&dv, now);
+            bool on = c != NULL && c->active;
+            field("rx", "%d", on);
+            field("lock", "%d", dv.locked);
+            field("sl", "%u", rssiToSlevel(rtx_getRssi()));
+            field("dec", "%u", dv.locked ? 255u : 0u);
+            field("call", "%d", on);
+            if (c == NULL)
+                break;
+            field("shw", "1");
+            field("ca", "%lu", (unsigned long)(now - c->start));
+            field("late", "%d", c->late);
+            /* Callsigns, as names: the page shows them as it shows a
+             * talker alias */
+            name("dstn", c->dst);
+            name("ta", c->src);
+            name("via", c->rpt1);
+            name("msg", c->text);
+            if (mode == OPMODE_YSF)
+                field("dg", "%u", c->dgid);
             break;
         }
 #endif

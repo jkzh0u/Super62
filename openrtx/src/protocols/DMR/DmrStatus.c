@@ -154,6 +154,8 @@ bool dmrStatus_onEvent(const struct dmrEvent *ev, long long now)
             wanted = dmrStatus_wanted(c);
             /* Stopped on the keypad: until it ends, or another starts */
             uint8_t si = (c->slot <= 2) ? c->slot : 0;
+            if (ev->u.call.what == DMR_CALL_START)
+                status.alias[si][0] = '\0';
             if (stopped[si]) {
                 if (ev->u.call.what == DMR_CALL_START) {
                     stopped[si] = false;
@@ -210,6 +212,13 @@ bool dmrStatus_onEvent(const struct dmrEvent *ev, long long now)
                 wanted = false;
             if (stopped[(slot <= 2) ? slot : 0])
                 wanted = false;
+            break;
+        }
+
+        case DMR_EV_ALIAS: {
+            uint8_t si = (ev->u.alias.slot <= 2) ? ev->u.alias.slot : 0;
+            strncpy(status.alias[si], ev->u.alias.text, DMR_ALIAS_LEN - 1);
+            status.alias[si][DMR_ALIAS_LEN - 1] = '\0';
             break;
         }
 

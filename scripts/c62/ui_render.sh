@@ -75,6 +75,7 @@ set -- -std=gnu17 -O1 -w -o "$BUILD/ui_render" \
     "$ROOT/openrtx/src/protocols/DMR/DmrStatus.c" \
     "$ROOT/openrtx/src/protocols/NXDN/NxdnStatus.c" \
     "$ROOT/openrtx/src/protocols/P25/P25Status.c" \
+    "$ROOT/openrtx/src/protocols/DV/DvStatus.c" \
     "$ROOT/openrtx/src/ui/default/ui_strings.c" \
     "$ROOT/openrtx/src/protocols/TETRA/TetraIds.c" \
     "$ROOT/openrtx/src/protocols/TETRA/TetraCalls.c" \

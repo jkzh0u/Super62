@@ -66,6 +66,7 @@ static void endCall(struct dmrLink *l, struct dmrLinkSlot *s)
     s->embCount = 0;
     s->piCount = 0;
     s->miKnown = false;
+    dmrAlias_reset(&s->alias);
 }
 
 /** A superframe begins (voice burst A): the next MI, past the first */
@@ -232,6 +233,7 @@ static void namedCall(struct dmrLink *l, struct dmrLinkSlot *s, uint8_t slot,
     s->call = c;
     s->active = true;
     s->lastActive = l->lastIndex;
+    dmrAlias_reset(&s->alias);
     callEvent(l, s, DMR_CALL_START);
 }
 
@@ -245,6 +247,7 @@ static void unnamedCall(struct dmrLink *l, struct dmrLinkSlot *s, uint8_t slot,
     s->call.slot = slot;
     s->call.colourCode = cc;
     s->active = true;
+    dmrAlias_reset(&s->alias);
     callEvent(l, s, DMR_CALL_START);
 }
 
@@ -406,6 +409,22 @@ static void dataBurst(struct dmrLink *l, const struct dmrBurst *b,
         endCall(l, s);
 }
 
+/** A talker alias header or block of the slot's call */
+static void aliasLc(struct dmrLink *l, struct dmrLinkSlot *s, uint8_t slot,
+                    const uint8_t lc[9])
+{
+    char text[DMR_ALIAS_LEN];
+    struct dmrEvent ev;
+
+    if (!s->active || !dmrAlias_take(&s->alias, lc, text))
+        return;
+    memset(&ev, 0, sizeof(ev));
+    ev.type = DMR_EV_ALIAS;
+    ev.u.alias.slot = slot;
+    ev.u.alias.text = text;
+    emit(l, &ev);
+}
+
 /** Voice burst B to F: the EMB and a fragment of the embedded LC */
 static void embeddedBurst(struct dmrLink *l, const struct dmrBurst *b,
                           struct dmrLinkSlot *s, uint8_t slot)
@@ -454,8 +473,12 @@ static void embeddedBurst(struct dmrLink *l, const struct dmrBurst *b,
         uint8_t lc[9];
         memcpy(&s->emb[96], frag, 32);
         s->embCount = 0;
-        if (dmrFec_embeddedLcDecode(s->emb, lc))
-            namedCall(l, s, slot, cc, lc, true);
+        if (dmrFec_embeddedLcDecode(s->emb, lc)) {
+            if (dmrAlias_isAlias(lc))
+                aliasLc(l, s, slot, lc);
+            else
+                namedCall(l, s, slot, cc, lc, true);
+        }
     } else {
         s->embCount = 0;
     }

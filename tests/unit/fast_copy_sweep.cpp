@@ -42,22 +42,30 @@ struct run {
     uint16_t passes;
 };
 
-/* As on the radio: each read takes visitMs (retune, settle, SPI), then the
- * rtx thread sleeps 10 ms */
+/* As on the radio (fast_copy.c): the group read round after round, each
+ * read taking visitMs (retune, settle, SPI), until its time is up; then the
+ * rtx thread sleeps sleepMs (10, or longer when other threads run) */
 static run sweepFor(uint32_t radio, uint32_t start, long long phase,
-                    long long limitMs, long long visitMs = 2)
+                    long long limitMs, long long visitMs = 2,
+                    long long sleepMs = 10, const uint32_t *known = nullptr,
+                    size_t nKnown = 0)
 {
-    struct fcSweep s;
+    static struct fcSweep s;
     long long t = 0;
     fcSweep_init(&s, start, LO, HI, t);
+    for (size_t i = 0; i < nKnown; i++)
+        fcSweep_addKnown(&s, known[i]);
+    fcSweep_startList(&s, t);
     while (t < limitMs) {
-        for (int k = 0; k < s.n; k++) {
-            t += visitMs;
-            fcSweep_read(&s, k, heard(radio, s.hz[k], s.wide, t, phase));
-        }
+        do {
+            for (int k = 0; k < s.n; k++) {
+                t += visitMs;
+                fcSweep_read(&s, k, heard(radio, s.hz[k], s.wide, t, phase));
+            }
+        } while (t - s.since < FCSWEEP_GROUP_MS);
         if (fcSweep_endCall(&s, t))
             return { true, s.found, t, s.passes };
-        t += 10;
+        t += sleepMs;
     }
     return { false, 0, limitMs, s.passes };
 }
@@ -107,4 +115,48 @@ TEST_CASE("Fast copy sweep with nothing keeps looking", "[fastcopy]")
     run r = sweepFor(0, 446000000, 0, 300000);
     REQUIRE_FALSE(r.found);
     REQUIRE(r.passes >= 1);
+}
+
+TEST_CASE("Fast copy sweep: a slow rtx thread still finds the radio",
+          "[fastcopy][sweep]")
+{
+    /* 50 ms between calls: read once a call, the steps would fall in the
+     * gaps between bursts */
+    for (long long phase = 0; phase < 60; phase += 7) {
+        run r = sweepFor(462700000, 462000000, phase, 120000, 2, 50);
+        REQUIRE(r.found);
+        REQUIRE(r.hz >= 462697500);
+        REQUIRE(r.hz <= 462702500);
+    }
+}
+
+TEST_CASE("Fast copy sweep reads the known frequencies first",
+          "[fastcopy][sweep]")
+{
+    /* The channel list's frequencies, one of them the radio's, far from
+     * where this one is tuned: found in about a second, not the 30 MHz of
+     * band in between */
+    static uint32_t known[100];
+    for (size_t i = 0; i < 100; i++)
+        known[i] = 410000000 + (uint32_t)i * 112500;
+    known[73] = 476012500;
+    for (long long phase = 0; phase < 60; phase += 11) {
+        run r = sweepFor(476012500, 446000000, phase, 60000, 2, 10, known,
+                         100);
+        INFO("phase " << phase);
+        REQUIRE(r.found);
+        REQUIRE(fastCopy_channel(r.hz) == 476012500);
+        REQUIRE(r.ms < 1500);
+    }
+    /* Not on any of them: the band as before */
+    run r = sweepFor(447000000, 446000000, 0, 60000, 2, 10, known, 100);
+    REQUIRE(r.found);
+    REQUIRE(fastCopy_channel(r.hz) == 447000000);
+    /* Outside the band, twice: left out */
+    struct fcSweep s;
+    fcSweep_init(&s, 446000000, LO, HI, 0);
+    fcSweep_addKnown(&s, 146520000);
+    fcSweep_addKnown(&s, 462562500);
+    fcSweep_addKnown(&s, 462562500);
+    REQUIRE(s.nList == 1);
 }
