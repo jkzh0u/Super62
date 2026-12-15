@@ -50,6 +50,7 @@ static const color_t tetraTalk = { 255, 191, 0, 255 };     /* Amber */
 static const color_t tetraMuted = { 150, 150, 150, 255 };  /* Grey */
 static const color_t tetraWarn = { 255, 150, 30, 255 };    /* Orange */
 static const color_t tetraText = { 255, 230, 140, 255 };   /* Light yellow */
+static const color_t tetraHeld = { 255, 80, 170, 255 };    /* Pink: held */
 #ifdef CONFIG_UI_STATUS_BAR
 /* Not all in blue: the last caller and a private call lavender, the group
  * called white */
@@ -293,6 +294,57 @@ static void _ui_tetraFit(char *out, size_t len, fontSize_t font,
     }
 }
 
+#ifdef CONFIG_UI_STATUS_BAR
+static void _ui_frameNoteHeld(void);
+#endif
+
+/* Scrolling of a name too long for its room: still at the start, then a
+ * letter at a time, still at the end, and again */
+#define SCROLL_PAUSE_MS 1500
+#define SCROLL_STEP_MS  300
+
+/**
+ * The first letter of a name to show, scrolled by the time, when only
+ * shown letters of it fit (the rest hidden).
+ */
+static int _ui_scrollStart(int hidden)
+{
+    if (hidden <= 0)
+        return 0;
+    long long period = 2 * SCROLL_PAUSE_MS + (long long)hidden * SCROLL_STEP_MS;
+    long long t = getTick() % period - SCROLL_PAUSE_MS;
+    if (t <= 0)
+        return 0;
+    int start = (int)(t / SCROLL_STEP_MS);
+    return start > hidden ? hidden : start;
+}
+
+/**
+ * As _ui_tetraFit, but a name too long scrolls through instead of being
+ * cut: the part of it shown moves on with the time.
+ */
+static void _ui_scrollFit(char *out, size_t len, fontSize_t font,
+                          uint16_t width, const char *prefix,
+                          const char *name, const char *suffix)
+{
+    int total = (int)strlen(name);
+
+    _ui_tetraFit(out, len, font, width, prefix, name, suffix);
+    int shown = (int)strlen(out) - (int)strlen(prefix) - (int)strlen(suffix);
+    if (shown >= total || shown <= 0)
+        return;
+
+    /* As many letters as fit from where it starts now */
+    int start = _ui_scrollStart(total - shown);
+    int n = total - start;
+    for (;;) {
+        snprintf(out, len, "%s%.*s%s", prefix, n, name + start, suffix);
+        if (n <= 1 || _ui_tetraTextWidth(font, out) <= width)
+            return;
+        n--;
+    }
+}
+
 /**
  * Print "prefix name" in the top bar, in a small font: centred on the
  * screen, or as near the centre as the parts of the bar leave room for.
@@ -308,6 +360,8 @@ static void _ui_tetraTopText(const char *prefix, const char *name,
     snprintf(note, sizeof(note), "%s%s", prefix, name);
     _ui_frameNote(note, (color.r != 255) || (color.g != 255)
                             || (color.b != 255));
+    if (strcmp(prefix, "Hold ") == 0)
+        _ui_frameNoteHeld();
     return;
 #endif
     uint16_t room = (topFreeRight > topFreeLeft + 4)
@@ -503,6 +557,15 @@ static void _ui_tetraBigLine(point_t pos, fontSize_t largest,
             break;
     }
 
+    /* Too long even in the smallest font: it scrolls */
+    char shown[48];
+    if (wp + wt > room) {
+        _ui_scrollFit(shown, sizeof(shown), font,
+                      (uint16_t)(room > wp ? room - wp : 0), "", text, "");
+        text = shown;
+        wt = _ui_tetraTextWidth(font, text);
+    }
+
     int x = ((int)CONFIG_SCREEN_WIDTH - wp - wt) / 2;
     pos.x = (uint16_t)(x < 0 ? 0 : x);
     if (prefix != NULL)
@@ -573,8 +636,8 @@ static void _ui_drawTetraIdle(const struct tetraStatus *ts, bool memory)
                          ts->searching ? "scanning" : "searching",
                          ts->searching ? tetraWarn : tetraMuted);
         if (_ui_tetraChannelName(freq, where, sizeof(where)))
-            _ui_tetraFit(text, sizeof(text), layout.line4_font, width, "",
-                         where, "");
+            _ui_scrollFit(text, sizeof(text), layout.line4_font, width, "",
+                          where, "");
         else
             snprintf(text, sizeof(text), "%s%s", channel, freqStr);
         _ui_tetraSmallLine(small, tetraMuted, text);
@@ -615,8 +678,8 @@ static void _ui_drawTetraIdle(const struct tetraStatus *ts, bool memory)
         char prev[CPS_STR_SIZE];
         _ui_tetraCellName(ts->prevLa, ts->prevDlFreq, prev, sizeof(prev));
         if (ts->prevDlFreq != 0)
-            _ui_tetraFit(text, sizeof(text), layout.line4_font, width,
-                         "from ", prev, "");
+            _ui_scrollFit(text, sizeof(text), layout.line4_font, width,
+                          "from ", prev, "");
         else
             snprintf(text, sizeof(text), "%s%s", channel, freqStr);
     } else {
@@ -760,10 +823,10 @@ static void _ui_drawTetraInfo(bool memory)
             uint16_t left = layout.horizontal_pad
                           + gfx_getFontHeight(layout.line3_font) + 4;
             uint16_t wc = _ui_tetraTextWidth(FONT_SIZE_6PT, carrier);
-            _ui_tetraFit(text, sizeof(text), layout.line3_font,
-                         CONFIG_SCREEN_WIDTH - left - layout.horizontal_pad
-                             - wc,
-                         "", where, "");
+            _ui_scrollFit(text, sizeof(text), layout.line3_font,
+                          CONFIG_SCREEN_WIDTH - left - layout.horizontal_pad
+                              - wc,
+                          "", where, "");
             uint16_t wt = _ui_tetraTextWidth(layout.line3_font, text);
             int x = ((int)CONFIG_SCREEN_WIDTH - wt - wc) / 2;
             point_t pos = { (uint16_t)(x < left ? left : x), l3.y };
@@ -866,13 +929,15 @@ static void _ui_drawTetraLine1(ui_state_t *ui_state)
         _ui_tetraSsiName(name, sizeof(name), ssi, (e->dst != 0) && e->group);
         _ui_tetraAge(age, sizeof(age), now - e->time);
         snprintf(suffix, sizeof(suffix), " %s ago", age);
+        /* The held talkgroup in its own colour */
+        const color_t heard = (ssi == tetraIds_held()) ? tetraHeld : tetraHeard;
 
         uint16_t width = CONFIG_SCREEN_WIDTH - 2 * layout.horizontal_pad;
         uint16_t ws = _ui_tetraTextWidth(layout.line1_font, suffix);
         uint16_t wn = _ui_tetraTextWidth(layout.line1_font, name);
         if (wn + ws <= width) {
             // The name in the talkgroup colour, the age in grey, centred
-            _ui_print2(layout.line1_pos, layout.line1_font, name, tetraHeard,
+            _ui_print2(layout.line1_pos, layout.line1_font, name, heard,
                        suffix, tetraMuted);
             return;
         }
@@ -907,7 +972,7 @@ static void _ui_drawTetraLine1(ui_state_t *ui_state)
         point_t pos = layout.line1_pos;
         pos.x = layout.horizontal_pad;
         gfx_print(pos, layout.line1_font, TEXT_ALIGN_LEFT,
-                  _ui_tetraColor(tetraHeard), "%s", shown);
+                  _ui_tetraColor(heard), "%s", shown);
         pos.x = layout.horizontal_pad + width - ws;
         gfx_print(pos, layout.line1_font, TEXT_ALIGN_LEFT,
                   _ui_tetraColor(tetraMuted), "%s", suffix);
@@ -1178,8 +1243,8 @@ void _ui_drawTetraActivityDetail(ui_state_t *ui_state)
     }
 
     _ui_tetraSsiName(name, sizeof(name), e.dst, e.group);
-    _ui_tetraFit(fitted, sizeof(fitted), layout.top_font, width, "", name,
-                 "");
+    _ui_scrollFit(fitted, sizeof(fitted), layout.top_font, width, "", name,
+                  "");
     gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
               e.group ? tetraGroup : color_white, "%s", fitted);
 
@@ -2577,6 +2642,7 @@ static struct {
     enum uiPill pill;
     char note[24];
     bool noteActive;
+    bool noteHeld; /* A held talkgroup: its own colour */
     const char *mode;
     bool keysSet;
     const char *green;
@@ -2624,6 +2690,13 @@ void _ui_frameNote(const char *text, bool active)
 {
     snprintf(frame.note, sizeof(frame.note), "%s", text);
     frame.noteActive = active;
+    frame.noteHeld = false;
+}
+
+/** The status bar's note is a held talkgroup: its own colour */
+static void _ui_frameNoteHeld(void)
+{
+    frame.noteHeld = true;
 }
 
 void _ui_frameMode(const char *name)
@@ -2943,19 +3016,21 @@ void _ui_drawStatusBar(ui_state_t *ui_state)
     if (frame.note[0] != '\0') {
         static const color_t noteActive = { 245, 181, 36, 255 };
         static const color_t noteMuted = { 160, 160, 168, 255 };
+        static const color_t noteHeld = { 255, 80, 170, 255 }; /* Pink */
         char note[sizeof(frame.note)];
         snprintf(note, sizeof(note), "%s", frame.note);
         /* Short of room the prefix goes first ("Hold ", "TG "): the colour
-         * tells */
+         * tells; then the rest scrolls through */
         const char *space = strchr(note, ' ');
         if ((int)_ui_frameTextWidth(font, note) > room && space != NULL)
             memmove(note, space + 1, strlen(space));
-        size_t n = strlen(note);
-        while (n > 0 && (int)_ui_frameTextWidth(font, note) > room)
-            note[--n] = '\0';
-        if (n > 0)
-            gfx_print(mp, font, TEXT_ALIGN_LEFT,
-                      frame.noteActive ? noteActive : noteMuted, "%s", note);
+        char shown[sizeof(frame.note)];
+        _ui_scrollFit(shown, sizeof(shown), font,
+                      (uint16_t)(room > 0 ? room : 0), "", note, "");
+        color_t c = frame.noteHeld ? noteHeld
+                  : frame.noteActive ? noteActive : noteMuted;
+        if (room > 0 && shown[0] != '\0')
+            gfx_print(mp, font, TEXT_ALIGN_LEFT, c, "%s", shown);
     }
 }
 
