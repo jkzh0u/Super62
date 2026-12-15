@@ -86,7 +86,24 @@ enum uiScreen
     CALLS_MENU,
     SETTINGS_NXDN,
     SETTINGS_REPEATER,
-    SETTINGS_P25
+    SETTINGS_P25,
+    SETTINGS_KEYMAP   /* Custom Keys > Key map: what each key does */
+};
+
+/*
+ * The groups of Settings that share the Settings > Radio screen, each a
+ * list of its items (enum settingsRadioItems): _ui_radioItemAt()
+ */
+enum radioGroup
+{
+    RG_GENERAL = 0,
+    RG_SOUND,
+    RG_KEYS,
+    RG_TRANSMIT,
+#ifdef CONFIG_SCAN
+    RG_SCAN,
+#endif
+    RG_COUNT
 };
 
 /* The call history (0 on the main screens): the calls saved on the radio,
@@ -153,8 +170,13 @@ enum settingsItems
 #ifdef CONFIG_GPS
     S_GPS,
 #endif
-    S_RADIO,
-    S_REPEATER,
+    S_RADIO,       /* General */
+    S_SOUND,
+    S_KEYS,        /* Custom Keys */
+    S_TRANSMIT,
+#ifdef CONFIG_SCAN
+    S_SCAN,
+#endif
 #ifdef CONFIG_M17
     S_M17,
 #endif
@@ -282,6 +304,22 @@ enum settingsRadioItems
 #ifdef CONFIG_YSF
     R_MODE_YSF,
 #endif
+    /* Added with the settings rework */
+    R_BOOT_MSG,    // A line under the splash (settings.bootMsg)
+    R_LOW_BAT,     // Low battery warning, %
+#ifdef CONFIG_STARTUP_SOUND
+    R_BOOT_SOUND,  // Startup sound style
+#endif
+    R_KEY_BEEP,    // A beep for each key
+    R_VOICE,       // Voice prompts (was Accessibility)
+    R_PHONETIC,    // ... spelled phonetically
+    R_KEY_MAP,     // Opens the key map
+#ifdef CONFIG_REPLAY
+    R_P2_KEY,      // What P2 does (settings.p2Key)
+#endif
+    R_MACRO_LATCH, // Shortcut mode latched (was Accessibility)
+    R_AUTO_LOCK,   // Keys lock after this idle, s
+    R_TX_TIMEOUT,  // Transmit stops after
 };
 
 enum settingsM17Items
@@ -458,6 +496,9 @@ typedef struct ui_state_t
 {
     // Index of the currently selected menu entry
     uint8_t menu_selected;
+    // A setting's choices open as a list of their own: the one highlighted
+    bool picker;
+    uint8_t picker_sel;
     // If true we can change a menu entry value with UP/DOWN
     bool edit_mode;
     bool input_locked;

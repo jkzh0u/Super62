@@ -1208,7 +1208,7 @@ static void fmScenes(void)
     strcpy(last_state.channel.name, "Calling 2m");
     last_state.channel_index = 2;
     last_state.settings.sqlLevel = 4;
-    last_state.step_index = 4; /* 12.5 kHz, as at first start */
+    last_state.step_index = 5; /* 12.5 kHz, as at first start */
     last_state.rssi = -127;
     scene("fm-1-idle", false);
     /* The battery of the top bar in each style, full, half and low; the
@@ -2071,13 +2071,40 @@ static void macroMenu(ui_state_t *ui_state)
  * The menu and the settings pages, with the default settings (the values
  * after the first power on).
  */
+void _ui_drawKeyMap(ui_state_t *ui_state);
+
+/* As ui.c's, for the choices drawn here */
+uint8_t _ui_radioChoiceNow(uint8_t item)
+{
+    (void)item;
+    return 0;
+}
+
+uint8_t _ui_radioChoices(uint8_t item)
+{
+    (void)item;
+    return 6;
+}
+
+const uint16_t tx_timeouts[] = { 30, 60, 120, 180, 300 };
+const uint8_t n_tx_timeouts = 5;
+
+/* Sound > Boot sound's picker open, Arpeggio under the cursor */
+static void pickerBootSound(ui_state_t *ui)
+{
+    ui->menu_selected = 1;
+    ui->picker = true;
+    ui->picker_sel = 1;
+    _ui_drawSettingsRadio(ui);
+}
+
 static void menuScenes(void)
 {
     state.settings = default_settings;
     last_state.settings = default_settings;
     state.channel = last_state.channel;
     last_state.v_bat = 7600;
-    state.step_index = last_state.step_index = 4; /* 12.5 kHz, as at start */
+    state.step_index = last_state.step_index = 5; /* 12.5 kHz, as at start */
 
     menu("menu-01-top", _ui_drawMenuTop, 0);
     menu("menu-01b-channels", _ui_drawMenuChannel, 0);
@@ -2118,6 +2145,23 @@ static void menuScenes(void)
     last_state.settings.dwEnabled = 0;
     last_state.settings.dwFreq = 0;
 #endif
+    /* The settings groups, a choice picker and the key map */
+    {
+        extern uint8_t _ui_radioGroup;
+        static const char *groupNames[] = { "general", "sound", "keys",
+                                            "transmit", "scan" };
+        for (uint8_t g = 0; g < RG_COUNT; g++) {
+            char n[40];
+            _ui_radioGroup = g;
+            snprintf(n, sizeof(n), "menu-08-%u-%s", g, groupNames[g]);
+            menu(n, _ui_drawSettingsRadio, 0);
+        }
+        _ui_radioGroup = RG_SOUND;
+        menu("menu-08p-boot-sound-picker", pickerBootSound, 1);
+        _ui_radioGroup = RG_KEYS;
+        menu("menu-08k-key-map", _ui_drawKeyMap, 0);
+        _ui_radioGroup = RG_GENERAL;
+    }
     menu("menu-06-m17", _ui_drawSettingsM17, 0);
     /* FM settings on a repeater channel with a tone */
     channel_t before = last_state.channel;

@@ -30,7 +30,7 @@ pthread_mutex_t state_mutex;
 static long long int lastUpdate = 0;
 
 // Commonly used frequency steps, expressed in Hz
-const uint32_t freq_steps[] = { 1000,  5000,  6250,  10000, 12500,
+const uint32_t freq_steps[] = { 1000,  5000,  6250,  7500,  10000, 12500,
                                 15000, 20000, 25000, 50000, 100000 };
 const size_t n_freq_steps = sizeof(freq_steps) / sizeof(freq_steps[0]);
 
@@ -73,6 +73,16 @@ static void state_sanitiseSettings(void)
         s->spkBoost = 0;
     if (s->p1Key >= P1_KEYS)
         s->p1Key = P1_TORCH;
+    if (s->p2Key >= P2_KEYS)
+        s->p2Key = P2_REPLAY;
+    if (s->bootSound >= 6)
+        s->bootSound = 0;
+    if (s->txTimeout > 5)
+        s->txTimeout = 0;
+    s->keyBeep = (s->keyBeep != 0);
+    if (s->lowBatPct > 50)
+        s->lowBatPct = 0;
+    s->bootMsg[sizeof(s->bootMsg) - 1] = '\0';
     if (s->scanRangeStep > n_freq_steps)
         s->scanRangeStep = 0;
     s->dwEnabled = (s->dwEnabled != 0);
@@ -142,7 +152,7 @@ void state_init()
     state.rtxStatus = RTX_OFF;
     state.emergency = false;
     state.txDisable = false;
-    state.step_index = 4; // Default frequency step 12.5kHz
+    state.step_index = 5; // Default frequency step 12.5kHz
 
     state_sanitiseSettings();
 }

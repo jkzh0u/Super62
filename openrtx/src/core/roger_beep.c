@@ -313,19 +313,43 @@ void rogerBeep_play(uint8_t style, rogerBeepTone tone)
     tone(0);
 }
 
+/* The talk permit tone, or a roger beep for its preview: room for either */
+#define LOCAL_MAX_SAMPLES                                                    \
+    ((ROGER_BEEP_MAX_SAMPLES > TALK_PERMIT_MAX_SAMPLES)                      \
+         ? ROGER_BEEP_MAX_SAMPLES : TALK_PERMIT_MAX_SAMPLES)
 #ifdef CONFIG_DMR_SECTION
-static int16_t permitSound[TALK_PERMIT_MAX_SAMPLES]
+static int16_t permitSound[LOCAL_MAX_SAMPLES]
     __attribute__((section(CONFIG_DMR_SECTION)));
 #else
-static int16_t permitSound[TALK_PERMIT_MAX_SAMPLES];
+static int16_t permitSound[LOCAL_MAX_SAMPLES];
 #endif
 
+static void playLocal(size_t n, uint8_t quieter);
+
 void talkPermit_playLocal(uint8_t style)
+{
+    size_t n = talkPermit_render(style, permitSound, TALK_PERMIT_MAX_SAMPLES);
+    playLocal(n, 0);
+}
+
+void talkPermit_preview(uint8_t style)
+{
+    size_t n = talkPermit_render(style, permitSound, TALK_PERMIT_MAX_SAMPLES);
+    playLocal(n, 2);
+}
+
+void rogerBeep_preview(uint8_t style)
+{
+    size_t n = rogerBeep_render(style, permitSound, LOCAL_MAX_SAMPLES);
+    playLocal(n, 2);
+}
+
+/** Play the first n samples of permitSound, quieter by halvings */
+static void playLocal(size_t n, uint8_t quieter)
 {
     static stream_sample_t buf[2 * 240]; /* Two halves of 30 ms */
     const size_t half = sizeof(buf) / sizeof(buf[0]) / 2;
 
-    size_t n = talkPermit_render(style, permitSound, TALK_PERMIT_MAX_SAMPLES);
     if (n == 0)
         return;
 
@@ -348,7 +372,8 @@ void talkPermit_playLocal(uint8_t style)
         if (out == NULL)
             break;
         for (size_t i = 0; i < half; i++)
-            out[i] = (pos + i < n) ? permitSound[pos + i] : 0;
+            out[i] = (pos + i < n)
+                   ? (stream_sample_t)(permitSound[pos + i] >> quieter) : 0;
         outputStream_sync(stream, true);
     }
     audioStream_stop(stream);

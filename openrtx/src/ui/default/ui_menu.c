@@ -12,6 +12,9 @@
 #include "ui/ui_default.h"
 #include "core/roger_beep.h"
 #include "core/vox.h"
+#ifdef CONFIG_STARTUP_SOUND
+#include "core/startup_sound.h"
+#endif
 #ifdef CONFIG_CHLIST
 #include "core/chlist.h"
 #endif
@@ -473,6 +476,107 @@ int _ui_getSettingsGPSValueName(char *buf, uint8_t max_len, uint8_t index)
 }
 #endif
 
+/* In ui.c */
+extern uint8_t _ui_radioChoices(uint8_t item);
+extern uint8_t _ui_radioChoiceNow(uint8_t item);
+extern const char *_ui_radioGroupTitle(void);
+extern const uint16_t tx_timeouts[];
+extern const uint8_t n_tx_timeouts;
+
+static const char *const p1Names[P1_KEYS] = { "Torch", "TG hold", "Nothing" };
+static const char *const p2Names[P2_KEYS] = { "Replay", "Monitor", "Reverse",
+                                              "Scan", "Dual-Watch", "Power",
+                                              "Key lock", "Spectrum",
+                                              "Nothing" };
+
+/** A step of the frequency, in kHz */
+static void _ui_stepName(char *buf, uint8_t max_len, uint32_t st)
+{
+    if (st % 1000 == 0)
+        sniprintf(buf, max_len, "%lu kHz", (unsigned long)(st / 1000));
+    else
+        sniprintf(buf, max_len, "%lu.%02lu kHz", (unsigned long)(st / 1000),
+                  (unsigned long)(st % 1000 / 10));
+}
+
+/** A transmit timeout: off, or seconds then minutes */
+static void _ui_txTimeoutName(char *buf, uint8_t max_len, uint8_t n)
+{
+    if (n == 0 || n > n_tx_timeouts) {
+        sniprintf(buf, max_len, "Off");
+        return;
+    }
+    uint16_t sec = tx_timeouts[n - 1];
+    if (sec < 60)
+        sniprintf(buf, max_len, "%u s", sec);
+    else
+        sniprintf(buf, max_len, "%u min", sec / 60);
+}
+
+/**
+ * The name of one of a setting's choices, in the list they open as
+ * (_ui_radioChoices()).
+ */
+static void _ui_radioChoiceName(uint8_t item, uint8_t choice, char *buf,
+                                uint8_t max_len)
+{
+    switch (item) {
+        case R_STEP:
+            _ui_stepName(buf, max_len, freq_steps[choice % n_freq_steps]);
+            return;
+#ifdef CONFIG_STARTUP_SOUND
+        case R_BOOT_SOUND:
+            sniprintf(buf, max_len, "%s", startupSound_name(choice));
+            return;
+#endif
+#ifdef CONFIG_ROGER_BEEP
+        case R_TALK_PERMIT:
+            sniprintf(buf, max_len, "%s", talkPermit_name(choice));
+            return;
+        case R_ROGER_BEEP:
+            sniprintf(buf, max_len, "%s", rogerBeep_name(choice));
+            return;
+#endif
+#ifdef CONFIG_REPLAY
+        case R_P2_KEY:
+            sniprintf(buf, max_len, "%s", p2Names[choice % P2_KEYS]);
+            return;
+#endif
+        case R_TX_TIMEOUT:
+            _ui_txTimeoutName(buf, max_len, choice);
+            return;
+#ifdef CONFIG_SCAN
+        case R_SCAN_STEP:
+            if (choice == 0 || choice > n_freq_steps)
+                sniprintf(buf, max_len, "VFO step");
+            else
+                _ui_stepName(buf, max_len, freq_steps[choice - 1]);
+            return;
+#endif
+        default:
+            buf[0] = '\0';
+            return;
+    }
+}
+
+int _ui_getAccessibilityValueName(char *buf, uint8_t max_len, uint8_t index);
+
+/* The row of the setting whose choices are open */
+static uint8_t pickerRow;
+
+/** A row of the open list of choices: the one set marked */
+static int _ui_getPickerEntry(char *buf, uint8_t max_len, uint8_t index)
+{
+    uint8_t item = _ui_radioItemAt(last_state.ui_screen, pickerRow);
+    if (index >= _ui_radioChoices(item))
+        return -1;
+    char name[24];
+    _ui_radioChoiceName(item, index, name, sizeof(name));
+    sniprintf(buf, max_len, "%s %s",
+              (index == _ui_radioChoiceNow(item)) ? ">" : " ", name);
+    return 0;
+}
+
 int _ui_getRadioEntryName(char *buf, uint8_t max_len, uint8_t index)
 {
     if(index >= _ui_radioRows(last_state.ui_screen)) return -1;
@@ -515,14 +619,55 @@ int _ui_getRadioValueName(char *buf, uint8_t max_len, uint8_t index)
 #endif
 #ifdef CONFIG_TORCH
         case R_P1_KEY:
-        {
-            static const char *const p1Names[P1_KEYS] = {"Torch", "TG hold",
-                                                         "Nothing"};
             sniprintf(buf, max_len, "%s",
                       p1Names[last_state.settings.p1Key % P1_KEYS]);
             return 0;
-        }
 #endif
+#ifdef CONFIG_REPLAY
+        case R_P2_KEY:
+            sniprintf(buf, max_len, "%s",
+                      p2Names[last_state.settings.p2Key % P2_KEYS]);
+            return 0;
+#endif
+#ifdef CONFIG_STARTUP_SOUND
+        case R_BOOT_SOUND:
+            sniprintf(buf, max_len, "%s",
+                      startupSound_name(last_state.settings.bootSound));
+            return 0;
+#endif
+        case R_BOOT_MSG:
+            sniprintf(buf, max_len, "%s",
+                      (last_state.settings.bootMsg[0] != '\0')
+                          ? last_state.settings.bootMsg : "-");
+            return 0;
+        case R_LOW_BAT:
+            if (last_state.settings.lowBatPct == 0)
+                sniprintf(buf, max_len, "Off");
+            else
+                sniprintf(buf, max_len, "%u%%", last_state.settings.lowBatPct);
+            return 0;
+        case R_KEY_BEEP:
+            sniprintf(buf, max_len, "%s",
+                      last_state.settings.keyBeep ? "On" : "Off");
+            return 0;
+        case R_VOICE:
+            return _ui_getAccessibilityValueName(buf, max_len, A_LEVEL);
+        case R_PHONETIC:
+            return _ui_getAccessibilityValueName(buf, max_len, A_PHONETIC);
+        case R_MACRO_LATCH:
+            return _ui_getAccessibilityValueName(buf, max_len, A_MACRO_LATCH);
+        case R_KEY_MAP:
+            sniprintf(buf, max_len, ">");
+            return 0;
+        case R_AUTO_LOCK:
+            if (last_state.settings.autoLock == 0)
+                sniprintf(buf, max_len, "Off");
+            else
+                sniprintf(buf, max_len, "%u s", last_state.settings.autoLock);
+            return 0;
+        case R_TX_TIMEOUT:
+            _ui_txTimeoutName(buf, max_len, last_state.settings.txTimeout);
+            return 0;
 #ifdef CONFIG_ROGER_BEEP
         case R_TALK_PERMIT:
             sniprintf(buf, max_len, "%s",
@@ -2769,17 +2914,27 @@ void _ui_drawSettingsRadio(ui_state_t* ui_state)
 {
     gfx_clearScreen();
 
-    // "Radio Settings", or "Repeater", on the top bar
-    bool repeater = (last_state.ui_screen == SETTINGS_REPEATER);
-    if (repeater)
-        gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
-                  color_white, "Repeater");
+    uint8_t item = _ui_radioItemAt(last_state.ui_screen,
+                                   ui_state->menu_selected);
+
+    // The group's name on the top bar; the setting's, its choices open
+    char title[32];
+    if (ui_state->picker)
+        _ui_getRadioEntryName(title, sizeof(title), ui_state->menu_selected);
     else
-        gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
-                  color_white, currentLanguage->radioSettings);
+        sniprintf(title, sizeof(title), "%s", _ui_radioGroupTitle());
+    gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
+              color_white, "%s", title);
+
+    if (ui_state->picker)
+    {
+        pickerRow = ui_state->menu_selected;
+        _ui_drawMenuList(ui_state->picker_sel, _ui_getPickerEntry);
+        return;
+    }
 
     // Handle the special case where a frequency is being input
-    if (repeater && (ui_state->menu_selected == 0) && (ui_state->edit_mode))
+    if ((item == R_OFFSET) && (ui_state->edit_mode))
     {
         char buf[17] = { 0 };
         uint16_t rect_width = CONFIG_SCREEN_WIDTH - (layout.horizontal_pad * 2);
@@ -2813,9 +2968,25 @@ void _ui_drawSettingsRadio(ui_state_t* ui_state)
                       layout.horizontal_pad, layout.input_font,
                       TEXT_ALIGN_CENTER, color_white, "%s%cHz", buf, prefix);
     }
-    else if (!repeater && (ui_state->edit_mode) &&
-             (_ui_radioItemAt(SETTINGS_RADIO, ui_state->menu_selected) ==
-              R_CALLSIGN))
+    else if ((ui_state->edit_mode) && (item == R_BOOT_MSG))
+    {
+        uint16_t rect_width = CONFIG_SCREEN_WIDTH - (layout.horizontal_pad * 2);
+        uint16_t rect_height = (CONFIG_SCREEN_HEIGHT - (layout.top_h + layout.bottom_h))/2;
+        point_t rect_origin = {(CONFIG_SCREEN_WIDTH - rect_width) / 2,
+                               (CONFIG_SCREEN_HEIGHT - rect_height) / 2};
+
+        gfx_printLine(1, 4, layout.top_h, CONFIG_SCREEN_HEIGHT - layout.bottom_h,
+                      layout.horizontal_pad, layout.menu_font,
+                      TEXT_ALIGN_LEFT, color_white, "Boot message");
+        gfx_drawRect(rect_origin, rect_width, rect_height, color_white, false);
+        gfx_printLine(1, 1, layout.top_h, CONFIG_SCREEN_HEIGHT - layout.bottom_h,
+                      layout.horizontal_pad, FONT_SIZE_8PT,
+                      TEXT_ALIGN_CENTER, color_white, ui_state->new_meta_text);
+#ifdef CONFIG_UI_STATUS_BAR
+        _ui_drawFooter("Set", "Cancel");
+#endif
+    }
+    else if ((ui_state->edit_mode) && (item == R_CALLSIGN))
     {
         uint16_t rect_width = CONFIG_SCREEN_WIDTH - (layout.horizontal_pad * 2);
         uint16_t rect_height = (CONFIG_SCREEN_HEIGHT - (layout.top_h + layout.bottom_h))/2;
@@ -3341,4 +3512,130 @@ bool _ui_drawMacroMenu(ui_state_t* ui_state)
     // Draw S-meter bar
     _ui_drawMainBottom();
     return true;
+}
+
+/*
+ * Custom Keys > Key map: what each key does on the main screens, in the
+ * mode in use. Up / Down scroll it.
+ */
+struct keyMapLine {
+    const char *key;
+    const char *does;
+};
+
+#define KEY_MAP_MAX 32
+
+/** The key map's lines for the mode in use: @return how many */
+static uint8_t _ui_keyMap(struct keyMapLine *l)
+{
+    uint8_t n = 0;
+    uint8_t mode = last_state.channel.mode;
+    bool fm = (mode == OPMODE_FM);
+#define KM(k, d) do { if (n < KEY_MAP_MAX) { l[n].key = k; l[n].does = d; n++; } } while (0)
+
+    KM("Green", "Menu");
+    if (mode == OPMODE_TETRA)
+        KM("Red", "Best signal");
+    else if (fm)
+        KM("Red", "VFO / channels");
+#ifdef CONFIG_NXDN_RX
+    if (mode == OPMODE_NXDN || mode == OPMODE_P25)
+        KM("Red", "Skip the call");
+#endif
+    KM("Up/Down", "Freq / channel");
+    KM("1-9", "Type freq / ch.");
+    KM("Long 1-9", "Its shortcut");
+    KM("0", (mode == OPMODE_TETRA) ? "Calls list" : "Call history");
+    if (fm)
+        KM("Long 0", "Scan");
+    else if (mode == OPMODE_TETRA)
+        KM("Long 0", "Best signal");
+    else
+        KM("Long 0", "Scan / sites");
+
+    if (mode == OPMODE_TETRA) {
+        KM("#", "Next filter");
+        KM("*", "Prev. filter");
+        KM("Long #", "Hold talkgroup");
+        KM("Long *", "Call / signal");
+    } else if (mode == OPMODE_DMR) {
+        KM("#", "Timeslot");
+        KM("*", "CC filter");
+        KM("Long *", "Fast copy");
+    } else if (mode == OPMODE_NXDN || mode == OPMODE_P25) {
+        KM("# / *", "TG filter");
+        if (mode == OPMODE_NXDN)
+            KM("Long #", "Strongest ch.");
+        KM("Long *", "Fast copy");
+    } else if (fm) {
+        KM("Long *", "Fast copy");
+    }
+
+#ifdef CONFIG_TORCH
+    KM("P1", p1Names[last_state.settings.p1Key % P1_KEYS]);
+#endif
+#ifdef CONFIG_REPLAY
+    KM("P2", p2Names[last_state.settings.p2Key % P2_KEYS]);
+#endif
+
+    KM("Side+5", "Change mode");
+    if (fm) {
+        KM("Side+1", "CTCSS mode");
+        KM("Side+2/3", "Tone down / up");
+        KM("Side+4", "Bandwidth");
+    } else if (mode == OPMODE_DMR) {
+        KM("Side+1", "RX colour code");
+        KM("Side+2/3", "TX colour code");
+    }
+    KM("Side+6", "Power");
+    KM("Side+7/8", "Brightness");
+    KM("Side+9", "Key lock");
+    if (fm)
+        KM("Side+0", "Spectrum");
+    KM("Long side", "Latch shortcuts");
+#undef KM
+    return n;
+}
+
+uint8_t _ui_keyMapLines(void)
+{
+    struct keyMapLine l[KEY_MAP_MAX];
+    return _ui_keyMap(l);
+}
+
+void _ui_drawKeyMap(ui_state_t *ui_state)
+{
+    static const color_t keyColor = { 255, 200, 90, 255 };
+    struct keyMapLine l[KEY_MAP_MAX];
+    uint8_t n = _ui_keyMap(l);
+
+    gfx_clearScreen();
+    gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER, color_white,
+              "Key map");
+
+    const fontSize_t font = FONT_SIZE_6PT;
+    const uint16_t rowH = 11;
+    uint16_t top = layout.top_h + 12;
+#ifdef CONFIG_UI_STATUS_BAR
+    uint16_t bottom = UI_FOOTER_Y - 2;
+#else
+    uint16_t bottom = CONFIG_SCREEN_HEIGHT - layout.bottom_h;
+#endif
+    uint8_t rows = (uint8_t)((bottom - top) / rowH + 1);
+    uint8_t first = ui_state->picker_sel;
+    if (n > rows && first > n - rows)
+        first = n - rows;
+    if (n <= rows)
+        first = 0;
+
+    for (uint8_t r = 0; r < rows && first + r < n; r++) {
+        point_t pos = { layout.horizontal_pad, (uint16_t)(top + r * rowH) };
+        gfx_print(pos, font, TEXT_ALIGN_LEFT, keyColor, "%s", l[first + r].key);
+        pos.x = 58;
+        gfx_print(pos, font, TEXT_ALIGN_LEFT, color_white, "%s",
+                  l[first + r].does);
+    }
+#ifdef CONFIG_UI_STATUS_BAR
+    _ui_drawFooter(NULL, "Back");
+#endif
 }

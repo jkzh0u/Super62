@@ -129,7 +129,7 @@ On the main screen, in any mode:
 | Long **1** to **9** | VFO and memory: the side key shortcut of that number, without the side key, and nothing typed. Long **9** also unlocks the keypad |
 | Long **\*** | FM, D, N, P: fast copy, read the frequency (and tone, or colour code, RAN or NAC and talkgroup) of a radio keyed next to this one (section 10) |
 | Long **0** | FM: scan the memory channels, or in VFO mode the band or the range set (section 10) |
-| **P1** | Torch (the white LED on top) on / off, on any screen, even with the display asleep. Settings > Radio > P1 key can make it the TETRA talkgroup hold instead, or nothing |
+| **P1** | Torch (the white LED on top) on / off, on any screen, even with the display asleep. Settings > Custom Keys > P1 key can make it the TETRA talkgroup hold instead, or nothing |
 | **P2** | Instant replay of the last transmission received, in any mode; again while it plays, the one before; held, stop (section 10) |
 | Side key + number | Shortcut, see below |
 
@@ -836,6 +836,34 @@ are kept in an emulated EEPROM in the first 16 kB of the flash area at
 are spread over that area. Settings saved by sp5wwp's C62 firmware are
 read too: the TETRA settings it does not have start on.
 
+### Settings menu
+
+Menu > Settings is grouped:
+
+| Page | What is on it |
+|---|---|
+| General | Callsign, Boot message (a line under the splash, up to 16 characters), Step, Low battery (a beep and a note at that charge, 0 off), the modes on/off |
+| Display | Brightness, contrast, timers |
+| Sound | Speaker boost, Boot sound, Key beep, Talk permit, Roger beep, Voice, Phonetic |
+| Custom Keys | Key map (what each key does on the main screen), P1 key, P2 key, Macro latch, Auto lock (seconds without a key before the keys lock, 0 off) |
+| Transmit | Offset, Direction, Talk permit, Roger beep, VOX, VOX delay, TX timeout |
+| Scan | Resume, Modes, Scan from / to / step, Dual-Watch, Watch freq |
+| The modes | TETRA, M17, FM, DMR, NXDN, P25 |
+| System | Time and date, GPS, Default settings |
+
+Talk permit and Roger beep are on both Sound and Transmit. A setting with
+more than three choices opens a list: Up/Down to move, green to pick, red
+to leave it unchanged. Talk permit, Roger beep and Boot sound play the
+choice under the cursor, quietly. Each page opens on the row it was left on.
+
+- **Boot sound**: Motorola (the default), Arpeggio, Data burst, Three beeps,
+  Beep, Off.
+- **P2 key**: Replay (the default, the instant replay), Monitor (squelch
+  open while held), Reverse (listen on the transmit frequency while held),
+  Scan, Dual-Watch on/off, Power (low/high), Key lock, Spectrum (FM), Nothing.
+- **TX timeout**: Off, 30 s, 1, 2, 3 or 5 min. The transmitter stops with
+  a beep; let go of PTT to key up again.
+
 ### Channel lists
 
 Memory mode channels, and the names and filters of TETRA talkgroups, come
@@ -1277,7 +1305,7 @@ The form has the rows of the channel's mode: Name, Mode, RX, then for the
 modes that transmit TX, Power and RX only; FM also Width, RX tone and TX
 tone; DMR Colour code, TX colour code and TX talkgroup; NXDN RAN, TX RAN and
 TX talkgroup; M17 CAN. **Up** / **down** choose a row. **Green** on Name
-types the name (up to 15 characters, as the callsign in Settings > Radio). On RX, TX or TX
+types the name (up to 15 characters, as the callsign in Settings > General). On RX, TX or TX
 talkgroup, type the number on the keypad (a digit also starts it) and
 **green**: `44600625` is 446.00625 MHz, three digits before the point; a
 new RX frequency takes TX along when they were the same. **Green** on the
@@ -1884,7 +1912,7 @@ on one. Menu > Channel edit saves them. The receive log has `dstar` and
 
 **Transmit** (`C62_DV_TX`, on by default, not yet tested on air). PTT (or
 VOX) in VFO, or on a channel with `TX`, sends a direct (simplex) call from
-the callsign in Settings > Radio (Callsign, the same one M17 sends):
+the callsign in Settings > General (Callsign, the same one M17 sends):
 
 - **S:** the header to `CQCQCQ` through `DIRECT`, the slow data carrying
   the message `Super62` and the header again (for a radio that tunes in

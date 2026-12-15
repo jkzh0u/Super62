@@ -110,6 +110,20 @@ size_t talkPermit_render(uint8_t style, int16_t *out, size_t max);
  */
 void talkPermit_playLocal(uint8_t style);
 
+/**
+ * Play a talk permit tone in the speaker, quietly, blocking until it ends:
+ * a preview in the menu.
+ * @param style: 0 (nothing) to TALK_PERMIT_STYLES - 1.
+ */
+void talkPermit_preview(uint8_t style);
+
+/**
+ * Play a roger beep in the speaker, quietly, blocking until it ends: a
+ * preview in the menu (it is not transmitted).
+ * @param style: 0 (nothing) to ROGER_BEEP_STYLES - 1.
+ */
+void rogerBeep_preview(uint8_t style);
+
 #ifdef __cplusplus
 }
 #endif

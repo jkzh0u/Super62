@@ -37,11 +37,11 @@ static double rms(const std::vector<int16_t> &s, size_t from, size_t to)
 
 TEST_CASE("Startup sound: four rising notes", "[startup]")
 {
-    size_t n = startupSound_length();
+    size_t n = startupSound_length(0);
     REQUIRE(n == (200 + 200 + 200 + 160) * MS);
 
     std::vector<int16_t> s(n + 10);
-    REQUIRE(startupSound_render(s.data(), 0, s.size()) == n);
+    REQUIRE(startupSound_render(0, s.data(), 0, s.size()) == n);
 
     // The strongest harmonic of each note is there, a neighbour's is not
     REQUIRE(level(s, 10 * MS, 190 * MS, 261) > 300);
@@ -70,11 +70,26 @@ TEST_CASE("Startup sound: four rising notes", "[startup]")
 
 TEST_CASE("Startup sound renders the same in parts", "[startup]")
 {
-    size_t n = startupSound_length();
+    size_t n = startupSound_length(0);
     std::vector<int16_t> whole(n), parts(n);
-    startupSound_render(whole.data(), 0, n);
+    startupSound_render(0, whole.data(), 0, n);
     for (size_t pos = 0; pos < n; pos += 240)
-        startupSound_render(parts.data() + pos, pos, 240);
+        startupSound_render(0, parts.data() + pos, pos, 240);
     REQUIRE(whole == parts);
-    REQUIRE(startupSound_render(parts.data(), n, 10) == 0);
+    REQUIRE(startupSound_render(0, parts.data(), n, 10) == 0);
+}
+
+TEST_CASE("Every boot sound renders, Off is silent", "[startup]")
+{
+    for (uint8_t st = 0; st < STARTUP_SOUND_STYLES; st++) {
+        size_t n = startupSound_length(st);
+        REQUIRE(startupSound_name(st) != nullptr);
+        if (st == STARTUP_SOUND_OFF) {
+            REQUIRE(n == 0);
+            continue;
+        }
+        REQUIRE(n > 0);
+        std::vector<int16_t> s(n);
+        REQUIRE(startupSound_render(st, s.data(), 0, n) == n);
+    }
 }

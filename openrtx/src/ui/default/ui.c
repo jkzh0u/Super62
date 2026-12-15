@@ -66,6 +66,9 @@
 #include "core/voicePromptUtils.h"
 #include "core/beeps.h"
 #include "core/roger_beep.h"
+#ifdef CONFIG_STARTUP_SOUND
+#include "core/startup_sound.h"
+#endif
 #include "core/vox.h"
 #include "core/bcast.h"
 #include "core/dtmf.h"
@@ -170,6 +173,8 @@ extern void _ui_drawSettingsFM(ui_state_t* ui_state);
 extern void _ui_drawSettingsVoicePrompts(ui_state_t* ui_state);
 extern void _ui_drawSettingsReset2Defaults(ui_state_t* ui_state);
 extern void _ui_drawSettingsRadio(ui_state_t* ui_state);
+extern void _ui_drawKeyMap(ui_state_t *ui_state);
+extern uint8_t _ui_keyMapLines(void);
 extern bool _ui_drawMacroMenu(ui_state_t* ui_state);
 extern void _ui_reset_menu_anouncement_tracking();
 // TODO: get these from ui strings / currentLanguage
@@ -213,8 +218,13 @@ const char *settings_items[] =
 #ifdef CONFIG_GPS
     "GPS",
 #endif
-    "Radio",
-    "Repeater",
+    "General",
+    "Sound",
+    "Custom Keys",
+    "Transmit",
+#ifdef CONFIG_SCAN
+    "Scan",
+#endif
 #ifdef CONFIG_M17
     "M17",
 #endif
@@ -310,6 +320,21 @@ const char *settings_radio_items[] =
 #ifdef CONFIG_YSF
     "YSF mode",
 #endif
+    "Boot message",
+    "Low battery",
+#ifdef CONFIG_STARTUP_SOUND
+    "Boot sound",
+#endif
+    "Key beep",
+    "Voice",
+    "Phonetic",
+    "Key map",
+#ifdef CONFIG_REPLAY
+    "P2 key",
+#endif
+    "Macro Latch",
+    "Auto lock",
+    "TX timeout",
 };
 
 const char * settings_m17_items[] =
@@ -493,12 +518,19 @@ static const char *symbols_ITU_T_E161_callsign[] =
 
 // Calculate number of menu entries
 const uint8_t menu_num = sizeof(menu_items)/sizeof(menu_items[0]);
-const uint8_t settings_num = sizeof(settings_items)/sizeof(settings_items[0]);
+/* Rows of the Settings menu: Accessibility is not one any more */
+const uint8_t settings_num = sizeof(settings_items)/sizeof(settings_items[0]) - 1;
 
 /*
- * The Settings menu as shown: the modes' pages first, the one of the mode in
- * use at the top, then the rest
+ * The Settings menu as shown: the groups, then the modes' pages, the one of
+ * the mode in use first, then the rest
  */
+static const uint8_t settingsFrontItems[] = { S_RADIO, S_DISPLAY, S_SOUND,
+                                              S_KEYS, S_TRANSMIT,
+#ifdef CONFIG_SCAN
+                                              S_SCAN,
+#endif
+                                            };
 static const uint8_t settingsModeItems[] = { S_FM,
 #ifdef CONFIG_M17
                                              S_M17,
@@ -533,19 +565,21 @@ static const uint8_t settingsModeOf[] = { OPMODE_FM,
                                           OPMODE_P25,
 #endif
                                         };
-static const uint8_t settingsOtherItems[] = { S_RADIO, S_REPEATER,
-                                              S_DISPLAY,
+static const uint8_t settingsOtherItems[] = {
 #ifdef CONFIG_RTC
                                               S_TIMEDATE,
 #endif
 #ifdef CONFIG_GPS
                                               S_GPS,
 #endif
-                                              S_ACCESSIBILITY,
                                               S_RESET2DEFAULTS };
 
 uint8_t _ui_settingsItemAt(uint8_t row, uint8_t mode)
 {
+    const uint8_t nFront = sizeof(settingsFrontItems);
+    if(row < nFront)
+        return settingsFrontItems[row];
+    row -= nFront;
     const uint8_t nModes = sizeof(settingsModeItems);
     if(row >= nModes)
     {
@@ -571,14 +605,99 @@ const uint8_t settings_gps_num = sizeof(settings_gps_items)/sizeof(settings_gps_
 #endif
 const uint8_t settings_radio_num = sizeof(settings_radio_items)/sizeof(settings_radio_items[0]);
 
-/* Settings > Repeater: the first two items of Settings > Radio's list */
-#define REPEATER_ROWS 2
+/* The group of Settings shown on the Settings > Radio screen */
+uint8_t _ui_radioGroup = RG_GENERAL;
+
+static const uint8_t rgGeneral[] = {
+    R_CALLSIGN, R_BOOT_MSG, R_STEP, R_LOW_BAT,
+#ifdef CONFIG_M17
+    R_MODE_M17,
+#endif
+#ifdef CONFIG_TETRA
+    R_MODE_TETRA,
+#endif
+#ifdef CONFIG_DMR_RX
+    R_MODE_DMR,
+#endif
+#ifdef CONFIG_NXDN_RX
+    R_MODE_NXDN,
+#endif
+#ifdef CONFIG_P25_RX
+    R_MODE_P25,
+#endif
+#ifdef CONFIG_DSTAR
+    R_MODE_DSTAR,
+#endif
+#ifdef CONFIG_YSF
+    R_MODE_YSF,
+#endif
+};
+static const uint8_t rgSound[] = {
+#ifdef CONFIG_SPK_BOOST
+    R_SPK_BOOST,
+#endif
+#ifdef CONFIG_STARTUP_SOUND
+    R_BOOT_SOUND,
+#endif
+    R_KEY_BEEP,
+#ifdef CONFIG_ROGER_BEEP
+    R_TALK_PERMIT, R_ROGER_BEEP,
+#endif
+    R_VOICE, R_PHONETIC,
+};
+static const uint8_t rgKeys[] = {
+    R_KEY_MAP,
+#ifdef CONFIG_TORCH
+    R_P1_KEY,
+#endif
+#ifdef CONFIG_REPLAY
+    R_P2_KEY,
+#endif
+    R_MACRO_LATCH, R_AUTO_LOCK,
+};
+static const uint8_t rgTransmit[] = {
+    R_OFFSET, R_DIRECTION,
+#ifdef CONFIG_ROGER_BEEP
+    R_TALK_PERMIT, R_ROGER_BEEP,
+#endif
+#ifdef CONFIG_VOX
+    R_VOX, R_VOX_DELAY,
+#endif
+    R_TX_TIMEOUT,
+};
+#ifdef CONFIG_SCAN
+static const uint8_t rgScan[] = {
+    R_SCAN_RESUME, R_SCAN_MODES, R_SCAN_LO, R_SCAN_HI, R_SCAN_STEP, R_DW,
+    R_DW_FREQ,
+};
+#endif
+
+static const struct {
+    const char *title;
+    const uint8_t *items;
+    uint8_t count;
+} radioGroups[RG_COUNT] = {
+    { "General", rgGeneral, sizeof(rgGeneral) },
+    { "Sound", rgSound, sizeof(rgSound) },
+    { "Custom Keys", rgKeys, sizeof(rgKeys) },
+    { "Transmit", rgTransmit, sizeof(rgTransmit) },
+#ifdef CONFIG_SCAN
+    { "Scan", rgScan, sizeof(rgScan) },
+#endif
+};
+
+const char *_ui_radioGroupTitle(void)
+{
+    return radioGroups[_ui_radioGroup % RG_COUNT].title;
+}
 
 uint8_t _ui_radioItemAt(uint8_t screen, uint8_t row)
 {
-    if(screen == SETTINGS_REPEATER)
-        return (row == 0) ? R_OFFSET : R_DIRECTION;
-    return (uint8_t)(row + REPEATER_ROWS);
+    (void)screen;
+    uint8_t g = _ui_radioGroup % RG_COUNT;
+    if(row >= radioGroups[g].count)
+        row = radioGroups[g].count - 1;
+    return radioGroups[g].items[row];
 }
 
 uint8_t _ui_radioItemMode(uint8_t item)
@@ -627,9 +746,8 @@ bool _ui_modeOn(uint8_t mode)
 
 uint8_t _ui_radioRows(uint8_t screen)
 {
-    if(screen == SETTINGS_REPEATER)
-        return REPEATER_ROWS;
-    return (uint8_t)(settings_radio_num - REPEATER_ROWS);
+    (void)screen;
+    return radioGroups[_ui_radioGroup % RG_COUNT].count;
 }
 #ifdef CONFIG_M17
 const uint8_t settings_m17_num = sizeof(settings_m17_items)/sizeof(settings_m17_items[0]);
@@ -2247,6 +2365,17 @@ static uint32_t _ui_stepWatchFreq(uint32_t f, int step)
 }
 #endif
 
+/* Transmit timeouts (settings.txTimeout - 1), seconds */
+const uint16_t tx_timeouts[] = { 30, 60, 120, 180, 300 };
+const uint8_t n_tx_timeouts = sizeof(tx_timeouts) / sizeof(tx_timeouts[0]);
+
+/* Auto lock steps with Up / Down, seconds; any other number can be typed */
+static const uint8_t autoLocks[] = { 0, 10, 15, 30, 60, 120, 255 };
+
+static void _ui_changeMacroLatch(bool newVal);
+static void _ui_changeVoiceLevel(int variation);
+static void _ui_changePhoneticSpell(bool newVal);
+
 /**
  * Change a setting of Settings > Radio that steps (not the offset).
  *
@@ -2269,6 +2398,68 @@ static void _ui_changeRadioSetting(uint8_t item, int step)
                           % P1_KEYS);
             break;
 #endif
+#ifdef CONFIG_REPLAY
+        case R_P2_KEY:
+            state.settings.p2Key =
+                (uint8_t)((state.settings.p2Key % P2_KEYS + P2_KEYS + step)
+                          % P2_KEYS);
+            break;
+#endif
+#ifdef CONFIG_STARTUP_SOUND
+        case R_BOOT_SOUND:
+            state.settings.bootSound =
+                (uint8_t)((state.settings.bootSound + STARTUP_SOUND_STYLES
+                           + step) % STARTUP_SOUND_STYLES);
+            break;
+#endif
+        case R_KEY_BEEP:
+            state.settings.keyBeep = !state.settings.keyBeep;
+            break;
+        case R_VOICE:
+            _ui_changeVoiceLevel(step);
+            break;
+        case R_PHONETIC:
+            _ui_changePhoneticSpell(!state.settings.vpPhoneticSpell);
+            break;
+        case R_MACRO_LATCH:
+            _ui_changeMacroLatch(!state.settings.macroMenuLatch);
+            break;
+        case R_TX_TIMEOUT:
+            state.settings.txTimeout =
+                (uint8_t)((state.settings.txTimeout + n_tx_timeouts + 1 + step)
+                          % (n_tx_timeouts + 1));
+            break;
+        case R_LOW_BAT:
+        {
+            int v = state.settings.lowBatPct + 5 * step;
+            if (v < 0)
+                v = 0;
+            if (v > 50)
+                v = 50;
+            state.settings.lowBatPct = (uint8_t)v;
+            break;
+        }
+        case R_AUTO_LOCK:
+        {
+            /* The next step up or down from the value, typed or not */
+            const int n = sizeof(autoLocks) / sizeof(autoLocks[0]);
+            uint8_t v = state.settings.autoLock;
+            if (step > 0) {
+                for (int i = 0; i < n; i++)
+                    if (autoLocks[i] > v) {
+                        v = autoLocks[i];
+                        break;
+                    }
+            } else {
+                for (int i = n - 1; i >= 0; i--)
+                    if (autoLocks[i] < v) {
+                        v = autoLocks[i];
+                        break;
+                    }
+            }
+            state.settings.autoLock = v;
+            break;
+        }
 #ifdef CONFIG_ROGER_BEEP
         case R_TALK_PERMIT:
             state.settings.talkPermit =
@@ -2333,6 +2524,139 @@ static void _ui_changeRadioSetting(uint8_t item, int step)
             (void)step;
             break;
         }
+    }
+}
+
+/**
+ * A setting of Settings > Radio with more than three choices opens them as
+ * a list of their own (the picker).
+ *
+ * @return the number of its choices, 0 if it is not one of those.
+ */
+uint8_t _ui_radioChoices(uint8_t item)
+{
+    switch (item) {
+        case R_STEP:
+            return n_freq_steps;
+#ifdef CONFIG_STARTUP_SOUND
+        case R_BOOT_SOUND:
+            return STARTUP_SOUND_STYLES;
+#endif
+#ifdef CONFIG_ROGER_BEEP
+        case R_TALK_PERMIT:
+            return TALK_PERMIT_STYLES;
+        case R_ROGER_BEEP:
+            return ROGER_BEEP_STYLES;
+#endif
+#ifdef CONFIG_REPLAY
+        case R_P2_KEY:
+            return P2_KEYS;
+#endif
+        case R_TX_TIMEOUT:
+            return n_tx_timeouts + 1;
+#ifdef CONFIG_SCAN
+        case R_SCAN_STEP:
+            return n_freq_steps + 1;
+#endif
+        default:
+            return 0;
+    }
+}
+
+/** @return the choice set now, for the picker */
+uint8_t _ui_radioChoiceNow(uint8_t item)
+{
+    switch (item) {
+        case R_STEP:
+            return state.step_index;
+#ifdef CONFIG_STARTUP_SOUND
+        case R_BOOT_SOUND:
+            return state.settings.bootSound;
+#endif
+#ifdef CONFIG_ROGER_BEEP
+        case R_TALK_PERMIT:
+            return state.settings.talkPermit;
+        case R_ROGER_BEEP:
+            return state.settings.rogerBeep;
+#endif
+#ifdef CONFIG_REPLAY
+        case R_P2_KEY:
+            return state.settings.p2Key;
+#endif
+        case R_TX_TIMEOUT:
+            return state.settings.txTimeout;
+#ifdef CONFIG_SCAN
+        case R_SCAN_STEP:
+            return state.settings.scanRangeStep;
+#endif
+        default:
+            return 0;
+    }
+}
+
+/** Set a choice picked */
+static void _ui_radioChoiceSet(uint8_t item, uint8_t choice)
+{
+    if (choice >= _ui_radioChoices(item))
+        return;
+    switch (item) {
+        case R_STEP:
+            state.step_index = choice;
+            break;
+#ifdef CONFIG_STARTUP_SOUND
+        case R_BOOT_SOUND:
+            state.settings.bootSound = choice;
+            break;
+#endif
+#ifdef CONFIG_ROGER_BEEP
+        case R_TALK_PERMIT:
+            state.settings.talkPermit = choice;
+            break;
+        case R_ROGER_BEEP:
+            state.settings.rogerBeep = choice;
+            break;
+#endif
+#ifdef CONFIG_REPLAY
+        case R_P2_KEY:
+            state.settings.p2Key = choice;
+            break;
+#endif
+        case R_TX_TIMEOUT:
+            state.settings.txTimeout = choice;
+            break;
+#ifdef CONFIG_SCAN
+        case R_SCAN_STEP:
+            state.settings.scanRangeStep = choice;
+            break;
+#endif
+        default:
+            break;
+    }
+}
+
+/**
+ * A sound setting's choice played once, quietly: the boot sound, the talk
+ * permit tone or the roger beep. Blocks while it plays (under a second).
+ */
+static void _ui_radioPreview(uint8_t item, uint8_t choice)
+{
+    switch (item) {
+#ifdef CONFIG_STARTUP_SOUND
+        case R_BOOT_SOUND:
+            startupSound_play(choice, 2);
+            break;
+#endif
+#ifdef CONFIG_ROGER_BEEP
+        case R_TALK_PERMIT:
+            talkPermit_preview(choice);
+            break;
+        case R_ROGER_BEEP:
+            rogerBeep_preview(choice);
+            break;
+#endif
+        default:
+            (void)choice;
+            break;
     }
 }
 
@@ -3897,6 +4221,99 @@ static bool _ui_replayKey(kbd_msg_t msg)
         replay_stop();
     } else {
         pending = true;
+    }
+    return true;
+}
+#endif
+
+#ifdef CONFIG_REPLAY
+/**
+ * P2 on the main screens, as Settings > Custom Keys > P2 key says: the
+ * instant replay (_ui_replayKey()), or squelch open or the transmit
+ * frequency listened to while held, or on a press scan, Dual-Watch, power,
+ * key lock or the spectrum view.
+ *
+ * @return true if the key was used.
+ */
+static bool _ui_p2Key(kbd_msg_t msg, bool *sync_rtx)
+{
+    static bool held;      /* Monitor or reverse, while P2 is down */
+    static uint8_t heldAct;
+    static uint8_t savedSql;
+    uint8_t act = state.settings.p2Key;
+
+    if (!held && act == P2_REPLAY)
+        return _ui_replayKey(msg);
+
+    bool down = (msg.keys & KEY_F2) != 0;
+    if (held && !down) {
+        if (heldAct == P2_MONITOR) {
+            state.settings.sqlLevel = savedSql;
+        } else if (heldAct == P2_REVERSE) {
+            freq_t f = state.channel.rx_frequency;
+            state.channel.rx_frequency = state.channel.tx_frequency;
+            state.channel.tx_frequency = f;
+        }
+        held = false;
+        *sync_rtx = true;
+        return msg.keys == 0;
+    }
+    if (!down || act == P2_NONE)
+        return false;
+    if (held || msg.long_press || msg.repeat)
+        return true;
+
+    bool mainScreen = (state.ui_screen == MAIN_VFO)
+                   || (state.ui_screen == MAIN_MEM);
+    if (!mainScreen)
+        return false;
+
+    switch (act) {
+        case P2_MONITOR:
+            savedSql = state.settings.sqlLevel;
+            state.settings.sqlLevel = 0;
+            held = true;
+            heldAct = act;
+            *sync_rtx = true;
+            break;
+        case P2_REVERSE:
+            if (state.channel.rx_frequency != state.channel.tx_frequency) {
+                freq_t f = state.channel.rx_frequency;
+                state.channel.rx_frequency = state.channel.tx_frequency;
+                state.channel.tx_frequency = f;
+                held = true;
+                heldAct = act;
+                *sync_rtx = true;
+            }
+            break;
+#ifdef CONFIG_SCAN
+        case P2_SCAN:
+            if (ui_state.scan_on)
+                _ui_scanStopBack(sync_rtx);
+            else
+                _ui_scanStart(sync_rtx);
+            break;
+        case P2_DUAL_WATCH:
+            state.settings.dwEnabled = !state.settings.dwEnabled;
+            break;
+#endif
+        case P2_POWER:
+            state.channel.power = (state.channel.power >= 5000) ? 1000 : 5000;
+            *sync_rtx = true;
+            vp_announcePower(state.channel.power,
+                             vp_getVoiceLevelQueueFlags());
+            break;
+        case P2_LOCK:
+            ui_state.input_locked = !ui_state.input_locked;
+            break;
+#ifdef CONFIG_SPECTRUM
+        case P2_SPECTRUM:
+            if (state.channel.mode == OPMODE_FM)
+                _ui_spectrumOpen();
+            break;
+#endif
+        default:
+            break;
     }
     return true;
 }
@@ -5619,7 +6036,24 @@ static void _ui_menuDown(uint8_t menu_entries)
 }
 
 /* Last selection on each screen, for going back to the item left from */
-static uint8_t menuSelOfScreen[SELF_TEST + 1];
+static uint8_t menuSelOfScreen[SETTINGS_KEYMAP + 1];
+/* The same for each settings group (they share SETTINGS_RADIO) */
+static uint8_t menuSelOfGroup[RG_COUNT];
+
+/* Menus and settings pages open on the item they were left on */
+static bool _ui_remembersPlace(uint8_t screen)
+{
+    switch(screen)
+    {
+        case MENU_TOP: case MENU_SETTINGS: case MENU_INFO:
+        case SETTINGS_DISPLAY: case SETTINGS_RADIO: case SETTINGS_M17:
+        case SETTINGS_FM: case SETTINGS_TETRA: case SETTINGS_DMR:
+        case SETTINGS_NXDN: case SETTINGS_P25: case SETTINGS_MEMORY:
+            return true;
+        default:
+            return false;
+    }
+}
 
 static void _ui_menuBack(uint8_t prev_state)
 {
@@ -5639,7 +6073,7 @@ static void _ui_menuBack(uint8_t prev_state)
         state.ui_screen = prev_state;
         // On the item it was left from; the main screens start over
         ui_state.menu_selected = 0;
-        if((prev_state <= SELF_TEST) && (prev_state != MAIN_VFO)
+        if((prev_state <= SETTINGS_KEYMAP) && (prev_state != MAIN_VFO)
            && (prev_state != MAIN_MEM))
             ui_state.menu_selected = menuSelOfScreen[prev_state];
         vp_playMenuBeepIfNeeded(true);
@@ -6015,6 +6449,7 @@ static bool _ui_repeatScreen()
         case SETTINGS_GPS:
         case SETTINGS_RADIO:
         case SETTINGS_REPEATER:
+        case SETTINGS_KEYMAP:
         case SETTINGS_M17:
         case SETTINGS_FM:
         case SETTINGS_ACCESSIBILITY:
@@ -6184,6 +6619,16 @@ static bool _ui_menuNumberRange(uint32_t *min, uint32_t *max, bool *zero)
                     *max = 3;
                     return true;
 #endif
+                case R_AUTO_LOCK:
+                    *min = 5;
+                    *max = 255;
+                    *zero = true;
+                    return true;
+                case R_LOW_BAT:
+                    *min = 1;
+                    *max = 50;
+                    *zero = true;
+                    return true;
 #ifdef CONFIG_SCAN
                 case R_SCAN_LO:
                 case R_SCAN_HI:
@@ -6326,6 +6771,12 @@ static void _ui_menuNumberSet(uint32_t value, bool *sync_rtx)
                     state.settings.voxDelay = _ui_voxDelayFromTyped(value);
                     break;
 #endif
+                case R_AUTO_LOCK:
+                    state.settings.autoLock = (uint8_t)value;
+                    break;
+                case R_LOW_BAT:
+                    state.settings.lowBatPct = (uint8_t)value;
+                    break;
 #ifdef CONFIG_SCAN
                 /* Typed in 100 Hz; 0 or out of the bands: not set */
                 case R_SCAN_LO:
@@ -6456,6 +6907,76 @@ static bool _ui_menuNumberKey(kbd_msg_t msg, bool *sync_rtx)
     return true;
 }
 
+/* When a key was last pressed: Custom Keys > Auto lock counts from it */
+static long long lastKeyTick;
+
+/* Until when the status bar says the battery is low */
+long long lowBatNoteUntil;
+
+/**
+ * Transmit > TX timeout: PTT held longer than that and the transmitter
+ * stops, with a beep; let go of PTT and it can key up again.
+ */
+static void _ui_txTimeoutTick(long long now, bool ptt, bool *sync_rtx)
+{
+    static long long since;
+    static bool stopped;
+
+    if (!ptt) {
+        since = 0;
+        if (stopped) {
+            stopped = false;
+            state.txDisable = false;
+            *sync_rtx = true;
+        }
+        return;
+    }
+    if (since == 0)
+        since = now;
+    uint8_t n = state.settings.txTimeout;
+    if (stopped || n == 0 || n > n_tx_timeouts)
+        return;
+    if (now - since >= (long long)tx_timeouts[n - 1] * 1000) {
+        stopped = true;
+        state.txDisable = true;
+        *sync_rtx = true;
+        vp_beep(BEEP_FUNCTION_LATCH_OFF, LONG_BEEP);
+    }
+}
+
+/** Custom Keys > Auto lock: the keys lock after that long without a key */
+static void _ui_autoLockTick(long long now, bool ptt)
+{
+    if (state.settings.autoLock == 0 || ui_state.input_locked || ptt)
+        return;
+    if ((state.ui_screen != MAIN_VFO) && (state.ui_screen != MAIN_MEM))
+        return;
+    if (lastKeyTick == 0)
+        lastKeyTick = now;
+    if (now - lastKeyTick >= (long long)state.settings.autoLock * 1000)
+        ui_state.input_locked = true;
+}
+
+/**
+ * General > Low battery: at that charge or below, a beep and a note on the
+ * status bar for a few seconds, once until it charges a little.
+ */
+static void _ui_lowBatTick(long long now)
+{
+    static bool warned;
+    uint8_t pct = state.settings.lowBatPct;
+
+    if (pct == 0 || state.charge > pct + 3) {
+        warned = false;
+        return;
+    }
+    if (!warned && state.charge <= pct) {
+        warned = true;
+        lowBatNoteUntil = now + 5000;
+        vp_beep(BEEP_FUNCTION_LATCH_OFF, LONG_BEEP);
+    }
+}
+
 void ui_updateFSM(bool *sync_rtx)
 {
 #if !defined(PLATFORM_TTWRPLUS)
@@ -6560,6 +7081,7 @@ void ui_updateFSM(bool *sync_rtx)
         kbd_msg_t msg;
         msg.value = event.payload;
         bool f1Handled = false;
+        lastKeyTick = now;
         enum vpQueueFlags queueFlags = vp_getVoiceLevelQueueFlags();
 #ifdef CONFIG_KEY_REPEAT
         // Up or down kept pressed repeats in menus and lists only
@@ -6633,14 +7155,16 @@ void ui_updateFSM(bool *sync_rtx)
             return;
 #endif
 #ifdef CONFIG_REPLAY
-        // P2: instant replay
-        if(_ui_replayKey(msg))
+        // P2: instant replay, or what Custom Keys > P2 key says
+        if(_ui_p2Key(msg, sync_rtx))
             return;
 #endif
 
         int priorUIScreen = state.ui_screen;
-        if(state.ui_screen <= SELF_TEST)
+        if(state.ui_screen <= SETTINGS_KEYMAP)
             menuSelOfScreen[state.ui_screen] = ui_state.menu_selected;
+        if(state.ui_screen == SETTINGS_RADIO)
+            menuSelOfGroup[_ui_radioGroup % RG_COUNT] = ui_state.menu_selected;
         // A number typed on a menu item holding one sets it
         if(!_ui_menuNumberKey(msg, sync_rtx))
         switch(state.ui_screen)
@@ -7487,11 +8011,28 @@ void ui_updateFSM(bool *sync_rtx)
                             break;
 #endif
                         case S_RADIO:
+                        case S_SOUND:
+                        case S_KEYS:
+                        case S_TRANSMIT:
+#ifdef CONFIG_SCAN
+                        case S_SCAN:
+#endif
+                        {
+                            uint8_t it = _ui_settingsItemAt(
+                                ui_state.menu_selected, state.channel.mode);
+                            _ui_radioGroup = (it == S_RADIO) ? RG_GENERAL
+                                           : (it == S_SOUND) ? RG_SOUND
+                                           : (it == S_KEYS) ? RG_KEYS
+                                           : (it == S_TRANSMIT) ? RG_TRANSMIT
+#ifdef CONFIG_SCAN
+                                           : RG_SCAN;
+#else
+                                           : RG_GENERAL;
+#endif
                             state.ui_screen = SETTINGS_RADIO;
+                            ui_state.picker = false;
                             break;
-                        case S_REPEATER:
-                            state.ui_screen = SETTINGS_REPEATER;
-                            break;
+                        }
 #ifdef CONFIG_M17
                         case S_M17:
                             state.ui_screen = SETTINGS_M17;
@@ -7773,6 +8314,30 @@ void ui_updateFSM(bool *sync_rtx)
             {
                 uint8_t item = _ui_radioItemAt(state.ui_screen,
                                                ui_state.menu_selected);
+                // A setting's choices, open as a list: Up / Down to one
+                // (heard, for a sound), Enter to take it, Red to leave
+                if (ui_state.picker)
+                {
+                    uint8_t n = _ui_radioChoices(item);
+                    if (n == 0)
+                        ui_state.picker = false;
+                    else if (msg.keys & (KEY_UP | KNOB_LEFT | KEY_DOWN
+                                         | KNOB_RIGHT))
+                    {
+                        bool up = msg.keys & (KEY_UP | KNOB_LEFT);
+                        ui_state.picker_sel = (uint8_t)
+                            ((ui_state.picker_sel + (up ? n - 1 : 1)) % n);
+                        _ui_radioPreview(item, ui_state.picker_sel);
+                    }
+                    else if (msg.keys & KEY_ENTER)
+                    {
+                        _ui_radioChoiceSet(item, ui_state.picker_sel);
+                        ui_state.picker = false;
+                    }
+                    else if (msg.keys & KEY_ESC)
+                        ui_state.picker = false;
+                    break;
+                }
                 // If the entry is selected with enter we are in edit_mode
                 if (ui_state.edit_mode)
                 {
@@ -7861,6 +8426,29 @@ void ui_updateFSM(bool *sync_rtx)
                                 f1Handled=true;
                             }
                             break;
+                        case R_BOOT_MSG:
+                            // Text input for the line under the splash
+                            if(msg.keys & KEY_ENTER)
+                            {
+                                _ui_textInputConfirm(ui_state.new_meta_text);
+                                strncpy(state.settings.bootMsg,
+                                        ui_state.new_meta_text,
+                                        sizeof(state.settings.bootMsg) - 1);
+                                state.settings.bootMsg[
+                                    sizeof(state.settings.bootMsg) - 1] = '\0';
+                                ui_state.edit_mode = false;
+                            }
+                            else if(msg.keys & KEY_ESC)
+                                ui_state.edit_mode = false;
+                            else if(msg.keys & KEY_UP || msg.keys & KEY_DOWN ||
+                                    msg.keys & KEY_LEFT || msg.keys & KEY_RIGHT)
+                                _ui_textInputDel(ui_state.new_meta_text);
+                            else if(input_isCharPressed(msg))
+                                _ui_textInputKeypad(ui_state.new_meta_text,
+                                                    sizeof(state.settings.bootMsg)
+                                                        - 1,
+                                                    msg, false);
+                            break;
                         case R_DIRECTION:
                             if(msg.keys & KEY_UP || msg.keys & KEY_DOWN ||
                                msg.keys & KEY_LEFT || msg.keys & KEY_RIGHT ||
@@ -7904,11 +8492,22 @@ void ui_updateFSM(bool *sync_rtx)
                     _ui_menuUp(_ui_radioRows(state.ui_screen));
                 else if(msg.keys & KEY_DOWN || msg.keys & KNOB_RIGHT)
                     _ui_menuDown(_ui_radioRows(state.ui_screen));
+                else if((msg.keys & KEY_ENTER) && (item == R_KEY_MAP)) {
+                    ui_state.picker_sel = 0;
+                    state.ui_screen = SETTINGS_KEYMAP;
+                }
+                else if((msg.keys & KEY_ENTER) && (_ui_radioChoices(item) > 0)) {
+                    ui_state.picker = true;
+                    ui_state.picker_sel = _ui_radioChoiceNow(item);
+                }
                 else if(msg.keys & KEY_ENTER) {
                     ui_state.edit_mode = true;
                     // If we are entering R_OFFSET clear temp offset
                     if (item == R_OFFSET)
                         ui_state.new_offset = 0;
+                    if (item == R_BOOT_MSG)
+                        _ui_textInputReset(ui_state.new_meta_text,
+                                           sizeof(ui_state.new_meta_text));
                     if (item == R_CALLSIGN)
                     {
                         _ui_textInputReset(ui_state.new_callsign,
@@ -7923,6 +8522,21 @@ void ui_updateFSM(bool *sync_rtx)
                     _ui_menuBack(MENU_SETTINGS);
                 break;
             }
+            // Custom Keys > Key map: Up / Down scroll, Red back
+            case SETTINGS_KEYMAP:
+                if(msg.keys & (KEY_UP | KNOB_LEFT))
+                {
+                    if(ui_state.picker_sel > 0)
+                        ui_state.picker_sel--;
+                }
+                else if(msg.keys & (KEY_DOWN | KNOB_RIGHT))
+                {
+                    if(ui_state.picker_sel + 1 < _ui_keyMapLines())
+                        ui_state.picker_sel++;
+                }
+                else if(msg.keys & (KEY_ESC | KEY_ENTER))
+                    state.ui_screen = SETTINGS_RADIO;
+                break;
 #ifdef CONFIG_M17
             // M17 Settings
             case SETTINGS_M17:
@@ -8324,6 +8938,16 @@ void ui_updateFSM(bool *sync_rtx)
             state.txDisable = true;
             *sync_rtx = true;
         }
+        // Opening a menu or settings page: on the item it was left on
+        if((priorUIScreen != state.ui_screen) && !ui_state.edit_mode
+           && _ui_remembersPlace(state.ui_screen))
+        {
+            if(state.ui_screen == SETTINGS_RADIO)
+                ui_state.menu_selected =
+                    menuSelOfGroup[_ui_radioGroup % RG_COUNT];
+            else
+                ui_state.menu_selected = menuSelOfScreen[state.ui_screen];
+        }
         if (!f1Handled && (msg.keys & KEY_F1) && (state.settings.vpLevel > vpBeep))
         {
             vp_replayLastPrompt();
@@ -8338,7 +8962,8 @@ void ui_updateFSM(bool *sync_rtx)
         // generic beep for any keydown if beep is enabled.
         // At vp levels higher than beep, keys will generate voice so no need
         // to beep or you'll get an unwanted click.
-        if ((msg.keys &0xffff) && (state.settings.vpLevel == vpBeep))
+        if ((msg.keys &0xffff) && (state.settings.vpLevel == vpBeep
+                                   || state.settings.keyBeep))
             vp_beep(BEEP_KEY_GENERIC, SHORT_BEEP);
         // If we exit and re-enter the same menu, we want to ensure it speaks.
         if (msg.keys & KEY_ESC)
@@ -8346,6 +8971,9 @@ void ui_updateFSM(bool *sync_rtx)
     }
     else if(event.type == EVENT_STATUS)
     {
+        _ui_txTimeoutTick(now, txOngoing, sync_rtx);
+        _ui_autoLockTick(now, txOngoing);
+        _ui_lowBatTick(now);
 #ifdef CONFIG_SCAN
         _ui_scanTick(now, sync_rtx);
         _ui_dualWatchTick(now, sync_rtx);
@@ -8633,6 +9261,9 @@ bool ui_updateGUI()
         case SETTINGS_RADIO:
         case SETTINGS_REPEATER:
             _ui_drawSettingsRadio(&ui_state);
+            break;
+        case SETTINGS_KEYMAP:
+            _ui_drawKeyMap(&ui_state);
             break;
         // Low battery screen
         case LOW_BAT:

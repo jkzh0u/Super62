@@ -3343,6 +3343,15 @@ void _ui_drawSplash(void)
                          y },
               small, TEXT_ALIGN_LEFT, color_white, "Jackson Zhou");
 
+    /* General > Boot message, its own line under the name */
+    if (state.settings.bootMsg[0] != '\0') {
+        static const color_t amber = { 255, 190, 60, 255 };
+        y += hs + 6;
+        gfx_print((point_t){ (uint16_t)(cx - gfx_getTextWidth(small,
+                                          state.settings.bootMsg) / 2), y },
+                  small, TEXT_ALIGN_LEFT, amber, "%s", state.settings.bootMsg);
+    }
+
 #ifdef GIT_VERSION
     /* Without the name before it; too long, its parts after the last dash
      * go (the commits since, the build) */

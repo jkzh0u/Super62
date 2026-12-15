@@ -46,6 +46,21 @@ enum batteryStyle
     BATTERY_PERCENT_IN_ICON = 3,
 };
 
+/** What the P2 key does (settings.p2Key) */
+enum p2Key
+{
+    P2_REPLAY = 0,  // Instant replay of the last call
+    P2_MONITOR,     // Squelch open while held
+    P2_REVERSE,     // Listen on the transmit frequency while held
+    P2_SCAN,        // Scan on or off
+    P2_DUAL_WATCH,  // Dual-Watch on or off
+    P2_POWER,       // High / low power
+    P2_LOCK,        // Lock the keys
+    P2_SPECTRUM,    // The spectrum view
+    P2_NONE,        // Nothing
+    P2_KEYS
+};
+
 /** What the P1 key does (settings.p1Key) */
 enum p1Key
 {
@@ -186,6 +201,16 @@ typedef struct
     uint8_t  modesOff2;           // Bit (1 << (mode - 8))
     /* The P1 key, zero (the torch) as before it was added */
     uint8_t  p1Key;               // enum p1Key
+    /* Settings rework, zero (as before) when they were added */
+    uint8_t  bootSound;           // Startup sound style, 0 Motorola
+    uint8_t  p2Key;               // enum p2Key, 0 replay
+    uint8_t  txTimeout;           // Transmit stops after: 0 never, else
+                                  // tx_timeouts[n - 1] seconds
+    uint8_t  autoLock;            // Keys lock after this many seconds idle
+                                  // on the main screens; 0 never
+    uint8_t  keyBeep;             // 1: a beep for each key
+    uint8_t  lowBatPct;           // Low battery warning at this %; 0 none
+    char     bootMsg[17];         // A line under the splash; empty none
 }
 __attribute__((packed)) settings_t;
 
