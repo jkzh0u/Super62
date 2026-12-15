@@ -23,6 +23,7 @@
 #include "core/settings.h"
 #include "core/ui.h"
 #include "core/voicePrompts.h"
+#include "core/startup_sound.h"
 #include "rtx/rtx.h"
 #ifdef CONFIG_ROGER_BEEP
 #include "core/roger_beep.h"
@@ -63,6 +64,17 @@ static const struct item items[] = {
 #ifdef CONFIG_SPK_BOOST
     { "spk", NUMBER, 0, 2, 0 },
 #endif
+    /* Sound, keys, transmit (settings.h) */
+#ifdef CONFIG_STARTUP_SOUND
+    { "bsnd", NUMBER, 0, STARTUP_SOUND_STYLES - 1, 0 },
+#endif
+#ifdef CONFIG_REPLAY
+    { "p2", NUMBER, 0, P2_KEYS - 1, 0 },
+#endif
+    { "txto", NUMBER, 0, 5, 0 },
+    { "alock", NUMBER, 0, 255, 0 },
+    { "kbeep", ON, 0, 1, 0 },
+    { "lowbat", NUMBER, 0, 50, 0 },
 #ifdef CONFIG_ROGER_BEEP
     { "tp", NUMBER, 0, TALK_PERMIT_STYLES - 1, 0 },
     { "rog", NUMBER, 0, ROGER_BEEP_STYLES - 1, 0 },
@@ -77,7 +89,7 @@ static const struct item items[] = {
     /* Range scan and Dual-Watch: frequencies in Hz, 0 not set */
     { "scanlo", NUMBER, 0, 999999999, 0 },
     { "scanhi", NUMBER, 0, 999999999, 0 },
-    { "scanst", NUMBER, 0, 10, 0 },
+    { "scanst", NUMBER, 0, 11, 0 },
     { "dw", ON, 0, 1, 0 },
     { "dwf", NUMBER, 0, 999999999, 0 },
 #endif
@@ -214,6 +226,22 @@ static uint32_t get(const settings_t *s, const struct item *it)
     if (!strcmp(k, "p1"))
         return s->p1Key;
 #endif
+#ifdef CONFIG_STARTUP_SOUND
+    if (!strcmp(k, "bsnd"))
+        return s->bootSound;
+#endif
+#ifdef CONFIG_REPLAY
+    if (!strcmp(k, "p2"))
+        return s->p2Key;
+#endif
+    if (!strcmp(k, "txto"))
+        return s->txTimeout;
+    if (!strcmp(k, "alock"))
+        return s->autoLock;
+    if (!strcmp(k, "kbeep"))
+        return s->keyBeep;
+    if (!strcmp(k, "lowbat"))
+        return s->lowBatPct;
 #ifdef CONFIG_ROGER_BEEP
     if (!strcmp(k, "tp"))
         return s->talkPermit;
@@ -363,6 +391,22 @@ static void set(settings_t *s, const struct item *it, uint32_t v)
     else if (!strcmp(k, "p1"))
         s->p1Key = (v < P1_KEYS) ? v : P1_TORCH;
 #endif
+#ifdef CONFIG_STARTUP_SOUND
+    else if (!strcmp(k, "bsnd"))
+        s->bootSound = v;
+#endif
+#ifdef CONFIG_REPLAY
+    else if (!strcmp(k, "p2"))
+        s->p2Key = v;
+#endif
+    else if (!strcmp(k, "txto"))
+        s->txTimeout = v;
+    else if (!strcmp(k, "alock"))
+        s->autoLock = (v == 0 || v >= 5) ? v : 5;
+    else if (!strcmp(k, "kbeep"))
+        s->keyBeep = v;
+    else if (!strcmp(k, "lowbat"))
+        s->lowBatPct = v;
 #ifdef CONFIG_ROGER_BEEP
     else if (!strcmp(k, "tp"))
         s->talkPermit = v;
@@ -498,6 +542,10 @@ size_t pclink_settingsText(char *buf, size_t cap)
     if (w > 0 && (size_t)w < cap - n)
         n += w;
 #endif
+    s.bootMsg[sizeof(s.bootMsg) - 1] = '\0';
+    int wb = snprintf(buf + n, cap - n, "\tbmsg=%s", s.bootMsg);
+    if (wb > 0 && (size_t)wb < cap - n)
+        n += wb;
     return n;
 }
 
@@ -515,6 +563,17 @@ static bool textOk(const char *v, size_t max)
 
 bool pclink_settingsSet(const char *key, const char *value)
 {
+    if (!strcmp(key, "bmsg")) {
+        size_t max = sizeof(state.settings.bootMsg) - 1;
+        if (!textOk(value, max))
+            return false;
+        pthread_mutex_lock(&state_mutex);
+        memset(state.settings.bootMsg, 0, max + 1);
+        memcpy(state.settings.bootMsg, value, strlen(value));
+        pthread_mutex_unlock(&state_mutex);
+        ui_settingsChanged();
+        return true;
+    }
 #ifdef CONFIG_M17
     bool call = !strcmp(key, "call");
     if (call || !strcmp(key, "meta")) {
