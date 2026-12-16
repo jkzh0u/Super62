@@ -11,9 +11,12 @@
 
 DMR_CHANNEL("Home", 462700000, "")                          /* 0 */
 DMR_CHANNEL("Fire Dispatch", 453100000, "", RX_ONLY)        /* 1 */
+ZONE("GO")
 NXDN_CHANNEL("GO CN Tower", 160560000, CC)                  /* 2 */
 NXDN_CHANNEL("GO1 Barrie", 160890000, TRUNK)                /* 3 */
+ZONE("OnQ")
 NXDN_CHANNEL("OnQ Site", 422475000)                         /* 4 */
+ZONE()
 NXDN_CHANNEL("A channel name thirty-four chars", 422500000) /* 5 */
 NXDN_ID(100, "Yard")
 
@@ -25,3 +28,5 @@ KEY(NXDN, SCRAMBLER, 1, 4321, "GO1 Barrie")
 KEY(NXDN, SCRAMBLER, 2, 0x1a2b, "OnQ Site")
 KEY(DMR, BP, 0, 7, "Fire Dispatch")
 KEY(DMR, BP, 0, 3)
+ZONE("GO")
+DMR_CHANNEL("GO Simplex", 462725000, "")                    /* 6 */

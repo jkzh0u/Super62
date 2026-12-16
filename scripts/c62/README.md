@@ -120,7 +120,7 @@ On the main screen, in any mode:
 | Long **1** to **9** | VFO and memory: the side key shortcut of that number, without the side key, and nothing typed. Long **9** also unlocks the keypad |
 | Long **\*** | FM, D, N, P: fast copy, read the frequency (and tone, or colour code, RAN or NAC and talkgroup) of a radio keyed next to this one (section 10) |
 | Long **0** | FM: scan the memory channels, or in VFO mode the band or the range set (section 10) |
-| **P1** | Torch (the white LED on top) on / off, on any screen, even with the display asleep. Settings > Custom Keys > P1 key can make it the TETRA talkgroup hold instead, or nothing |
+| **P1** | Torch (the white LED on top) on / off, on any screen, even with the display asleep. Settings > Custom Keys gives P1 a short and a long press, each any of the key actions below |
 | **P2** | Instant replay of the last transmission received, in any mode; again while it plays, the one before; held, stop (section 10) |
 | Side key + number | Shortcut, see below |
 
@@ -833,11 +833,11 @@ Menu > Settings is grouped:
 
 | Page | What is on it |
 |---|---|
-| General | Callsign, Boot message (a line under the splash, up to 16 characters), Step, Low battery (a beep and a note at that charge, 0 off), the modes on/off |
-| Display | Brightness, contrast, timers |
+| General | Callsign, Boot message (a line under the splash, up to 16 characters), Step, Mode change, Low battery (a beep and a note at that charge, 0 off), the modes on/off |
+| Display | Brightness, contrast, timers, Keypad light (Auto: dims with the screen; Full; Off) |
 | Sound | Speaker boost, Boot sound, Key beep, Talk permit, Roger beep, Voice, Phonetic |
-| Custom Keys | Key map (what each key does on the main screen), P1 key, P2 key, Macro latch, Auto lock (seconds without a key before the keys lock, 0 off) |
-| Transmit | Offset, Direction, Talk permit, Roger beep, VOX, VOX delay, TX timeout |
+| Custom Keys | Key map (what each key does on the main screen), P1 short, P1 long, P2 short, P2 long, Macro latch, Auto lock (seconds without a key before the keys lock, 0 off) |
+| Transmit | Transmit (On, or Off: no transmitting in any mode), Offset, Direction, Talk permit, Roger beep, VOX, VOX delay, TX timeout |
 | Scan | Resume, Modes, Scan from / to / step, Dual-Watch, Watch freq |
 | The modes | TETRA, M17, FM, DMR, NXDN, P25 |
 | System | Time and date, GPS, Default settings |
@@ -849,11 +849,31 @@ choice under the cursor, quietly. Each page opens on the row it was left on.
 
 - **Boot sound**: Motorola (the default), Arpeggio, Data burst, Three beeps,
   Beep, Off.
-- **P2 key**: Replay (the default, the instant replay), Monitor (squelch
-  open while held), Reverse (listen on the transmit frequency while held),
-  Scan, Dual-Watch on/off, Power (low/high), Key lock, Spectrum (FM), Nothing.
+- **P1 short / long, P2 short / long**: each one of Replay (the instant
+  replay), Monitor (squelch open while held), Reverse (listen on the
+  transmit frequency while held), Scan, Dual-Watch on/off, Power
+  (low/high), Key lock, Spectrum (FM), Torch, TG hold (TETRA, DMR, NXDN
+  and P25: hear only the talkgroup of the call, until pressed again; pink
+  `Hold` in the header), DW A/B (the Dual-Watch side to transmit on), Step
+  size (the next VFO step), Zones (the zone list, to pick one), Keep freq
+  (Mode change on or off) or Nothing. New or reset settings: P1 short
+  Zones, P1 long Torch, P2 short Replay, P2 long TG hold. A short
+  press acts when let go; Monitor or Reverse as a short press starts at
+  once and leaves no long press. Torch and TG hold work on any screen, the
+  others on the main screens.
 - **TX timeout**: Off, 30 s, 1, 2, 3 or 5 min. The transmitter stops with
   a beep; let go of PTT to key up again.
+- **Mode change**: Mode's own (each mode goes back to the VFO frequency it
+  had) or Keep freq (the VFO stays on its frequency as you go through the
+  modes, to find which one a signal is). Memory mode is not affected.
+
+### Receive range
+
+The radio receives from 18 to 600 MHz: the VFO, channels, scan and the
+spectrum take any frequency there. It transmits only in its rated bands,
+137 to 174 and 400 to 480 MHz: elsewhere PTT shows `NO TX` and nothing is
+sent. The front end is filtered for those bands, so reception outside them
+is weaker the further out; above about 574 MHz nothing is heard.
 
 ### Channel lists
 
@@ -1188,17 +1208,21 @@ On the TTC recording of 2026-11-19 (Malvern, LA 30, and Finch, LA 28):
 FM is the analog mode, for repeaters, simplex, GMRS and so on.
 The main screen shows, from the top:
 
+- in a zone, the zone and the channel's place in it, in cyan;
 - line 1, small: the channel width (12.5k or 25k), the tones (`TSQ 88.5`
   when both ways use the same tone, else `T` and `R` with each), the
   repeater shift in yellow (`+5.0M`, `-600k`), and the transmit power, or
   `RX only`;
-- the channel name in memory mode, or the frequency in VFO mode, large:
-  white when idle, **green** while the squelch is open, **red** while
-  transmitting;
-- below it the channel number and frequency, or in VFO mode the transmit
-  frequency of a split channel or the tuning step; `Receiving S7` while a
-  signal opens the squelch, `Transmitting` or the transmit frequency while
-  transmitting;
+- the channel name with its number small before it in memory mode, or the
+  frequency in VFO mode, large: white when idle, **green** while the
+  squelch is open, **red** while transmitting;
+- below it the frequency, or in VFO mode the transmit frequency of a split
+  channel or the tuning step; `Receiving S7` while a signal opens the
+  squelch, `Transmitting` or the transmit frequency while transmitting;
+- then `Simplex`, `TX 451.000` or `RX only`. The digital modes show what
+  they send here: DMR `TS1  TG 37270  ID 11629`, NXDN `RAN 1  TG 1  ID 1`,
+  P25 the talkgroup and ID, TETRA the network, colour code and cell load.
+  A padlock by the mode on the top bar marks a channel with a privacy key;
 - the meter: **SIG** (signal in S units, with a
   yellow tick where the squelch opens) and **SQL** (squelch level), or
   **MIC** (microphone level) while transmitting.
@@ -1224,7 +1248,7 @@ direction:
 |---|---|
 | Callsign | Your callsign, up to 9 characters, typed on the keypad as a text message. M17, D-STAR and YSF send it; empty sends `N0CALL` in D-STAR and YSF. Saved |
 | Speaker boost | 1 (at first), 2 or 3: louder at the speaker when full volume is not enough. 2 raises the codec's speaker gain 6 dB, 3 also doubles the audio (about +12 dB; loud parts clip). Every mode but broadcast FM, which goes to the speaker without the codec. Saved |
-| P1 key | What **P1** does: **Torch** (at first), **TG hold** (in T mode, hold the talkgroup of the call heard or the last one, as long **#**, and again to release; the torch in the other modes) or **Nothing**. Saved |
+| P1 short, P1 long | What **P1** does pressed and held: any key action (Settings menu above). **TG hold**: in T mode, hold the talkgroup of the call heard or the last one, as long **#**, and again to release; the torch in the other modes. At first: torch, nothing. Saved |
 | Talk permit | A tone in the radio's own speaker when you press PTT, telling you to talk, as on Motorola radios: Off (at first), Beep, Double, Motorola (Motorola's trunking talk permit: four 910 Hz bursts, getting longer), Triple (three short 1000 Hz beeps), Melody (four quick notes, G C G E) or Chime. Not transmitted; the transmitter keys up just after it, 0.1 to 0.2 s later. Saved |
 | Roger beep | Tones sent when you let go of PTT, so others know you have finished: Off (at first), Classic (two rising tones), Single, Double, Chirp (three quick rising tones), Bloop (falling), Morse K (dah dit dah, "over"), Sweep (a rising whistle) or Moto MDC (the "brrrp" of a Motorola data burst). Saved |
 | VOX | Transmit while you talk, without PTT: Off (at first), or 1 (needs a loud voice) to 10 (most sensitive). Saved. See VOX below |
@@ -1433,6 +1457,11 @@ the top while Dual-Watch is on.
 - The Watch freq is listened to with no tone squelch, at the squelch level
   in use.
 - Each look mutes the channel in use for about a quarter of a second.
+- The screen shows both: A (the channel or VFO) on top, B (the Watch freq)
+  below; the side tuned now is lit, the side that transmits has a yellow
+  `MAIN`. Short `*` transmits on A, short `#` on B (or the DW A/B key). With
+  B picked in VFO mode, tuning and typed frequencies change B.
+- Turned on with no Watch freq, B starts as A's frequency.
 
 ### VOX
 
@@ -1642,14 +1671,39 @@ list; `CPS_CHANNEL` channels, and a `DMR_CHANNEL` ending in `RX_ONLY`,
 are receive only:
 
 ```c
-DMR_CHANNEL("Simplex", 446100000, "")
+DMR_CHANNEL("Simplex", 446100000, "", CC(1))
 DMR_CHANNEL("Mall security", 461287500, "", RX_ONLY)
 ```
+
+`CC(n)` (0 to 15) after the key gives a channel its colour code: going to
+the channel sets both the receive and transmit colour code to it. Without
+it, Settings > DMR's stay as they are. Firmware before 0.6.0 ignores it.
 
 A key as the third field (1 to 10 hex digits) makes the channel's calls
 encrypted, and decrypts calls received on it, with Enhanced Privacy (key
 ID 1). The radio transmits on any frequency you tune: staying within
 your licence is up to you.
+
+### Zones
+
+`ZONE("Name")` puts the channels after it in a zone, up to the next
+`ZONE`; `ZONE()` ends one, and naming a zone again adds to it. In memory
+mode a long press of up or down goes from all channels to each zone in
+turn: short presses then stay inside the zone, and the top bar shows its
+name and the channel's place in it (`GO 3/12`). The Zones key action (P1 at
+first) opens the list of zones to pick one. In a zone on a trunked system
+(NXDN or P25 channels marked `CC` or `TRUNK` with following on, or TETRA
+with roaming on), short up and down do nothing: the radio picks the site.
+Firmware before 0.6.0 ignores zones.
+
+```c
+ZONE("GO")
+NXDN_CHANNEL("GO CN Tower", 160560000, CC)
+NXDN_CHANNEL("GO1 Barrie", 160890000, TRUNK)
+ZONE("OnQ")
+NXDN_CHANNEL("OnQ Site", 422475000)
+ZONE()
+```
 
 ### Privacy keys
 
@@ -1863,9 +1917,12 @@ that transmits or in VFO:
   ```c
   P25_CHANNEL("Home", 462700000, TX)                  /* Settings > P25 */
   P25_CHANNEL("Home Channel", 462700000, TX, 37270, 11629) /* TG, ID */
+  P25_CHANNEL("Rptr", 453100000, TX(458100000), NAC(0x293), 1024, 55)
   ```
-- on the NAC heard on the channel, or `C62_P25_TX_NAC` (`0x293`, the
-  default NAC) when none has been heard;
+  `TX(hz)` in place of `TX` transmits on another frequency (a repeater's
+  input); `NAC(0x...)` gives the channel its own NAC;
+- on the channel's own NAC, else the NAC heard on the channel, else
+  `C62_P25_TX_NAC` (`0x293`, the default NAC);
 - your speech in IMBE, from the microphone or the browser console. Without
   `C62_DMR_VOICE` the call carries silence.
 

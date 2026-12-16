@@ -12,6 +12,17 @@ static pthread_mutex_t statusMutex = PTHREAD_MUTEX_INITIALIZER;
 static struct dmrStatus status;
 static volatile uint8_t slotFilter;
 static volatile uint8_t ccFilter;
+static volatile uint32_t holdTg; /* Talkgroup held, 0 for none */
+
+void dmrStatus_setHold(uint32_t tg)
+{
+    holdTg = tg;
+}
+
+uint32_t dmrStatus_hold(void)
+{
+    return holdTg;
+}
 
 void dmr_getStatus(struct dmrStatus *out)
 {
@@ -73,6 +84,9 @@ bool dmrStatus_wanted(const struct dmrCall *c)
     if (slots != DMR_SLOTS_BOTH && c->slot != 0 && c->slot != slots)
         return false;
     if (cc != 0 && c->colourCode != cc - 1)
+        return false;
+    uint32_t hold = holdTg;
+    if (hold != 0 && c->ids && (!c->group || c->dst != hold))
         return false;
     return true;
 }

@@ -58,8 +58,17 @@ enum p2Key
     P2_LOCK,        // Lock the keys
     P2_SPECTRUM,    // The spectrum view
     P2_NONE,        // Nothing
+    P2_TORCH,       // The torch on top of the radio (P1's, also for P2)
+    P2_TG_HOLD,     // T mode: hold the talkgroup heard, or release it;
+                    // the torch in the other modes
+    P2_DW_SWAP,     // Dual-Watch: transmit on A or B, in turn
+    P2_STEP,        // The VFO step: the next one
+    P2_ZONES,       // The zones list, to pick one (memory mode)
+    P2_KEEP_FREQ,   // Mode change keeps the VFO frequency: on or off
     P2_KEYS
 };
+/* enum p2Key is the action list of every programmable key (P1 and P2,
+ * short and long) */
 
 /** What the P1 key does (settings.p1Key) */
 enum p1Key
@@ -211,8 +220,45 @@ typedef struct
     uint8_t  keyBeep;             // 1: a beep for each key
     uint8_t  lowBatPct;           // Low battery warning at this %; 0 none
     char     bootMsg[17];         // A line under the splash; empty none
+    /* Programmable keys, short and long: an enum p2Key + 1, zero (as
+     * before they were added) for p1Key's short press and nothing long */
+    uint8_t  p1Short;
+    uint8_t  p1Long;
+    uint8_t  p2Long;              // 0: stops a replay if P2 is Replay
+    /* Zero (as before) when added */
+    uint8_t  txOff;               // 1: no transmitting at all, any mode
+    uint8_t  keypadLight;         // 0 dims with the screen, 1 full, 2 off
+    /* Zero (as before) when added */
+    uint8_t  vfoKeepFreq;         // 1: the VFO keeps its frequency on a
+                                  // mode change; 0: each mode's own
 }
 __attribute__((packed)) settings_t;
+
+/** P1's short press, an enum p2Key (p1Short, else the older p1Key) */
+static inline uint8_t settings_p1Short(const settings_t *s)
+{
+    if (s->p1Short != 0 && s->p1Short <= P2_KEYS)
+        return (uint8_t)(s->p1Short - 1);
+    if (s->p1Key == P1_HOLD)
+        return P2_TG_HOLD;
+    return (s->p1Key == P1_NONE) ? P2_NONE : P2_TORCH;
+}
+
+/** The keys of new or reset settings: P1 the zones and, long, the torch;
+ *  P2 replay and, long, talkgroup hold */
+static inline void settings_defaultKeys(settings_t *s)
+{
+    s->p1Short = P2_ZONES + 1;
+    s->p1Long = P2_TORCH + 1;
+    s->p2Key = P2_REPLAY;
+    s->p2Long = P2_TG_HOLD + 1;
+}
+
+/** A long press, an enum p2Key (p1Long, p2Long; 0 nothing) */
+static inline uint8_t settings_keyLong(uint8_t v)
+{
+    return (v != 0 && v <= P2_KEYS) ? (uint8_t)(v - 1) : P2_NONE;
+}
 
 /** Whether a mode is turned off (modesOff, modesOff2) */
 static inline bool settings_modeOff(const settings_t *s, uint8_t mode)

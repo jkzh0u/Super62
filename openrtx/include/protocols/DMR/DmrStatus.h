@@ -122,6 +122,15 @@ void dmrStatus_setFilter(uint8_t slots, uint8_t colourCode);
 bool dmrStatus_wanted(const struct dmrCall *c);
 
 /**
+ * Talkgroup hold (a programmable key): only group calls to this talkgroup
+ * pass, until released. 0 releases it.
+ */
+void dmrStatus_setHold(uint32_t tg);
+
+/** @return the talkgroup held, 0 if none */
+uint32_t dmrStatus_hold(void);
+
+/**
  * Stop the call shown (red pressed during it): it is neither shown nor
  * played until it ends, and goes to the recent calls. Called by the UI.
  *

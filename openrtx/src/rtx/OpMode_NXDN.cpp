@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+#include "rtx/rtx.h"
 #include <stdio.h>
 #include <string.h>
 #ifdef __ZEPHYR__
@@ -480,6 +481,9 @@ static bool txByPtt; /* Keyed with PTT, not VOX */
  */
 static bool txKeyed(const rtxStatus_t *rtx)
 {
+    /* Transmit Off, or the TX timeout run out */
+    if (rtx_txBlocked(rtx->opStatus == TX))
+        return false;
     bool ptt = platform_getPttStatus();
     bool vox = false;
 #ifdef CONFIG_VOX

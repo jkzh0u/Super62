@@ -133,15 +133,41 @@ TEST_CASE("Channel list keys come before the keyring's", "[chlist][keyring]")
 TEST_CASE("Damaged channel list keys are left out", "[chlist][keyring]")
 {
     std::vector<uint8_t> image = load();
-    // The keys are last: flip a key byte, the CRC no longer matches
-    image[image.size() - 3] ^= 1;
+    // Flip a key byte, the CRC no longer matches (zones follow the keys)
+    size_t keysAt = 0;
+    for (size_t i = 0; i + 4 <= image.size(); i++)
+        if (std::memcmp(&image[i], "KEYS", 4) == 0)
+            keysAt = i;
+    REQUIRE(keysAt != 0);
+    image[keysAt + 16 + 5] ^= 1;
     REQUIRE(chlist_open(image.data(), image.size()) == 0);
     REQUIRE(chlist_valid());
     REQUIRE(chlist_keyCount() == 0);
     REQUIRE(scrambler(3, 1) == 0);
     REQUIRE(std::strcmp(chlist_nxdnName(100), "Yard") == 0);
     // Cut short: left out too
-    image[image.size() - 3] ^= 1;
-    REQUIRE(chlist_open(image.data(), image.size() - 1) == 0);
+    image[keysAt + 16 + 5] ^= 1;
+    REQUIRE(chlist_open(image.data(), keysAt + 20) == 0);
     REQUIRE(chlist_keyCount() == 0);
+}
+
+TEST_CASE("Channel list zones: named in turn, a name again adds to it",
+          "[chlist][zones]")
+{
+    std::vector<uint8_t> image = load();
+    REQUIRE(chlist_open(image.data(), image.size()) == 0);
+    REQUIRE(chlist_keyCount() == 6);
+    REQUIRE(chlist_zoneCount() == 2);
+    REQUIRE(std::strcmp(chlist_zoneName(0), "GO") == 0);
+    REQUIRE(std::strcmp(chlist_zoneName(1), "OnQ") == 0);
+    REQUIRE(chlist_zoneName(2) == nullptr);
+    REQUIRE(chlist_zoneSize(0) == 3);
+    REQUIRE(chlist_zoneChannel(0, 0) == 2);
+    REQUIRE(chlist_zoneChannel(0, 1) == 3);
+    REQUIRE(chlist_zoneChannel(0, 2) == 6);
+    REQUIRE(chlist_zoneChannel(0, 3) == -1);
+    REQUIRE(chlist_zoneSize(1) == 1);
+    REQUIRE(chlist_zoneChannel(1, 0) == 4);
+    chlist_close();
+    REQUIRE(chlist_zoneCount() == 0);
 }

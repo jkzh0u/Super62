@@ -190,19 +190,21 @@ static uint16_t _ui_menuTextWidth(fontSize_t font, const char *text)
 static void _ui_printNameValue(point_t pos, color_t color, char *name,
                                const char *value)
 {
-    const uint16_t gap = 4;
+    const uint16_t gap = 6;
+    /* The room between the paddings on both sides */
+    const uint16_t room = CONFIG_SCREEN_WIDTH - 2 * layout.horizontal_pad;
     fontSize_t valueFont = layout.menu_font;
     uint16_t nameW = _ui_menuTextWidth(layout.menu_font, name);
     uint16_t valueW = _ui_menuTextWidth(valueFont, value);
 
-    if (nameW + gap + valueW > CONFIG_SCREEN_WIDTH
+    if (nameW + gap + valueW > room
         && valueFont > FONT_SIZE_5PT) {
         valueFont = (fontSize_t)(valueFont - 1);
         valueW = _ui_menuTextWidth(valueFont, value);
     }
 
     size_t len = strlen(name);
-    while (len > 1 && nameW + gap + valueW > CONFIG_SCREEN_WIDTH) {
+    while (len > 1 && nameW + gap + valueW > room) {
         name[--len] = '\0';
         name[len - 1] = '.';
         nameW = _ui_menuTextWidth(layout.menu_font, name);
@@ -421,6 +423,13 @@ int _ui_getDisplayValueName(char *buf, uint8_t max_len, uint8_t index)
                       styles[last_state.settings.batteryStyle & 3]);
             return 0;
         }
+        case D_KEYPAD: {
+            static const char *const lights[] = { "Auto", "Full",
+                                                  "Off" };
+            sniprintf(buf, max_len, "%s",
+                      lights[last_state.settings.keypadLight % 3]);
+            return 0;
+        }
     }
     sniprintf(buf, max_len, "%d", value);
     return 0;
@@ -483,11 +492,13 @@ extern const char *_ui_radioGroupTitle(void);
 extern const uint16_t tx_timeouts[];
 extern const uint8_t n_tx_timeouts;
 
-static const char *const p1Names[P1_KEYS] = { "Torch", "TG hold", "Nothing" };
+/* The programmable keys' actions (enum p2Key) */
 static const char *const p2Names[P2_KEYS] = { "Replay", "Monitor", "Reverse",
                                               "Scan", "Dual-Watch", "Power",
                                               "Key lock", "Spectrum",
-                                              "Nothing" };
+                                              "Nothing", "Torch", "TG hold",
+                                              "DW A/B", "Step size",
+                                              "Zones", "Keep freq" };
 
 /** A step of the frequency, in kHz */
 static void _ui_stepName(char *buf, uint8_t max_len, uint32_t st)
@@ -539,6 +550,11 @@ static void _ui_radioChoiceName(uint8_t item, uint8_t choice, char *buf,
 #endif
 #ifdef CONFIG_REPLAY
         case R_P2_KEY:
+        case R_P2_LONG:
+#ifdef CONFIG_TORCH
+        case R_P1_KEY:
+        case R_P1_LONG:
+#endif
             sniprintf(buf, max_len, "%s", p2Names[choice % P2_KEYS]);
             return;
 #endif
@@ -617,17 +633,28 @@ int _ui_getRadioValueName(char *buf, uint8_t max_len, uint8_t index)
             sniprintf(buf, max_len, "%u", (last_state.settings.spkBoost % 3) + 1);
             return 0;
 #endif
+#ifdef CONFIG_REPLAY
 #ifdef CONFIG_TORCH
         case R_P1_KEY:
             sniprintf(buf, max_len, "%s",
-                      p1Names[last_state.settings.p1Key % P1_KEYS]);
+                      p2Names[settings_p1Short(&last_state.settings)]);
+            return 0;
+        case R_P1_LONG:
+            sniprintf(buf, max_len, "%s",
+                      p2Names[settings_keyLong(last_state.settings.p1Long)]);
             return 0;
 #endif
-#ifdef CONFIG_REPLAY
         case R_P2_KEY:
             sniprintf(buf, max_len, "%s",
                       p2Names[last_state.settings.p2Key % P2_KEYS]);
             return 0;
+        case R_P2_LONG: {
+            uint8_t l = settings_keyLong(last_state.settings.p2Long);
+            sniprintf(buf, max_len, "%s",
+                      (l == P2_NONE && last_state.settings.p2Key == P2_REPLAY)
+                          ? "Stop replay" : p2Names[l]);
+            return 0;
+        }
 #endif
 #ifdef CONFIG_STARTUP_SOUND
         case R_BOOT_SOUND:
@@ -649,6 +676,15 @@ int _ui_getRadioValueName(char *buf, uint8_t max_len, uint8_t index)
         case R_KEY_BEEP:
             sniprintf(buf, max_len, "%s",
                       last_state.settings.keyBeep ? "On" : "Off");
+            return 0;
+        case R_TX_OFF:
+            sniprintf(buf, max_len, "%s",
+                      last_state.settings.txOff ? "Off" : "On");
+            return 0;
+        case R_KEEP_FREQ:
+            sniprintf(buf, max_len, "%s",
+                      last_state.settings.vfoKeepFreq ? "Keep freq"
+                                                      : "Mode's own");
             return 0;
         case R_VOICE:
             return _ui_getAccessibilityValueName(buf, max_len, A_LEVEL);
@@ -1503,16 +1539,16 @@ uint8_t _ui_memFormRows(const channel_t *ch, uint8_t *out)
     return n;
 }
 
-/** A slot of the list: "M5 Home"; empty ones say so */
+/** A slot of the list: "#5 Home" (#, not M: that is M17's letter) */
 static int _ui_getMemorySlotName(char *buf, uint8_t max_len, uint8_t index)
 {
     if (index >= MEMCH_SLOTS)
         return -1;
     channel_t ch;
     if (memch_read(index, &ch))
-        sniprintf(buf, max_len, "M%u %s", index + 1, ch.name);
+        sniprintf(buf, max_len, "#%u %s", index + 1, ch.name);
     else
-        sniprintf(buf, max_len, "M%u empty", index + 1);
+        sniprintf(buf, max_len, "#%u empty", index + 1);
     return 0;
 }
 
@@ -1605,7 +1641,7 @@ static int _ui_getMemFormName(char *buf, uint8_t max_len, uint8_t index)
             name = "RX only";
             break;
         case MF_SAVE:
-            sniprintf(buf, max_len, "Save to M%u", memUi->mem_slot + 1);
+            sniprintf(buf, max_len, "Save to #%u", memUi->mem_slot + 1);
             return 0;
     }
     sniprintf(buf, max_len, "%s", name);
@@ -1711,7 +1747,7 @@ void _ui_drawSettingsMemory(ui_state_t *ui_state)
     if (ui_state->mem_naming) {
         // The name being typed, in a box, as the M17 callsign
         gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
-                  color_white, "Name of M%u", ui_state->mem_slot + 1);
+                  color_white, "Name of #%u", ui_state->mem_slot + 1);
         uint16_t rect_width = CONFIG_SCREEN_WIDTH - (layout.horizontal_pad * 2);
         uint16_t rect_height = (CONFIG_SCREEN_HEIGHT
                                 - (layout.top_h + layout.bottom_h)) / 2;
@@ -1721,6 +1757,15 @@ void _ui_drawSettingsMemory(ui_state_t *ui_state)
         gfx_printLine(1, 1, layout.top_h, CONFIG_SCREEN_HEIGHT - layout.bottom_h,
                       layout.horizontal_pad, layout.menu_font,
                       TEXT_ALIGN_CENTER, color_white, ui_state->new_name);
+        /* How to type: any arrow is the backspace */
+        static const color_t hintGrey = { 150, 150, 150, 255 };
+        point_t hint = { layout.horizontal_pad,
+                         (uint16_t)(rect_origin.y + rect_height + 16) };
+        gfx_print(hint, FONT_SIZE_6PT, TEXT_ALIGN_CENTER, hintGrey,
+                  "Arrows: delete");
+        hint.y += 14;
+        gfx_print(hint, FONT_SIZE_6PT, TEXT_ALIGN_CENTER, hintGrey,
+                  "OK: save  Back: cancel");
         return;
     }
 
@@ -1734,7 +1779,7 @@ void _ui_drawSettingsMemory(ui_state_t *ui_state)
                       yellow_fab413, "Type, green keeps");
         else
             gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
-                      color_white, "%s M%u",
+                      color_white, "%s #%u",
                       memch_used(ui_state->mem_slot) ? "Edit" : "New",
                       ui_state->mem_slot + 1);
         _ui_drawMenuListValue(ui_state, ui_state->mem_row, _ui_getMemFormName,
@@ -1747,11 +1792,11 @@ void _ui_drawSettingsMemory(ui_state_t *ui_state)
         channel_t ch;
         if (memch_read(ui_state->mem_slot, &ch))
             gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
-                      color_white, "M%u %.10s", ui_state->mem_slot + 1,
+                      color_white, "#%u %.10s", ui_state->mem_slot + 1,
                       ch.name);
         else
             gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
-                      color_white, "M%u (empty)", ui_state->mem_slot + 1);
+                      color_white, "#%u (empty)", ui_state->mem_slot + 1);
         _ui_drawMenuList(ui_state->mem_action, _ui_getMemoryActionName);
         return;
     }
@@ -2009,7 +2054,11 @@ int _ui_getBankName(char *buf, uint8_t max_len, uint8_t index)
     // First bank "All channels" is not read from flash
     if(index == 0)
     {
+#ifdef CONFIG_CHLIST
+        strncpy(buf, "No zone", max_len);
+#else
         strncpy(buf, currentLanguage->allChannels, max_len);
+#endif
     }
     else
     {
@@ -2526,6 +2575,72 @@ void _ui_drawMenuInfo(ui_state_t* ui_state)
 void _ui_drawMenuAbout(ui_state_t* ui_state)
 {
     gfx_clearScreen();
+#if defined(CONFIG_UI_STATUS_BAR) && defined(CONFIG_TETRA)
+    {
+        /* As the splash: the badge, the name, version, website and author;
+         * under a rule, the credits, which up and down scroll */
+        static const color_t red = { 240, 64, 56, 255 };
+        static const color_t site = { 255, 150, 140, 255 };
+        static const color_t grey = { 130, 130, 140, 255 };
+        const uint16_t pad = layout.horizontal_pad;
+        _ui_drawBadge(pad, 6, 1);
+        const uint16_t left = pad + 36 + 6; /* SPLASH_BADGE_SIZE */
+        uint16_t y = 24;
+        uint16_t w1 = gfx_getTextWidth(FONT_SIZE_12PT, "Super");
+        gfx_print((point_t){ left, y }, FONT_SIZE_12PT, TEXT_ALIGN_LEFT, red,
+                  "Super");
+        gfx_print((point_t){ (uint16_t)(left + w1), y }, FONT_SIZE_12PT,
+                  TEXT_ALIGN_LEFT, color_white, "62");
+#ifdef GIT_VERSION
+        {
+            const char *gv = GIT_VERSION;
+            if (strncmp(gv, "super62-", 8) == 0)
+                gv += 8;
+            char ver[24];
+            snprintf(ver, sizeof(ver), "%s", gv);
+            char *dash;
+            while (gfx_getTextWidth(FONT_SIZE_6PT, ver)
+                       > CONFIG_SCREEN_WIDTH - left - pad
+                   && (dash = strrchr(ver, '-')) != NULL)
+                *dash = '\0';
+            gfx_print((point_t){ left, 38 }, FONT_SIZE_6PT, TEXT_ALIGN_LEFT,
+                      grey, "%s", ver);
+        }
+#endif
+        gfx_drawRect((point_t){ pad, 46 }, CONFIG_SCREEN_WIDTH - 2 * pad, 1,
+                     color_grey, true);
+        uint16_t wn = gfx_getTextWidth(FONT_SIZE_6PT, "Jackson Zhou  ");
+        gfx_print((point_t){ pad, 58 }, FONT_SIZE_6PT, TEXT_ALIGN_LEFT,
+                  color_white, "Jackson Zhou");
+        gfx_print((point_t){ (uint16_t)(pad + wn), 58 }, FONT_SIZE_6PT,
+                  TEXT_ALIGN_LEFT, site, "jkzhou.ca");
+
+        /* The credits: the C62's, then OpenRTX's team (authors[] from 5) */
+        static const char *const head[] = { "C62 & TETRA", "SP5WWP",
+                                            "OpenRTX" };
+        const uint8_t first = 6;
+        const uint8_t total = 3 + (author_num - first);
+        const uint8_t rows = 5;
+        uint8_t top = ui_state->menu_selected;
+        if (top + rows > total)
+            top = total - rows;
+        ui_state->menu_selected = top;
+        y = 72;
+        for (uint8_t r = 0; r < rows; r++) {
+            uint8_t i = top + r;
+            bool label = (i == 0) || (i == 2);
+            const char *t = (i < 3) ? head[i] : authors[first + i - 3];
+            gfx_print((point_t){ pad, y }, FONT_SIZE_6PT, TEXT_ALIGN_LEFT,
+                      label ? grey : color_white, "%s", t);
+            y += 11;
+        }
+        if (total > rows)
+            gfx_print((point_t){ pad, (uint16_t)(y - 11) }, FONT_SIZE_6PT,
+                      TEXT_ALIGN_RIGHT, grey, "%s",
+                      (top + rows < total) ? "more v" : "^");
+        return;
+    }
+#endif
 
     point_t logo_pos;
     if(CONFIG_SCREEN_HEIGHT >= 100)
@@ -3141,10 +3256,17 @@ static void _ui_drawMacroCell(const ui_state_t *ui_state, const macroCell_t *c)
 
     if(c->value != NULL)
     {
+        /* Too wide for its box (D-STAR): the small font */
+        fontSize_t vf = large;
         uint16_t vw = gfx_getTextWidth(large, c->value);
+        if(vw + 4 > w)
+        {
+            vf = small;
+            vw = gfx_getTextWidth(small, c->value);
+        }
         uint16_t vx = x + ((w > vw) ? (w - vw) / 2 : 0);
         point_t vp = {(int16_t) vx, valueY};
-        gfx_print(vp, large, TEXT_ALIGN_LEFT, color_white, "%s", c->value);
+        gfx_print(vp, vf, TEXT_ALIGN_LEFT, color_white, "%s", c->value);
     }
 }
 
@@ -3568,16 +3690,30 @@ static uint8_t _ui_keyMap(struct keyMapLine *l)
             KM("Long #", "Strongest ch.");
         KM("Long *", "Fast copy");
     } else if (fm) {
+#ifdef CONFIG_SCAN
+        if (last_state.settings.dwEnabled && last_state.settings.dwFreq != 0)
+            KM("* / #", "TX on A / B");
+#endif
         KM("Long *", "Fast copy");
     }
 
-#ifdef CONFIG_TORCH
-    KM("P1", p1Names[last_state.settings.p1Key % P1_KEYS]);
-#endif
 #ifdef CONFIG_REPLAY
+#ifdef CONFIG_TORCH
+    KM("P1", p2Names[settings_p1Short(&last_state.settings)]);
+    if (settings_keyLong(last_state.settings.p1Long) != P2_NONE)
+        KM("Long P1", p2Names[settings_keyLong(last_state.settings.p1Long)]);
+#endif
     KM("P2", p2Names[last_state.settings.p2Key % P2_KEYS]);
+    if (settings_keyLong(last_state.settings.p2Long) != P2_NONE)
+        KM("Long P2", p2Names[settings_keyLong(last_state.settings.p2Long)]);
+    else if (last_state.settings.p2Key == P2_REPLAY)
+        KM("Long P2", "Stop replay");
 #endif
 
+#ifdef CONFIG_CHLIST
+    if (chlist_zoneCount() > 0)
+        KM("Long Up/Down", "Zone");
+#endif
     KM("Side+5", "Change mode");
     if (fm) {
         KM("Side+1", "CTCSS mode");

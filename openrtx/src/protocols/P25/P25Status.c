@@ -54,6 +54,17 @@ void p25Status_setFilter(bool hideEnc, bool follow)
 
 /* The talkgroup filter, NULL for all */
 static bool (*volatile tgFilter)(uint32_t tg);
+static volatile uint32_t holdTg; /* Talkgroup held, 0 for none */
+
+void p25Status_setHold(uint32_t tg)
+{
+    holdTg = tg;
+}
+
+uint32_t p25Status_hold(void)
+{
+    return holdTg;
+}
 
 void p25Status_setTgFilter(bool (*passes)(uint32_t tg))
 {
@@ -62,6 +73,9 @@ void p25Status_setTgFilter(bool (*passes)(uint32_t tg))
 
 bool p25Status_tgPasses(uint32_t tg)
 {
+    uint32_t hold = holdTg;
+    if (hold != 0)
+        return tg == hold;
     bool (*passes)(uint32_t) = tgFilter;
     return passes == NULL || passes(tg);
 }
@@ -71,6 +85,8 @@ bool p25Status_wanted(const struct p25Call *c)
     if (hideEncrypted && c->encKnown && c->encrypted)
         return false;
     if (c->ids && c->group && c->dstKnown && !p25Status_tgPasses(c->dst))
+        return false;
+    if (holdTg != 0 && c->ids && !c->group)
         return false;
     return true;
 }

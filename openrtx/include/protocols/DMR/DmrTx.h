@@ -55,6 +55,8 @@ struct dmrTxCall {
     uint32_t dst; /**< Talkgroup or called radio, 24 bits */
     uint32_t src; /**< This radio, 24 bits */
     bool privacy; /**< Encrypted: privacy option and the EMB's PI bit set */
+    bool basic;   /**< With privacy: Motorola Basic Privacy, the EMB's PI bit
+                       clear (as MOTOTRBO sends it; a set one is muted) */
 };
 
 /**

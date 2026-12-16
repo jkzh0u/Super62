@@ -9,6 +9,7 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include <stdbool.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -115,14 +116,14 @@ void talkPermit_playLocal(uint8_t style);
  * a preview in the menu.
  * @param style: 0 (nothing) to TALK_PERMIT_STYLES - 1.
  */
-void talkPermit_preview(uint8_t style);
+void talkPermit_preview(uint8_t style, bool (*stop)(void));
 
 /**
  * Play a roger beep in the speaker, quietly, blocking until it ends: a
  * preview in the menu (it is not transmitted).
  * @param style: 0 (nothing) to ROGER_BEEP_STYLES - 1.
  */
-void rogerBeep_preview(uint8_t style);
+void rogerBeep_preview(uint8_t style, bool (*stop)(void));
 
 #ifdef __cplusplus
 }

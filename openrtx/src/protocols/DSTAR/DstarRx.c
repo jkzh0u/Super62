@@ -175,6 +175,13 @@ static void endTransmission(struct dstarRx *r)
 
     if (!r->locked)
         return;
+    /* A lock never confirmed: noise taken for a data sync, nothing told */
+    if (r->probing) {
+        r->probing = false;
+        r->locked = false;
+        r->inHeader = false;
+        return;
+    }
     memset(&ev, 0, sizeof(ev));
     ev.type = DSTAR_EV_END;
     emit(r, &ev);
@@ -250,10 +257,13 @@ static void frameDone(struct dstarRx *r, bool sync)
     struct dstarEvent ev;
 
     r->frames++;
-    memset(&ev, 0, sizeof(ev));
-    ev.type = DSTAR_EV_VOICE;
-    ev.u.voice = r->frame;
-    emit(r, &ev);
+    /* Not yet sure it is D-STAR at all: not played */
+    if (!r->probing) {
+        memset(&ev, 0, sizeof(ev));
+        ev.type = DSTAR_EV_VOICE;
+        ev.u.voice = r->frame;
+        emit(r, &ev);
+    }
 
     if (sync) {
         /* The superframe starts again: blocks pair from the next frame */
@@ -322,6 +332,10 @@ static void bit(struct dstarRx *r, uint8_t raw)
         if (dstar_decodeHeader(r->hdr, out)) {
             r->headers++;
             newTransmission(r);
+            if (r->probing) {
+                r->probing = false;
+                r->locked = false;
+            }
             setLock(r, true);
             headerEvent(r, out, false);
         } else {
@@ -353,9 +367,12 @@ static void bit(struct dstarRx *r, uint8_t raw)
         /* Joined late: a data sync ends a voice frame */
         unsigned de = match(r->reg, DSTAR_DATA_SYNC, 24, &inv);
         if (de <= DATA_SYNC_ERRS) {
+            /* Noise passes for one data sync now and then: locked quietly
+             * until the next one, a superframe on, confirms it */
             r->inverted = inv;
             newTransmission(r);
-            setLock(r, true);
+            r->locked = true;
+            r->probing = true;
             r->frameBits = 0;
             r->seq = 0;
             r->missed = 0;
@@ -379,6 +396,14 @@ static void bit(struct dstarRx *r, uint8_t raw)
         bool syncHere = errsLocked(r, DSTAR_DATA_SYNC, 24) <= 4;
         if (syncHere) {
             r->missed = 0;
+            if (r->probing) {
+                r->probing = false;
+                r->locked = false;
+                setLock(r, true);
+            }
+        } else if (r->probing) {
+            endTransmission(r);
+            return;
         } else if (++r->missed >= MISSED_SYNCS) {
             endTransmission(r);
             return;

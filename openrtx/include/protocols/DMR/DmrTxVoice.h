@@ -42,11 +42,13 @@ void dmrTxVoice_stop(void);
  * @param key: the 40-bit key, NULL for a clear call.
  * @param mi: with a key, the superframe's MI.
  * @param pos: with a key, the burst in the superframe, 0 (A) to 5 (F).
+ * @param bp: Motorola Basic Privacy key index (1 to 255) to scramble with
+ * when there is no key, 0 for none.
  * @return false if three frames are not ready yet (speech left untouched);
  * with a key, DMR's silence is encrypted in their place, and it is true.
  */
 bool dmrTxVoice_burst(uint8_t *speech, const uint8_t *key, uint32_t mi,
-                      unsigned pos);
+                      unsigned pos, uint8_t bp);
 
 /**
  * Start for P25 (CONFIG_P25_TX): as dmrTxVoice_start(), the speech encoded

@@ -876,6 +876,9 @@ static void dumpList(void)
 #define dumpList() ((void)0)
 #endif
 
+/* Dual-Watch: B the main side, in the scenes drawn */
+static bool dwOnB;
+
 static void draw(const char *name, enum screen screen)
 {
     static ui_state_t ui;
@@ -889,6 +892,7 @@ static void draw(const char *name, enum screen screen)
     ui.scan_stopped = scanShown == 2;
     ui.scan_dir = 1;
     ui.dw.phase = dwHold ? DW_HOLD : DW_IDLE;
+    last_state.dwOnB = dwOnB;
     ui.spec_center = specCenter;
     ui.spec_zoom = specZoom;
     strncpy(ui.spec_digits, specTyped, sizeof(ui.spec_digits) - 1);
@@ -1233,6 +1237,23 @@ static void fmScenes(void)
     last_state.channel.rx_frequency = 462662500;
     last_state.channel.tx_frequency = 462662500;
     scene("fm-1d-gmrs", false);
+    /* Transmitting: the call card, as in DMR */
+    pttStatus = true;
+    scene("fm-1h-tx", false);
+    scene("fm-1i-tx-memory", true);
+    pttStatus = false;
+    /* Dual-Watch: A the channel, B the watch frequency; then B picked */
+    last_state.settings.dwEnabled = 1;
+    last_state.settings.dwFreq = 462700000;
+    scene("fm-1e-dual-watch", false);
+    scene("fm-1f-dual-watch-memory", true);
+    dwOnB = true;
+    last_state.watchHz = 462700000;
+    scene("fm-1g-dual-watch-b", false);
+    dwOnB = false;
+    last_state.watchHz = 0;
+    last_state.settings.dwEnabled = 0;
+    last_state.settings.dwFreq = 0;
     last_state.channel.rx_frequency = 146520000;
     last_state.channel.tx_frequency = 146520000;
 
@@ -1467,6 +1488,9 @@ static void nxdnScenes(void)
     nxdnCallEvent(NXDN_CALL_START, 240, 31415, NXDN_CIPHER_NONE, false,
                   now - 7000);
     scene("nxdn-3-call", true);
+    nxdnStatus_setHold(200);
+    scene("nxdn-3c-call-held", true);
+    nxdnStatus_setHold(0);
     scene("nxdn-3b-call-vfo", false);
     nxdnCallEvent(NXDN_CALL_END, 240, 31415, NXDN_CIPHER_NONE, false,
                   now - 6000);
@@ -1772,6 +1796,10 @@ static void dmrScenes(void)
     last_state.rssi = -88;
     scene("dmr-2-idle", false);
     scene("dmr-2b-idle-memory", true);
+    /* A colour code filter: in the header */
+    last_state.settings.dmrColourCode = 2;
+    scene("dmr-2c-idle-memory-cc", true);
+    last_state.settings.dmrColourCode = 0;
 
     dmrCallEvent(DMR_CALL_START, 1, 3020, 3021234, true, false, false,
                  now - 14000);
@@ -2090,13 +2118,19 @@ const uint16_t tx_timeouts[] = { 30, 60, 120, 180, 300 };
 const uint8_t n_tx_timeouts = 5;
 
 /* Sound > Boot sound's picker open, Arpeggio under the cursor */
+#ifdef CONFIG_STARTUP_SOUND
 static void pickerBootSound(ui_state_t *ui)
 {
-    ui->menu_selected = 1;
+    /* The row of the boot sound in the Sound group */
+    uint8_t row = 0;
+    while (row < 30 && _ui_radioItemAt(SETTINGS_RADIO, row) != R_BOOT_SOUND)
+        row++;
+    ui->menu_selected = row;
     ui->picker = true;
     ui->picker_sel = 1;
     _ui_drawSettingsRadio(ui);
 }
+#endif
 
 static void menuScenes(void)
 {
@@ -2157,7 +2191,9 @@ static void menuScenes(void)
             menu(n, _ui_drawSettingsRadio, 0);
         }
         _ui_radioGroup = RG_SOUND;
+#ifdef CONFIG_STARTUP_SOUND
         menu("menu-08p-boot-sound-picker", pickerBootSound, 1);
+#endif
         _ui_radioGroup = RG_KEYS;
         menu("menu-08k-key-map", _ui_drawKeyMap, 0);
         _ui_radioGroup = RG_GENERAL;

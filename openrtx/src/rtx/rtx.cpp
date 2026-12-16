@@ -4,9 +4,11 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+#include "core/state.h"
 #include "interfaces/radio.h"
 #include "hwconfig.h"
 #include <string.h>
+#include "interfaces/delays.h"
 #include "rtx/rtx.h"
 #include "rtx/OpMode_FM.hpp"
 #include "rtx/OpMode_M17.hpp"
@@ -99,6 +101,37 @@ void rtx_init(pthread_mutex_t *m)
      */
     rssi         = radio_getRssi();
     reinitFilter = false;
+}
+
+/* The UI's TX timeout choices (ui.c); weak: UIs without them never time out */
+extern "C" const uint16_t tx_timeouts[] __attribute__((weak));
+extern "C" const uint8_t n_tx_timeouts __attribute__((weak));
+
+/*
+ * Transmit > TX timeout, checked here as well as in the UI: PTT held past it
+ * sets state.txTimedOut (the UI clears it, and beeps, when PTT is let go).
+ */
+bool rtx_txBlocked(bool transmitting)
+{
+    static long long since;
+    if(state.settings.txOff)
+        return true;
+    if(!transmitting)
+    {
+        since = 0;
+        return state.txTimedOut;
+    }
+    long long now = getTick();
+    if(since == 0)
+        since = now;
+    if(&n_tx_timeouts == NULL)
+        return false;
+    uint8_t n = state.settings.txTimeout;
+    if(n == 0 || n > n_tx_timeouts)
+        return false;
+    if(now - since >= (long long) tx_timeouts[n - 1] * 1000)
+        state.txTimedOut = true;
+    return state.txTimedOut;
 }
 
 void rtx_terminate()

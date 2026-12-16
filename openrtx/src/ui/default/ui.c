@@ -52,6 +52,7 @@
 #include <stdlib.h>
 #include <math.h>
 #include "ui/ui_default.h"
+#include "core/tx_band.h"
 #include "rtx/rtx.h"
 #include "interfaces/platform.h"
 #include "interfaces/display.h"
@@ -256,7 +257,8 @@ const char *display_items[] =
     "Screen off timer",
     "Dim timer",
     "Dim level",
-    "Battery"
+    "Battery",
+    "Keypad light",
 };
 
 #ifdef CONFIG_GPS
@@ -280,7 +282,7 @@ const char *settings_radio_items[] =
     "Speaker boost",
 #endif
 #ifdef CONFIG_TORCH
-    "P1 key",
+    "P1 short",
 #endif
 #ifdef CONFIG_ROGER_BEEP
     "Talk permit",
@@ -330,11 +332,19 @@ const char *settings_radio_items[] =
     "Phonetic",
     "Key map",
 #ifdef CONFIG_REPLAY
-    "P2 key",
+    "P2 short",
 #endif
     "Macro Latch",
     "Auto lock",
     "TX timeout",
+#ifdef CONFIG_REPLAY
+#ifdef CONFIG_TORCH
+    "P1 long",
+#endif
+    "P2 long",
+#endif
+    "Transmit",
+    "Mode change",
 };
 
 const char * settings_m17_items[] =
@@ -609,7 +619,7 @@ const uint8_t settings_radio_num = sizeof(settings_radio_items)/sizeof(settings_
 uint8_t _ui_radioGroup = RG_GENERAL;
 
 static const uint8_t rgGeneral[] = {
-    R_CALLSIGN, R_BOOT_MSG, R_STEP, R_LOW_BAT,
+    R_CALLSIGN, R_BOOT_MSG, R_STEP, R_KEEP_FREQ, R_LOW_BAT,
 #ifdef CONFIG_M17
     R_MODE_M17,
 #endif
@@ -647,16 +657,16 @@ static const uint8_t rgSound[] = {
 };
 static const uint8_t rgKeys[] = {
     R_KEY_MAP,
-#ifdef CONFIG_TORCH
-    R_P1_KEY,
+#if defined(CONFIG_TORCH) && defined(CONFIG_REPLAY)
+    R_P1_KEY, R_P1_LONG,
 #endif
 #ifdef CONFIG_REPLAY
-    R_P2_KEY,
+    R_P2_KEY, R_P2_LONG,
 #endif
     R_MACRO_LATCH, R_AUTO_LOCK,
 };
 static const uint8_t rgTransmit[] = {
-    R_OFFSET, R_DIRECTION,
+    R_TX_OFF, R_OFFSET, R_DIRECTION,
 #ifdef CONFIG_ROGER_BEEP
     R_TALK_PERMIT, R_ROGER_BEEP,
 #endif
@@ -789,6 +799,10 @@ layout_t layout;
 state_t last_state;
 bool macro_latched;
 static ui_state_t ui_state;
+#ifdef CONFIG_SCAN
+static bool _ui_dwVfoB(void);
+static void _ui_dwDefaultFreq(void);
+#endif
 static bool macro_menu = false;
 static bool layout_ready = false;
 static bool redraw_needed = true;
@@ -1098,6 +1112,12 @@ static bool _ui_freq_check_limits(freq_t freq)
            freq <= (hwinfo->uhf_maxFreq * 1000000))
         valid = true;
     }
+#ifdef RX_WIDE_MIN_HZ
+    /* Receive anywhere the chip tunes; transmit only in the rated bands
+     * (txBand_rated) */
+    if(freq >= RX_WIDE_MIN_HZ && freq <= RX_WIDE_MAX_HZ)
+        valid = true;
+#endif
 #ifdef CONFIG_RX_EXTRA_MIN_HZ
     /* Receive tests outside the bands (the radio driver does not transmit
      * there) */
@@ -1213,6 +1233,9 @@ static int32_t _ui_indexOfNumber(uint16_t number, uint8_t mode)
 #ifdef CONFIG_MEMCH
 /** A saved channel chosen: its codes (struct memchCodes) become the radio's */
 static void _ui_memApplyCodes(uint16_t slot, uint8_t mode);
+#if defined(CONFIG_CHLIST) && defined(CONFIG_DMR_RX)
+static void _ui_dmrApplySettings(void);
+#endif
 #endif
 
 static int _ui_fsm_loadChannel(int16_t channel_index, bool *sync_rtx)
@@ -1253,6 +1276,22 @@ static int _ui_fsm_loadChannel(int16_t channel_index, bool *sync_rtx)
                                             - chlist_channelCount()));
             if(slot >= 0)
                 _ui_memApplyCodes((uint16_t)slot, channel.mode);
+        }
+#endif
+#if defined(CONFIG_CHLIST) && defined(CONFIG_DMR_RX)
+        // A list DMR channel with a colour code (CC(n), kept + 1 in rxTone):
+        // received and sent on it, in place of Settings > DMR's
+        if((channel.mode == OPMODE_DMR)
+           && ((size_t)channel_index < chlist_channelCount()))
+        {
+            struct chlistChannel lc;
+            if(chlist_channel((size_t)channel_index, &lc)
+               && (lc.rxTone >= 1) && (lc.rxTone <= 16))
+            {
+                state.settings.dmrColourCode = lc.rxTone;
+                state.settings.dmrTxCc = lc.rxTone;
+                _ui_dmrApplySettings();
+            }
         }
 #endif
     }
@@ -1325,8 +1364,15 @@ static void _ui_fsm_confirmVFOInput(bool *sync_rtx)
         if(_ui_freq_check_limits(ui_state.new_rx_frequency) &&
            _ui_freq_check_limits(ui_state.new_tx_frequency))
         {
+#ifdef CONFIG_SCAN
+            if (_ui_dwVfoB())
+                state.settings.dwFreq = ui_state.new_rx_frequency;
+            else
+#endif
+            {
             state.channel.rx_frequency = ui_state.new_rx_frequency;
             state.channel.tx_frequency = ui_state.new_tx_frequency;
+            }
             *sync_rtx = true;
             // force init to clear any prompts in progress.
             // defer play because play is called at the end of the function
@@ -2391,14 +2437,23 @@ static void _ui_changeRadioSetting(uint8_t item, int step)
                 (uint8_t)((state.settings.spkBoost % 3 + 3 + step) % 3);
             break;
 #endif
-#ifdef CONFIG_TORCH
+#if defined(CONFIG_TORCH) && defined(CONFIG_REPLAY)
         case R_P1_KEY:
-            state.settings.p1Key =
-                (uint8_t)((state.settings.p1Key % P1_KEYS + P1_KEYS + step)
-                          % P1_KEYS);
+            state.settings.p1Short = (uint8_t)(1 +
+                (settings_p1Short(&state.settings) + P2_KEYS + step) % P2_KEYS);
+            break;
+        case R_P1_LONG:
+            state.settings.p1Long = (uint8_t)(1 +
+                (settings_keyLong(state.settings.p1Long) + P2_KEYS + step)
+                % P2_KEYS);
             break;
 #endif
 #ifdef CONFIG_REPLAY
+        case R_P2_LONG:
+            state.settings.p2Long = (uint8_t)(1 +
+                (settings_keyLong(state.settings.p2Long) + P2_KEYS + step)
+                % P2_KEYS);
+            break;
         case R_P2_KEY:
             state.settings.p2Key =
                 (uint8_t)((state.settings.p2Key % P2_KEYS + P2_KEYS + step)
@@ -2414,6 +2469,12 @@ static void _ui_changeRadioSetting(uint8_t item, int step)
 #endif
         case R_KEY_BEEP:
             state.settings.keyBeep = !state.settings.keyBeep;
+            break;
+        case R_TX_OFF:
+            state.settings.txOff = !state.settings.txOff;
+            break;
+        case R_KEEP_FREQ:
+            state.settings.vfoKeepFreq = !state.settings.vfoKeepFreq;
             break;
         case R_VOICE:
             _ui_changeVoiceLevel(step);
@@ -2508,6 +2569,7 @@ static void _ui_changeRadioSetting(uint8_t item, int step)
             break;
         case R_DW:
             state.settings.dwEnabled = !state.settings.dwEnabled;
+            _ui_dwDefaultFreq();
             break;
         case R_DW_FREQ:
             state.settings.dwFreq =
@@ -2550,6 +2612,11 @@ uint8_t _ui_radioChoices(uint8_t item)
 #endif
 #ifdef CONFIG_REPLAY
         case R_P2_KEY:
+        case R_P2_LONG:
+#ifdef CONFIG_TORCH
+        case R_P1_KEY:
+        case R_P1_LONG:
+#endif
             return P2_KEYS;
 #endif
         case R_TX_TIMEOUT:
@@ -2582,6 +2649,14 @@ uint8_t _ui_radioChoiceNow(uint8_t item)
 #ifdef CONFIG_REPLAY
         case R_P2_KEY:
             return state.settings.p2Key;
+        case R_P2_LONG:
+            return settings_keyLong(state.settings.p2Long);
+#ifdef CONFIG_TORCH
+        case R_P1_KEY:
+            return settings_p1Short(&state.settings);
+        case R_P1_LONG:
+            return settings_keyLong(state.settings.p1Long);
+#endif
 #endif
         case R_TX_TIMEOUT:
             return state.settings.txTimeout;
@@ -2620,6 +2695,17 @@ static void _ui_radioChoiceSet(uint8_t item, uint8_t choice)
         case R_P2_KEY:
             state.settings.p2Key = choice;
             break;
+        case R_P2_LONG:
+            state.settings.p2Long = (uint8_t)(choice + 1);
+            break;
+#ifdef CONFIG_TORCH
+        case R_P1_KEY:
+            state.settings.p1Short = (uint8_t)(choice + 1);
+            break;
+        case R_P1_LONG:
+            state.settings.p1Long = (uint8_t)(choice + 1);
+            break;
+#endif
 #endif
         case R_TX_TIMEOUT:
             state.settings.txTimeout = choice;
@@ -2634,30 +2720,71 @@ static void _ui_radioChoiceSet(uint8_t item, uint8_t choice)
     }
 }
 
+/* The keys down when a preview started; whether all were let go since */
+static keyboard_t previewKeys;
+static bool previewReleased;
+
+/** A preview stops at the next key pressed: the list scrolls at full speed */
+static bool _ui_previewKeyed(void)
+{
+    keyboard_t k = kbd_getKeys();
+    if (k == 0)
+        previewReleased = true;
+    return (k & ~previewKeys) != 0 || (previewReleased && k != 0);
+}
+
 /**
  * A sound setting's choice played once, quietly: the boot sound, the talk
- * permit tone or the roger beep. Blocks while it plays (under a second).
+ * permit tone or the roger beep. Blocks while it plays (under a second),
+ * stopped by the next key.
  */
-static void _ui_radioPreview(uint8_t item, uint8_t choice)
+static void _ui_radioPreviewNow(uint8_t item, uint8_t choice)
 {
+    previewKeys = kbd_getKeys();
+    previewReleased = (previewKeys == 0);
     switch (item) {
 #ifdef CONFIG_STARTUP_SOUND
         case R_BOOT_SOUND:
-            startupSound_play(choice, 2);
+            startupSound_playUntil(choice, 2, _ui_previewKeyed);
             break;
 #endif
 #ifdef CONFIG_ROGER_BEEP
         case R_TALK_PERMIT:
-            talkPermit_preview(choice);
+            talkPermit_preview(choice, _ui_previewKeyed);
             break;
         case R_ROGER_BEEP:
-            rogerBeep_preview(choice);
+            rogerBeep_preview(choice, _ui_previewKeyed);
             break;
 #endif
         default:
             (void)choice;
             break;
     }
+}
+
+/* A preview waiting for the screen to show the new choice first */
+static uint8_t previewItem, previewChoice;
+static bool previewPending;
+
+/**
+ * The preview starts on the next UI pass, once the menu is drawn with the
+ * cursor moved; dropped if another key is already waiting.
+ */
+static void _ui_radioPreview(uint8_t item, uint8_t choice)
+{
+    previewItem = item;
+    previewChoice = choice;
+    previewPending = true;
+}
+
+static void _ui_radioPreviewTick(void)
+{
+    if (!previewPending)
+        return;
+    previewPending = false;
+    if (evQueue_wrPos != evQueue_rdPos)
+        return;
+    _ui_radioPreviewNow(previewItem, previewChoice);
 }
 
 static void _ui_changeFmSetting(uint8_t item, int step)
@@ -3239,6 +3366,22 @@ static bool _ui_fsm_toModePlace(uint8_t from, uint8_t to, bool *sync_rtx)
 
     vfoOfMode[from] = state.channel;
     vfoOfModeSet[from] = true;
+    /* Settings > General > Mode change: Keep freq. The VFO stays where it
+     * is, in the new mode, to find which mode a signal is */
+    if(state.settings.vfoKeepFreq)
+    {
+        freq_t rx = state.channel.rx_frequency;
+        freq_t tx = state.channel.tx_frequency;
+        if(vfoOfModeSet[to])
+            state.channel = vfoOfMode[to];
+        state.channel.mode = to;
+        state.channel.rx_frequency = rx;
+        state.channel.tx_frequency = tx;
+        state.channel.name[0] = '\0';
+        state.vfo_channel = state.channel;
+        *sync_rtx = true;
+        return true;
+    }
     if(vfoOfModeSet[to])
     {
         state.channel = vfoOfMode[to];
@@ -3303,6 +3446,21 @@ static void _ui_checkStartChannel(void)
  */
 static void _ui_fsm_stepMemory(int dir, bool *sync_rtx)
 {
+    /* In a zone: all its channels in turn, whatever their mode (the mode
+     * follows the channel), round at the ends */
+    if(state.bank_enabled)
+    {
+        bankHdr_t bank = { 0 };
+        cps_readBankHeader(&bank, state.bank);
+        int n = (int)bank.ch_count;
+        for(int k = 1; k <= n; k++)
+        {
+            int i = (((int)state.channel_index + dir * k) % n + n) % n;
+            if(_ui_fsm_loadChannel((int16_t)i, sync_rtx) != -1)
+                return;
+        }
+        return;
+    }
     int32_t idx = _ui_memoryChannelOfMode(state.channel_index + dir, dir,
                                           state.channel.mode);
     if(idx < 0)
@@ -3310,6 +3468,116 @@ static void _ui_fsm_stepMemory(int dir, bool *sync_rtx)
     _ui_fsm_loadChannel((int16_t)idx, sync_rtx);
 }
 #endif /* UI_MEMORY_BY_MODE */
+
+#ifdef CONFIG_CHLIST
+/*
+ * Zones (ZONE in the channel list) are the banks of memory mode: long up
+ * and down go from all channels to each zone in turn and back; a zone
+ * starts on its first channel, all channels on the one in use.
+ */
+static bool zoneKeyLatched; /* This hold has moved already */
+static long long zoneReleasedAt; /* When up or down was let go after it */
+static void _ui_keyNote(const char *text);
+
+static bool _ui_scanTrunked(int32_t idx);
+
+/**
+ * In a zone on a trunked system that roams by itself (NXDN or P25 marked CC
+ * or TRUNK with following on, or TETRA with roaming on), the zone is the
+ * system: short up/down stay on it.
+ */
+static bool _ui_zoneTrunkLocked(void)
+{
+    if (!state.bank_enabled || state.ui_screen != MAIN_MEM)
+        return false;
+    switch (state.channel.mode) {
+#ifdef CONFIG_TETRA
+    case OPMODE_TETRA:
+        return !state.settings.tetraRoamOff;
+#endif
+#ifdef CONFIG_NXDN_RX
+    case OPMODE_NXDN:
+        if (state.settings.nxdnNoFollow)
+            return false;
+        break;
+#endif
+#ifdef CONFIG_P25_RX
+    case OPMODE_P25:
+        if (state.settings.p25NoFollow)
+            return false;
+        break;
+#endif
+    default:
+        return false;
+    }
+    int ch = chlist_find(state.channel.name, sizeof(state.channel.name),
+                         state.channel.mode);
+    return _ui_scanTrunked(ch);
+}
+
+static bool _ui_zoneKey(kbd_msg_t msg, bool *sync_rtx)
+{
+    static char note[24];
+    /*
+     * After a zone move, up and down do nothing until they are let go
+     * (a key event with no key), and for a moment after: a hold, or a
+     * bounce of the key, does not scroll the channels
+     */
+    long long now = getTick();
+    if(zoneKeyLatched)
+    {
+        if(msg.keys == 0)
+        {
+            /* Let go */
+            zoneKeyLatched = false;
+            zoneReleasedAt = now;
+            return false;
+        }
+        if(msg.keys & (KEY_UP | KEY_DOWN))
+            return true;
+    }
+    /* A bounce of the key just let go: not a press */
+    if(!msg.long_press)
+        return (msg.keys & (KEY_UP | KEY_DOWN)) && (now - zoneReleasedAt < 150);
+    if(!(msg.keys & (KEY_UP | KEY_DOWN))
+       || (msg.keys & ~(KEY_UP | KEY_DOWN)))
+        return false;
+    if(zoneKeyLatched)
+        return true;
+    zoneKeyLatched = true;
+
+    int n = (int)chlist_zoneCount();
+    if(n == 0)
+    {
+        _ui_keyNote("No zones in the list");
+        return true;
+    }
+    int dir = (msg.keys & KEY_UP) ? 1 : -1;
+    /* -1 all channels, then the zones */
+    int cur = state.bank_enabled ? (int)state.bank : -1;
+    int next = ((cur + 1 + dir) % (n + 1) + (n + 1)) % (n + 1) - 1;
+
+    int16_t load = 0;
+    if(next < 0)
+    {
+        int real = state.bank_enabled
+                 ? cps_readBankData(state.bank, (uint16_t)state.channel_index)
+                 : state.channel_index;
+        state.bank_enabled = false;
+        load = (int16_t)((real < 0) ? 0 : real);
+        snprintf(note, sizeof(note), "No zone");
+    }
+    else
+    {
+        state.bank_enabled = true;
+        state.bank = (uint16_t)next;
+        snprintf(note, sizeof(note), "Zone %s", chlist_zoneName(next));
+    }
+    _ui_fsm_loadChannel(load, sync_rtx);
+    _ui_keyNote(note);
+    return true;
+}
+#endif
 
 /** @return true for a mode whose channels the scan goes through */
 static bool _ui_scanModeOk(uint8_t mode)
@@ -3619,16 +3887,26 @@ static void _ui_dualWatchTick(long long now, bool *sync_rtx)
 {
     uint32_t hz = state.settings.dwFreq;
     bool main = (state.ui_screen == MAIN_MEM) || (state.ui_screen == MAIN_VFO);
-    bool on = state.settings.dwEnabled && (hz != 0) && main && !macro_menu
-              && (state.channel.mode == OPMODE_FM) && !ui_state.scan_on
-              && (hz != state.channel.rx_frequency)
-              && _ui_freq_check_limits(hz);
+    bool usable = state.settings.dwEnabled && (hz != 0) && !macro_menu
+                  && (state.channel.mode == OPMODE_FM) && !ui_state.scan_on
+                  && _ui_freq_check_limits(hz);
+    /* A and B the same (as at first): nothing to look at */
+    bool on = usable && main && (hz != state.channel.rx_frequency);
     bool tx = platform_getPttStatus()
            || (rtx_getCurrentStatus().opStatus == TX);
     bool there = dualWatch_tick(&ui_state.dw, now, on, tx,
                                 rtx_rxSquelchOpen());
     uint32_t want = there ? hz : 0;
     bool txOk = there && (ui_state.dw.phase == DW_HOLD);
+
+    /* B the main side: stay on B, and look at A (the channel) now and
+     * then; transmit on whichever side is tuned */
+    if (!usable && !tx)
+        state.dwOnB = false;
+    if (state.dwOnB) {
+        want = there ? 0 : hz;
+        txOk = true;
+    }
 
     if((want != state.watchHz) || (txOk != state.watchTxOk))
     {
@@ -4111,71 +4389,201 @@ static bool _ui_dtmfKey(kbd_msg_t msg)
 }
 #endif
 
-#ifdef CONFIG_REPLAY
-#ifdef CONFIG_TORCH
-/**
- * P1, on any screen, as Settings > Radio > P1 key says: the torch on top of
- * the radio on or off, or in T mode the talkgroup heard held or released
- * (as long #), or nothing. Acts when let go; held, nothing.
- *
- * @return true if the key was used.
- */
-static bool _ui_torchKey(kbd_msg_t msg)
-{
-    static bool pending;
-    static bool on;
-
-    if (state.settings.p1Key == P1_NONE) {
-        pending = false;
-        return false;
-    }
-
-    if (pending && (msg.keys & KEY_F1) == 0) {
-        pending = false;
-#ifdef CONFIG_TETRA
-        if (state.settings.p1Key == P1_HOLD
-            && state.channel.mode == OPMODE_TETRA) {
-            if (tetraIds_held() != 0)
-                tetraIds_release();
-            else
-                tetraIds_hold(_ui_tetraHoldCandidate());
-            return msg.keys == 0;
-        }
-#endif
-        on = !on;
-        if (on)
-            platform_ledOn(WHITE);
-        else
-            platform_ledOff(WHITE);
-        return msg.keys == 0;
-    }
-    if ((msg.keys & KEY_F1) == 0)
-        return false;
-
-    pending = !msg.long_press;
-    return true;
-}
-#endif
-
 /* In ui_modes.c */
 extern void _ui_drawReplay(void);
 extern long long replayNothingUntil;
+extern const char *keyNoteText;
+extern long long keyNoteUntil;
+
+/** A key's result in words, on the top banner for two seconds */
+static void _ui_keyNote(const char *text)
+{
+    keyNoteText = text;
+    keyNoteUntil = getTick() + 2000;
+}
+
+#ifdef CONFIG_SCAN
+/** Dual-Watch is on and can work here (FM, a watch frequency set) */
+static bool _ui_dwActive(void)
+{
+    return state.settings.dwEnabled && (state.settings.dwFreq != 0)
+           && (state.channel.mode == OPMODE_FM) && !ui_state.scan_on;
+}
+
+/** VFO screen, B picked: typing and up/down tune B */
+static bool _ui_dwVfoB(void)
+{
+    return state.dwOnB && _ui_dwActive()
+           && (state.ui_screen == MAIN_VFO
+               || state.ui_screen == MAIN_VFO_INPUT);
+}
+
+/** Dual-Watch turned on with no Watch freq: B starts as A's frequency */
+static void _ui_dwDefaultFreq(void)
+{
+    if (state.settings.dwEnabled && state.settings.dwFreq == 0)
+        state.settings.dwFreq = state.channel.rx_frequency;
+}
+
+/** Dual-Watch: make A (the channel) or B (Watch freq) the main side */
+static void _ui_dwSelect(bool b, bool *sync_rtx)
+{
+    if (!_ui_dwActive()) {
+        _ui_keyNote(state.channel.mode != OPMODE_FM ? "Dual-Watch: FM only"
+                                                    : "Dual-Watch is off");
+        return;
+    }
+    if (state.dwOnB != b) {
+        state.dwOnB = b;
+        dualWatch_init(&ui_state.dw, getTick());
+        *sync_rtx = true;
+    }
+    _ui_keyNote(b ? "TX on B" : "TX on A");
+}
+
+/** Main screens, FM, Dual-Watch on: short * picks A, short # picks B */
+static bool _ui_dwKey(kbd_msg_t msg, bool *sync_rtx)
+{
+    if (msg.long_press || !_ui_dwActive() || ui_state.edit_mode)
+        return false;
+    if (msg.keys == KEY_STAR) {
+        _ui_dwSelect(false, sync_rtx);
+        return true;
+    }
+    if (msg.keys == KEY_HASH) {
+        _ui_dwSelect(true, sync_rtx);
+        return true;
+    }
+    return false;
+}
+#endif
+
+/* The mode the talkgroup hold was set in: released when it changes */
+static uint8_t tgHoldMode;
+
+/** Release a DMR, NXDN or P25 talkgroup hold */
+static void _ui_tgHoldRelease(void)
+{
+#ifdef CONFIG_DMR_RX
+    dmrStatus_setHold(0);
+#endif
+#ifdef CONFIG_NXDN_RX
+    nxdnStatus_setHold(0);
+#endif
+#ifdef CONFIG_P25_RX
+    p25Status_setHold(0);
+#endif
+    tgHoldMode = 0;
+}
 
 /**
- * P2 on the main screens and the FM radio: instant replay of the last
- * transmission received; again while it plays, the one before. Held, it
- * stops. Acts when let go, so that holding it only stops. Red stops it too,
- * on any screen, and does nothing else until let go.
- *
- * @return true if the key was used.
+ * TG hold outside T mode: hold the talkgroup of the last group call heard
+ * (DMR, NXDN, P25), or release it; FM and the other modes have none.
  */
-static bool _ui_replayKey(kbd_msg_t msg)
+static void _ui_tgHoldKey(void)
 {
-    static bool pending;
+    static char note[24];
+    uint32_t held = 0, heard = 0;
+    bool have = false;
+
+    switch (state.channel.mode) {
+#ifdef CONFIG_DMR_RX
+        case OPMODE_DMR: {
+            static struct dmrStatus st;
+            held = dmrStatus_hold();
+            dmr_getStatus(&st);
+            have = st.heardKnown && st.heard.group;
+            heard = st.heard.dst;
+            break;
+        }
+#endif
+#ifdef CONFIG_NXDN_RX
+        case OPMODE_NXDN: {
+            static struct nxdnStatus st;
+            held = nxdnStatus_hold();
+            nxdn_getStatus(&st);
+            have = st.heardKnown && st.heard.group;
+            heard = st.heard.dst;
+            break;
+        }
+#endif
+#ifdef CONFIG_P25_RX
+        case OPMODE_P25: {
+            static struct p25Status st;
+            held = p25Status_hold();
+            p25_getStatus(&st);
+            have = st.heardKnown && st.heard.group && st.heard.dstKnown;
+            heard = st.heard.dst;
+            break;
+        }
+#endif
+        case OPMODE_FM:
+            _ui_keyNote("No TG hold in FM");
+            return;
+        default:
+            _ui_keyNote("No TG hold here");
+            return;
+    }
+
+    if (held != 0) {
+        _ui_tgHoldRelease();
+        _ui_keyNote("TG hold off");
+        return;
+    }
+    if (!have || heard == 0) {
+        _ui_keyNote("No talkgroup heard yet");
+        return;
+    }
+    switch (state.channel.mode) {
+#ifdef CONFIG_DMR_RX
+        case OPMODE_DMR:
+            dmrStatus_setHold(heard);
+            break;
+#endif
+#ifdef CONFIG_NXDN_RX
+        case OPMODE_NXDN:
+            nxdnStatus_setHold(heard);
+            break;
+#endif
+#ifdef CONFIG_P25_RX
+        case OPMODE_P25:
+            p25Status_setHold(heard);
+            break;
+#endif
+        default:
+            break;
+    }
+    tgHoldMode = state.channel.mode;
+    snprintf(note, sizeof(note), "Holding TG %lu", (unsigned long)heard);
+    _ui_keyNote(note);
+}
+
+#ifdef CONFIG_REPLAY
+/*
+ * The programmable keys, P1 and P2, short and long, as Settings > Custom
+ * Keys says (an enum p2Key each). A short press acts when let go; a long
+ * one when held long enough. Monitor and Reverse last while the key is
+ * held. Torch and TG hold work on any screen, the others on the main
+ * screens (Replay on the FM radio too).
+ */
+struct progKey {
+    bool pending;    /* Down, not yet long */
+    bool longDone;   /* The long action done, until let go */
+    bool held;       /* Monitor or Reverse, until let go */
+    uint8_t heldAct;
+    uint8_t savedSql;
+};
+
+static struct progKey p1State, p2State;
+#ifdef CONFIG_TORCH
+static bool torchOn;
+#endif
+
+/** Red stops a replay playing, on any screen, and does nothing else */
+static bool _ui_replayRedStop(kbd_msg_t msg)
+{
     static bool redStopped;
 
-    // Red while a replay plays: stopped, and the press used up (held on, or
-    // let go, it would go back or switch modes)
     if (redStopped) {
         if (msg.keys & KEY_ESC)
             return true;
@@ -4187,105 +4595,109 @@ static bool _ui_replayKey(kbd_msg_t msg)
         struct replayStatus r;
         replay_get(&r);
         if (r.playing) {
-            pending = false;
+            p2State.pending = false;
+            p1State.pending = false;
             replay_stop();
             redStopped = true;
             return true;
         }
     }
-
-
-    bool here = (state.ui_screen == MAIN_VFO) || (state.ui_screen == MAIN_MEM);
-    #ifdef CONFIG_BCAST_FM
-    here = here || (state.ui_screen == BCAST_FM);
-    #endif
-    if (!here) {
-        pending = false;
-        return false;
-    }
-
-    if (pending && (msg.keys & KEY_F2) == 0) {
-        pending = false;
-        struct replayStatus r;
-        replay_get(&r);
-        if (r.count == 0)
-            replayNothingUntil = getTick() + 2000;
-        replay_play();
-        return msg.keys == 0;
-    }
-    if ((msg.keys & KEY_F2) == 0)
-        return false;
-
-    if (msg.long_press) {
-        pending = false;
-        replay_stop();
-    } else {
-        pending = true;
-    }
-    return true;
+    return false;
 }
-#endif
 
-#ifdef CONFIG_REPLAY
-/**
- * P2 on the main screens, as Settings > Custom Keys > P2 key says: the
- * instant replay (_ui_replayKey()), or squelch open or the transmit
- * frequency listened to while held, or on a press scan, Dual-Watch, power,
- * key lock or the spectrum view.
- *
- * @return true if the key was used.
- */
-static bool _ui_p2Key(kbd_msg_t msg, bool *sync_rtx)
+/** Whether an action works on this screen */
+static bool _ui_keyActHere(uint8_t act)
 {
-    static bool held;      /* Monitor or reverse, while P2 is down */
-    static uint8_t heldAct;
-    static uint8_t savedSql;
-    uint8_t act = state.settings.p2Key;
-
-    if (!held && act == P2_REPLAY)
-        return _ui_replayKey(msg);
-
-    bool down = (msg.keys & KEY_F2) != 0;
-    if (held && !down) {
-        if (heldAct == P2_MONITOR) {
-            state.settings.sqlLevel = savedSql;
-        } else if (heldAct == P2_REVERSE) {
-            freq_t f = state.channel.rx_frequency;
-            state.channel.rx_frequency = state.channel.tx_frequency;
-            state.channel.tx_frequency = f;
-        }
-        held = false;
-        *sync_rtx = true;
-        return msg.keys == 0;
-    }
-    if (!down || act == P2_NONE)
-        return false;
-    if (held || msg.long_press || msg.repeat)
-        return true;
-
     bool mainScreen = (state.ui_screen == MAIN_VFO)
                    || (state.ui_screen == MAIN_MEM);
-    if (!mainScreen)
-        return false;
-
     switch (act) {
-        case P2_MONITOR:
-            savedSql = state.settings.sqlLevel;
-            state.settings.sqlLevel = 0;
-            held = true;
-            heldAct = act;
-            *sync_rtx = true;
+        case P2_NONE:
+            return false;
+        case P2_TORCH:
+        case P2_TG_HOLD:
+            return true;
+        case P2_REPLAY:
+#ifdef CONFIG_BCAST_FM
+            return mainScreen || (state.ui_screen == BCAST_FM);
+#else
+            return mainScreen;
+#endif
+        default:
+            return mainScreen;
+    }
+}
+
+static void _ui_swapRxTx(void)
+{
+    freq_t f = state.channel.rx_frequency;
+    state.channel.rx_frequency = state.channel.tx_frequency;
+    state.channel.tx_frequency = f;
+}
+
+/** Monitor or Reverse while the key is held */
+static void _ui_keyHoldStart(struct progKey *k, uint8_t act, bool *sync_rtx)
+{
+    if (act == P2_MONITOR) {
+        k->savedSql = state.settings.sqlLevel;
+        state.settings.sqlLevel = 0;
+    } else if (state.channel.rx_frequency != state.channel.tx_frequency) {
+        _ui_swapRxTx();
+    } else {
+        return;
+    }
+    k->held = true;
+    k->heldAct = act;
+    *sync_rtx = true;
+}
+
+static void _ui_keyHoldStop(struct progKey *k, bool *sync_rtx)
+{
+    if (k->heldAct == P2_MONITOR)
+        state.settings.sqlLevel = k->savedSql;
+    else
+        _ui_swapRxTx();
+    k->held = false;
+    *sync_rtx = true;
+}
+
+/** An action done once */
+/* The zones list was opened by a key: Back goes to the main screen */
+static bool zonesFromKey;
+
+static void _ui_keyDo(uint8_t act, bool *sync_rtx)
+{
+    if (!_ui_keyActHere(act))
+        return;
+    switch (act) {
+        case P2_REPLAY: {
+            struct replayStatus r;
+            replay_get(&r);
+            if (r.count == 0)
+                replayNothingUntil = getTick() + 2000;
+            replay_play();
             break;
-        case P2_REVERSE:
-            if (state.channel.rx_frequency != state.channel.tx_frequency) {
-                freq_t f = state.channel.rx_frequency;
-                state.channel.rx_frequency = state.channel.tx_frequency;
-                state.channel.tx_frequency = f;
-                held = true;
-                heldAct = act;
-                *sync_rtx = true;
+        }
+#ifdef CONFIG_TORCH
+        case P2_TG_HOLD:
+#ifdef CONFIG_TETRA
+            if (state.channel.mode == OPMODE_TETRA) {
+                if (tetraIds_held() != 0)
+                    tetraIds_release();
+                else
+                    tetraIds_hold(_ui_tetraHoldCandidate());
+                break;
             }
+#endif
+            _ui_tgHoldKey();
             break;
+        case P2_TORCH:
+            torchOn = !torchOn;
+            if (torchOn)
+                platform_ledOn(WHITE);
+            else
+                platform_ledOff(WHITE);
+            break;
+#endif
 #ifdef CONFIG_SCAN
         case P2_SCAN:
             if (ui_state.scan_on)
@@ -4293,10 +4705,58 @@ static bool _ui_p2Key(kbd_msg_t msg, bool *sync_rtx)
             else
                 _ui_scanStart(sync_rtx);
             break;
-        case P2_DUAL_WATCH:
-            state.settings.dwEnabled = !state.settings.dwEnabled;
+#ifdef CONFIG_SCAN
+        case P2_DW_SWAP:
+            _ui_dwSelect(!state.dwOnB, sync_rtx);
             break;
 #endif
+        case P2_DUAL_WATCH:
+            state.settings.dwEnabled = !state.settings.dwEnabled;
+            _ui_dwDefaultFreq();
+            if (!state.settings.dwEnabled)
+                _ui_keyNote("Dual-Watch off");
+            else if (state.settings.dwFreq == 0)
+                _ui_keyNote("Set Watch freq first");
+            else if (state.channel.mode != OPMODE_FM)
+                _ui_keyNote("Dual-Watch on (FM)");
+            else
+                _ui_keyNote("Dual-Watch on");
+            break;
+#endif
+#ifdef CONFIG_CHLIST
+        case P2_ZONES:
+            if (chlist_zoneCount() == 0) {
+                _ui_keyNote("No zones in the list");
+                break;
+            }
+            /* The list, on the zone in use; Back returns here */
+            ui_state.last_main_state = state.ui_screen;
+            ui_state.menu_selected = state.bank_enabled
+                                   ? (uint8_t)(state.bank + 1) : 0;
+            zonesFromKey = true;
+            state.ui_screen = MENU_BANK;
+            break;
+#endif
+        case P2_KEEP_FREQ:
+            state.settings.vfoKeepFreq = !state.settings.vfoKeepFreq;
+            _ui_keyNote(state.settings.vfoKeepFreq ? "Mode change: keep freq"
+                                                   : "Mode change: own freq");
+            break;
+        case P2_STEP:
+        {
+            static char note[20];
+            state.step_index = (uint8_t)((state.step_index + 1) % n_freq_steps);
+            freq_t st = freq_steps[state.step_index];
+            if (st % 1000 == 0)
+                snprintf(note, sizeof(note), "Step %lu kHz",
+                         (unsigned long)(st / 1000));
+            else
+                snprintf(note, sizeof(note), "Step %lu.%02lu kHz",
+                         (unsigned long)(st / 1000),
+                         (unsigned long)(st % 1000 / 10));
+            _ui_keyNote(note);
+            break;
+        }
         case P2_POWER:
             state.channel.power = (state.channel.power >= 5000) ? 1000 : 5000;
             *sync_rtx = true;
@@ -4315,7 +4775,84 @@ static bool _ui_p2Key(kbd_msg_t msg, bool *sync_rtx)
         default:
             break;
     }
+}
+
+/**
+ * One programmable key: its short and long actions.
+ *
+ * @return true if the key was used.
+ */
+static bool _ui_progKey(kbd_msg_t msg, uint32_t key, uint8_t shortAct,
+                        uint8_t longAct, struct progKey *k, bool *sync_rtx)
+{
+    bool down = (msg.keys & key) != 0;
+
+    if (k->held) {
+        if (down)
+            return true;
+        _ui_keyHoldStop(k, sync_rtx);
+        return msg.keys == 0;
+    }
+    if (k->pending) {
+        if (!down) {
+            k->pending = false;
+            _ui_keyDo(shortAct, sync_rtx);
+            return msg.keys == 0;
+        }
+        if (msg.long_press) {
+            k->pending = false;
+            k->longDone = true;
+            if (longAct == P2_NONE && shortAct == P2_REPLAY)
+                replay_stop();   /* As before: held, Replay stops */
+            else if ((longAct == P2_MONITOR || longAct == P2_REVERSE)
+                     && _ui_keyActHere(longAct))
+                _ui_keyHoldStart(k, longAct, sync_rtx);
+            else
+                _ui_keyDo(longAct, sync_rtx);
+        }
+        return true;
+    }
+    if (k->longDone) {
+        if (down)
+            return true;
+        k->longDone = false;
+        return msg.keys == 0;
+    }
+    if (!down || msg.long_press || msg.repeat)
+        return false;
+
+    bool shortHere = _ui_keyActHere(shortAct);
+    if (!shortHere && !_ui_keyActHere(longAct)
+        && !(shortAct == P2_REPLAY && longAct == P2_NONE))
+        return false;
+    if ((shortAct == P2_MONITOR || shortAct == P2_REVERSE) && shortHere) {
+        _ui_keyHoldStart(k, shortAct, sync_rtx);
+        if (!k->held)
+            k->longDone = true;  /* Nothing to reverse: used up */
+        return true;
+    }
+    k->pending = true;
     return true;
+}
+
+#ifdef CONFIG_TORCH
+/** P1, on any screen, before the display wakes */
+static bool _ui_p1Key(kbd_msg_t msg, bool *sync_rtx)
+{
+    return _ui_progKey(msg, KEY_F1, settings_p1Short(&state.settings),
+                       settings_keyLong(state.settings.p1Long), &p1State,
+                       sync_rtx);
+}
+#endif
+
+/** P2, and Red stopping a replay */
+static bool _ui_p2Key(kbd_msg_t msg, bool *sync_rtx)
+{
+    if (_ui_replayRedStop(msg))
+        return true;
+    return _ui_progKey(msg, KEY_F2, state.settings.p2Key % P2_KEYS,
+                       settings_keyLong(state.settings.p2Long), &p2State,
+                       sync_rtx);
 }
 #endif
 
@@ -5124,8 +5661,15 @@ static void _ui_fsm_insertVFONumber(kbd_msg_t msg, bool *sync_rtx)
             if(_ui_freq_check_limits(ui_state.new_rx_frequency) &&
                _ui_freq_check_limits(ui_state.new_tx_frequency))
             {
+#ifdef CONFIG_SCAN
+                if (_ui_dwVfoB())
+                    state.settings.dwFreq = ui_state.new_rx_frequency;
+                else
+#endif
+                {
                 state.channel.rx_frequency = ui_state.new_rx_frequency;
                 state.channel.tx_frequency = ui_state.new_tx_frequency;
+                }
                 *sync_rtx = true;
                 // play is called at end.
                 vp_announceFrequencies(state.channel.rx_frequency,
@@ -6924,21 +7468,27 @@ static void _ui_txTimeoutTick(long long now, bool ptt, bool *sync_rtx)
 
     if (!ptt) {
         since = 0;
-        if (stopped) {
+        if (stopped || state.txTimedOut) {
             stopped = false;
-            state.txDisable = false;
+            state.txTimedOut = false;
             *sync_rtx = true;
         }
         return;
     }
     if (since == 0)
         since = now;
+    if (state.txTimedOut && !stopped) {
+        /* FM stopped it itself (OpMode_FM.cpp) */
+        stopped = true;
+        vp_beep(BEEP_FUNCTION_LATCH_OFF, LONG_BEEP);
+        return;
+    }
     uint8_t n = state.settings.txTimeout;
     if (stopped || n == 0 || n > n_tx_timeouts)
         return;
     if (now - since >= (long long)tx_timeouts[n - 1] * 1000) {
         stopped = true;
-        state.txDisable = true;
+        state.txTimedOut = true;
         *sync_rtx = true;
         vp_beep(BEEP_FUNCTION_LATCH_OFF, LONG_BEEP);
     }
@@ -6979,6 +7529,9 @@ static void _ui_lowBatTick(long long now)
 
 void ui_updateFSM(bool *sync_rtx)
 {
+    // A sound setting's preview, after the menu was drawn
+    _ui_radioPreviewTick();
+
 #if !defined(PLATFORM_TTWRPLUS)
     // The side key's menu, not latched, goes when the side key is up, even
     // if its release was not seen as an event: switching to P25 from it,
@@ -7088,10 +7641,10 @@ void ui_updateFSM(bool *sync_rtx)
         if(msg.repeat && !_ui_repeatScreen())
             return;
 #endif
-#ifdef CONFIG_TORCH
-        // P1: torch, on any screen, without waking the display (not in the
-        // self test, which shows the key)
-        if((state.ui_screen != SELF_TEST) && _ui_torchKey(msg))
+#if defined(CONFIG_TORCH) && defined(CONFIG_REPLAY)
+        // P1, as Custom Keys says, on any screen, without waking the
+        // display (not in the self test, which shows the key)
+        if((state.ui_screen != SELF_TEST) && _ui_p1Key(msg, sync_rtx))
             return;
 #endif
         // If we get out of standby, we ignore the kdb event
@@ -7186,6 +7739,10 @@ void ui_updateFSM(bool *sync_rtx)
 
                 if ((ui_state.input_locked == true) && (skipLock == false))
                     break;
+#ifdef CONFIG_SCAN
+                if (!ui_state.input_locked && _ui_dwKey(msg, sync_rtx))
+                    break;
+#endif
 
                 if(ui_state.edit_mode)
                 {
@@ -7317,6 +7874,21 @@ void ui_updateFSM(bool *sync_rtx)
                             }
                         }
                     }
+#ifdef CONFIG_SCAN
+                    else if(_ui_dwVfoB() && (msg.keys & (KEY_UP | KNOB_RIGHT
+                                                         | KEY_DOWN | KNOB_LEFT)))
+                    {
+                        /* B picked: up and down tune B */
+                        freq_t st = freq_steps[state.step_index];
+                        freq_t f = state.settings.dwFreq;
+                        f = (msg.keys & (KEY_UP | KNOB_RIGHT)) ? f + st : f - st;
+                        if(_ui_freq_check_limits(f))
+                        {
+                            state.settings.dwFreq = f;
+                            *sync_rtx = true;
+                        }
+                    }
+#endif
                     else if(msg.keys & KEY_UP || msg.keys & KNOB_RIGHT)
                     {
                         // Increment TX and RX frequency of 12.5KHz
@@ -7460,6 +8032,10 @@ void ui_updateFSM(bool *sync_rtx)
                 }
                 if (ui_state.input_locked)
                     break;
+#ifdef CONFIG_SCAN
+                if (_ui_dwKey(msg, sync_rtx))
+                    break;
+#endif
                 // M17 Destination callsign input
                 if(ui_state.edit_mode)
                 {
@@ -7607,6 +8183,19 @@ void ui_updateFSM(bool *sync_rtx)
                             f1Handled = true;
                         }
                     }
+                    #ifdef CONFIG_CHLIST
+                    else if(_ui_zoneKey(msg, sync_rtx))
+                    {
+                        // Long up or down: the next or previous zone
+                    }
+                    else if((msg.keys & (KEY_UP | KEY_DOWN | KNOB_RIGHT
+                                         | KNOB_LEFT))
+                            && _ui_zoneTrunkLocked())
+                    {
+                        // Trunked zone, roaming on: the radio picks the site
+                        _ui_keyNote("Trunked: roams by itself");
+                    }
+                    #endif
                     else if(msg.keys & KEY_UP || msg.keys & KNOB_RIGHT)
                     {
                         #ifdef UI_MEMORY_BY_MODE
@@ -7879,8 +8468,17 @@ void ui_updateFSM(bool *sync_rtx)
                         bankHdr_t newbank;
                         int result = 0;
                         // If "All channels" is selected, load default bank
+                        int16_t keep = -1;
                         if(ui_state.menu_selected == 0)
+                        {
+                            /* No zone: stay on the channel in use */
+                            if(state.bank_enabled)
+                                keep = (int16_t)cps_readBankData(state.bank,
+                                           (uint16_t)state.channel_index);
+                            else if(ui_state.last_main_state == MAIN_MEM)
+                                keep = (int16_t)state.channel_index;
                             state.bank_enabled = false;
+                        }
                         else
                         {
                             state.bank_enabled = true;
@@ -7893,9 +8491,22 @@ void ui_updateFSM(bool *sync_rtx)
                             if(ui_state.last_main_state == MAIN_VFO)
                                 state.vfo_channel = state.channel;
                             // Load bank first channel
-                            _ui_fsm_loadChannel(0, sync_rtx);
+                            _ui_fsm_loadChannel((keep < 0) ? 0 : keep,
+                                                sync_rtx);
                             // Switch to MEM screen
                             state.ui_screen = MAIN_MEM;
+                            zonesFromKey = false;
+#ifdef CONFIG_CHLIST
+                            {
+                                static char note[24];
+                                if(state.bank_enabled)
+                                    snprintf(note, sizeof(note), "Zone %s",
+                                             chlist_zoneName(state.bank));
+                                else
+                                    snprintf(note, sizeof(note), "No zone");
+                                _ui_keyNote(note);
+                            }
+#endif
                         }
                     }
                     if(state.ui_screen == MENU_CHANNEL
@@ -7965,6 +8576,11 @@ void ui_updateFSM(bool *sync_rtx)
                         ui_state.menu_selected = (uint8_t)
                             _ui_channelModeIndex(ui_state.channel_mode - 1);
                         ui_state.channel_mode = 0;
+                    }
+                    else if(state.ui_screen == MENU_BANK && zonesFromKey)
+                    {
+                        zonesFromKey = false;
+                        state.ui_screen = ui_state.last_main_state;
                     }
                     else
                         _ui_menuBack(MENU_TOP);
@@ -8209,6 +8825,12 @@ void ui_updateFSM(bool *sync_rtx)
                             state.settings.batteryStyle =
                                 (state.settings.batteryStyle + 3) % 4;
                             break;
+                        case D_KEYPAD:
+                            state.settings.keypadLight =
+                                (state.settings.keypadLight + 2) % 3;
+                            display_setBacklightLevel(
+                                state.settings.brightness);
+                            break;
                         default:
                             state.ui_screen = SETTINGS_DISPLAY;
                     }
@@ -8245,6 +8867,12 @@ void ui_updateFSM(bool *sync_rtx)
                         case D_BATTERY:
                             state.settings.batteryStyle =
                                 (state.settings.batteryStyle + 1) % 4;
+                            break;
+                        case D_KEYPAD:
+                            state.settings.keypadLight =
+                                (state.settings.keypadLight + 1) % 3;
+                            display_setBacklightLevel(
+                                state.settings.brightness);
                             break;
                         default:
                             state.ui_screen = SETTINGS_DISPLAY;
@@ -8972,6 +9600,16 @@ void ui_updateFSM(bool *sync_rtx)
     else if(event.type == EVENT_STATUS)
     {
         _ui_txTimeoutTick(now, txOngoing, sync_rtx);
+#ifdef CONFIG_CHLIST
+        /* A zone hold let go, its release event taken by another key's
+         * handler: up and down work again */
+        if (zoneKeyLatched && !(kbd_getKeys() & (KEY_UP | KEY_DOWN))) {
+            zoneKeyLatched = false;
+            zoneReleasedAt = now;
+        }
+#endif
+        if (tgHoldMode != 0 && state.channel.mode != tgHoldMode)
+            _ui_tgHoldRelease();
         _ui_autoLockTick(now, txOngoing);
         _ui_lowBatTick(now);
 #ifdef CONFIG_SCAN

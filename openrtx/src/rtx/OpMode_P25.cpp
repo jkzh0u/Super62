@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+#include "rtx/rtx.h"
 #include <stdio.h>
 #include <string.h>
 #ifdef __ZEPHYR__
@@ -94,6 +95,9 @@ static struct p25Trunk trunk;
 #endif
 static bool phase2;         /* rx holds the Phase 2 receiver */
 static bool p2Encrypted;    /* The Phase 2 call followed is encrypted */
+/* Phase 2 speech frames held back, encryption not yet known */
+static uint8_t p2Unknown;
+#define P2_ENC_WAIT 25 /* About half a second */
 static bool p2EncKnown;     /* ... as its voice channel said (MAC) */
 static uint8_t p2AlgId;     /* Its algorithm, P25_ALG_CLEAR if clear */
 static uint32_t p2Talker;   /* Who talks there now, 0 if not known */
@@ -418,8 +422,10 @@ static void onEvent(void *user, const struct p25Event *ev)
                 callSeen(ev);
             break;
         case P25_EV_VOICE:
-            /* Encrypted speech would be noise: not played */
-            if (ev->u.voice.encrypted) {
+            /* Encrypted speech would be noise: not played; with encrypted
+             * calls hidden, neither is speech not yet known to be clear */
+            if (ev->u.voice.encrypted
+                || (!ev->u.voice.encKnown && p25Status_hideEncrypted())) {
 #ifdef CONFIG_TETRA_LOG
                 if (!encryptedLogged)
                     PLOG("p25 speech encrypted: not played");
@@ -598,6 +604,14 @@ static void onP2Event(void *user, const struct p25p2Event *ev)
                      p2Encrypted ? ", encrypted: not played" : "");
             p2Logged = true;
 #endif
+            /* With encrypted calls hidden, the first speech waits for the
+             * MAC to say whether it is encrypted (it comes first on most
+             * systems); a call it never names plays after P2_ENC_WAIT */
+            if (!p2EncKnown && p25Status_hideEncrypted()
+                && p2Unknown < P2_ENC_WAIT) {
+                p2Unknown++;
+                break;
+            }
             if (!p2Encrypted)
                 dmrSpeech_frames(ev->u.voice.bits, ev->u.voice.soft, 1);
             break;
@@ -618,6 +632,7 @@ static void useReceiver(bool tdma)
         phase2 = true;
         p2Encrypted = (trunk.call.opts & 0x40) != 0;
         p2EncKnown = false;
+        p2Unknown = 0;
         p2AlgId = p2Encrypted ? 0 : P25_ALG_CLEAR;
         p2Talker = 0;
         p2HadVoice = false;
@@ -744,6 +759,9 @@ static bool txByPtt; /* Keyed with PTT, not VOX */
  */
 static bool txKeyed(const rtxStatus_t *rtx)
 {
+    /* Transmit Off, or the TX timeout run out */
+    if (rtx_txBlocked(rtx->opStatus == TX))
+        return false;
     bool ptt = platform_getPttStatus();
     bool vox = false;
 #ifdef CONFIG_VOX
@@ -789,6 +807,11 @@ static bool txBegin(const rtxStatus_t *rtx)
             txTg = chTg;
             txSrc = chId;
         }
+        /* Its own NAC (NAC(0x293)) wins over the one heard */
+        uint16_t chNac;
+        if (chlist_p25ChannelNac(state.channel.name,
+                                 state.channel.rx_frequency, &chNac))
+            txNac = chNac;
     }
 #endif
     p25Tx_lcGroup(txTg, txSrc, 0, txLc);

@@ -9,6 +9,7 @@
 #include "core/ui.h"
 #include "core/state.h"
 #include "core/threads.h"
+#include "core/tx_band.h"
 #include "core/graphics.h"
 #include "interfaces/platform.h"
 #include "interfaces/delays.h"
@@ -129,7 +130,9 @@ void *ui_threadFunc(void *arg)
             rtx_cfg.toneEn      = state.tone_enabled;
 
             // Enable Tx if channel allows it and we are in UI main screen
-            rtx_cfg.txDisable = state.channel.rx_only || state.txDisable;
+            rtx_cfg.txDisable = state.channel.rx_only || state.txDisable
+                                || state.txTimedOut || state.settings.txOff
+                                || !txBand_rated(state.channel.tx_frequency);
 
 #ifdef CONFIG_SCAN
             // Dual-Watch looking at, or stopped on, its frequency
@@ -138,7 +141,7 @@ void *ui_threadFunc(void *arg)
                 rtx_cfg.txFrequency = state.watchHz;
                 rtx_cfg.rxToneEn = false;
                 rtx_cfg.txToneEn = false;
-                if (!state.watchTxOk)
+                if (!state.watchTxOk || !txBand_rated(state.watchHz))
                     rtx_cfg.txDisable = true;
             }
 #endif

@@ -60,6 +60,8 @@ static const struct item items[] = {
     { "dimt", NUMBER, TIMER_OFF, TIMER_1H, 0 },
     { "diml", NUMBER, 0, DIM_LEVEL_MAX, 0 },
     { "bat", NUMBER, 0, 3, 0 },
+    { "kpl", NUMBER, 0, 2, 0 },
+    { "kfq", NUMBER, 0, 1, 0 },
 /* Radio: every mode */
 #ifdef CONFIG_SPK_BOOST
     { "spk", NUMBER, 0, 2, 0 },
@@ -70,10 +72,17 @@ static const struct item items[] = {
 #endif
 #ifdef CONFIG_REPLAY
     { "p2", NUMBER, 0, P2_KEYS - 1, 0 },
+    /* Programmable keys, enum p2Key; p2l 0 also "stop the replay" */
+    { "p2l", NUMBER, 0, P2_KEYS - 1, 0 },
+#ifdef CONFIG_TORCH
+    { "p1s", NUMBER, 0, P2_KEYS - 1, 0 },
+    { "p1l", NUMBER, 0, P2_KEYS - 1, 0 },
+#endif
 #endif
     { "txto", NUMBER, 0, 5, 0 },
     { "alock", NUMBER, 0, 255, 0 },
     { "kbeep", ON, 0, 1, 0 },
+    { "txoff", ON, 0, 1, 0 },
     { "lowbat", NUMBER, 0, 50, 0 },
 #ifdef CONFIG_ROGER_BEEP
     { "tp", NUMBER, 0, TALK_PERMIT_STYLES - 1, 0 },
@@ -233,6 +242,14 @@ static uint32_t get(const settings_t *s, const struct item *it)
 #ifdef CONFIG_REPLAY
     if (!strcmp(k, "p2"))
         return s->p2Key;
+    if (!strcmp(k, "p2l"))
+        return settings_keyLong(s->p2Long);
+#ifdef CONFIG_TORCH
+    if (!strcmp(k, "p1s"))
+        return settings_p1Short(s);
+    if (!strcmp(k, "p1l"))
+        return settings_keyLong(s->p1Long);
+#endif
 #endif
     if (!strcmp(k, "txto"))
         return s->txTimeout;
@@ -240,6 +257,12 @@ static uint32_t get(const settings_t *s, const struct item *it)
         return s->autoLock;
     if (!strcmp(k, "kbeep"))
         return s->keyBeep;
+    if (!strcmp(k, "txoff"))
+        return s->txOff;
+    if (!strcmp(k, "kpl"))
+        return s->keypadLight;
+    if (!strcmp(k, "kfq"))
+        return s->vfoKeepFreq;
     if (!strcmp(k, "lowbat"))
         return s->lowBatPct;
 #ifdef CONFIG_ROGER_BEEP
@@ -389,7 +412,10 @@ static void set(settings_t *s, const struct item *it, uint32_t v)
 #endif
 #ifdef CONFIG_TORCH
     else if (!strcmp(k, "p1"))
+    {
         s->p1Key = (v < P1_KEYS) ? v : P1_TORCH;
+        s->p1Short = 0; /* p1Key again */
+    }
 #endif
 #ifdef CONFIG_STARTUP_SOUND
     else if (!strcmp(k, "bsnd"))
@@ -398,6 +424,14 @@ static void set(settings_t *s, const struct item *it, uint32_t v)
 #ifdef CONFIG_REPLAY
     else if (!strcmp(k, "p2"))
         s->p2Key = v;
+    else if (!strcmp(k, "p2l"))
+        s->p2Long = (uint8_t)(v + 1);
+#ifdef CONFIG_TORCH
+    else if (!strcmp(k, "p1s"))
+        s->p1Short = (uint8_t)(v + 1);
+    else if (!strcmp(k, "p1l"))
+        s->p1Long = (uint8_t)(v + 1);
+#endif
 #endif
     else if (!strcmp(k, "txto"))
         s->txTimeout = v;
@@ -405,6 +439,12 @@ static void set(settings_t *s, const struct item *it, uint32_t v)
         s->autoLock = (v == 0 || v >= 5) ? v : 5;
     else if (!strcmp(k, "kbeep"))
         s->keyBeep = v;
+    else if (!strcmp(k, "txoff"))
+        s->txOff = v;
+    else if (!strcmp(k, "kpl"))
+        s->keypadLight = v;
+    else if (!strcmp(k, "kfq"))
+        s->vfoKeepFreq = v;
     else if (!strcmp(k, "lowbat"))
         s->lowBatPct = v;
 #ifdef CONFIG_ROGER_BEEP

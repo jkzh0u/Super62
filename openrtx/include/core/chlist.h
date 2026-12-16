@@ -131,10 +131,27 @@ struct chlistChannel {
 };
 
 /*
+ * DMR channels: the colour code (CC(n) in the list) + 1 in rxTone, 0 for
+ * none: Settings > DMR's colour codes then stay as they are.
+ */
+/*
  * A P25 channel that transmits (P25_CHANNEL(..., TX, tg, id)) may have its
  * own talkgroup, in rxTone (low byte) and txTone (high byte), and radio ID,
  * in toneFlags (low byte) and spare (high 16 bits). 0: Settings > P25's.
+ * Any P25 channel may have a NAC (NAC(0x293)): NAC + 1 in bandwidth's bits
+ * 1-7 and flags' bits 3-7, 0 for none; and txHz its own (TX(hz)).
  */
+
+/**
+ * The NAC of the list's P25 channel of this name and frequency, if it has
+ * one (P25_CHANNEL(..., NAC(0x293))).
+ *
+ * @param name: the channel's name (state.channel.name).
+ * @param hz: its receive frequency.
+ * @param nac: its NAC.
+ * @return true if it has one.
+ */
+bool chlist_p25ChannelNac(const char *name, uint32_t hz, uint16_t *nac);
 
 /** A channel's mode for P mode (OPMODE_P25 in rtx.h, as chlist.py) */
 #define CHLIST_MODE_P25 6
@@ -353,6 +370,31 @@ bool chlist_key(size_t channel, uint8_t proto, uint8_t keyId, uint8_t *alg,
  * @return the index, or -1 if there is none (or the name is empty).
  */
 int chlist_find(const char *name, size_t nameSize, uint8_t mode);
+
+/*
+ * Zones (ZONE("Name") in a list) follow the privacy keys, at their end
+ * rounded up to 4; a list with zones has the keys (and so the DMR and
+ * talkgroup filter extensions) before them, empty if need be:
+ *   zones header, 16 bytes:
+ *     0  magic "ZONE"
+ *     4  u16 version (1), u16 zones
+ *     8  u32 size (header included), 12 u32 CRC-32 of what follows
+ *   then a record per zone, 8 bytes: u32 name (offset into the names),
+ *   u16 first entry, u16 entries; then the entries, u16 channel indexes
+ *   (0 the first); then the names, NUL-terminated.
+ */
+
+/** \brief Number of zones in the list (0 without any). */
+size_t chlist_zoneCount(void);
+
+/** \brief A zone's name, NULL past the last. */
+const char *chlist_zoneName(size_t z);
+
+/** \brief Number of channels in a zone. */
+size_t chlist_zoneSize(size_t z);
+
+/** \brief The index of a zone's i-th channel in the list, -1 if none. */
+int chlist_zoneChannel(size_t z, size_t i);
 
 #ifdef __cplusplus
 }

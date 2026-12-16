@@ -36,6 +36,10 @@ static void lcBytes(const struct dmrTxCall *c, uint8_t lc[12])
 {
     memset(lc, 0, 12);
     lc[0] = c->group ? DMR_FLCO_GROUP : DMR_FLCO_PRIVATE;
+    /* A privacy call is Motorola's (FID 0x10), as a MOTOTRBO R7 sends Basic
+     * Privacy on a simplex channel: with FID 0 it accepts the call but plays
+     * nothing */
+    lc[1] = c->privacy ? 0x10 : 0;
     lc[2] = c->privacy ? DMR_OPT_PRIVACY : 0;
     lc[3] = (uint8_t)(c->dst >> 16);
     lc[4] = (uint8_t)(c->dst >> 8);
@@ -85,7 +89,7 @@ void dmrTx_voiceBurst(uint8_t *bits, uint8_t cc, unsigned n,
     }
 
     uint16_t emb =
-        dmrFec_qr1676Encode((uint8_t)((cc & 0xf) << 3 | (call->privacy ? 4 : 0)
+        dmrFec_qr1676Encode((uint8_t)((cc & 0xf) << 3 | (call->privacy && !call->basic ? 4 : 0)
                                       | (lcss[n % 6] & 3)));
     put(&bits[108], emb >> 8, 8);
     if (n >= 1 && n <= 4) {

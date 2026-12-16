@@ -214,7 +214,8 @@ enum displayItems
     D_TIMER,
     D_DIM_TIMER,
     D_DIM_LEVEL,
-    D_BATTERY
+    D_BATTERY,
+    D_KEYPAD,
 };
 
 #ifdef CONFIG_GPS
@@ -320,6 +321,14 @@ enum settingsRadioItems
     R_MACRO_LATCH, // Shortcut mode latched (was Accessibility)
     R_AUTO_LOCK,   // Keys lock after this idle, s
     R_TX_TIMEOUT,  // Transmit stops after
+#ifdef CONFIG_REPLAY
+#ifdef CONFIG_TORCH
+    R_P1_LONG,     // P1 held (settings.p1Long)
+#endif
+    R_P2_LONG,     // P2 held (settings.p2Long)
+#endif
+    R_TX_OFF,      // Transmit on or off, every mode (settings.txOff)
+    R_KEEP_FREQ,   // Mode change: keep the VFO frequency or not
 };
 
 enum settingsM17Items
@@ -895,6 +904,7 @@ enum uiPill {
     UI_PILL_CALL,     /* A call the radio names */
     UI_PILL_SCAN,     /* Scanning or searching */
     UI_PILL_TX,       /* Transmitting */
+    UI_PILL_NOTX,     /* PTT held where the radio may not transmit */
 };
 
 /** How well the signal decodes: the colour of the bars */
@@ -923,6 +933,12 @@ void _ui_frameNote(const char *text, bool active);
 
 /** The mode name, in place of the channel's mode */
 void _ui_frameMode(const char *name);
+/** A privacy key applies to the channel: a padlock by the mode */
+void _ui_frameKeyed(void);
+/** What the last main screen showed, for the PC link: a privacy key applies
+ * to the channel; the channel's place in its zone ("3/12", empty none) */
+extern bool ui_keyedShown;
+extern char ui_zonePlaceShown[12];
 
 /** The soft key labels, in place of the main screen's own (NULL: none) */
 void _ui_frameKeys(const char *green, const char *red);
@@ -964,6 +980,27 @@ struct uiCallCard {
 };
 
 void _ui_drawCallCard(const struct uiCallCard *c);
+
+/** A mode's header under the status bar: mode, filter, zone (ui_modes.c) */
+void _ui_mdHeader(const char *mode, const char *filter);
+/* The main screens' text from the left, not centred */
+extern bool ui_left;
+/* The channel number, small in a chip left of the next big line */
+extern const char *ui_bigNum;
+uint16_t _ui_numChip(point_t pos, fontSize_t big, const char *num);
+/* The header row drew something: the body sits lower under it */
+extern bool ui_headerShown;
+/* The talkgroup held in D, N or P mode: "Hold 20"; false with none */
+bool _ui_heldText(char *buf, size_t len);
+/* The idle screen shows the held talkgroup: not on the status bar too */
+void _ui_frameDropHeld(void);
+/* The splash's badge (ui_main.c), its top left at x, y */
+void _ui_drawBadge(uint16_t x, uint16_t y, uint16_t scale);
+/* The header's filter is a held talkgroup: pink */
+extern bool ui_headerHeld;
+
+/** N and P mode's talkgroup filter in use, "TG Bus"; empty with none */
+void _ui_tgFilterText(char *buf, size_t len);
 
 /** The start screen (ui_main.c) */
 void _ui_drawSplash(void);

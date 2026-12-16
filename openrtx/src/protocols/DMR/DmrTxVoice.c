@@ -664,7 +664,7 @@ bool dmrTxVoice_frames72(uint8_t *vch)
 }
 
 bool dmrTxVoice_burst(uint8_t *speech, const uint8_t *key, uint32_t mi,
-                      unsigned pos)
+                      unsigned pos, uint8_t bp)
 {
     /* Static: the rtx thread calls this, and its stack is small */
     static ambeBits bits[DMR_VOICE_FRAMES];
@@ -676,7 +676,7 @@ bool dmrTxVoice_burst(uint8_t *speech, const uint8_t *key, uint32_t mi,
     if (!ready) {
         statUnderruns++;
         /* Clear calls send DMR's silence burst; encrypted ones encrypt it */
-        if (key == NULL)
+        if (key == NULL && bp == 0)
             return false;
         for (int i = 0; i < DMR_VOICE_FRAMES; i++)
             memcpy(bits[i], silentBits, sizeof(ambeBits));
@@ -685,6 +685,8 @@ bool dmrTxVoice_burst(uint8_t *speech, const uint8_t *key, uint32_t mi,
     for (int i = 0; i < DMR_VOICE_FRAMES; i++) {
         if (key != NULL)
             dmrCrypt_frame(key, mi, pos * DMR_VOICE_FRAMES + i, bits[i]);
+        else if (bp != 0)
+            dmrCrypt_bpFrame(bp, bits[i]);
         mbe_encodeAmbe3600x2450Frame(bits[i], frames[i]);
     }
     dmrVoice_pack(frames, speech);
@@ -846,12 +848,13 @@ bool dmrTxVoice_imbe(uint8_t *bits)
 }
 
 bool dmrTxVoice_burst(uint8_t *speech, const uint8_t *key, uint32_t mi,
-                      unsigned pos)
+                      unsigned pos, uint8_t bp)
 {
     (void)speech;
     (void)key;
     (void)mi;
     (void)pos;
+    (void)bp;
     return false;
 }
 

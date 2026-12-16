@@ -96,6 +96,17 @@ void nxdnStatus_setFilter(uint8_t ran, bool hideEnc, bool follow)
 
 /* The talkgroup filter, NULL for all */
 static bool (*volatile tgFilter)(uint32_t tg);
+static volatile uint32_t holdTg; /* Talkgroup held, 0 for none */
+
+void nxdnStatus_setHold(uint32_t tg)
+{
+    holdTg = tg;
+}
+
+uint32_t nxdnStatus_hold(void)
+{
+    return holdTg;
+}
 
 void nxdnStatus_setTgFilter(bool (*passes)(uint32_t tg))
 {
@@ -104,6 +115,9 @@ void nxdnStatus_setTgFilter(bool (*passes)(uint32_t tg))
 
 bool nxdnStatus_tgPasses(uint32_t tg)
 {
+    uint32_t hold = holdTg;
+    if (hold != 0)
+        return tg == hold;
     bool (*passes)(uint32_t) = tgFilter;
     return passes == NULL || passes(tg);
 }
@@ -116,6 +130,8 @@ bool nxdnStatus_wanted(const struct nxdnCall *c)
     if (hideEncrypted && c->ids && c->cipher != NXDN_CIPHER_NONE)
         return false;
     if (c->ids && c->group && !nxdnStatus_tgPasses(c->dst))
+        return false;
+    if (holdTg != 0 && c->ids && !c->group)
         return false;
     return true;
 }

@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+#include "rtx/rtx.h"
 #include <stdio.h>
 #ifdef __ZEPHYR__
 #include <zephyr/kernel.h>
@@ -126,6 +127,7 @@ static bool txByPtt;     /* Keyed with PTT, not VOX */
 static bool txEncrypted; /* Encrypted (Enhanced Privacy) */
 static uint8_t txKey[DMR_CRYPT_KEY_BYTES];
 static uint8_t txKeyId;
+static uint8_t txBp; /* Basic Privacy key index, 0 for none */
 static uint32_t txMi;      /* This superframe's MI */
 #ifdef CONFIG_VOX
 static bool voxKeyed;      /* VOX has the transmitter keyed */
@@ -211,7 +213,10 @@ static void logCall(const struct dmrEvent *ev)
                  c->encrypted ? ", encrypted" : "");
             break;
         case DMR_CALL_END:
-            DLOG("dmr %s call end%s", slot, ids);
+            DLOG("dmr %s call end%s; LC FID %02x options %02x, EMB PI %u "
+                 "of %u, embedded LC %s FID %02x options %02x",
+                 slot, ids, c->fid, c->options, c->embsPi, c->embs,
+                 c->embLc ? "heard," : "not heard,", c->embFid, c->embOpts);
             break;
     }
 #else
@@ -301,9 +306,9 @@ static void logPrivacy(const struct dmrEvent *ev, bool keyed)
         return;
     privacyLogged[slot] = true;
     if (!ev->u.voice.miKnown) {
-        DLOG("dmr TS%u privacy: no PI header heard (joined late, or not "
-             "DMRA privacy)",
-             slot);
+        DLOG("dmr TS%u privacy: no PI header heard (joined late, or Basic "
+             "Privacy), FID %02x",
+             slot, ev->u.voice.fid);
         return;
     }
     DLOG("dmr TS%u privacy: alg %02x, key ID %u, MI %08lx: %s", slot,
@@ -371,8 +376,7 @@ static void onEvent(void *user, const struct dmrEvent *ev)
                  * Privacy (those send a PI header), so Basic Privacy (a
                  * scrambler). Descramble with the channel's DMR key, else the keyring's (id 0:
                  * Basic Privacy has no key ID over the air). FID is Motorola
-                 * (0x10) on Capacity Plus but 0x00 on a conventional call, so
-                 * it is not required. An absent key leaves the call silent */
+                 * (0x10), as an R7 sends on simplex, but not required. An absent key leaves the call silent */
                 int ch = chlist_find(state.channel.name,
                                      sizeof(state.channel.name), OPMODE_DMR);
                 const struct keyringEntry *e = keyring_find(KEYRING_PROTO_DMR,
@@ -566,6 +570,9 @@ static bool voxUpdate(const rtxStatus_t *rtx, bool busy)
  */
 static bool txKeyed(const rtxStatus_t *rtx)
 {
+    /* Transmit Off, or the TX timeout run out */
+    if (rtx_txBlocked(rtx->opStatus == TX))
+        return false;
     bool ptt = platform_getPttStatus();
     bool vox = false;
 #ifdef CONFIG_VOX
@@ -634,7 +641,18 @@ static bool txBegin(const rtxStatus_t *rtx)
     txCc = dmrTx_colourCode(state.settings.dmrTxCc);
     /* A channel with a key: encrypted, from a new MI, never 0 */
     txEncrypted = channelKey(rtx->txFrequency, txKey, &txKeyId);
-    txCall.privacy = txEncrypted;
+    /* Else the channel's Basic Privacy key (KEY(DMR, BP, ...)), as received
+     * with: a scrambler, sent with no PI header */
+    txBp = 0;
+    if (!txEncrypted) {
+        int ch = chlist_find(state.channel.name, sizeof(state.channel.name),
+                             OPMODE_DMR);
+        const struct keyringEntry *e = keyring_find(KEYRING_PROTO_DMR, 0, ch);
+        if (e != NULL && e->alg == KEYRING_ALG_MOTO_BP && e->key[0] != 0)
+            txBp = e->key[0];
+    }
+    txCall.privacy = txEncrypted || (txBp != 0);
+    txCall.basic = !txEncrypted && (txBp != 0);
 #ifdef __ZEPHYR__
     txMi = k_cycle_get_32() ^ ((uint32_t)getTick() << 16);
 #else
@@ -681,6 +699,8 @@ static bool txBegin(const rtxStatus_t *rtx)
     if (txEncrypted)
         DLOG("dmr tx encrypted: Enhanced Privacy, key ID %u, MI %08lx", txKeyId,
              (unsigned long)txMi);
+    else if (txBp != 0)
+        DLOG("dmr tx scrambled: Basic Privacy, key %u", txBp);
     return true;
 }
 
@@ -751,7 +771,8 @@ static bool txNext(const rtxStatus_t *rtx)
         /* Each superframe after the first: the next MI */
         if (txEncrypted && n == 0 && txSeq != TX_HEADERS)
             txMi = dmrCrypt_nextMi(txMi);
-        if (!dmrTxVoice_burst(speech, txEncrypted ? txKey : NULL, txMi, n))
+        if (!dmrTxVoice_burst(speech, txEncrypted ? txKey : NULL, txMi, n,
+                              txBp))
             dmrTx_silence(speech);
         dmrTx_voiceBurst(bits, txCc, n, &txCall, speech);
         if ((n == 5) && txFinishing

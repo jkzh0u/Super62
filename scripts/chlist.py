@@ -21,7 +21,9 @@ openrtx/include/protocols/TETRA/TetraIds.h:
     TETRA_ID_RANGE(first, last, "Run %u", base, TF(ID))
     DMR_ID(id, "Name")                             # a DMR contact
     DMR_CHANNEL("Name", frequency_hz, "key")       # "" for no key; then
-                                                   # RX_ONLY to not transmit
+                                                   # CC(n) for its colour
+                                                   # code, RX_ONLY to not
+                                                   # transmit
     NXDN_CHANNEL("Name", frequency_hz)             # NXDN48, receive only;
                                                    # then TX to transmit, or
                                                    # CC / TRUNK: a trunked
@@ -31,7 +33,10 @@ openrtx/include/protocols/TETRA/TetraIds.h:
                                                    # its filters
     P25_CHANNEL("Name", frequency_hz)              # P25 Phase 1, receive only;
                                                    # then TX to transmit, and
-                                                   # tg, radio_id for its own
+                                                   # tg, radio_id for its own;
+                                                   # TX(hz) for a repeater's
+                                                   # input, NAC(0x293) for
+                                                   # its NAC
     DSTAR_CHANNEL("Name", frequency_hz)            # D-STAR, receive only;
                                                    # then TX to transmit
     YSF_CHANNEL("Name", frequency_hz)              # Yaesu System Fusion,
@@ -57,7 +62,8 @@ show the name in place of the number. DMR_CHANNEL is a simplex DMR channel
 that transmits; with a key (1 to 10 hex digits, fewer taken as the low
 digits: "12345678" is 0012345678), its calls are encrypted and decrypted
 with Motorola's Enhanced Privacy (RC4, key ID 1); RX_ONLY after the key
-makes it receive only. NXDN_CHANNEL is an NXDN48 channel, 12.5 kHz filter,
+makes it receive only. CC(n), 0 to 15, after the key gives it a colour
+code: received only (and sent) on it, in place of Settings > DMR's. NXDN_CHANNEL is an NXDN48 channel, 12.5 kHz filter,
 for N mode, receive only unless TX follows the frequency. CC after the
 frequency marks a trunked system's control channel, TRUNK one of its
 traffic channels (both receive only): N mode roams between the control
@@ -145,7 +151,10 @@ TF_EVERY = 0x7FFFFFFE
 MACROS = ("CPS_CHANNEL", "FM_CHANNEL", "TETRA_FILTER", "TETRA_ID",
           "TETRA_LA", "TETRA_ID_RANGE", "DMR_ID", "DMR_CHANNEL",
           "NXDN_CHANNEL", "NXDN_ID", "P25_CHANNEL", "P25_TG", "KEY",
-          "DSTAR_CHANNEL", "YSF_CHANNEL")
+          "DSTAR_CHANNEL", "YSF_CHANNEL", "ZONE")
+# Channel-making entries, one channel each, in list order (zones count them)
+CHANNEL_MACROS = ("CPS_CHANNEL", "FM_CHANNEL", "DMR_CHANNEL", "NXDN_CHANNEL",
+                  "P25_CHANNEL", "DSTAR_CHANNEL", "YSF_CHANNEL")
 # NXDN names sit with the DMR ones, marked in the ID's top byte
 NXDN_NAME_FLAG = 1 << 24
 # P25 talkgroups too: bit 25, then their flags above (core/chlist.h)
@@ -166,6 +175,11 @@ KEYS_MAGIC = b"KEYS"
 KEYS_VERSION = 1
 KEYS_HEADER_SIZE = 16
 KEY_EVERY = 0xFFFF
+# Zones: an extension after the privacy keys (core/chlist.h)
+ZONE_MAGIC = b"ZONE"
+ZONE_VERSION = 1
+ZONE_HEADER_SIZE = 16
+MAX_ZONES = 64
 # enum keyringProto and enum keyringAlg (core/keyring.h)
 KEY_PROTOS = {"DMR": 0, "NXDN": 1}
 KEY_PROTO_MODES = {"DMR": OPMODES["OPMODE_DMR"], "NXDN": OPMODES["OPMODE_NXDN"]}
@@ -404,7 +418,7 @@ def parse(text):
         raise ListError(f"{len(filters)} filters: at most {MAX_FILTERS}")
 
     for line, name, args in items:
-        if name == "KEY":
+        if name in ("KEY", "ZONE"):
             continue
         want = {"CPS_CHANNEL": 3, "FM_CHANNEL": 6, "TETRA_FILTER": 2,
                 "TETRA_ID": 3, "TETRA_LA": 2, "TETRA_ID_RANGE": 5,
@@ -424,11 +438,48 @@ def parse(text):
                 raise ListError(f"line {line}: an NXDN talkgroup takes only "
                                 f"filters, TF(ID) or TF_EVERY")
             args = args[:-1]
+        # DMR channels: CC(n), the colour code, may come after the key
+        dmr_cc = None
+        if name == "DMR_CHANNEL":
+            rest = []
+            for a in args[want:]:
+                m = re.fullmatch(r"CC\((.+)\)", a.strip())
+                if m:
+                    dmr_cc = number(m.group(1), line)
+                    if not 0 <= dmr_cc <= 15:
+                        raise ListError(f"line {line}: colour code {dmr_cc}: "
+                                        "0 to 15")
+                else:
+                    rest.append(a)
+            args = args[:want] + rest
         # P25 channels: TX may follow, then the talkgroup and radio ID
         p25_tx = None
+        p25_nac = None
+        p25_txhz = 0
+        if name == "P25_CHANNEL":
+            # NAC(0x293) and TX(hz) may come anywhere after the frequency
+            rest = []
+            for a in args[want:]:
+                w = a.strip()
+                m = re.fullmatch(r"NAC\((.+)\)", w)
+                if m:
+                    p25_nac = number(m.group(1), line)
+                    if not 0 <= p25_nac <= 0xFFE:
+                        raise ListError(f"line {line}: NAC {w}: 0x000 to "
+                                        "0xFFE")
+                    continue
+                m = re.fullmatch(r"TX\((.+)\)", w)
+                if m:
+                    p25_txhz = number(m.group(1), line)
+                    if not 1 <= p25_txhz < 1 << 32:
+                        raise ListError(f"line {line}: bad frequency {w}")
+                    w = "TX"
+                rest.append(w)
+            args = args[:want] + rest
         if name == "P25_CHANNEL" and len(args) in (want + 1, want + 3):
             if args[want].strip() != "TX":
-                raise ListError(f"line {line}: {args[want].strip()!r}: TX")
+                raise ListError(f"line {line}: {args[want].strip()!r}: TX "
+                                "or TX(hz)")
             p25_tg = p25_id = 0
             if len(args) == want + 3:
                 p25_tg = number(args[want + 1], line)
@@ -508,9 +559,11 @@ def parse(text):
                     raise ListError(f"line {line}: key {key!r}: 1 to 10 hex "
                                     "digits")
                 keys.append((len(channels), int(key, 16).to_bytes(5, "big")))
+            # The colour code + 1 in rxTone, 0 for none (Settings > DMR's)
             channels.append((freq, freq, string(args[0], line),
                              OPMODES["OPMODE_DMR"], BW_12_5,
-                             RX_ONLY if tx_word == "RX_ONLY" else 0, 0, 0, 0, 0))
+                             RX_ONLY if tx_word == "RX_ONLY" else 0,
+                             0 if dmr_cc is None else dmr_cc + 1, 0, 0, 0))
         elif name == "NXDN_CHANNEL":
             freq = number(args[1], line)
             if not 1 <= freq < 1 << 32:
@@ -530,15 +583,22 @@ def parse(text):
             flags = 0 if (name != "P25_CHANNEL" and tx_word == "TX") \
                 else RX_ONLY
             rxt = txt = tflags = ext = 0
+            bw = BW_12_5
+            if name == "P25_CHANNEL" and p25_nac is not None:
+                # NAC + 1 (0: none) in the bandwidth byte's bits 1-7 and
+                # the flags' bits 3-7
+                v = p25_nac + 1
+                bw |= (v & 0x7F) << 1
+                flags |= (v >> 7) << 3
             if name == "P25_CHANNEL" and p25_tx is not None:
                 # Transmits; its talkgroup in the tone bytes, its radio ID in
                 # the tone flags and the 2 spare bytes (0: Settings > P25)
-                flags = 0
+                flags &= ~RX_ONLY
                 tg, ident = p25_tx
                 rxt, txt = tg & 0xFF, tg >> 8
                 tflags, ext = ident & 0xFF, ident >> 8
-            channels.append((freq, freq, string(args[0], line),
-                             OPMODES[mode], BW_12_5, flags, rxt, txt, tflags,
+            channels.append((freq, p25_txhz or freq, string(args[0], line),
+                             OPMODES[mode], bw, flags, rxt, txt, tflags,
                              ext))
         elif name == "DMR_ID":
             ident = number(args[0], line)
@@ -570,8 +630,39 @@ def parse(text):
                 tgf[ident | P25_NAME_FLAG] = tg_mask
 
     pkeys = privacy_keys([i for i in items if i[1] == "KEY"], channels)
+    zones = parse_zones(items, len(channels))
     return (channels, filter_names, ids, las, ranges,
-            (dmr, keys, tgf, pkeys))
+            (dmr, keys, tgf, pkeys, zones))
+
+
+def parse_zones(items, count):
+    """ZONE("Name") puts the channels after it in that zone, up to the next
+    ZONE; ZONE() ends one. A name given again adds to that zone. Returns
+    [(name bytes, [channel indexes])] in the order first named."""
+    zones, order, current, at = {}, [], None, 0
+    for line, name, args in items:
+        if name == "ZONE":
+            if len(args) == 0 or (len(args) == 1 and args[0].strip() == ""):
+                current = None
+                continue
+            if len(args) != 1:
+                raise ListError(f'line {line}: ZONE("Name")')
+            z = string(args[0], line)
+            if not z or len(z) > 15:
+                raise ListError(f"line {line}: zone name of 1 to 15 bytes")
+            if z not in zones:
+                if len(zones) == MAX_ZONES:
+                    raise ListError(f"line {line}: at most {MAX_ZONES} zones")
+                zones[z] = []
+                order.append(z)
+            current = z
+        elif name in CHANNEL_MACROS:
+            if current is not None:
+                zones[current].append(at)
+            at += 1
+    if at != count:
+        raise ListError("zones: channel count mismatch")
+    return [(z, zones[z]) for z in order if zones[z]]
 
 
 def privacy_keys(items, channels):
@@ -684,9 +775,10 @@ def build_tgf(tgf, force=False):
                        zlib.crc32(body) & 0xFFFFFFFF) + body
 
 
-def build_keys(pkeys):
-    """The privacy keys extension; empty without any."""
-    if not pkeys:
+def build_keys(pkeys, force=False):
+    """The privacy keys extension; empty without any, unless forced (zones
+    follow it)."""
+    if not pkeys and not force:
         return b""
     body = b"".join(struct.pack("<HBBBx5sx", ch, proto, alg, kid, key)
                     for ch, proto, alg, kid, key in pkeys)
@@ -695,8 +787,24 @@ def build_keys(pkeys):
                        zlib.crc32(body) & 0xFFFFFFFF) + body
 
 
+def build_zones(zones):
+    """The zones extension; empty without any."""
+    if not zones:
+        return b""
+    strings, recs, idx = bytearray(), bytearray(), bytearray()
+    for name, chans in zones:
+        recs += struct.pack("<IHH", len(strings), len(idx) // 2, len(chans))
+        strings += name + b"\0"
+        idx += b"".join(struct.pack("<H", c) for c in chans)
+    body = bytes(recs) + bytes(idx) + bytes(strings)
+    return struct.pack("<4sHHII", ZONE_MAGIC, ZONE_VERSION, len(zones),
+                       ZONE_HEADER_SIZE + len(body),
+                       zlib.crc32(body) & 0xFFFFFFFF) + body
+
+
 def build(lists):
-    channels, filter_names, ids, las, ranges, (dmr, keys, tgf, pkeys) = lists
+    channels, filter_names, ids, las, ranges, \
+        (dmr, keys, tgf, pkeys, zones) = lists
     strings, offsets = bytearray(), {}
 
     def ref(s):
@@ -729,9 +837,11 @@ def build(lists):
                          len(filter_names), len(ids), len(las), len(ranges),
                          0, str_at)
     image = header + rest
-    keys_ext = build_keys(pkeys)
-    # The keys follow the talkgroup filters, which follow the DMR extension:
-    # with keys, both are there, empty if need be
+    zone_ext = build_zones(zones)
+    keys_ext = build_keys(pkeys, force=bool(zone_ext))
+    # The zones follow the keys, which follow the talkgroup filters, which
+    # follow the DMR extension: with a later one, the earlier ones are
+    # there, empty if need be
     ext = build_dmr(dmr, keys, force=bool(keys_ext))
     if ext:
         image += b"\0" * (-len(image) % 4) + ext
@@ -742,6 +852,8 @@ def build(lists):
             image += b"\0" * (-len(image) % 4) + tgf_ext
             if keys_ext:
                 image += b"\0" * (-len(image) % 4) + keys_ext
+                if zone_ext:
+                    image += b"\0" * (-len(image) % 4) + zone_ext
     return image
 
 
@@ -795,8 +907,16 @@ def show(data):
                 extra += " control"
             if flags & TRAFFIC:
                 extra += " traffic"
+            if mode == OPMODES["OPMODE_DMR"] and rxt:
+                extra += f" CC{rxt - 1}"
             if mode == OPMODES["OPMODE_P25"] and (rxt or txt):
                 extra += f" TG {rxt | txt << 8} ID {tflags | ext << 8}"
+            if mode == OPMODES["OPMODE_P25"]:
+                v = (bw >> 1) | (flags >> 3) << 7
+                if v:
+                    extra += f" NAC {v - 1:03X}"
+                if tx != rx:
+                    extra += f" TX {tx / 1e6:.5f}"
         print(f"  {i + 1:3}. {s(name):16} {rx / 1e6:11.5f} "
               f"{MODE_NAMES.get(mode, mode)}{extra}")
     for i in range(nf):
@@ -892,6 +1012,27 @@ def show_keys(data, at, channel_names):
             struct.unpack_from("<H", key)[0]
         print(f"    {where}: {protos.get(proto, proto)} "
               f"{algs.get(alg, alg)} key ID {kid}, key {value}")
+    zat = at + ksize + (-ksize % 4)
+    if data[zat:zat + 4] == ZONE_MAGIC:
+        show_zones(data, zat, channel_names)
+
+
+def show_zones(data, at, channel_names):
+    _, ver, n, zsize, zcrc = struct.unpack_from("<4sHHII", data, at)
+    body = data[at + ZONE_HEADER_SIZE:at + zsize]
+    if ver != ZONE_VERSION or zlib.crc32(body) & 0xFFFFFFFF != zcrc:
+        print("  zones: damaged, not used")
+        return
+    total = sum(struct.unpack_from("<IHH", body, 8 * i)[2] for i in range(n))
+    names_at = 8 * n + 2 * total
+    print(f"  zones: {n}")
+    for i in range(n):
+        ref, first, count = struct.unpack_from("<IHH", body, 8 * i)
+        end = body.index(b"\0", names_at + ref)
+        chans = [struct.unpack_from("<H", body, 8 * n + 2 * (first + j))[0]
+                 for j in range(count)]
+        print(f"    {body[names_at + ref:end].decode()}: " + ", ".join(
+            f"{c + 1} {channel_names.get(c, '?')}" for c in chans))
 
 
 def main():

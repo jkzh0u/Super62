@@ -232,7 +232,25 @@ TEST_CASE("D-STAR receiver joins late: the header from the slow data",
     REQUIRE(h.headers.size() == 1);
     REQUIRE(h.late[0]);
     REQUIRE(std::string(h.headers[0].my) == "VE3LTE");
-    /* The frames after the first data sync */
-    REQUIRE(h.voice.size() == t.voice.size() - 1);
+    /* The frames after the second data sync: the first one alone could be
+     * noise, so the superframe after it is not played */
+    REQUIRE(h.voice.size() == t.voice.size() - 1 - (DSTAR_SUPERFRAME - 1));
     REQUIRE(h.ends == 1);
+}
+
+TEST_CASE("D-STAR receiver: noise alone plays nothing", "[dstar]")
+{
+    srand(5);
+    static struct dstarRx rx;
+    heard h;
+    dstarRx_init(&rx, onEvent, &h);
+    /* A minute of random bits: data syncs pass now and then, never two a
+     * superframe apart */
+    std::vector<uint8_t> bits(4800 * 60);
+    for (auto &b : bits)
+        b = (uint8_t)(rand() & 1);
+    auto s = modulate(bits, false, 1500.0f, 0.0f, 0.0);
+    dstarRx_process(&rx, s.data(), (unsigned)s.size());
+    REQUIRE(h.voice.empty());
+    REQUIRE(h.ends == 0);
 }

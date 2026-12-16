@@ -9,6 +9,7 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include <stdbool.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -61,6 +62,12 @@ size_t startupSound_render(uint8_t style, int16_t *out, size_t first,
  * preview in the menu.
  */
 void startupSound_play(uint8_t style, uint8_t quieter);
+
+/**
+ * As startupSound_play(), stopped early when stop() returns true (checked
+ * every 30 ms): a preview cut short by the next key. stop may be NULL.
+ */
+void startupSound_playUntil(uint8_t style, uint8_t quieter, bool (*stop)(void));
 
 #ifdef __cplusplus
 }

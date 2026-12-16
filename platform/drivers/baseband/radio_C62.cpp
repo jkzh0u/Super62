@@ -16,6 +16,7 @@
 #include <string>
 
 #include "drivers/baseband/BK4819.h"
+#include "core/tx_band.h"
 #ifdef CONFIG_BCAST_FM
 #include "drivers/I2C/i2c_bitbang.h"
 #endif
@@ -419,7 +420,8 @@ void radio_enableTx()
     //Before enable TX path delay to allow hardware to settle
     delayMs(5);
 
-    if (config->txFrequency < 136000000 || config->txFrequency > 600000000)
+    /* Only in the rated bands: receive goes wider (core/tx_band.h) */
+    if (!txBand_rated(config->txFrequency))
         return;
 
     bk4819_set_freq(&c62_bk4819, config->txFrequency);

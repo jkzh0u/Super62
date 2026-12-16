@@ -154,6 +154,15 @@ bool nxdnStatus_tgPasses(uint32_t tg);
 bool nxdnStatus_wanted(const struct nxdnCall *c);
 
 /**
+ * Talkgroup hold (a programmable key): only group calls to this talkgroup
+ * pass, until released. 0 releases it.
+ */
+void nxdnStatus_setHold(uint32_t tg);
+
+/** @return the talkgroup held, 0 if none */
+uint32_t nxdnStatus_hold(void);
+
+/**
  * @return the RAN shown + 1, 0 for any.
  */
 uint8_t nxdnStatus_ranFilter(void);

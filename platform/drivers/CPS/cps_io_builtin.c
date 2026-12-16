@@ -141,18 +141,33 @@ int cps_readChannel(channel_t *channel, uint16_t pos)
     return 0;
 }
 
+/* Banks: the list's zones (ZONE in a channel list) */
 int cps_readBankHeader(bankHdr_t *b_header, uint16_t pos)
 {
+#ifdef CONFIG_CHLIST
+    const char *name = chlist_zoneName(pos);
+    if (name == NULL || b_header == NULL)
+        return -1;
+    memset(b_header, 0, sizeof(*b_header));
+    strncpy(b_header->name, name, sizeof(b_header->name) - 1);
+    b_header->ch_count = (uint16_t)chlist_zoneSize(pos);
+    return 0;
+#else
     (void)b_header;
     (void)pos;
     return -1;
+#endif
 }
 
 int cps_readBankData(uint16_t bank_pos, uint16_t pos)
 {
+#ifdef CONFIG_CHLIST
+    return chlist_zoneChannel(bank_pos, pos);
+#else
     (void)bank_pos;
     (void)pos;
     return -1;
+#endif
 }
 
 int cps_writeContact(contact_t contact, uint16_t pos)

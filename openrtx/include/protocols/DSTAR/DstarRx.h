@@ -105,6 +105,8 @@ struct dstarRx {
     uint8_t sdHeader[45];
     unsigned sdHeaderLen;
     bool headerKnown; /**< A header given for this transmission */
+    bool probing;     /**< Locked on one data sync alone (joined late):
+                           silent until the next one confirms it */
 
     /* Statistics */
     uint32_t headers, headersBad, frames;

@@ -78,6 +78,11 @@ struct dmrCall {
     uint32_t src;       /**< Talking radio */
     bool encrypted;     /**< Privacy: PI header, EMB PI or options */
     bool lateEntry;     /**< Named by the embedded link control */
+    uint16_t embs;      /**< Voice EMBs heard in the call */
+    uint16_t embsPi;    /**< Of those, with the privacy (PI) bit set */
+    bool embLc;         /**< An embedded link control heard: embFid, embOpts */
+    uint8_t embFid;     /**< Its feature set ID */
+    uint8_t embOpts;    /**< Its service options */
 };
 
 enum dmrEventType {

@@ -143,6 +143,7 @@ static void voiceEvent(struct p25Link *l, const uint8_t *bits,
     ev.u.voice.soft = soft;
     ev.u.voice.index = index;
     ev.u.voice.encrypted = l->call.encKnown && l->call.encrypted;
+    ev.u.voice.encKnown = l->call.encKnown;
     emit(l, &ev);
 }
 
@@ -189,9 +190,15 @@ bool p25Link_parseLc(const uint8_t lc[9], struct p25Call *c)
     bool protectedLc = (lc[0] & 0x80) != 0;
     uint8_t mfid = lc[1];
 
-    /* An encrypted link control says nothing readable */
-    if (protectedLc)
+    /* An encrypted link control says nothing readable, but that the call
+     * is encrypted: its speech is too */
+    if (protectedLc) {
+        if (!c->encKnown || c->algId == P25_ALG_CLEAR) {
+            c->encKnown = true;
+            c->encrypted = true;
+        }
         return false;
+    }
     /* Standard formats, and Motorola's group call of a patch (the same
      * layout) */
     if (mfid != 0x00 && mfid != 0x01 && mfid != 0x90)

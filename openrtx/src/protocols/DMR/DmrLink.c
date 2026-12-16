@@ -224,6 +224,11 @@ static void namedCall(struct dmrLink *l, struct dmrLinkSlot *s, uint8_t slot,
         } else {
             c.encrypted = c.encrypted || o->encrypted;
             c.lateEntry = o->ids ? o->lateEntry : late;
+            c.embs = o->embs;
+            c.embsPi = o->embsPi;
+            c.embLc = o->embLc;
+            c.embFid = o->embFid;
+            c.embOpts = o->embOpts;
             s->call = c;
             callEvent(l, s, DMR_CALL_UPDATE);
             return;
@@ -450,6 +455,11 @@ static void embeddedBurst(struct dmrLink *l, const struct dmrBurst *b,
     s->lastActive = b->index;
     /* The privacy bit counts once seen in PI_EMBS EMBs in a row of the
      * call's colour code */
+    if (s->active) {
+        s->call.embs++;
+        if (pi)
+            s->call.embsPi++;
+    }
     if (s->active && cc == s->call.colourCode) {
         if (!pi)
             s->piCount = 0;
@@ -476,8 +486,14 @@ static void embeddedBurst(struct dmrLink *l, const struct dmrBurst *b,
         if (dmrFec_embeddedLcDecode(s->emb, lc)) {
             if (dmrAlias_isAlias(lc))
                 aliasLc(l, s, slot, lc);
-            else
+            else {
                 namedCall(l, s, slot, cc, lc, true);
+                if (s->active) {
+                    s->call.embLc = true;
+                    s->call.embFid = lc[1];
+                    s->call.embOpts = lc[2];
+                }
+            }
         }
     } else {
         s->embCount = 0;

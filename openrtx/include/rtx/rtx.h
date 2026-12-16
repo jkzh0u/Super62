@@ -120,6 +120,16 @@ void rtx_configure(const rtxStatus_t *cfg);
 rtxStatus_t rtx_getCurrentStatus();
 
 /**
+ * \brief Transmit Off (Settings) or the TX timeout: no transmitting now.
+ * Called by the modes on every pass, it also times the transmission and
+ * sets state.txTimedOut when PTT is held past Transmit > TX timeout.
+ *
+ * @param transmitting: the mode is transmitting now.
+ * @return true if the mode must not transmit.
+ */
+bool rtx_txBlocked(bool transmitting);
+
+/**
  * High-level code is in charge of calling this function periodically, since it
  * contains all the RTX management functionalities.
  */

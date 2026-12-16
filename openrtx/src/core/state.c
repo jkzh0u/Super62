@@ -79,10 +79,19 @@ static void state_sanitiseSettings(void)
         s->bootSound = 0;
     if (s->txTimeout > 5)
         s->txTimeout = 0;
+    s->txOff = (s->txOff != 0);
+    if (s->keypadLight > 2)
+        s->keypadLight = 0;
     s->keyBeep = (s->keyBeep != 0);
     if (s->lowBatPct > 50)
         s->lowBatPct = 0;
     s->bootMsg[sizeof(s->bootMsg) - 1] = '\0';
+    if (s->p1Short > P2_KEYS)
+        s->p1Short = 0;
+    if (s->p1Long > P2_KEYS)
+        s->p1Long = 0;
+    if (s->p2Long > P2_KEYS)
+        s->p2Long = 0;
     if (s->scanRangeStep > n_freq_steps)
         s->scanRangeStep = 0;
     s->dwEnabled = (s->dwEnabled != 0);
@@ -102,6 +111,7 @@ void state_init()
      */
     if (nvm_readSettings(&state.settings) < 0) {
         state.settings = default_settings;
+        settings_defaultKeys(&state.settings);
     }
 
 #ifdef CONFIG_P25_TX
@@ -152,6 +162,8 @@ void state_init()
     state.rtxStatus = RTX_OFF;
     state.emergency = false;
     state.txDisable = false;
+    state.txTimedOut = false;
+    state.dwOnB = false;
     state.step_index = 5; // Default frequency step 12.5kHz
 
     state_sanitiseSettings();
@@ -323,5 +335,6 @@ void state_task()
 void state_resetSettingsAndVfo()
 {
     state.settings = default_settings;
+    settings_defaultKeys(&state.settings);
     state.channel = cps_getDefaultChannel();
 }

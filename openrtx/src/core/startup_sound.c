@@ -153,6 +153,11 @@ size_t startupSound_render(uint8_t style, int16_t *out, size_t first,
 
 void startupSound_play(uint8_t style, uint8_t quieter)
 {
+    startupSound_playUntil(style, quieter, NULL);
+}
+
+void startupSound_playUntil(uint8_t style, uint8_t quieter, bool (*stop)(void))
+{
     static stream_sample_t buf[2 * 240]; /* Two halves of 30 ms */
     const size_t half = sizeof(buf) / sizeof(buf[0]) / 2;
     size_t total = startupSound_length(style);
@@ -177,6 +182,8 @@ void startupSound_play(uint8_t style, uint8_t quieter)
     outputStream_sync(stream, false);
     /* The sound, then two halves of silence so that all of it plays */
     for (size_t pos = 0; pos < total + 2 * half; pos += half) {
+        if (stop != NULL && stop())
+            break;
         stream_sample_t *out = outputStream_getIdleBuffer(stream);
         if (out == NULL)
             break;

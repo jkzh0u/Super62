@@ -108,6 +108,7 @@ struct p25Event {
             uint8_t index;       /**< In the superframe: 0 to 8 LDU1, 9 to
                                       17 LDU2 */
             bool encrypted;
+            bool encKnown;       /**< Whether it is encrypted is known */
         } voice;
         struct {
             const uint8_t *block; /**< P25_TSBK_BYTES, the CRC last */

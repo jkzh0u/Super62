@@ -1219,6 +1219,116 @@ TEST_CASE("DMR transmitter: a call the receiver decodes", "[dmr][tx]")
     REQUIRE(voice == 18);
 }
 
+TEST_CASE("DMR transmitter: an encrypted call is flagged as one",
+          "[dmr][tx]")
+{
+    /* A privacy call: the privacy option set and Motorola's FID (0x10), as
+     * a MOTOTRBO R7 sends one on a simplex channel */
+    struct dmrTxCall call = { true, 37270, 37271, true };
+    struct dmrMod mod;
+    dmrMod_init(&mod, 6000.0f);
+
+    std::vector<std::vector<uint8_t>> bursts;
+    uint8_t b[DMR_BURST_BITS], speech[216];
+    dmrTx_silence(speech);
+    for (int i = 0; i < 3; i++) {
+        dmrTx_lcBurst(b, 1, DMR_DT_VOICE_LC_HEADER, &call);
+        bursts.emplace_back(b, b + DMR_BURST_BITS);
+    }
+    for (int f = 0; f < 3; f++) {
+        for (unsigned n = 0; n < 6; n++) {
+            dmrTx_voiceBurst(b, 1, n, &call, speech);
+            bursts.emplace_back(b, b + DMR_BURST_BITS);
+        }
+    }
+    for (int i = 0; i < 2; i++) {
+        dmrTx_lcBurst(b, 1, DMR_DT_TERMINATOR_LC, &call);
+        bursts.emplace_back(b, b + DMR_BURST_BITS);
+    }
+    std::vector<int16_t> samples;
+    int16_t period[DMR_MOD_PERIOD_SAMPLES];
+    for (const auto &burst : bursts) {
+        dmrMod_period(&mod, burst.data(), period);
+        samples.insert(samples.end(), period, period + DMR_MOD_PERIOD_SAMPLES);
+    }
+    std::vector<uint8_t> none(DMR_BURST_BITS, 0);
+    for (int i = 0; i < 4; i++) {
+        dmrMod_period(&mod, none.data(), period);
+        samples.insert(samples.end(), period, period + DMR_MOD_PERIOD_SAMPLES);
+    }
+
+    Rx rx;
+    rx.run(samples);
+
+    dmrCall e = rx.ended();
+    REQUIRE(e.ids);
+    REQUIRE(e.dst == 37270);
+    REQUIRE(e.encrypted);
+    REQUIRE(e.fid == 0x10);
+    REQUIRE(e.embsPi == e.embs);
+    REQUIRE(e.embs > 0);
+
+    /* A clear call keeps the standard FID */
+    struct dmrTxCall clear = { true, 37270, 37271, false };
+    uint8_t lb[DMR_BURST_BITS];
+    dmrTx_lcBurst(lb, 1, DMR_DT_VOICE_LC_HEADER, &clear);
+    std::vector<int16_t> s2;
+    for (int i = 0; i < 3; i++) {
+        dmrMod_period(&mod, lb, period);
+        s2.insert(s2.end(), period, period + DMR_MOD_PERIOD_SAMPLES);
+    }
+    for (int f = 0; f < 2; f++)
+        for (unsigned n = 0; n < 6; n++) {
+            dmrTx_voiceBurst(b, 1, n, &clear, speech);
+            dmrMod_period(&mod, b, period);
+            s2.insert(s2.end(), period, period + DMR_MOD_PERIOD_SAMPLES);
+        }
+    dmrTx_lcBurst(lb, 1, DMR_DT_TERMINATOR_LC, &clear);
+    dmrMod_period(&mod, lb, period);
+    s2.insert(s2.end(), period, period + DMR_MOD_PERIOD_SAMPLES);
+    for (int i = 0; i < 4; i++) {
+        dmrMod_period(&mod, none.data(), period);
+        s2.insert(s2.end(), period, period + DMR_MOD_PERIOD_SAMPLES);
+    }
+    Rx rx2;
+    rx2.run(s2);
+    REQUIRE(rx2.ended().fid == 0);
+    REQUIRE_FALSE(rx2.ended().encrypted);
+
+    /* Basic Privacy, as an R7 sends it: private in the link control, the
+     * EMB's PI bit never set */
+    struct dmrTxCall bp = { true, 37270, 37271, true, true };
+    std::vector<int16_t> s3;
+    for (int i = 0; i < 3; i++) {
+        dmrTx_lcBurst(lb, 1, DMR_DT_VOICE_LC_HEADER, &bp);
+        dmrMod_period(&mod, lb, period);
+        s3.insert(s3.end(), period, period + DMR_MOD_PERIOD_SAMPLES);
+    }
+    for (int f = 0; f < 3; f++)
+        for (unsigned n = 0; n < 6; n++) {
+            dmrTx_voiceBurst(b, 1, n, &bp, speech);
+            dmrMod_period(&mod, b, period);
+            s3.insert(s3.end(), period, period + DMR_MOD_PERIOD_SAMPLES);
+        }
+    dmrTx_lcBurst(lb, 1, DMR_DT_TERMINATOR_LC, &bp);
+    dmrMod_period(&mod, lb, period);
+    s3.insert(s3.end(), period, period + DMR_MOD_PERIOD_SAMPLES);
+    for (int i = 0; i < 4; i++) {
+        dmrMod_period(&mod, none.data(), period);
+        s3.insert(s3.end(), period, period + DMR_MOD_PERIOD_SAMPLES);
+    }
+    Rx rx3;
+    rx3.run(s3);
+    dmrCall e3 = rx3.ended();
+    REQUIRE(e3.encrypted);
+    REQUIRE(e3.fid == 0x10);
+    REQUIRE(e3.options == DMR_OPT_PRIVACY);
+    REQUIRE(e3.embs > 0);
+    REQUIRE(e3.embsPi == 0);
+    REQUIRE(e3.embLc);
+    REQUIRE(e3.embFid == 0x10);
+}
+
 TEST_CASE("DMR Enhanced Privacy: RC4, the MI and the key", "[dmr][crypt]")
 {
     /* RC4 test vector: key "Key", "Plaintext" -> BBF316E8D940AF0AD3 */

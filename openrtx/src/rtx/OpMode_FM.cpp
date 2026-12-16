@@ -337,7 +337,12 @@ void OpMode_FM::update(rtxStatus_t *const status, const bool newCfg)
     keyed = voxUpdate(status, sqlOpen || bcastPlay) || ptt;
     #endif
 
-    if(keyed && (status->opStatus != TX) && (status->txDisable == 0))
+    // Transmit Off or the TX timeout, read here too: a missed RTX sync
+    // must not leave FM transmitting
+    bool txBlocked = (status->txDisable != 0)
+                     || rtx_txBlocked(status->opStatus == TX);
+
+    if(keyed && (status->opStatus != TX) && !txBlocked)
     {
         audioPath_release(rxAudioPath);
         audioOpen = false;
@@ -383,7 +388,9 @@ void OpMode_FM::update(rtxStatus_t *const status, const bool newCfg)
     }
     #endif
 
-    if(!keyed && (status->opStatus == TX))
+    // Let go, or the transmitter turned off while sending (Transmit > TX
+    // timeout)
+    if((!keyed || txBlocked) && (status->opStatus == TX))
     {
         #ifdef CONFIG_DTMF
         if(dtmfSending != 0)

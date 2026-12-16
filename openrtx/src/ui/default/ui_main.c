@@ -5,6 +5,7 @@
  */
 
 #include "interfaces/platform.h"
+#include "core/tx_band.h"
 #include "interfaces/cps_io.h"
 #include "interfaces/delays.h"
 #include <stdarg.h>
@@ -27,6 +28,15 @@ static uint16_t topFreeLeft, topFreeRight = CONFIG_SCREEN_WIDTH;
 #include "protocols/TETRA/TetraRoam.h"
 #include "protocols/TETRA/TetraActivity.h"
 #include "protocols/TETRA/TetraStatus.h"
+#ifdef CONFIG_DMR_RX
+#include "protocols/DMR/DmrStatus.h"
+#endif
+#ifdef CONFIG_NXDN_RX
+#include "protocols/NXDN/NxdnStatus.h"
+#endif
+#ifdef CONFIG_P25_RX
+#include "protocols/P25/P25Status.h"
+#endif
 #include "protocols/TETRA/TetraCallRec.h"
 #include "protocols/TETRA/TetraSpeech.h"
 #ifdef CONFIG_TETRA_CALLREC
@@ -195,6 +205,8 @@ static void _ui_print2(point_t pos, fontSize_t font, const char *a,
     int x = ((int)CONFIG_SCREEN_WIDTH - wa - wb) / 2;
 
     pos.x = (uint16_t)(x < 0 ? 0 : x);
+    if (ui_left)
+        pos.x = layout.horizontal_pad;
     gfx_print(pos, font, TEXT_ALIGN_LEFT, _ui_tetraColor(ca), "%s", a);
     pos.x += wa;
     gfx_print(pos, font, TEXT_ALIGN_LEFT, _ui_tetraColor(cb), "%s", b);
@@ -296,6 +308,7 @@ static void _ui_tetraFit(char *out, size_t len, fontSize_t font,
 
 #ifdef CONFIG_UI_STATUS_BAR
 static void _ui_frameNoteHeld(void);
+static void _ui_frameNoteZone(void);
 #endif
 
 /* Scrolling of a name too long for its room: still at the start, then a
@@ -362,6 +375,8 @@ static void _ui_tetraTopText(const char *prefix, const char *name,
                             || (color.b != 255));
     if (strcmp(prefix, "Hold ") == 0)
         _ui_frameNoteHeld();
+    if (strcmp(prefix, "Zone ") == 0)
+        _ui_frameNoteZone();
     return;
 #endif
     uint16_t room = (topFreeRight > topFreeLeft + 4)
@@ -543,6 +558,13 @@ static void _ui_tetraBigLine(point_t pos, fontSize_t largest,
     fontSize_t font = FONT_SIZE_8PT;
     uint16_t wp = 0, wt = 0;
     uint8_t height = 0;
+    const char *num = ui_bigNum;
+    ui_bigNum = NULL;
+    if (ui_left) {
+        room = CONFIG_SCREEN_WIDTH - 2 * layout.horizontal_pad;
+        if (num != NULL)
+            room -= _ui_tetraTextWidth(FONT_SIZE_6PT, num) + 11;
+    }
 
     for (size_t i = 0; i < sizeof(fonts) / sizeof(fonts[0]); i++) {
         if (fonts[i] > largest)
@@ -568,6 +590,11 @@ static void _ui_tetraBigLine(point_t pos, fontSize_t largest,
 
     int x = ((int)CONFIG_SCREEN_WIDTH - wp - wt) / 2;
     pos.x = (uint16_t)(x < 0 ? 0 : x);
+    if (ui_left) {
+        pos.x = layout.horizontal_pad;
+        if (num != NULL)
+            pos.x += _ui_numChip(pos, font, num);
+    }
     if (prefix != NULL)
         gfx_print(pos, font, TEXT_ALIGN_LEFT, _ui_tetraColor(cp), "%s",
                   prefix);
@@ -594,6 +621,13 @@ static void _ui_tetraBigLine(point_t pos, fontSize_t largest,
 #define TETRA_BIG_PREFIX "T "
 #endif
 
+/* The idle cell screen left its small line free (no frequency): the last
+ * call goes there, the talkgroup filter on line 1 (_ui_drawTetraMain) */
+static bool tetraLineFree;
+static bool tetraLineCall; /* The small line is the last call's */
+static bool tetraLineAtSmall; /* _ui_drawTetraLine1() draws it there */
+static uint16_t tetraLineY;
+
 /** The line below the station: grey, the frequency's last 2 digits small */
 static void _ui_tetraSmallLine(point_t pos, color_t color, const char *text)
 {
@@ -604,6 +638,15 @@ static void _ui_tetraSmallLine(point_t pos, color_t color, const char *text)
     gfx_print(pos, layout.line4_font, TEXT_ALIGN_CENTER, color, "%s", text);
 #endif
 }
+
+/* How far the idle screen's body sits lower, under the header (px) */
+#ifdef CONFIG_UI_STATUS_BAR
+/* Only under a header that shows something: no gap above the body */
+static bool tetraHdr = true;
+#define TETRA_BODY_DOWN (tetraHdr ? 10 : -4)
+#else
+#define TETRA_BODY_DOWN 0
+#endif
 
 static void _ui_drawTetraIdle(const struct tetraStatus *ts, bool memory)
 {
@@ -617,13 +660,22 @@ static void _ui_drawTetraIdle(const struct tetraStatus *ts, bool memory)
     big.y -= 6;
     small.y -= 3;
 #endif
+#ifdef CONFIG_UI_STATUS_BAR
+    /* Lower, under the header: less black at the bottom */
+    big.y += TETRA_BODY_DOWN;
+    small.y += TETRA_BODY_DOWN;
+    /* Line 1 is the filter's, the small line the last call's unless it
+     * says something else (scanning, the cell just left) */
+    tetraLineFree = true;
+    tetraLineCall = true;
+    tetraLineY = small.y;
+#endif
 
     snprintf(freqStr, sizeof(freqStr), "%lu.%05lu",
              (unsigned long)(freq / 1000000),
              (unsigned long)(freq % 1000000 / 10));
-    if (memory)
-        snprintf(channel, sizeof(channel), "Ch %u  ",
-                 last_state.channel_number);
+    /* The channel number is in the header */
+    (void)memory;
     uint16_t width = CONFIG_SCREEN_WIDTH - 2 * layout.horizontal_pad;
 
 #ifdef CONFIG_UI_STATUS_BAR
@@ -631,7 +683,9 @@ static void _ui_drawTetraIdle(const struct tetraStatus *ts, bool memory)
         _ui_framePill(UI_PILL_SCAN);
 #endif
     if (!ts->sync) {
-        // The channel being tried, by name if it is in the list
+        // The channel being tried, by name if it is in the list; no
+        // channel number, the radio is not on that channel
+        ui_bigNum = NULL;
         _ui_tetraBigLine(big, FONT_SIZE_16PT, TETRA_BIG_PREFIX, tetraMuted,
                          ts->searching ? "scanning" : "searching",
                          ts->searching ? tetraWarn : tetraMuted);
@@ -640,6 +694,12 @@ static void _ui_drawTetraIdle(const struct tetraStatus *ts, bool memory)
                           where, "");
         else
             snprintf(text, sizeof(text), "%s%s", channel, freqStr);
+#ifdef CONFIG_UI_STATUS_BAR
+        /* Not scanning: the last call below, not the frequency */
+        if (!ts->searching)
+            return;
+        tetraLineCall = false;
+#endif
         _ui_tetraSmallLine(small, tetraMuted, text);
         return;
     }
@@ -653,8 +713,10 @@ static void _ui_drawTetraIdle(const struct tetraStatus *ts, bool memory)
         _ui_formatDmo(text, sizeof(text), ts);
         _ui_tetraBigLine(big, FONT_SIZE_16PT, TETRA_BIG_PREFIX, tetraMuted,
                          text, tetraStation);
+#ifndef CONFIG_UI_STATUS_BAR
         snprintf(text, sizeof(text), "%s%s", channel, freqStr);
         _ui_tetraSmallLine(small, tetraMuted, text);
+#endif
         return;
     }
 
@@ -663,8 +725,10 @@ static void _ui_drawTetraIdle(const struct tetraStatus *ts, bool memory)
                  ts->colourCode);
         _ui_tetraBigLine(big, FONT_SIZE_16PT, TETRA_BIG_PREFIX, tetraMuted,
                          text, tetraStation);
+#ifndef CONFIG_UI_STATUS_BAR
         snprintf(text, sizeof(text), "%s%s", channel, freqStr);
         _ui_tetraSmallLine(small, tetraMuted, text);
+#endif
         return;
     }
 
@@ -690,11 +754,19 @@ static void _ui_drawTetraIdle(const struct tetraStatus *ts, bool memory)
 
     // Looking for a better signal (long 0), still on this cell meanwhile
     if (ts->searching && !moved) {
-        gfx_print(small, layout.line4_font, TEXT_ALIGN_CENTER, tetraWarn,
-                  "scanning");
+#ifdef CONFIG_UI_STATUS_BAR
+        tetraLineCall = false;
+#endif
+        _ui_tetraSmallLine(small, tetraWarn, "scanning");
         return;
     }
 
+#ifdef CONFIG_UI_STATUS_BAR
+    /* No frequency: the line is the last call's (_ui_drawTetraMain) */
+    if (!moved)
+        return;
+    tetraLineCall = false;
+#endif
     _ui_tetraSmallLine(small, tetraMuted, text);
 
     if (ts->airEncryption)
@@ -710,6 +782,7 @@ static void _ui_drawTetraIdle(const struct tetraStatus *ts, bool memory)
  */
 static void _ui_drawTetraInfo(bool memory)
 {
+    tetraLineFree = false;
     struct tetraStatus ts;
     tetra_getStatus(&ts);
 
@@ -861,7 +934,64 @@ static void _ui_drawTetraInfo(bool memory)
         return;
     }
 
+    static char num[8];
+    /* Scanning or searching: not on the channel, so no number */
+    if (memory && ui_left && ts.sync && !ts.searching) {
+        snprintf(num, sizeof(num), "%u", last_state.channel_number);
+        ui_bigNum = num;
+    }
     _ui_drawTetraIdle(&ts, memory);
+    ui_bigNum = NULL;
+#ifdef CONFIG_UI_STATUS_BAR
+    /* The detail line: the network, location area, cell load and
+     * neighbours on the left, the signal on the right */
+    {
+        char d[40] = "";
+        point_t pos = { layout.horizontal_pad, (uint16_t)(tetraLineY + 13) };
+        if (ts.sync && ts.dmo) {
+            snprintf(d, sizeof(d), "Direct mode");
+        } else if (ts.sync && ts.cell) {
+            static const char *const load[] = { "", "  low", "  med",
+                                                "  high" };
+            size_t n = (size_t)snprintf(d, sizeof(d), "%u-%u", ts.mcc,
+                                        ts.mnc);
+            if (n < sizeof(d))
+                n += (size_t)snprintf(d + n, sizeof(d) - n, "  CC %u",
+                                      ts.colourCode);
+            if (ts.load > 0 && ts.load < 4 && n < sizeof(d))
+                n += (size_t)snprintf(d + n, sizeof(d) - n, "%s",
+                                      load[ts.load]);
+            if (ts.nNeighbours > 0 && n < sizeof(d))
+                snprintf(d + n, sizeof(d) - n, "  %u nb", ts.nNeighbours);
+        }
+        if (d[0])
+            gfx_print(pos, FONT_SIZE_6PT, TEXT_ALIGN_LEFT,
+                      _ui_tetraColor(tetraMuted), "%s", d);
+    }
+#endif
+#ifdef CONFIG_UI_STATUS_BAR
+    /* The header: TETRA and the channel number, the talkgroup filter,
+     * the zone (_ui_mdHeader) */
+    {
+        char mode[20], filt[32] = "";
+        /* The mode is on the status bar; with text from the left the
+         * channel number is a chip by the big line */
+        if (memory && ui_left)
+            mode[0] = '\0';
+        else if (memory)
+            snprintf(mode, sizeof(mode), "Ch %u", last_state.channel_number);
+        else
+            mode[0] = '\0';
+        if (tetraIds_held() == 0 && tetraIds_filterCount() > 1) {
+            size_t f = tetraIds_selectedFilter();
+            if (f != 0 && f < tetraIds_filterCount()
+                && tetraIds_filterApplies(f))
+                snprintf(filt, sizeof(filt), "TG %s", tetraIds_filterName(f));
+        }
+        /* With the small line free the filter is on line 1 instead */
+        _ui_mdHeader(mode, tetraLineFree ? "" : filt);
+    }
+#endif
 }
 
 /**
@@ -980,6 +1110,18 @@ static void _ui_drawTetraLine1(ui_state_t *ui_state)
     }
 
     uint16_t width = CONFIG_SCREEN_WIDTH - 2 * layout.horizontal_pad;
+    if (!tetraShowSignal && tetraLineAtSmall) {
+        /* Nothing heard yet */
+        {
+            point_t at = layout.line1_pos;
+            if (ui_left)
+                at.x = layout.horizontal_pad;
+            gfx_print(at, layout.line1_font,
+                      ui_left ? TEXT_ALIGN_LEFT : TEXT_ALIGN_CENTER,
+                      _ui_tetraColor(tetraMuted), "No calls yet");
+        }
+        return;
+    }
     if (!tetraShowSignal) {
         /*
          * Nothing heard yet: what the radio hears, in words. No signal, a
@@ -1021,8 +1163,10 @@ static void _ui_drawTetraLine1(ui_state_t *ui_state)
             static const char *const words[3] = { "signal good", "signal fair",
                                                   "signal poor" };
             const color_t colors[3] = { tetraGood, tetraFair, tetraPoor };
-            _ui_print2(layout.line1_pos, layout.line1_font, "No calls, ",
-                       tetraMuted, words[level], colors[level]);
+            /* Nothing heard yet: line 1 stays clear (the bars show the
+             * signal) */
+            (void)words;
+            (void)colors;
         } else if (slevel >= 2) {
             char sig[16];
             snprintf(sig, sizeof(sig), "Signal S%u", slevel);
@@ -1062,7 +1206,59 @@ static void _ui_drawTetraLine1(ui_state_t *ui_state)
 static void _ui_drawTetraMain(ui_state_t *ui_state, bool memory)
 {
     _ui_drawTetraInfo(memory);
-    _ui_drawTetraLine1(ui_state);
+    /* Line 1 a little lower: room for the header above it */
+#if defined(CONFIG_UI_STATUS_BAR) && defined(CONFIG_CHLIST)
+    /* The header is empty on a channel (its number is by the name) with
+     * no zones and nothing held */
+    tetraHdr = !ui_left
+             || (last_state.ui_screen == MAIN_MEM && last_state.bank_enabled
+                 && chlist_zoneName(last_state.bank) != NULL);
+#endif
+    const int16_t down = tetraHdr ? 17 : 0;
+    layout.line1_pos.y = (uint16_t)(layout.line1_pos.y + down);
+    if (tetraLineFree) {
+        /* Above the cell: the last call, else "No calls yet" */
+        tetraLineAtSmall = true;
+        _ui_drawTetraLine1(ui_state);
+        tetraLineAtSmall = false;
+        /* Below it, where the frequency was: the talkgroup filter, else
+         * all talkgroups (not while that line says something else) */
+        if (tetraLineCall) {
+            char filt[32] = "";
+            color_t c = tetraMuted;
+            if (tetraIds_held() == 0 && tetraIds_filterCount() > 1) {
+                size_t f = tetraIds_selectedFilter();
+                if (f != 0 && f < tetraIds_filterCount()
+                    && tetraIds_filterApplies(f)) {
+                    snprintf(filt, sizeof(filt), "TG %s",
+                             tetraIds_filterName(f));
+                    c = (color_t){ 245, 181, 36, 255 };
+                }
+            }
+            if (tetraIds_held() != 0) {
+                /* Held: in place of the filter, pink as on the calls */
+                char name[24];
+                _ui_tetraSsiName(name, sizeof(name), tetraIds_held(),
+                                 _ui_tetraIsGroup(tetraIds_held()));
+                snprintf(filt, sizeof(filt), "Hold %s", name);
+                c = tetraHeld;
+                _ui_frameDropHeld();
+            } else if (filt[0] == '\0')
+                snprintf(filt, sizeof(filt), "All talkgroups");
+            size_t len = strlen(filt);
+            while (len > 0
+                   && _ui_tetraTextWidth(layout.line4_font, filt)
+                          > CONFIG_SCREEN_WIDTH - 2 * layout.horizontal_pad)
+                filt[--len] = '\0';
+            point_t pos = { layout.horizontal_pad, tetraLineY };
+            gfx_print(pos, layout.line4_font,
+                      ui_left ? TEXT_ALIGN_LEFT : TEXT_ALIGN_CENTER,
+                      _ui_tetraColor(c), "%s", filt);
+        }
+    } else {
+        _ui_drawTetraLine1(ui_state);
+    }
+    layout.line1_pos.y = (uint16_t)(layout.line1_pos.y - down);
 }
 
 #ifdef CONFIG_TETRA_CALLREC
@@ -2643,6 +2839,8 @@ static struct {
     char note[24];
     bool noteActive;
     bool noteHeld; /* A held talkgroup: its own colour */
+    bool noteZone; /* The zone memory mode is in: its own colour */
+    bool lock;     /* A privacy key applies: a padlock by the mode */
     const char *mode;
     bool keysSet;
     const char *green;
@@ -2691,12 +2889,53 @@ void _ui_frameNote(const char *text, bool active)
     snprintf(frame.note, sizeof(frame.note), "%s", text);
     frame.noteActive = active;
     frame.noteHeld = false;
+    frame.noteZone = false;
+}
+
+void _ui_frameDropHeld(void)
+{
+    if (frame.noteHeld) {
+        frame.note[0] = '\0';
+        frame.noteHeld = false;
+    }
+}
+
+bool _ui_heldText(char *buf, size_t len)
+{
+    uint32_t held = 0;
+    switch (last_state.channel.mode) {
+#ifdef CONFIG_DMR_RX
+        case OPMODE_DMR: held = dmrStatus_hold(); break;
+#endif
+#ifdef CONFIG_NXDN_RX
+        case OPMODE_NXDN: held = nxdnStatus_hold(); break;
+#endif
+#ifdef CONFIG_P25_RX
+        case OPMODE_P25: held = p25Status_hold(); break;
+#endif
+        default: break;
+    }
+    if (held == 0)
+        return false;
+    snprintf(buf, len, "Hold %lu", (unsigned long)held);
+    return true;
+}
+
+/** The status bar's note is the zone: its own colour */
+static void _ui_frameNoteZone(void)
+{
+    frame.noteZone = true;
 }
 
 /** The status bar's note is a held talkgroup: its own colour */
 static void _ui_frameNoteHeld(void)
 {
     frame.noteHeld = true;
+}
+
+void _ui_frameKeyed(void)
+{
+    frame.lock = true;
 }
 
 void _ui_frameMode(const char *name)
@@ -2944,9 +3183,10 @@ void _ui_drawStatusBar(ui_state_t *ui_state)
         { 90, 200, 250, 255 },  /* Call */
         { 245, 181, 36, 255 },  /* Scan */
         { 229, 72, 77, 255 },   /* TX */
+        { 110, 36, 40, 255 },   /* No TX */
     };
     static const char *const pillText[] = { "IDLE", "RX", "CALL", "SCAN",
-                                            "TX" };
+                                            "TX", "NO TX" };
     const fontSize_t font = FONT_SIZE_6PT;
     const uint16_t h = layout.top_h;
 
@@ -2962,7 +3202,7 @@ void _ui_drawStatusBar(ui_state_t *ui_state)
     corner.y = h - 1;
     gfx_setPixel(corner, barBg);
     point_t text = { 4, BAR_TEXT_Y };
-    color_t pf = (frame.pill == UI_PILL_TX) ? color_white : color_black;
+    color_t pf = (frame.pill >= UI_PILL_TX) ? color_white : color_black;
     gfx_print(text, font, TEXT_ALIGN_LEFT, pf, "%s", pt);
     /* Twice, a pixel apart: a little heavier than the other text */
     text.x++;
@@ -3007,16 +3247,32 @@ void _ui_drawStatusBar(ui_state_t *ui_state)
     int room = (int)right - 4 - (int)mp.x;
     uint16_t wm = _ui_frameTextWidth(font, mode);
     uint16_t wn = _ui_frameTextWidth(font, frame.note);
-    bool both = (frame.note[0] == '\0') || ((int)(wm + 5 + wn) <= room);
-    if (both) {
+    /* The mode (or the screen's title) next to the tag; the note after it
+     * in what is left */
+    (void)wn;
+    {
         gfx_print(mp, font, TEXT_ALIGN_LEFT, barText, "%s", mode);
         mp.x += wm + 5;
         room -= wm + 5;
+    }
+    if (frame.lock && room > 12) {
+        /* A padlock, 9 x 10, amber, on the text's baseline */
+        static const color_t lockAmber = { 255, 191, 0, 255 };
+        uint16_t x = mp.x, y = mp.y;
+        gfx_drawRect((point_t){ (uint16_t)(x + 2), (uint16_t)(y - 10) }, 5,
+                     5, lockAmber, false);
+        gfx_drawRect((point_t){ (uint16_t)(x + 3), (uint16_t)(y - 9) }, 3, 4,
+                     lockAmber, false);
+        gfx_drawRect((point_t){ x, (uint16_t)(y - 5) }, 9, 6, lockAmber,
+                     true);
+        mp.x += 14;
+        room -= 14;
     }
     if (frame.note[0] != '\0') {
         static const color_t noteActive = { 245, 181, 36, 255 };
         static const color_t noteMuted = { 160, 160, 168, 255 };
         static const color_t noteHeld = { 255, 80, 170, 255 }; /* Pink */
+        static const color_t noteZone = { 90, 200, 255, 255 }; /* Cyan */
         char note[sizeof(frame.note)];
         snprintf(note, sizeof(note), "%s", frame.note);
         /* Short of room the prefix goes first ("Hold ", "TG "): the colour
@@ -3028,6 +3284,7 @@ void _ui_drawStatusBar(ui_state_t *ui_state)
         _ui_scrollFit(shown, sizeof(shown), font,
                       (uint16_t)(room > 0 ? room : 0), "", note, "");
         color_t c = frame.noteHeld ? noteHeld
+                  : frame.noteZone ? noteZone
                   : frame.noteActive ? noteActive : noteMuted;
         if (room > 0 && shown[0] != '\0')
             gfx_print(mp, font, TEXT_ALIGN_LEFT, c, "%s", shown);
@@ -3104,6 +3361,16 @@ void _ui_frameDraw(ui_state_t *ui_state)
     /* What the radio does, from what the body told and what is known */
     if (rtx.opStatus == TX)
         frame.pill = UI_PILL_TX;
+    /* PTT held on a channel, or at a moment, the radio may not transmit */
+    else if (platform_getPttStatus()
+             && (last_state.channel.rx_only || last_state.txDisable
+                 || last_state.txTimedOut || last_state.settings.txOff
+                 || !txBand_rated(last_state.channel.tx_frequency)
+#ifdef CONFIG_SCAN
+                 || (last_state.watchHz != 0 && !last_state.watchTxOk)
+#endif
+                 ))
+        frame.pill = UI_PILL_NOTX;
 #ifdef CONFIG_SCAN
     if (ui_state->scan_on)
         _ui_framePill(UI_PILL_SCAN);
@@ -3281,6 +3548,23 @@ void _ui_drawCallCard(const struct uiCallCard *c)
 #endif
 
 #ifdef CONFIG_UI_STATUS_BAR
+/** The splash's badge, its top left at x, y, each pixel scale wide */
+void _ui_drawBadge(uint16_t bx, uint16_t by, uint16_t scale)
+{
+    for (uint16_t y = 0; y < SPLASH_BADGE_SIZE; y++) {
+        for (uint16_t x = 0; x < SPLASH_BADGE_SIZE; x++) {
+            uint8_t i = splashBadge[y][x];
+            if (i == 0)
+                continue;
+            color_t c = { splashBadgePalette[i][0], splashBadgePalette[i][1],
+                          splashBadgePalette[i][2], 255 };
+            point_t px = { (uint16_t)(bx + x * scale),
+                           (uint16_t)(by + y * scale) };
+            gfx_drawRect(px, scale, scale, c, true);
+        }
+    }
+}
+
 /* The radio's start screen: the badge on the left, the name, website and
  * author on the right, the version at the bottom */
 void _ui_drawSplash(void)
@@ -3296,18 +3580,7 @@ void _ui_drawSplash(void)
     const uint16_t side = SPLASH_BADGE_SIZE * scale;
     const uint16_t bx = 4;
     const uint16_t by = (uint16_t)((UI_FOOTER_Y - side) / 2);
-    for (uint16_t y = 0; y < SPLASH_BADGE_SIZE; y++) {
-        for (uint16_t x = 0; x < SPLASH_BADGE_SIZE; x++) {
-            uint8_t i = splashBadge[y][x];
-            if (i == 0)
-                continue;
-            color_t c = { splashBadgePalette[i][0], splashBadgePalette[i][1],
-                          splashBadgePalette[i][2], 255 };
-            point_t px = { (uint16_t)(bx + x * scale),
-                           (uint16_t)(by + y * scale) };
-            gfx_drawRect(px, scale, scale, c, true);
-        }
-    }
+    _ui_drawBadge(bx, by, scale);
 
     /* On the right, each in the largest font that fits: "Super" red, "62"
      * white, a rule, the website and the name */
@@ -3573,7 +3846,9 @@ void _ui_drawMainTop(ui_state_t * ui_state)
         _ui_tetraSsiName(tgName, sizeof(tgName), tetraIds_held(),
                          _ui_tetraIsGroup(tetraIds_held()));
     } else if ((last_state.channel.mode == OPMODE_TETRA)
-               && (tetraIds_filterCount() > 1)) {
+               && (tetraIds_filterCount() > 1)
+               && (last_state.ui_screen != MAIN_MEM)
+               && (last_state.ui_screen != MAIN_VFO)) {
         size_t filter = tetraIds_selectedFilter();
         /* One of only NXDN or P25 talkgroups lets everything through here */
         if (filter < tetraIds_filterCount()
@@ -3585,9 +3860,12 @@ void _ui_drawMainTop(ui_state_t * ui_state)
             tgColor = color_white;
     }
 #ifdef CONFIG_CHLIST
-    /* N and P mode: the talkgroup filter, when one holds their talkgroups */
+    /* N and P mode: the talkgroup filter, when one holds their talkgroups;
+     * on the idle main screens it is in the header (_ui_tgFilterText) */
     if ((last_state.channel.mode == OPMODE_NXDN
          || last_state.channel.mode == OPMODE_P25)
+        && last_state.ui_screen != MAIN_MEM
+        && last_state.ui_screen != MAIN_VFO
         && tetraIds_selectedFilter() < tetraIds_filterCount()) {
         size_t filter = tetraIds_selectedFilter();
         uint32_t m = (last_state.channel.mode == OPMODE_NXDN)
@@ -3604,6 +3882,30 @@ void _ui_drawMainTop(ui_state_t * ui_state)
     topFreeRight = right;
 
 #ifdef CONFIG_TETRA
+    /* D, N and P mode: a held talkgroup, in its own colour */
+    {
+        uint32_t held = 0;
+        switch (last_state.channel.mode) {
+#ifdef CONFIG_DMR_RX
+            case OPMODE_DMR: held = dmrStatus_hold(); break;
+#endif
+#ifdef CONFIG_NXDN_RX
+            case OPMODE_NXDN: held = nxdnStatus_hold(); break;
+#endif
+#ifdef CONFIG_P25_RX
+            case OPMODE_P25: held = p25Status_hold(); break;
+#endif
+            default: break;
+        }
+        if (held != 0) {
+            tgPrefix = "Hold ";
+            snprintf(tgName, sizeof(tgName), "%lu", (unsigned long)held);
+            tgColor = tetraHeld;
+        }
+    }
+#ifdef CONFIG_CHLIST
+    /* The zone: in the header row (_ui_mdHeader), not here */
+#endif
     if (tgPrefix != NULL)
         _ui_tetraTopText(tgPrefix, tgName, tgColor);
 #endif
@@ -3611,6 +3913,24 @@ void _ui_drawMainTop(ui_state_t * ui_state)
     if (ui_state->input_locked == true)
       gfx_drawSymbol(layout.top_pos, layout.top_symbol_size, TEXT_ALIGN_LEFT,
                      color_white, SYMBOL_LOCK);
+#endif
+}
+
+void _ui_tgFilterText(char *buf, size_t len)
+{
+    buf[0] = '\0';
+#if defined(CONFIG_TETRA) && defined(CONFIG_CHLIST)
+    if ((last_state.channel.mode != OPMODE_NXDN
+         && last_state.channel.mode != OPMODE_P25)
+        || tetraIds_selectedFilter() >= tetraIds_filterCount())
+        return;
+    size_t filter = tetraIds_selectedFilter();
+    uint32_t m = (last_state.channel.mode == OPMODE_NXDN) ? CHLIST_NXDN_NAME
+                                                          : CHLIST_P25_NAME;
+    if (filter != 0 && chlist_filterUsed(m, filter))
+        snprintf(buf, len, "TG %s", tetraIds_filterName(filter));
+#else
+    (void)len;
 #endif
 }
 
@@ -4000,7 +4320,34 @@ static void _ui_mainFrame(ui_state_t *ui_state, bool memory)
 #endif
 }
 
+/*
+ * The main screens' body from the top, under the status bar (or the header),
+ * as the call and transmit screens: their lines moved up this far (px)
+ */
+#ifdef CONFIG_UI_STATUS_BAR
+#define UI_BODY_UP 13
+#else
+#define UI_BODY_UP 0
+#endif
+static void _ui_bodyUp(int dir)
+{
+    layout.line1_pos.y = (uint16_t)(layout.line1_pos.y - dir * UI_BODY_UP);
+    layout.line2_pos.y = (uint16_t)(layout.line2_pos.y - dir * UI_BODY_UP);
+    layout.line3_pos.y = (uint16_t)(layout.line3_pos.y - dir * UI_BODY_UP);
+    layout.line3_large_pos.y = (uint16_t)(layout.line3_large_pos.y
+                                          - dir * UI_BODY_UP);
+    layout.line4_pos.y = (uint16_t)(layout.line4_pos.y - dir * UI_BODY_UP);
+}
+
+static void _ui_drawMainVFOBody(ui_state_t* ui_state);
 void _ui_drawMainVFO(ui_state_t* ui_state)
+{
+    _ui_bodyUp(1);
+    _ui_drawMainVFOBody(ui_state);
+    _ui_bodyUp(-1);
+}
+
+static void _ui_drawMainVFOBody(ui_state_t* ui_state)
 {
     gfx_clearScreen();
     #ifdef CONFIG_TETRA
@@ -4145,7 +4492,15 @@ static void _ui_drawChannelEntry(const ui_state_t *ui_state)
               TEXT_ALIGN_CENTER, yellow_fab413, "Ch %u", ui_state->ch_entry);
 }
 
+static void _ui_drawMainMEMBody(ui_state_t* ui_state);
 void _ui_drawMainMEM(ui_state_t* ui_state)
+{
+    _ui_bodyUp(1);
+    _ui_drawMainMEMBody(ui_state);
+    _ui_bodyUp(-1);
+}
+
+static void _ui_drawMainMEMBody(ui_state_t* ui_state)
 {
     gfx_clearScreen();
     #ifdef CONFIG_TETRA

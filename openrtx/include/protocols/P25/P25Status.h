@@ -160,6 +160,15 @@ bool p25Status_tgPasses(uint32_t tg);
 /** @return whether a call is shown, by the settings */
 bool p25Status_wanted(const struct p25Call *c);
 
+/**
+ * Talkgroup hold (a programmable key): only group calls to this talkgroup
+ * pass, until released. 0 releases it.
+ */
+void p25Status_setHold(uint32_t tg);
+
+/** @return the talkgroup held, 0 if none */
+uint32_t p25Status_hold(void);
+
 /** @return whether trunked calls are followed */
 bool p25Status_follow(void);
 

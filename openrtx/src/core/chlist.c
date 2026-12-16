@@ -24,6 +24,9 @@
 #define KEYS_HEADER_SIZE 16
 #define KEYS_VERSION 1
 #define KEYS_SIZE 12
+#define ZONE_HEADER_SIZE 16
+#define ZONE_VERSION 1
+#define ZONE_SIZE 8
 
 /* The image in use, NULL if none */
 static const uint8_t *img;
@@ -36,6 +39,8 @@ static const uint8_t *tgfImg;  /* The talkgroup filters, NULL if none */
 static uint16_t nTgf;
 static const uint8_t *keysImg; /* The privacy keys, NULL if none */
 static uint16_t nKeys;
+static const uint8_t *zoneImg; /* The zones, NULL if none */
+static uint16_t nZones, nZoneIdx;
 
 static uint16_t rd16(const uint8_t *p)
 {
@@ -179,6 +184,48 @@ static void openKeys(const uint8_t *ext, size_t room)
     nKeys = n;
 }
 
+/**
+ * Use the zones after the privacy keys, if valid ones are there.
+ *
+ * @param ext: where they would start.
+ * @param room: bytes readable from ext.
+ */
+static void openZones(const uint8_t *ext, size_t room)
+{
+    zoneImg = NULL;
+    nZones = nZoneIdx = 0;
+    if (room < ZONE_HEADER_SIZE || memcmp(ext, "ZONE", 4) != 0
+        || rd16(ext + 4) != ZONE_VERSION)
+        return;
+    uint16_t n = rd16(ext + 6);
+    uint32_t size = rd32(ext + 8);
+    if (size > room || size < ZONE_HEADER_SIZE + (uint32_t)n * ZONE_SIZE
+        || ext[size - 1] != '\0')
+        return;
+    if (chlist_crc32(ext + ZONE_HEADER_SIZE, size - ZONE_HEADER_SIZE)
+        != rd32(ext + 12))
+        return;
+    /* Channel indexes after the records, names after them */
+    uint32_t total = 0;
+    for (unsigned i = 0; i < n; i++) {
+        const uint8_t *r = ext + ZONE_HEADER_SIZE + i * ZONE_SIZE;
+        if (rd16(r + 4) != total)
+            return;
+        total += rd16(r + 6);
+    }
+    uint32_t namesAt = ZONE_HEADER_SIZE + (uint32_t)n * ZONE_SIZE + 2 * total;
+    if (namesAt >= size)
+        return;
+    for (unsigned i = 0; i < n; i++) {
+        uint32_t ref = rd32(ext + ZONE_HEADER_SIZE + i * ZONE_SIZE);
+        if (namesAt + ref >= size)
+            return;
+    }
+    zoneImg = ext;
+    nZones = n;
+    nZoneIdx = (uint16_t)total;
+}
+
 int chlist_open(const void *image, size_t maxSize)
 {
     const uint8_t *p = image;
@@ -260,6 +307,12 @@ int chlist_open(const void *image, size_t maxSize)
             uint32_t keysAt = tgfAt + ((rd32(tgfImg + 8) + 3u) & ~3u);
             if (keysAt < maxSize)
                 openKeys(p + keysAt, maxSize - keysAt);
+            if (keysImg != NULL) {
+                /* The zones follow the keys */
+                uint32_t zoneAt = keysAt + ((rd32(keysImg + 8) + 3u) & ~3u);
+                if (zoneAt < maxSize)
+                    openZones(p + zoneAt, maxSize - zoneAt);
+            }
         }
     }
 
@@ -276,6 +329,8 @@ void chlist_close(void)
     nTgf = 0;
     keysImg = NULL;
     nKeys = 0;
+    zoneImg = NULL;
+    nZones = nZoneIdx = 0;
 }
 
 bool chlist_valid(void)
@@ -347,6 +402,24 @@ bool chlist_p25ChannelTx(const char *name, uint32_t hz, uint16_t *tg,
             return false;
         *tg = t;
         *id = (uint32_t)c.toneFlags | ((uint32_t)c.spare << 8);
+        return true;
+    }
+    return false;
+}
+
+bool chlist_p25ChannelNac(const char *name, uint32_t hz, uint16_t *nac)
+{
+    if (name == NULL || name[0] == '\0')
+        return false;
+    for (size_t i = 0; i < nChannels; i++) {
+        struct chlistChannel c;
+        if (!chlist_channel(i, &c) || c.mode != CHLIST_MODE_P25 || c.rxHz != hz
+            || strncmp(c.name, name, CHLIST_NAME_CMP) != 0)
+            continue;
+        uint16_t v = (uint16_t)((c.bandwidth >> 1) | ((c.flags >> 3) << 7));
+        if (v == 0)
+            return false;
+        *nac = (uint16_t)(v - 1);
         return true;
     }
     return false;
@@ -586,4 +659,36 @@ int chlist_find(const char *name, size_t nameSize, uint8_t mode)
             return (int)i;
     }
     return -1;
+}
+
+size_t chlist_zoneCount(void)
+{
+    return (img != NULL && zoneImg != NULL) ? nZones : 0;
+}
+
+const char *chlist_zoneName(size_t z)
+{
+    if (z >= chlist_zoneCount())
+        return NULL;
+    uint32_t namesAt = ZONE_HEADER_SIZE + (uint32_t)nZones * ZONE_SIZE
+                     + 2u * nZoneIdx;
+    return (const char *)zoneImg + namesAt
+           + rd32(zoneImg + ZONE_HEADER_SIZE + z * ZONE_SIZE);
+}
+
+size_t chlist_zoneSize(size_t z)
+{
+    if (z >= chlist_zoneCount())
+        return 0;
+    return rd16(zoneImg + ZONE_HEADER_SIZE + z * ZONE_SIZE + 6);
+}
+
+int chlist_zoneChannel(size_t z, size_t i)
+{
+    if (i >= chlist_zoneSize(z))
+        return -1;
+    uint16_t first = rd16(zoneImg + ZONE_HEADER_SIZE + z * ZONE_SIZE + 4);
+    uint16_t c = rd16(zoneImg + ZONE_HEADER_SIZE + (uint32_t)nZones * ZONE_SIZE
+                      + 2u * (first + i));
+    return (c < nChannels) ? c : -1;
 }

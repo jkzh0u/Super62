@@ -324,28 +324,28 @@ static int16_t permitSound[LOCAL_MAX_SAMPLES]
 static int16_t permitSound[LOCAL_MAX_SAMPLES];
 #endif
 
-static void playLocal(size_t n, uint8_t quieter);
+static void playLocal(size_t n, uint8_t quieter, bool (*stop)(void));
 
 void talkPermit_playLocal(uint8_t style)
 {
     size_t n = talkPermit_render(style, permitSound, TALK_PERMIT_MAX_SAMPLES);
-    playLocal(n, 0);
+    playLocal(n, 0, NULL);
 }
 
-void talkPermit_preview(uint8_t style)
+void talkPermit_preview(uint8_t style, bool (*stop)(void))
 {
     size_t n = talkPermit_render(style, permitSound, TALK_PERMIT_MAX_SAMPLES);
-    playLocal(n, 2);
+    playLocal(n, 2, stop);
 }
 
-void rogerBeep_preview(uint8_t style)
+void rogerBeep_preview(uint8_t style, bool (*stop)(void))
 {
     size_t n = rogerBeep_render(style, permitSound, LOCAL_MAX_SAMPLES);
-    playLocal(n, 2);
+    playLocal(n, 2, stop);
 }
 
 /** Play the first n samples of permitSound, quieter by halvings */
-static void playLocal(size_t n, uint8_t quieter)
+static void playLocal(size_t n, uint8_t quieter, bool (*stop)(void))
 {
     static stream_sample_t buf[2 * 240]; /* Two halves of 30 ms */
     const size_t half = sizeof(buf) / sizeof(buf[0]) / 2;
@@ -368,6 +368,8 @@ static void playLocal(size_t n, uint8_t quieter)
     outputStream_sync(stream, false);
     /* The sound, then two halves of silence so that all of it plays */
     for (size_t pos = 0; pos < n + 2 * half; pos += half) {
+        if (stop != NULL && stop())
+            break;
         stream_sample_t *out = outputStream_getIdleBuffer(stream);
         if (out == NULL)
             break;

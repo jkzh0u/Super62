@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+#include "core/state.h"
 #include <zephyr/drivers/display.h>
 #include <zephyr/drivers/pwm.h>
 #include <zephyr/drivers/gpio.h>
@@ -102,6 +103,43 @@ void display_render(void *fb)
     display_write(displayDev, 0, 0, &displayBufDesc, shadowBuffer);
 }
 
+/*
+ * The keypad light is a plain GPIO: dimmed in software, a pulse every
+ * KEYPAD_PERIOD_US (one timer lights it, another darkens it after the duty)
+ */
+#define KEYPAD_PERIOD_US 4000
+static uint32_t keypadOnUs;
+
+static void keypadOff(struct k_timer *t)
+{
+    (void)t;
+    gpio_pin_set_dt(&led_keyboard, 0);
+}
+K_TIMER_DEFINE(keypadOffTimer, keypadOff, NULL);
+
+static void keypadOn(struct k_timer *t)
+{
+    (void)t;
+    gpio_pin_set_dt(&led_keyboard, 1);
+    k_timer_start(&keypadOffTimer, K_USEC(keypadOnUs), K_NO_WAIT);
+}
+K_TIMER_DEFINE(keypadOnTimer, keypadOn, NULL);
+
+/** Keypad light, 0 to 100 % of the time lit */
+static void keypad_setLevel(uint32_t pct)
+{
+    k_timer_stop(&keypadOnTimer);
+    k_timer_stop(&keypadOffTimer);
+    if (pct == 0 || pct >= 100) {
+        gpio_pin_set_dt(&led_keyboard, pct >= 100 ? 1 : 0);
+        return;
+    }
+    keypadOnUs = KEYPAD_PERIOD_US * pct / 100;
+    if (keypadOnUs < 100)
+        keypadOnUs = 100;
+    k_timer_start(&keypadOnTimer, K_NO_WAIT, K_USEC(KEYPAD_PERIOD_US));
+}
+
 void display_setBacklightLevel(uint8_t level)
 {
     if (level > 100)
@@ -125,6 +163,9 @@ void display_setBacklightLevel(uint8_t level)
         LOG_ERR("Failed to set display PWM: %d", ret);
     }
 
-    // The keypad is lit with the screen, and dark when it sleeps
-    gpio_pin_set_dt(&led_keyboard, level > 0 ? 1 : 0);
+    // The keypad: as Settings > Display > Keypad light says
+    keypad_setLevel(level == 0 ? 0 :
+                    state.settings.keypadLight == 2 ? 0 :
+                    state.settings.keypadLight == 1 ? 100 :
+                    adjusted_brightness_percent);
 }

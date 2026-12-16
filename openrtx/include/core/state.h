@@ -52,6 +52,8 @@ typedef struct {
     bool backup_eflash;
     bool restore_eflash;
     bool txDisable;
+    bool txTimedOut;
+    bool dwOnB;          // Dual-Watch: B (Watch freq) is the main side /**< Transmit > TX timeout passed: off until PTT lets go */
     uint8_t step_index;
 #ifdef CONFIG_SCAN
     // Dual-Watch (core/scan_watch.h): while not 0, the radio is on this

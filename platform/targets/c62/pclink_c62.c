@@ -55,12 +55,14 @@
 #include <stdio.h>
 #include <string.h>
 #include "interfaces/delays.h"
+#include "interfaces/platform.h"
 #include "core/state.h"
 #include "rtx/rtx.h"
 #include "core/chlist.h"
 #include "core/utils.h"
 #ifdef C62_PCLINK_CMD
 #include "core/ui.h"
+#include "ui/ui_default.h"
 #endif
 #ifdef CONFIG_TETRA
 #include "protocols/TETRA/TetraStatus.h"
@@ -577,6 +579,8 @@ static void infoPacket(long long now)
             field("inv", "%d", dmr.inverted);
             field("good", "%lu", (unsigned long)dmr.goodBursts);
             field("bad", "%lu", (unsigned long)dmr.badBursts);
+            if (dmrStatus_hold() != 0)
+                field("hold", "%lu", (unsigned long)dmrStatus_hold());
             break;
 #endif
 #ifdef CONFIG_NXDN_RX
@@ -586,6 +590,8 @@ static void infoPacket(long long now)
             field("inv", "%d", nxdn.inverted);
             field("good", "%lu", (unsigned long)nxdn.goodFrames);
             field("bad", "%lu", (unsigned long)nxdn.badFrames);
+            if (nxdnStatus_hold() != 0)
+                field("hold", "%lu", (unsigned long)nxdnStatus_hold());
             break;
 #endif
 #ifdef CONFIG_P25_RX
@@ -595,6 +601,8 @@ static void infoPacket(long long now)
             field("inv", "%d", p25.inverted);
             field("good", "%lu", (unsigned long)p25.goodFrames);
             field("bad", "%lu", (unsigned long)p25.badFrames);
+            if (p25Status_hold() != 0)
+                field("hold", "%lu", (unsigned long)p25Status_hold());
             break;
 #endif
         default:
@@ -671,6 +679,11 @@ static bool statusPacket(long long now)
     if (memory)
         field("cn", "%u", (unsigned)state.channel_number);
     field("tx", "%d", rtx.opStatus == TX);
+    /* PTT held where the radio may not transmit: NO TX on the screen */
+    if (rtx.opStatus != TX && platform_getPttStatus()
+        && (state.channel.rx_only || state.txDisable || state.txTimedOut
+            || state.settings.txOff))
+        field("ntx", "1");
 #ifdef CONFIG_BCAST_FM
     /* Broadcast FM playing: its sound is not sent (pclink_pushSample()) */
     if (bcast_playing())
@@ -679,6 +692,16 @@ static bool statusPacket(long long now)
     field("ad", "%lu", (unsigned long)ringDropped);
     /* Memory mode or VFO, for the page's copy of the screen */
     field("vm", "%d", state.settings.memChannel != 0);
+#ifdef CONFIG_CHLIST
+    /* Memory mode in a zone: its name */
+    if (state.bank_enabled && chlist_zoneName(state.bank) != NULL)
+        name("zn", chlist_zoneName(state.bank));
+    else if (chlist_zoneCount() > 0)
+        name("zn", "-");
+    if (ui_zonePlaceShown[0] != '\0')
+        name("zp", ui_zonePlaceShown);
+#endif
+    field("key", "%d", ui_keyedShown ? 1 : 0);
 
     /* What the FM and M17 screens show on line 1 (_ui_drawFmInfo()) */
     if (mode == OPMODE_FM || mode == OPMODE_M17) {
@@ -704,6 +727,9 @@ static bool statusPacket(long long now)
              * then may the radio answer on it (threads.c) */
             if (state.watchHz != 0 && state.watchTxOk)
                 field("wf", "%lu", (unsigned long)state.watchHz);
+            /* B the main side (Dual-Watch A/B), and tuned to it now */
+            if (state.dwOnB)
+                field("dwb", "%u", state.watchHz != 0 ? 2u : 1u);
 #endif
         }
     }
