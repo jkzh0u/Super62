@@ -47,8 +47,11 @@ openrtx/include/protocols/TETRA/TetraIds.h:
                                                    # P25_PRIORITY(n) | TF(ID)
     KEY(NXDN, SCRAMBLER, key_id, key)              # a privacy key for every
     KEY(DMR, BP, 0, index, "Name")                 # channel, or the channels
-                                                   # named ("GO*": every one
-                                                   # whose name starts GO)
+    KEY(TETRA, TEA1, 0, 00112233445566778899)      # named ("GO*": every one
+                                                   # whose name starts GO).
+                                                   # TEA1/TEA2/TEA3 take a
+                                                   # TETRA key of 20 hex
+                                                   # digits (80 bits)
 
 with C comments. CPS_CHANNEL channels are receive only, 25 kHz, without
 tones. FM_CHANNEL is an FM channel with all its settings: tx_hz the
@@ -172,7 +175,7 @@ TGF_HEADER_SIZE = 16
 DMR_KEY_ID = 1
 # Privacy keys: an extension after the talkgroup filters (core/chlist.h)
 KEYS_MAGIC = b"KEYS"
-KEYS_VERSION = 1
+KEYS_VERSION = 2
 KEYS_HEADER_SIZE = 16
 KEY_EVERY = 0xFFFF
 # Zones: an extension after the privacy keys (core/chlist.h)
@@ -181,9 +184,12 @@ ZONE_VERSION = 1
 ZONE_HEADER_SIZE = 16
 MAX_ZONES = 64
 # enum keyringProto and enum keyringAlg (core/keyring.h)
-KEY_PROTOS = {"DMR": 0, "NXDN": 1}
-KEY_PROTO_MODES = {"DMR": OPMODES["OPMODE_DMR"], "NXDN": OPMODES["OPMODE_NXDN"]}
-KEY_ALGS = {"SCRAMBLER": (1, "NXDN"), "BP": (2, "DMR")}
+KEY_PROTOS = {"DMR": 0, "NXDN": 1, "TETRA": 3}
+KEY_PROTO_MODES = {"DMR": OPMODES["OPMODE_DMR"],
+                   "NXDN": OPMODES["OPMODE_NXDN"],
+                   "TETRA": OPMODES["OPMODE_TETRA"]}
+KEY_ALGS = {"SCRAMBLER": (1, "NXDN"), "BP": (2, "DMR"),
+            "TEA1": (4, "TETRA"), "TEA2": (5, "TETRA"), "TEA3": (6, "TETRA")}
 FORMAT_RE = re.compile(r"%(%|[0-]*\d{0,2}u|.?)")
 
 
@@ -699,22 +705,32 @@ def privacy_keys(items, channels):
             raise ListError(f"line {line}: {alg} is {alg_proto}'s, not "
                             f"{proto}'s")
         key_id = number(args[2], line)
-        value = number(args[3], line)
         if alg == "SCRAMBLER":
+            value = number(args[3], line)
             if not 0 <= key_id <= 255:
                 raise ListError(f"line {line}: key ID {args[2]}: 0 to 255")
             if not 1 <= value <= 32767:
                 raise ListError(f"line {line}: scrambler key {args[3]}: 1 to "
                                 "32767")
-            key = struct.pack("<H3x", value)
-        else:
+            key, keylen = struct.pack("<H8x", value), 2
+        elif alg == "BP":
+            value = number(args[3], line)
             if key_id != 0:
                 raise ListError(f"line {line}: Basic Privacy sends no key ID: "
                                 "use 0")
             if not 1 <= value <= 255:
                 raise ListError(f"line {line}: Basic Privacy key {args[3]}: "
                                 "1 to 255")
-            key = struct.pack("<B4x", value)
+            key, keylen = struct.pack("<B9x", value), 1
+        else:
+            if not 0 <= key_id <= 255:
+                raise ListError(f"line {line}: key ID {args[2]}: 0 to 255")
+            h = args[3].strip()
+            if len(h) != 20 or any(c not in "0123456789abcdefABCDEF"
+                                   for c in h):
+                raise ListError(f"line {line}: TETRA TEA key {args[3]}: "
+                                "exactly 20 hex digits (80 bits)")
+            key, keylen = bytes.fromhex(h), 10
         if len(args) == 5:
             pattern = string(args[4], line)
             mode = KEY_PROTO_MODES[proto]
@@ -740,7 +756,8 @@ def privacy_keys(items, channels):
             seen.add(k)
             if len(args) == 5 and not prefix_used(args):
                 named.add(k)
-            out.append((t, KEY_PROTOS[proto], alg_code, key_id, key))
+            out.append((t, KEY_PROTOS[proto], alg_code, key_id, keylen,
+                        key))
     if len(out) > 0xFFFF:
         raise ListError("too many keys")
     return out
@@ -784,8 +801,8 @@ def build_keys(pkeys, force=False):
     follow it)."""
     if not pkeys and not force:
         return b""
-    body = b"".join(struct.pack("<HBBBx5sx", ch, proto, alg, kid, key)
-                    for ch, proto, alg, kid, key in pkeys)
+    body = b"".join(struct.pack("<HBBBB32s2x", ch, proto, alg, kid, klen, key)
+                    for ch, proto, alg, kid, klen, key in pkeys)
     return struct.pack("<4sHHII", KEYS_MAGIC, KEYS_VERSION, len(pkeys),
                        KEYS_HEADER_SIZE + len(body),
                        zlib.crc32(body) & 0xFFFFFFFF) + body
@@ -1004,18 +1021,31 @@ def show(data):
 def show_keys(data, at, channel_names):
     _, ver, n, ksize, kcrc = struct.unpack_from("<4sHHII", data, at)
     body = data[at + KEYS_HEADER_SIZE:at + ksize]
-    if ver != KEYS_VERSION or zlib.crc32(body) & 0xFFFFFFFF != kcrc:
+    # v1 (0.6.0 and before): 12-byte records with a 5-byte key
+    rec = {KEYS_VERSION: 40, 1: 12}.get(ver)
+    if rec is None or zlib.crc32(body) & 0xFFFFFFFF != kcrc:
         print("  privacy keys: damaged, not used")
         return
     protos = {v: k for k, v in KEY_PROTOS.items()}
     algs = {v[0]: k for k, v in KEY_ALGS.items()}
     print(f"  privacy keys: {n}")
     for i in range(n):
-        ch, proto, alg, kid, key = struct.unpack_from("<HBBBx5sx", body, 12 * i)
+        if rec == 40:
+            ch, proto, alg, kid, klen, key = struct.unpack_from(
+                "<HBBBB32s2x", body, 40 * i)
+        else:
+            ch, proto, alg, kid, key = struct.unpack_from(
+                "<HBBBx5sx", body, 12 * i)
+            klen = 5
         where = "every channel" if ch == KEY_EVERY else \
             f"channel {ch + 1} {channel_names.get(ch, '?')}"
-        value = key[0] if algs.get(alg) == "BP" else \
-            struct.unpack_from("<H", key)[0]
+        aname = algs.get(alg)
+        if aname == "BP":
+            value = key[0]
+        elif aname and aname.startswith("TEA"):
+            value = key[:klen].hex()
+        else:
+            value = struct.unpack_from("<H", key)[0]
         print(f"    {where}: {protos.get(proto, proto)} "
               f"{algs.get(alg, alg)} key ID {kid}, key {value}")
     zat = at + ksize + (-ksize % 4)

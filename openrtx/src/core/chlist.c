@@ -22,8 +22,13 @@
 /* A talkgroup in every filter, as TF_EVERY in scripts/chlist.py */
 #define TGF_EVERY 0x7ffffffeu
 #define KEYS_HEADER_SIZE 16
-#define KEYS_VERSION 1
-#define KEYS_SIZE 12
+/* KEYS v2 (0.7.0): 40-byte records, a key of up to 32 bytes (TETRA TEA,
+ * AES-256). v1 (0.6.0 and before): 12-byte records, a 5-byte key; still
+ * read, so a list made before keeps its keys and the zones after them. */
+#define KEYS_VERSION 2
+#define KEYS_SIZE 40
+#define KEYS_KEY_BYTES 32
+#define KEYS_V1_SIZE 12
 #define ZONE_HEADER_SIZE 16
 #define ZONE_VERSION 1
 #define ZONE_SIZE 8
@@ -39,6 +44,7 @@ static const uint8_t *tgfImg;  /* The talkgroup filters, NULL if none */
 static uint16_t nTgf;
 static const uint8_t *keysImg; /* The privacy keys, NULL if none */
 static uint16_t nKeys;
+static uint8_t keysRec;        /* KEYS_SIZE, or KEYS_V1_SIZE for a v1 list */
 static const uint8_t *zoneImg; /* The zones, NULL if none */
 static uint16_t nZones, nZoneIdx;
 
@@ -170,18 +176,24 @@ static void openKeys(const uint8_t *ext, size_t room)
 {
     keysImg = NULL;
     nKeys = 0;
-    if (room < KEYS_HEADER_SIZE || memcmp(ext, "KEYS", 4) != 0
-        || rd16(ext + 4) != KEYS_VERSION)
+    if (room < KEYS_HEADER_SIZE || memcmp(ext, "KEYS", 4) != 0)
+        return;
+    uint16_t ver = rd16(ext + 4);
+    uint8_t rec = (ver == KEYS_VERSION) ? KEYS_SIZE
+                : (ver == 1)            ? KEYS_V1_SIZE
+                                        : 0;
+    if (rec == 0)
         return;
     uint16_t n = rd16(ext + 6);
     uint32_t size = rd32(ext + 8);
-    if (size > room || size != KEYS_HEADER_SIZE + (uint32_t)n * KEYS_SIZE)
+    if (size > room || size != KEYS_HEADER_SIZE + (uint32_t)n * rec)
         return;
     if (chlist_crc32(ext + KEYS_HEADER_SIZE, size - KEYS_HEADER_SIZE)
         != rd32(ext + 12))
         return;
     keysImg = ext;
     nKeys = n;
+    keysRec = rec;
 }
 
 /**
@@ -626,7 +638,7 @@ size_t chlist_keyCount(void)
 }
 
 bool chlist_key(size_t channel, uint8_t proto, uint8_t keyId, uint8_t *alg,
-                uint8_t key[5])
+                uint8_t key[32])
 {
     /* Pass 0: the channel's own keys; pass 1: those for every channel */
     for (int pass = 0; pass < 2; pass++) {
@@ -634,10 +646,11 @@ bool chlist_key(size_t channel, uint8_t proto, uint8_t keyId, uint8_t *alg,
         if (pass == 0 && channel >= CHLIST_KEY_EVERY)
             continue;
         for (unsigned i = 0; i < nKeys; i++) {
-            const uint8_t *r = keysImg + KEYS_HEADER_SIZE + i * KEYS_SIZE;
+            const uint8_t *r = keysImg + KEYS_HEADER_SIZE + i * keysRec;
             if (rd16(r) == want && r[2] == proto && r[4] == keyId) {
                 *alg = r[3];
-                memcpy(key, r + 6, 5);
+                memset(key, 0, KEYS_KEY_BYTES);
+                memcpy(key, r + 6, (keysRec == KEYS_SIZE) ? KEYS_KEY_BYTES : 5);
                 return true;
             }
         }

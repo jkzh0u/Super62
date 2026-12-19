@@ -32,7 +32,8 @@ extern "C" {
  */
 
 #define KEYRING_MAX_ENTRIES 32
-#define KEYRING_KEY_BYTES 10 /**< The longest key (TETRA TEA, 80 bits) */
+#define KEYRING_KEY_BYTES 32 /**< The longest key (AES-256) */
+#define KEYRING_TEA_BYTES 10 /**< TETRA TEA, 80 bits */
 #define KEYRING_EP_BYTES 5   /**< DMR Enhanced Privacy, 40 bits */
 
 /** Protocols a key belongs to */

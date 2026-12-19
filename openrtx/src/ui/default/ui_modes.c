@@ -624,7 +624,7 @@ static bool _ui_mdKeyed(int ch)
             return keyed = true;
     }
     for (unsigned id = 0; id < 256 && !keyed; id++) {
-        uint8_t alg, key[5];
+        uint8_t alg, key[32];
         if (chlist_key((size_t)ch, proto, (uint8_t)id, &alg, key))
             keyed = true;
     }
@@ -632,39 +632,24 @@ static bool _ui_mdKeyed(int ch)
 }
 #endif
 
-/** "3/12": the channel's place among all the channels of the zone */
+/** "3/12": the channel's place among all the channels of the zone. In a
+ * zone, channel_index is the place in it (ui.c _ui_fsm_loadChannel), so a
+ * zone holding the same name and frequency in several modes counts right. */
 static bool _ui_mdZonePlace(char *buf, size_t len)
 {
     if (last_state.ui_screen != MAIN_MEM || !last_state.bank_enabled)
         return false;
     static int lastBank = -1;
-    static uint32_t lastHz;
-    static char lastName[sizeof(last_state.channel.name)];
-    static uint16_t place, total;
-    const channel_t *cur = &last_state.channel;
-    if ((int)last_state.bank != lastBank || cur->rx_frequency != lastHz
-        || strncmp(cur->name, lastName, sizeof(lastName)) != 0) {
+    static uint16_t total;
+    if ((int)last_state.bank != lastBank) {
         lastBank = last_state.bank;
-        lastHz = cur->rx_frequency;
-        memcpy(lastName, cur->name, sizeof(lastName));
-        place = 0;
-        total = 0;
         bankHdr_t bank = { 0 };
-        if (cps_readBankHeader(&bank, last_state.bank) == 0) {
-            channel_t ch;
-            for (uint16_t i = 0; i < bank.ch_count; i++) {
-                int32_t k = cps_readBankData(last_state.bank, i);
-                if (cps_readChannel(&ch, k) == -1)
-                    break;
-                total++;
-                if (place == 0 && ch.rx_frequency == cur->rx_frequency
-                    && ch.mode == cur->mode
-                    && strncmp(ch.name, cur->name, sizeof(ch.name)) == 0)
-                    place = total;
-            }
-        }
+        total = (cps_readBankHeader(&bank, last_state.bank) == 0)
+                    ? bank.ch_count
+                    : 0;
     }
-    if (total == 0 || place == 0)
+    uint16_t place = (uint16_t)(last_state.channel_index + 1);
+    if (total == 0 || place > total)
         return false;
     snprintf(buf, len, "%u/%u", place, total);
     return true;
@@ -710,7 +695,49 @@ static void _ui_mdIdleSmall(point_t pos, bool memory, const char *freq)
 }
 
 /**
- * While scanning: "Scan up  Ch 3" (memory mode) for the line below the big
+ * The scan line: which way, then where. In a zone its name and the place in
+ * it ("Scan up  Home 3/5"), else the channel ("Scan up  Ch 3"); stopped on
+ * a signal, its S level too ("Paused  S7  Home 3/5").
+ */
+static void _ui_mdScanLine(const ui_state_t *ui_state, bool memory,
+                           char *text, size_t len)
+{
+#ifdef CONFIG_SCAN
+    const char *what = ui_state->scan_stopped   ? "Paused" :
+                       (ui_state->scan_dir > 0) ? "Scan up" :
+                                                  "Scan down";
+    char level[8] = "";
+    uint8_t sl = rssiToSlevel(last_state.rssi);
+    if (ui_state->scan_stopped && sl > 0)
+        snprintf(level, sizeof(level), " S%u", sl);
+    if (!memory) {
+        snprintf(text, len, "%s%s", what, level);
+        return;
+    }
+#ifdef CONFIG_CHLIST
+    const char *z = last_state.bank_enabled
+                        ? chlist_zoneName(last_state.bank)
+                        : NULL;
+    char place[12];
+    if (z != NULL && _ui_mdZonePlace(place, sizeof(place))) {
+        char zone[9]; /* The line has room for 8 of its characters */
+        snprintf(zone, sizeof(zone), "%s", z);
+        snprintf(text, len, "%s%s  %s %s", what, level, zone, place);
+        return;
+    }
+#endif
+    snprintf(text, len, "%s%s  Ch %u", what, level,
+             last_state.channel_number);
+#else
+    (void)ui_state;
+    (void)memory;
+    (void)text;
+    (void)len;
+#endif
+}
+
+/**
+ * While scanning: the scan line (_ui_mdScanLine) for the line below the big
  * one, in yellow.
  *
  * @return false when not scanning.
@@ -721,13 +748,7 @@ static bool _ui_mdScanText(const ui_state_t *ui_state, bool memory, char *text,
 #ifdef CONFIG_SCAN
     if (!ui_state->scan_on)
         return false;
-    const char *what = ui_state->scan_stopped   ? "Paused" :
-                       (ui_state->scan_dir > 0) ? "Scan up" :
-                                                  "Scan down";
-    if (memory)
-        snprintf(text, len, "%s  Ch %u", what, last_state.channel_number);
-    else
-        snprintf(text, len, "%s", what);
+    _ui_mdScanLine(ui_state, memory, text, len);
     return true;
 #else
     (void)ui_state;
@@ -1056,14 +1077,7 @@ void _ui_drawFmMain(ui_state_t *ui_state, bool memory)
     color_t smallColor = tx ? mdTx : (rx ? mdVoice : mdMuted);
 #ifdef CONFIG_SCAN
     if (!tx && !rx && ui_state->scan_on) {
-        const char *what = ui_state->scan_stopped   ? "Paused" :
-                           (ui_state->scan_dir > 0) ? "Scan up" :
-                                                      "Scan down";
-        if (memory)
-            snprintf(text, sizeof(text), "%s  Ch %u", what,
-                     last_state.channel_number);
-        else
-            snprintf(text, sizeof(text), "%s", what);
+        _ui_mdScanLine(ui_state, memory, text, sizeof(text));
         smallColor = yellow_fab413;
     }
     /* Dual-Watch stopped on its frequency: heard, or answered, there */

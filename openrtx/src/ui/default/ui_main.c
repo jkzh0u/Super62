@@ -2736,7 +2736,7 @@ void _ui_drawTetraFieldTest(ui_state_t *ui_state)
 
     gfx_clearScreen();
     gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER, color_white,
-              "Field test");
+              "TETRA test");
     if (last_state.channel.mode != OPMODE_TETRA) {
         gfx_print(layout.line2_pos, layout.line2_font, TEXT_ALIGN_CENTER,
                   tetraMuted, "Use in TETRA mode");
@@ -4178,6 +4178,10 @@ void _ui_drawModeInfo(ui_state_t* ui_state)
 
                 gfx_print(layout.line2_pos, layout.line2_font, TEXT_ALIGN_CENTER,
                           color_white, "M17 #%s", dst);
+                if(ui_state->edit_mode)
+                    ui_drawTypingCursorLine(ui_state, layout.line2_font,
+                                            "M17 #", dst,
+                                            layout.line2_pos.y);
             }
             break;
         }

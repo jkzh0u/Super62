@@ -204,7 +204,7 @@ const char *menu_items[] =
     "Self test",
 #endif
 #ifdef CONFIG_TETRA
-    "Field test",
+    "TETRA test",
 #endif
     "Info",
     "About"
@@ -461,7 +461,7 @@ const char *backup_restore_items[] =
 
 const char *info_items[] =
 {
-    "",
+    "Version",
     "Bat. Voltage",
     "Bat. Charge",
     "RSSI",

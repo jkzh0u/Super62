@@ -61,7 +61,7 @@ const struct keyringEntry *keyring_find(uint8_t proto, uint8_t keyId,
 {
 #ifdef CONFIG_CHLIST
     static struct keyringEntry fromList;
-    uint8_t alg, key[5];
+    uint8_t alg, key[KEYRING_KEY_BYTES];
     size_t ch = (channel < 0) ? CHLIST_KEY_EVERY : (size_t)channel;
     if (chlist_key(ch, proto, keyId, &alg, key)) {
         fromList.proto = proto;
@@ -73,6 +73,11 @@ const struct keyringEntry *keyring_find(uint8_t proto, uint8_t keyId,
                 break;
             case KEYRING_ALG_MOTO_BP:
                 fromList.keyLen = 1;
+                break;
+            case KEYRING_ALG_TEA1:
+            case KEYRING_ALG_TEA2:
+            case KEYRING_ALG_TEA3:
+                fromList.keyLen = KEYRING_TEA_BYTES;
                 break;
             default:
                 fromList.keyLen = KEYRING_EP_BYTES;
@@ -183,9 +188,9 @@ static bool parseEpKey(const struct token *t, uint8_t *key)
 /* A TETRA TEA key token (exactly 20 hex digits) into 10 bytes, MSB first. */
 static bool parseTeaKey(const struct token *t, uint8_t *key)
 {
-    if (t->len != 2 * KEYRING_KEY_BYTES)
+    if (t->len != 2 * KEYRING_TEA_BYTES)
         return false;
-    for (int i = 0; i < KEYRING_KEY_BYTES; i++) {
+    for (int i = 0; i < KEYRING_TEA_BYTES; i++) {
         int hi = hexDigit(t->s[2 * i]);
         int lo = hexDigit(t->s[2 * i + 1]);
         if (hi < 0 || lo < 0)
@@ -252,7 +257,7 @@ static bool parseLine(const char *line, struct keyringEntry *out)
         if (out->proto != KEYRING_PROTO_TETRA || !parseTeaKey(&key, out->key))
             return false;
         out->alg = (uint8_t)(KEYRING_ALG_TEA1 + (alg.s[3] - '1'));
-        out->keyLen = KEYRING_KEY_BYTES;
+        out->keyLen = KEYRING_TEA_BYTES;
     } else {
         return false;
     }

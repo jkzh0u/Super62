@@ -1026,4 +1026,22 @@ void _ui_freqTailLine(point_t pos, fontSize_t font, color_t color,
                       const char *text);
 #endif
 
+/**
+ * The cursor of a text typed on the keypad (ui_menu.c): blinking yellow under
+ * the letter while the key's letters still cycle, then steady white where the
+ * next letter goes. For one centred line, lead (e.g. "M17 #") then buf, its
+ * baseline at the given y.
+ */
+void ui_drawTypingCursorLine(const ui_state_t *ui_state, fontSize_t font,
+                             const char *lead, const char *buf,
+                             uint16_t baseline);
+
+/**
+ * The same for a text wrapped left-aligned in a box, drawn from start (the
+ * first line's baseline) by gfx_printBufferClipped().
+ */
+void ui_drawTypingCursorBox(const ui_state_t *ui_state, fontSize_t font,
+                            const char *buf, point_t start, uint16_t max_x,
+                            int16_t clip_top, int16_t clip_bot);
+
 #endif /* UI_DEFAULT_H */

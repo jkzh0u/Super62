@@ -179,6 +179,21 @@ static void _ui_drawSplashImage(void)
                              "Jackson Zhou") / 2), y}, small, color_white,
                    "Jackson Zhou");
 
+    /* General > Boot message: its own line on the ground, over the notch */
+    if(state.settings.bootMsg[0] != '\0')
+    {
+        static const color_t amber = {255, 214, 90, 255};
+        char msg[sizeof(state.settings.bootMsg)];
+        snprintf(msg, sizeof(msg), "%s", state.settings.bootMsg);
+        fontSize_t mf = FONT_SIZE_8PT;
+        while(mf > FONT_SIZE_5PT && gfx_getTextWidth(mf, msg) > W - 8)
+            mf--;
+        _ui_splashText((point_t){(uint16_t)((W - gfx_getTextWidth(mf, msg))
+                                            / 2),
+                                 (uint16_t)(H - 20)},
+                       mf, amber, msg);
+    }
+
     gfx_drawRect((point_t){22, (uint16_t)(H - 14)}, (uint16_t)(W - 44), 14,
                  notch, true);
     gfx_drawRect((point_t){26, (uint16_t)(H - 16)}, (uint16_t)(W - 52), 2,

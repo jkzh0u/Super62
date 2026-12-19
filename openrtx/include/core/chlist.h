@@ -358,7 +358,7 @@ size_t chlist_keyCount(void);
  * @return false if there is no such key.
  */
 bool chlist_key(size_t channel, uint8_t proto, uint8_t keyId, uint8_t *alg,
-                uint8_t key[5]);
+                uint8_t key[32]);
 
 /**
  * The index of the channel of this name and mode.

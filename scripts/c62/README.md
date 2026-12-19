@@ -196,7 +196,7 @@ In N and P mode, on the main screen:
 | Long **\*** | Fast copy (section 10) |
 | **0** | The call history (section 10) |
 
-**Menu** > **Field test** shows what the receiver knows, like the service
+**Menu** > **TETRA test** shows what the receiver knows, like the service
 screen of a TETRA radio. **Up** / **Down** to scroll, **Enter** to search
 for the best signal (as long **0**), **ESC** to go back:
 
@@ -348,7 +348,8 @@ cskburn -s /dev/ttyUSB0 -C 6 -b 115200 -v --verify-all 0x2c0000 channels.bin
 
 ### Self test
 
-After the first flash, **Menu** > **Self test** checks each part of the
+A bench tool, only in builds with `-DC62_SELFTEST=ON` (not in releases):
+**Menu** > **Self test** checks each part of the
 radio. It only reads: it changes no setting and does not transmit. Four
 pages, **#** and **\*** go from one to the next:
 
@@ -1714,8 +1715,8 @@ ZONE()
 ### Privacy keys
 
 Scrambled calls play when the radio has their key. `KEY` lines in the
-channel list give it keys for Motorola's DMR Basic Privacy and NXDN's
-scrambler:
+channel list give it keys for Motorola's DMR Basic Privacy, NXDN's
+scrambler and TETRA air encryption (TEA1, TEA2, TEA3):
 
 ```c
 KEY(DMR, BP, 0, 7)                          /* every DMR channel, and the VFO */
@@ -1723,6 +1724,7 @@ KEY(DMR, BP, 0, 12, "Fire Dispatch")        /* only this channel */
 KEY(NXDN, SCRAMBLER, 1, 1234)               /* NXDN key ID 1, every channel */
 KEY(NXDN, SCRAMBLER, 1, 777, "GO*")         /* every channel named GO... */
 KEY(NXDN, SCRAMBLER, 2, 4321, "GO1 Barrie") /* this one, key ID 2 too */
+KEY(TETRA, TEA1, 0, 00112233445566778899)   /* TETRA TEA1, 80-bit key */
 ```
 
 The fields are the mode, the scheme, the key ID and the key:
@@ -1731,6 +1733,12 @@ The fields are the mode, the scheme, the key ID and the key:
 |---|---|---|---|
 | `BP` | `DMR` | `0` (Basic Privacy sends no key ID) | The key index, 1 to 255 |
 | `SCRAMBLER` | `NXDN` | The key ID the calls send, 0 to 255 | 1 to 32767 |
+| `TEA1`, `TEA2`, `TEA3` | `TETRA` | `0` (TETRA sends no key ID) | 20 hex digits (80 bits) |
+
+The TETRA decryption is in every build since 0.7.0, so a TEA key works
+straight from the channel list and changes with it, no reflash. TETRA
+carries no key ID, so a TEA key serves every channel; decrypting traffic you are not authorised to is illegal in most
+places, and on the air it is for your own TETRA on a ham band.
 
 Without a name, a key serves every channel of that mode and the VFO.
 With a name it serves only that channel; a name ending in `*` serves

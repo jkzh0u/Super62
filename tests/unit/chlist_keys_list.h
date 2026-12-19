@@ -30,3 +30,8 @@ KEY(DMR, BP, 0, 7, "Fire Dispatch")
 KEY(DMR, BP, 0, 3)
 ZONE("GO")
 DMR_CHANNEL("GO Simplex", 462725000, "")                    /* 6 */
+ZONE()
+CPS_CHANNEL("TETRA Cell", 420000000, OPMODE_TETRA)          /* 7 */
+
+/* A TETRA TEA key for every channel, 80 bits */
+KEY(TETRA, TEA1, 0, 00112233445566778899)

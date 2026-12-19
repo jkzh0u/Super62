@@ -37,6 +37,7 @@
 #include "interfaces/platform.h"
 #include "interfaces/delays.h"
 #include "core/memory_profiling.h"
+#include "core/input.h"
 #include "ui/ui_strings.h"
 #include "core/voicePromptUtils.h"
 
@@ -1486,6 +1487,111 @@ int _ui_getFMValueName(char* buf, uint8_t max_len, uint8_t index)
     return 0;
 }
 
+/**
+ * Where the cursor of a text typed on the keypad goes, and how. While the
+ * key's letters still cycle (pressing it again changes the letter) it blinks
+ * in yellow under that letter; once that time is over it stays, in white,
+ * where the next letter goes: the same key again then starts a new letter.
+ *
+ * @param line: the text, copied (cut to fit).
+ * @param at: the index of the letter the cursor is under.
+ * @param col: its colour.
+ * @return false in the blink's dark half: no cursor now.
+ */
+static bool _ui_typingSpot(const ui_state_t *ui_state, const char *buf,
+                           char line[64], size_t *at, color_t *col)
+{
+    static const color_t cycleCol = { 255, 214, 90, 255 };
+    const long long now = getTick();
+    const bool typed = (ui_state->last_keypress != 0);
+    const bool cycling = typed && ((now - ui_state->last_keypress)
+                                   < input_longPressTimeout);
+    if (cycling && ((now / 150) & 1))
+        return false;
+    snprintf(line, 64, "%s", buf);
+    size_t len = strlen(line);
+    *at = ui_state->input_position + ((typed && !cycling) ? 1 : 0);
+    if (*at > len)
+        *at = len;
+    *col = cycling ? cycleCol : color_white;
+    return true;
+}
+
+/** The underline itself: under the letter at x, of the given width */
+static void _ui_typingBar(uint16_t x, uint16_t baseline, uint16_t w,
+                          color_t col)
+{
+    gfx_drawRect((point_t){ x, (uint16_t)(baseline + 2) },
+                 (w > 2) ? w - 1 : 2, 2, col, true);
+}
+
+void ui_drawTypingCursorLine(const ui_state_t *ui_state, fontSize_t font,
+                             const char *lead, const char *buf,
+                             uint16_t baseline)
+{
+    char line[64];
+    size_t at;
+    color_t col;
+    if (!_ui_typingSpot(ui_state, buf, line, &at, &col))
+        return;
+    size_t len = strlen(line);
+    char whole[80], before[80];
+    snprintf(whole, sizeof(whole), "%s%s", lead, line);
+    snprintf(before, sizeof(before), "%s%.*s", lead, (int)at, line);
+    char here[2] = { (at < len) ? line[at] : 'M', '\0' };
+    uint16_t x = (uint16_t)((CONFIG_SCREEN_WIDTH
+                             - gfx_getTextWidth(font, whole)) / 2
+                            + gfx_getTextWidth(font, before));
+    _ui_typingBar(x, baseline, gfx_getTextWidth(font, here), col);
+}
+
+void ui_drawTypingCursorBox(const ui_state_t *ui_state, fontSize_t font,
+                            const char *buf, point_t start, uint16_t max_x,
+                            int16_t clip_top, int16_t clip_bot)
+{
+    char line[64];
+    size_t at;
+    color_t col;
+    if (!_ui_typingSpot(ui_state, buf, line, &at, &col))
+        return;
+    /* The text up to the cursor and one letter for it, wrapped as drawn:
+     * the line it ends on, and the first letter of that line */
+    char t[66];
+    snprintf(t, sizeof(t), "%.*s%c", (int)at, line,
+             (at < strlen(line)) ? line[at] : 'M');
+    uint16_t lineY = gfx_measureText(font, t, start.x, max_x, at + 1);
+    uint16_t firstY = gfx_measureText(font, t, start.x, max_x, 1);
+    size_t first = at;
+    while (first > 0
+           && gfx_measureText(font, t, start.x, max_x, first) == lineY)
+        first--;
+    if (gfx_measureText(font, t, start.x, max_x, first + 1) != lineY)
+        first++;
+    char before[66];
+    snprintf(before, sizeof(before), "%.*s", (int)(at - first), t + first);
+    char here[2] = { t[at], '\0' };
+    int16_t baseline = start.y + (int16_t)(lineY - firstY);
+    if (baseline < clip_top || baseline + 4 > clip_bot)
+        return;
+    _ui_typingBar((uint16_t)(start.x + gfx_getTextWidth(font, before)),
+                  (uint16_t)baseline, gfx_getTextWidth(font, here), col);
+}
+
+/**
+ * The cursor of a text typed on the keypad, one line centred as
+ * gfx_printLine(1, 1, top_h, bottom, ...) draws it.
+ */
+static void _ui_drawTypingCursor(const ui_state_t *ui_state, fontSize_t font,
+                                 const char *buf)
+{
+    const uint8_t fontH = gfx_getFontHeight(font);
+    const int16_t top = layout.top_h;
+    const int16_t bottom = CONFIG_SCREEN_HEIGHT - layout.bottom_h;
+    ui_drawTypingCursorLine(ui_state, font, "", buf,
+                            (uint16_t)(top + (bottom - top - fontH) / 2
+                                       + fontH));
+}
+
 #ifdef CONFIG_MEMCH
 /* Set by _ui_drawSettingsMemory() for the entry functions below */
 static const ui_state_t *memUi;
@@ -1752,6 +1858,7 @@ static int _ui_getMemFormValue(char *buf, uint8_t max_len, uint8_t index)
     return 0;
 }
 
+
 void _ui_drawSettingsMemory(ui_state_t *ui_state)
 {
     gfx_clearScreen();
@@ -1770,6 +1877,7 @@ void _ui_drawSettingsMemory(ui_state_t *ui_state)
         gfx_printLine(1, 1, layout.top_h, CONFIG_SCREEN_HEIGHT - layout.bottom_h,
                       layout.horizontal_pad, layout.menu_font,
                       TEXT_ALIGN_CENTER, color_white, ui_state->new_name);
+        _ui_drawTypingCursor(ui_state, layout.menu_font, ui_state->new_name);
         /* How to type: any arrow is the backspace */
         static const color_t hintGrey = { 150, 150, 150, 255 };
         point_t hint = { layout.horizontal_pad,
@@ -2009,12 +2117,22 @@ int _ui_getInfoValueName(char *buf, uint8_t max_len, uint8_t index)
     if(index >= info_num) return -1;
     switch(index)
     {
-        case 0: // Git Version, without the "super62-" of the tags
+        case 0: // Git Version, without the "super62-" and "v" of the tags
         {
             const char *v = GIT_VERSION;
             if(strncmp(v, "super62-", 8) == 0)
                 v += 8;
+            if(v[0] == 'v' && v[1] >= '0' && v[1] <= '9')
+                v++;
             sniprintf(buf, max_len, "%s", v);
+            /* Beside "Version": too long, its parts after the last dash go
+             * (the commits since, the build) */
+            uint16_t room = CONFIG_SCREEN_WIDTH - 2 * layout.horizontal_pad
+                          - gfx_getTextWidth(layout.menu_font, "Version") - 8;
+            char *dash;
+            while(gfx_getTextWidth(layout.menu_font, buf) > room
+                  && (dash = strrchr(buf, '-')) != NULL)
+                *dash = '\0';
         }
             break;
         case 1: // Battery voltage
@@ -2601,8 +2719,7 @@ void _ui_drawMenuAbout(ui_state_t* ui_state)
         static const color_t site = { 255, 150, 140, 255 };
         static const color_t grey = { 130, 130, 140, 255 };
         const uint16_t pad = layout.horizontal_pad;
-        _ui_drawBadge(pad, 6, 1);
-        const uint16_t left = pad + 36 + 6; /* SPLASH_BADGE_SIZE */
+        const uint16_t left = pad;
         uint16_t y = 24;
         uint16_t w1 = gfx_getTextWidth(FONT_SIZE_12PT, "Super");
         gfx_print((point_t){ left, y }, FONT_SIZE_12PT, TEXT_ALIGN_LEFT, red,
@@ -2820,6 +2937,9 @@ void _ui_drawSettingsM17(ui_state_t* ui_state)
 
         gfx_printBufferClipped(text_start, layout.message_font, TEXT_ALIGN_LEFT,
                                color_white, ui_state->new_meta_text, max_x,
+                               clip_top, clip_bot);
+        ui_drawTypingCursorBox(ui_state, layout.message_font,
+                               ui_state->new_meta_text, text_start, max_x,
                                clip_top, clip_bot);
     }
     else
@@ -3115,6 +3235,7 @@ void _ui_drawSettingsRadio(ui_state_t* ui_state)
         gfx_printLine(1, 1, layout.top_h, CONFIG_SCREEN_HEIGHT - layout.bottom_h,
                       layout.horizontal_pad, FONT_SIZE_8PT,
                       TEXT_ALIGN_CENTER, color_white, ui_state->new_meta_text);
+        _ui_drawTypingCursor(ui_state, FONT_SIZE_8PT, ui_state->new_meta_text);
 #ifdef CONFIG_UI_STATUS_BAR
         _ui_drawFooter("Set", "Cancel");
 #endif
@@ -3133,6 +3254,8 @@ void _ui_drawSettingsRadio(ui_state_t* ui_state)
         gfx_printLine(1, 1, layout.top_h, CONFIG_SCREEN_HEIGHT - layout.bottom_h,
                       layout.horizontal_pad, layout.input_font,
                       TEXT_ALIGN_CENTER, color_white, ui_state->new_callsign);
+        _ui_drawTypingCursor(ui_state, layout.input_font,
+                             ui_state->new_callsign);
     }
     else
     {

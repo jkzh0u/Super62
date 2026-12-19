@@ -68,6 +68,24 @@ static struct tetra_tmo_rx tmo;
  * cell, and libtetra derives the per-cell ECK with TB5. Decrypting traffic
  * you are not authorised to is the operator's responsibility (README).
  */
+/* A TETRA TEA key entry to the libtetra key request, or false to skip it. */
+static bool tetraUseKey(const struct keyringEntry *e,
+                        enum tetra_tea_algorithm *algorithm,
+                        uint8_t ck[TETRA_TEA_KEY_BYTES])
+{
+    if (e == NULL || e->proto != KEYRING_PROTO_TETRA
+        || e->keyLen != TETRA_TEA_KEY_BYTES)
+        return false;
+    switch (e->alg) {
+        case KEYRING_ALG_TEA1: *algorithm = TETRA_TEA1; break;
+        case KEYRING_ALG_TEA2: *algorithm = TETRA_TEA2; break;
+        case KEYRING_ALG_TEA3: *algorithm = TETRA_TEA3; break;
+        default: return false;
+    }
+    memcpy(ck, e->key, TETRA_TEA_KEY_BYTES);
+    return true;
+}
+
 static bool tetraKeyProvider(void *user,
                              const struct tetra_tmo_key_request *request,
                              enum tetra_tea_algorithm *algorithm,
@@ -75,19 +93,15 @@ static bool tetraKeyProvider(void *user,
 {
     (void)user;
     (void)request;
-    for (size_t i = 0; i < keyring_count(); i++) {
-        const struct keyringEntry *e = keyring_at(i);
-        if (e == NULL || e->proto != KEYRING_PROTO_TETRA
-            || e->keyLen != TETRA_TEA_KEY_BYTES)
-            continue;
-        switch (e->alg) {
-            case KEYRING_ALG_TEA1: *algorithm = TETRA_TEA1; break;
-            case KEYRING_ALG_TEA2: *algorithm = TETRA_TEA2; break;
-            case KEYRING_ALG_TEA3: *algorithm = TETRA_TEA3; break;
-            default: continue;
-        }
-        memcpy(ck, e->key, TETRA_TEA_KEY_BYTES);
+    /* A TEA key from the channel list (KEY, every channel) wins: it can be
+     * changed by regenerating the list, no reflash. TETRA carries no key ID,
+     * so the list and the keyring both use ID 0. */
+    if (tetraUseKey(keyring_find(KEYRING_PROTO_TETRA, 0, -1), algorithm, ck))
         return true;
+    /* Otherwise any TETRA key compiled into the keyring. */
+    for (size_t i = 0; i < keyring_count(); i++) {
+        if (tetraUseKey(keyring_at(i), algorithm, ck))
+            return true;
     }
     return false;
 }

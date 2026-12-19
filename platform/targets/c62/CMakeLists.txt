@@ -81,6 +81,13 @@ option(C62_REG43_SWEEP "Cycle REG_43 test values in M17 RX" OFF)
 #   MHz: weak at best, 660-840 may not tune at all. The radio driver never
 #   transmits above 600 MHz. On the radio (2026-12-06) the spectrum goes
 #   flat from ~574 MHz up, 700/800 MHz included: nothing received.
+# C62_SELFTEST: Menu > Self test (parts, live levels, keys, chip registers),
+#   for the bench; off in releases.
+option(C62_SELFTEST "Menu > Self test (bench)" OFF)
+if(C62_SELFTEST)
+  target_compile_definitions(app PRIVATE C62_SELFTEST)
+endif()
+
 option(C62_RX_EXTRA "Receive 660-1000 MHz too (test)" OFF)
 if(C62_RX_EXTRA)
   target_compile_definitions(app PRIVATE CONFIG_RX_EXTRA_MIN_HZ=660000000
@@ -256,12 +263,12 @@ if(C62_TETRA)
   # cost CPU time while searching for a cell
   set(TETRA_UPLINK_DETECT OFF)
   set(TETRA_UPLINK_DECODE OFF)
-  # TETRA decryption with a known key (C62_KEYS): TEA1/2/3 and TB5 in
-  # libtetra. Known key only, no key recovery. Enabled only when a keyring is
-  # compiled in.
-  if(C62_KEYS)
-    set(TETRA_ENABLE_CRYPTO ON)
-  endif()
+  # TETRA decryption with a known key: TEA1/2/3 and TB5 in libtetra, the key
+  # from the channel list (KEY(TETRA, TEA1, ...)) or C62_KEYS. Known key only,
+  # no key recovery. On by default since 0.7.0, so a key in the channel list
+  # works without a special build; C62_TETRA_CRYPTO=OFF leaves it out.
+  option(C62_TETRA_CRYPTO "TETRA TEA decryption with a known key" ON)
+  set(TETRA_ENABLE_CRYPTO ${C62_TETRA_CRYPTO} CACHE BOOL "" FORCE)
   add_subdirectory(${C62_LIBTETRA} ${CMAKE_BINARY_DIR}/libtetra)
   # Build it with the Zephyr compiler flags (CPU, FPU, ABI), without a link
   # dependency on zephyr_interface: libtetra may export its target

@@ -2098,7 +2098,9 @@ static void tonePickKinds(ui_state_t *ui_state)
 static void memoryNaming(ui_state_t *ui_state)
 {
     ui_state->mem_naming = true;
-    strcpy(ui_state->new_name, "Home rpt_");
+    strcpy(ui_state->new_name, "Home rpt");
+    ui_state->input_position = 7;
+    ui_state->last_keypress = 0;
     _ui_drawSettingsMemory(ui_state);
 }
 
