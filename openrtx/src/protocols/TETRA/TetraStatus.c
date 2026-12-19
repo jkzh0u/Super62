@@ -24,6 +24,7 @@
 
 static pthread_mutex_t statusMutex = PTHREAD_MUTEX_INITIALIZER;
 static struct tetraStatus status; /* Under statusMutex */
+static bool huntRunning;          /* A hunt's progress is in status */
 static long long lastCall;        /* Tick of the last call activity */
 static long long lastVoice;       /* Tick of the last traffic slot */
 static struct tetraFocus focus;   /* The call played and shown */
@@ -397,6 +398,7 @@ void tetraStatus_onEvent(void *user, const struct tetra_event *ev)
         case TETRA_EV_CELL: {
             const struct tetra_cell *c = ev->u.cell;
             status.cell = true;
+            status.cellEvents++;
             status.mcc = c->mcc;
             status.mnc = c->mnc;
             status.colourCode = c->colour_code;
@@ -456,9 +458,21 @@ void tetraStatus_reset(void)
     pthread_mutex_lock(&statusMutex);
     /* Recent calls stay across frequency changes */
     struct tetraCalls recent = status.recent;
+    /* ... and a hunt's progress and the networks it found */
+    uint8_t huntPercent = status.huntPercent;
+    bool huntAny = status.huntAny;
+    uint8_t nNets = status.nNets;
+    struct tetraStatusNet net[TETRA_STATUS_NETS];
+    memcpy(net, status.net, sizeof(net));
+    long long netsTime = status.netsTime;
     memset(&status, 0, sizeof(status));
     status.recent = recent;
     status.roamState = TETRA_STATUS_NO_ROAM;
+    status.huntPercent = huntRunning ? huntPercent : TETRA_STATUS_NO_HUNT;
+    status.huntAny = huntAny;
+    status.nNets = nNets;
+    memcpy(status.net, net, sizeof(net));
+    status.netsTime = netsTime;
     tetraFocus_init(&focus);
     pthread_mutex_unlock(&statusMutex);
 }
@@ -533,8 +547,66 @@ void tetraStatus_setMeasured(const struct tetraStatusMeasured *m, unsigned n)
     pthread_mutex_unlock(&statusMutex);
 }
 
+void tetraStatus_setHunt(uint8_t percent, bool any)
+{
+    pthread_mutex_lock(&statusMutex);
+    status.huntPercent = percent;
+    status.huntAny = any;
+    huntRunning = percent != TETRA_STATUS_NO_HUNT;
+    pthread_mutex_unlock(&statusMutex);
+}
+
+void tetraStatus_setNets(const struct tetraStatusNet *n, unsigned count)
+{
+    if (count > TETRA_STATUS_NETS)
+        count = TETRA_STATUS_NETS;
+
+    pthread_mutex_lock(&statusMutex);
+    if (count != 0)
+        memcpy(status.net, n, count * sizeof(n[0]));
+    status.nNets = (uint8_t)count;
+    status.netsTime = getTick();
+    pthread_mutex_unlock(&statusMutex);
+}
+
 /* Written by the UI, read by the receiver */
 static volatile uint8_t searchRequests;
+static volatile uint8_t huntRequests;
+static volatile bool huntAnyRequested;
+static volatile uint8_t netRequests;
+static volatile uint8_t netRequestedIndex;
+
+void tetraStatus_requestHunt(bool any)
+{
+    huntAnyRequested = any;
+    huntRequests++;
+}
+
+uint8_t tetraStatus_huntRequests(void)
+{
+    return huntRequests;
+}
+
+bool tetraStatus_huntRequestAny(void)
+{
+    return huntAnyRequested;
+}
+
+void tetraStatus_requestNet(uint8_t index)
+{
+    netRequestedIndex = index;
+    netRequests++;
+}
+
+uint8_t tetraStatus_netRequests(void)
+{
+    return netRequests;
+}
+
+uint8_t tetraStatus_netRequested(void)
+{
+    return netRequestedIndex;
+}
 
 void tetraStatus_requestSearch(void)
 {

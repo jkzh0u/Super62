@@ -500,7 +500,8 @@ static const char *const p2Names[P2_KEYS] = { "Replay", "Monitor", "Reverse",
                                               "Nothing", "Torch", "TG hold",
                                               "DW A/B", "Step size",
                                               "Zones", "Keep freq",
-                                              "Chan/VFO" };
+                                              "Chan/VFO", "TETRA hunt",
+                                              "TETRA nets" };
 
 /** A step of the frequency, in kHz */
 static void _ui_stepName(char *buf, uint8_t max_len, uint32_t st)
@@ -2026,6 +2027,18 @@ int _ui_getTetraValueName(char *buf, uint8_t max_len, uint8_t index)
                       last_state.settings.tetraFreqAlways ? "Always"
                                                           : "In VFO");
             return 0;
+        case T_HUNT:
+            sniprintf(buf, max_len, "%s",
+                      last_state.settings.tetraHuntOff ? currentLanguage->off
+                                                       : "Auto");
+            return 0;
+        case T_HUNT_SPAN: {
+            static const char *const spans[] = { "+-5 MHz", "+-2 MHz",
+                                                 "+-10 MHz" };
+            uint8_t v = last_state.settings.tetraHuntSpan;
+            sniprintf(buf, max_len, "%s", spans[v < 3 ? v : 0]);
+            return 0;
+        }
         default:
             on = !last_state.settings.tetraFilterReset;
             break;

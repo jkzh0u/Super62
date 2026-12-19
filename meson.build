@@ -468,6 +468,11 @@ tetra_roam_test = executable('tetra_roam_test',
                                         'tests/unit/tetra_roam.cpp'],
                              kwargs  : unit_test_opts)
 
+tetra_hunt_test = executable('tetra_hunt_test',
+                             sources : ['openrtx/src/protocols/TETRA/TetraHunt.c',
+                                        'tests/unit/tetra_hunt.cpp'],
+                             kwargs  : unit_test_opts)
+
 tetra_log_test = executable('tetra_log_test',
                             sources : ['openrtx/src/protocols/TETRA/TetraLog.c',
                                        'tests/unit/tetra_log.cpp'],
@@ -671,6 +676,7 @@ test('Fast Copy Sweep Test', fast_copy_sweep_test)
 test('Scan Watch Test', scan_watch_test)
 test('DMR Talker Alias Test', dmr_alias_test)
 test('D-STAR Receiver Test', dstar_rx_test)
+test('TETRA Hunt Test',      tetra_hunt_test)
 test('YSF Receiver Test',    ysf_rx_test)
 test('D-STAR and YSF Transmit Test', dv_tx_test)
 test('NXDN Scrambler Test',  nxdn_crypt_test)

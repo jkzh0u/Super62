@@ -88,6 +88,7 @@
 #endif
 #ifdef CONFIG_TETRA
 #include "protocols/TETRA/TetraConfig.h"
+#include "protocols/TETRA/TetraHunt.h"
 #include "protocols/TETRA/TetraIds.h"
 #include "protocols/TETRA/TetraStatus.h"
 #include "protocols/TETRA/TetraSpeech.h"
@@ -443,6 +444,8 @@ const char *settings_tetra_items[] =
     "Freq. correct",
 #endif
     "Show freq",
+    "Hunt",
+    "Hunt span",
 };
 #endif
 
@@ -1431,6 +1434,12 @@ static void _ui_tetraApplySettings(void)
                     !state.settings.tetraJoinOff,
                     !state.settings.tetraRoamOff,
                     !state.settings.tetraAlarmOff);
+    {
+        static const unsigned spans[] = { TETRA_HUNT_SPAN_5, TETRA_HUNT_SPAN_2,
+                                          TETRA_HUNT_SPAN_10 };
+        uint8_t v = state.settings.tetraHuntSpan;
+        tetraConfig_setHunt(!state.settings.tetraHuntOff, spans[v < 3 ? v : 0]);
+    }
 #ifdef CONFIG_TETRA_CALLREC
     tetraCallRec_enable(state.settings.tetraSaveCalls);
     callRec_saveModes(state.settings.saveModes);
@@ -1501,6 +1510,16 @@ static void _ui_changeTetraSetting(uint8_t item, bool on)
 #endif
         case T_SHOW_FREQ:
             state.settings.tetraFreqAlways = on;
+            break;
+        case T_HUNT:
+            state.settings.tetraHuntOff = !on;
+            break;
+        case T_HUNT_SPAN:
+            // +-5, +-2, +-10 MHz: up the next, down the one before
+            if (on && state.settings.tetraHuntSpan < 2)
+                state.settings.tetraHuntSpan++;
+            else if (!on && state.settings.tetraHuntSpan > 0)
+                state.settings.tetraHuntSpan--;
             break;
         default:
             return;
@@ -4826,6 +4845,18 @@ static void _ui_keyDo(uint8_t act, bool *sync_rtx)
             else if (state.ui_screen == MAIN_MEM)
                 _ui_toVfo(sync_rtx);
             break;
+#ifdef CONFIG_TETRA
+        case P2_TETRA_HUNT:
+        case P2_TETRA_NETS:
+            if (state.channel.mode != OPMODE_TETRA) {
+                _ui_keyNote("TETRA mode only");
+                break;
+            }
+            tetraStatus_requestHunt(act == P2_TETRA_NETS);
+            _ui_keyNote(act == P2_TETRA_NETS ? "Hunting all bands"
+                                                : "Hunting around here");
+            break;
+#endif
         case P2_KEEP_FREQ:
             state.settings.vfoKeepFreq = !state.settings.vfoKeepFreq;
             _ui_keyNote(state.settings.vfoKeepFreq ? "Mode change: keep freq"
@@ -8501,6 +8532,19 @@ void ui_updateFSM(bool *sync_rtx)
                 else if(msg.keys & KEY_ENTER)
                 {
                     tetraStatus_requestSearch();
+                }
+                else if(msg.keys & (KEY_1 | KEY_2 | KEY_3 | KEY_4 | KEY_5
+                                    | KEY_6 | KEY_7 | KEY_8))
+                {
+                    // A network the hunt found: go there
+                    static const keyboard_t digits[] = {
+                        KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6, KEY_7,
+                        KEY_8 };
+                    for(uint8_t i = 0; i < 8; i++)
+                    {
+                        if(msg.keys & digits[i])
+                            tetraStatus_requestNet(i);
+                    }
                 }
                 else if(msg.keys & KEY_ESC)
                 {

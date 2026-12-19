@@ -682,6 +682,20 @@ static void _ui_drawTetraIdle(const struct tetraStatus *ts, bool memory)
     if (ts->searching || !ts->sync)
         _ui_framePill(UI_PILL_SCAN);
 #endif
+    /* Hunting for a cell on frequencies nothing is known about */
+    if (ts->huntPercent <= 100 && ts->searching) {
+        ui_bigNum = NULL;
+        _ui_tetraBigLine(big, FONT_SIZE_16PT, TETRA_BIG_PREFIX, tetraMuted,
+                         "hunting", tetraWarn);
+        snprintf(text, sizeof(text), "%s %u%%",
+                 ts->huntAny ? "all bands" : "nearby",
+                 (unsigned)ts->huntPercent);
+#ifdef CONFIG_UI_STATUS_BAR
+        tetraLineCall = false;
+#endif
+        _ui_tetraSmallLine(small, tetraWarn, text);
+        return;
+    }
     if (!ts->sync) {
         // The channel being tried, by name if it is in the list; no
         // channel number, the radio is not on that channel
@@ -2669,6 +2683,25 @@ static void _ui_fieldTestFill(const struct tetraStatus *ts, rssi_t rssi,
                              : "?");
     }
 
+    // Hunt for a cell, and the networks it found
+    if (ts->huntPercent <= 100 && ts->searching)
+        _ui_fieldTestRow(tetraWarn, "Hunt %s %u%%",
+                         ts->huntAny ? "all bands" : "nearby",
+                         (unsigned)ts->huntPercent);
+    if (ts->nNets != 0) {
+        _ui_tetraAge(age, sizeof(age), now - ts->netsTime);
+        _ui_fieldTestRow(tetraMuted, "Networks %s ago, 1-%u goes", age,
+                         (unsigned)ts->nNets);
+        for (uint8_t i = 0; i < ts->nNets; i++) {
+            const struct tetraStatusNet *n = &ts->net[i];
+            bool serving = n->freq == ts->tunedHz;
+            _ui_fieldTestRow(serving ? tetraGood : color_white,
+                             "%u %u-%u %s %d", (unsigned)i + 1,
+                             (unsigned)n->mcc, (unsigned)n->mnc,
+                             _ui_fieldTestMhz(f, sizeof(f), n->freq), n->rssi);
+        }
+    }
+
     // Network time
     if (ts->time) {
         uint32_t t = (uint32_t)((ts->timeOfDay + (now - ts->timeTick) / 1000)
@@ -3429,6 +3462,8 @@ static const char *_ui_frameRedLabel(const ui_state_t *ui_state)
         case P2_STEP:     return "Step";
         case P2_ZONES:    return "Zones";
         case P2_KEEP_FREQ: return "Keep f";
+        case P2_TETRA_HUNT: return "Hunt";
+        case P2_TETRA_NETS: return "Nets";
         default:          break;
     }
 #endif

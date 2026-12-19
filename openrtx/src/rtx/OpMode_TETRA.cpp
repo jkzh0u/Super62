@@ -23,6 +23,7 @@
 #include "protocols/TETRA/TetraLog.h"
 #include "protocols/TETRA/TetraLogEvents.h"
 #include "protocols/TETRA/TetraRoam.h"
+#include "protocols/TETRA/TetraHunt.h"
 #include "protocols/TETRA/TetraSpeech.h"
 #include "protocols/TETRA/TetraStatus.h"
 #include "rtx/OpMode_TETRA.hpp"
@@ -41,6 +42,18 @@
 #define ROAM_SETTLE_MS 8
 #define ROAM_READINGS 3
 #define ROAM_READING_MS 3
+
+/* Hunt for a cell (TetraHunt.h): a carrier's signal is read after this
+ * settling time, the strongest of this many readings this far apart, ms */
+#define HUNT_SETTLE_MS 5
+#define HUNT_READINGS 2
+#define HUNT_READING_MS 2
+/* Measurements are taken for this long, then decoding gets its turn, ms */
+#define HUNT_BATCH_MS 40
+/* No cell for this long (ms): hunt by itself, unless it ended less than
+ * HUNT_RETRY_MS ago */
+#define HUNT_AUTO_MS 15000
+#define HUNT_RETRY_MS 60000
 
 /* Signal summary in the log this often, ms */
 #define LOG_SIGNAL_MS 10000
@@ -598,6 +611,218 @@ static void roamInit(uint32_t home)
             tetraRoam_addScan(&roam, ch.rx_frequency);
     }
 }
+
+/*
+ * Hunt for a cell on frequencies nothing is known about (TetraHunt.h): when
+ * no cell has been found for HUNT_AUTO_MS (a cold power on in another
+ * area), or when asked for on the keypad, around the frequency tuned or in
+ * every TETRA band. The hunt owns the tuning meanwhile, as a search does.
+ */
+static struct tetraHunt hunt;
+static bool huntOn;
+static bool huntAny;          /* The hunt is for any network */
+static uint32_t huntHome;     /* Where it started, to go back to */
+static long long huntTuned;   /* When the carrier tried was tuned */
+static uint16_t huntCellSeq;  /* Cell broadcasts heard when it was tuned */
+static bool huntSeqTaken;
+static uint8_t huntNetsShown;
+static long long lastSync;    /* Last time locked */
+static long long huntEndedAt = -HUNT_RETRY_MS;
+static uint8_t huntRequestsSeen;
+static uint8_t netRequestsSeen;
+static uint16_t lastMcc, lastMnc; /* Network of the last cell locked */
+
+/** A carrier's signal for the hunt: the strongest of a few readings */
+static int huntProbeLevel(void)
+{
+    delayMs(HUNT_SETTLE_MS);
+    int level = radio_getRssi();
+    for (int i = 1; i < HUNT_READINGS; i++) {
+        delayMs(HUNT_READING_MS);
+        int r = radio_getRssi();
+        if (r > level)
+            level = r;
+    }
+    return level;
+}
+
+static void huntPublishNets(void)
+{
+    struct tetraStatusNet n[TETRA_STATUS_NETS];
+    unsigned count = hunt.nNets < TETRA_STATUS_NETS ? hunt.nNets
+                                                    : TETRA_STATUS_NETS;
+    for (unsigned i = 0; i < count; i++) {
+        n[i].mcc = hunt.net[i].mcc;
+        n[i].mnc = hunt.net[i].mnc;
+        n[i].freq = hunt.net[i].freq;
+        n[i].rssi = hunt.net[i].rssi;
+    }
+    tetraStatus_setNets(n, count);
+    huntNetsShown = hunt.nNets;
+}
+
+static void huntBegin(bool any)
+{
+    uint32_t centre = rtxCfg->rxFrequency;
+
+    huntHome = centre;
+    huntAny = any;
+    tetraHunt_start(&hunt, any ? TETRA_HUNT_ANY : TETRA_HUNT_AROUND,
+                    any ? 0 : centre, tetraConfig_huntSpan(),
+                    any ? 0 : lastMcc, any ? 0 : lastMnc);
+    huntOn = true;
+    huntTuned = 0;
+    huntNetsShown = 0;
+    if (any)
+        tetraStatus_setNets(NULL, 0);
+    tetraStatus_setHunt(0, any);
+    tetraStatus_setSearching(true);
+    TLOG("hunt: %s, from %s, %u kHz either side%s",
+         any ? "all TETRA bands" : "around the frequency", mhz(centre),
+         (unsigned)(tetraConfig_huntSpan() / 1000),
+         (!any && lastMcc != 0) ? ", this network only" : "");
+}
+
+/** The hunt ended: stay on what it found, or go back */
+static void huntEnd(bool cancelled)
+{
+    uint32_t found = tetraHunt_found(&hunt);
+
+    huntPublishNets();
+    huntOn = false;
+    huntEndedAt = getTick();
+    tetraHunt_stop(&hunt);
+    tetraStatus_setHunt(TETRA_STATUS_NO_HUNT, huntAny);
+    tetraStatus_setSearching(false);
+
+    if (!cancelled && found != 0) {
+        TLOG("hunt: found a cell on %s", mhz(found));
+        roamInit(found);
+        return;
+    }
+    if (!cancelled && huntAny && hunt.nNets != 0) {
+        TLOG("hunt: %u networks, going to the strongest, %s", hunt.nNets,
+             mhz(hunt.net[0].freq));
+        moveCell(hunt.net[0].freq);
+        roamInit(hunt.net[0].freq);
+        return;
+    }
+    TLOG("hunt: %s, back to %s", cancelled ? "stopped" : "nothing found",
+         mhz(huntHome));
+    moveCell(huntHome);
+    roamInit(huntHome);
+}
+
+/**
+ * One step of the hunt, and the requests for it. Call periodically.
+ *
+ * @return true while the hunt owns the tuning: no cell tracking meanwhile.
+ */
+static bool huntPoll(void)
+{
+    struct tetraStatus ts;
+    long long now = getTick();
+
+    if (rtxCfg == NULL)
+        return false;
+    tetra_getStatus(&ts);
+    if (ts.sync) {
+        lastSync = now;
+        if (ts.cell && !ts.dmo) {
+            lastMcc = ts.mcc;
+            lastMnc = ts.mnc;
+        }
+    }
+
+    /* A network of the last hunt's list picked on the keypad */
+    if (tetraStatus_netRequests() != netRequestsSeen) {
+        netRequestsSeen = tetraStatus_netRequests();
+        uint8_t i = tetraStatus_netRequested();
+        if (!huntOn && i < ts.nNets) {
+            TLOG("hunt: network %u of the list, %s", (unsigned)i + 1,
+                 mhz(ts.net[i].freq));
+            moveCell(ts.net[i].freq);
+            roamInit(ts.net[i].freq);
+            return true;
+        }
+    }
+
+    /* Asked for on the keypad: starts, or a second ask stops it */
+    if (tetraStatus_huntRequests() != huntRequestsSeen) {
+        huntRequestsSeen = tetraStatus_huntRequests();
+        if (huntOn)
+            huntEnd(true);
+        else
+            huntBegin(tetraStatus_huntRequestAny());
+        return huntOn;
+    }
+
+    if (!huntOn) {
+        /* By itself: a cold power on, or a new area, where nothing known
+         * is heard */
+        if (tetraConfig_huntAuto() && tetraConfig_roam() && !ts.sync
+            && !ts.dmo && ts.tunedHz != 0
+            && !tetraFollow_target(&follower).away
+            && now - lastSync > HUNT_AUTO_MS
+            && now - huntEndedAt > HUNT_RETRY_MS) {
+            TLOG("hunt: no cell for %ld s", (long)((now - lastSync) / 1000));
+            huntBegin(false);
+        }
+        if (!huntOn)
+            return false;
+    }
+
+    /* The red key (a search) stops it */
+    if (tetraStatus_searchRequests() != searchRequests) {
+        searchRequests = tetraStatus_searchRequests();
+        huntEnd(true);
+        return false;
+    }
+
+    /* A carrier tuned: its network codes count once a broadcast of the
+     * cell now tuned has been heard (not of the one before) */
+    if (huntTuned != 0 && !huntSeqTaken && now - huntTuned > 800) {
+        huntCellSeq = ts.cellEvents;
+        huntSeqTaken = true;
+    }
+    bool cell = huntSeqTaken && ts.sync && ts.cellEvents != huntCellSeq;
+
+    long long begin = now;
+    for (;;) {
+        struct tetraHuntStep s = tetraHunt_tick(&hunt, getTick(), ts.sync,
+                                                cell, ts.mcc, ts.mnc,
+                                                radio_getRssi());
+        if (s.action == TETRA_HUNT_PROBE) {
+            rtxCfg->rxFrequency = s.freq;
+            radio_updateConfiguration();
+            tetraHunt_probed(&hunt, s.freq, huntProbeLevel());
+            if (getTick() - begin < HUNT_BATCH_MS)
+                continue;
+            /* Decoding's turn: the next update tunes back */
+            break;
+        }
+        if (s.action == TETRA_HUNT_TUNE) {
+            TLOG("hunt: try %s", mhz(s.freq));
+            moveCell(s.freq);
+            huntTuned = getTick();
+            huntSeqTaken = false;
+            break;
+        }
+        if (s.action == TETRA_HUNT_DONE) {
+            huntEnd(false);
+            return false;
+        }
+        break;
+    }
+
+    if (hunt.nNets != huntNetsShown)
+        huntPublishNets();
+    tetraStatus_setHunt(tetraHunt_percent(&hunt), huntAny);
+    /* Back where it was, unless a carrier is being tried */
+    if (hunt.phase != TETRA_HUNT_TRY && rtxCfg->rxFrequency != huntHome)
+        rtxCfg->rxFrequency = huntHome;
+    return true;
+}
 #endif
 
 /**
@@ -1056,6 +1281,11 @@ void OpMode_TETRA::reset()
     tetraStatus_setTuned(homeFreq);
 #ifdef CONFIG_TETRA_ROAM
     roamInit(homeFreq);
+    huntOn = false;
+    lastSync = getTick();
+    huntRequestsSeen = tetraStatus_huntRequests();
+    netRequestsSeen = tetraStatus_netRequests();
+    tetraStatus_setHunt(TETRA_STATUS_NO_HUNT, false);
 #endif
 #ifdef CONFIG_TETRA_LOG
     tetraLogEvents_reset();
@@ -1482,7 +1712,9 @@ void OpMode_TETRA::update(rtxStatus_t *const rtx, const bool newCfg)
      * With cell tracking off, only a search asked for on the keypad runs,
      * until it ends
      */
-    if (tetraConfig_roam() || tetraRoam_searching(&roam)
+    if (huntPoll())
+        tetraRoam_hold(&roam, getTick());
+    else if (tetraConfig_roam() || tetraRoam_searching(&roam)
         || tetraStatus_searchRequests() != searchRequests)
         roamStep();
     if (cellMoved) {

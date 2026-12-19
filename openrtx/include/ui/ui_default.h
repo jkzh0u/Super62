@@ -258,6 +258,8 @@ enum settingsTetraItems
     T_AFC,
 #endif
     T_SHOW_FREQ,   // The frequency in memory mode too (tetraFreqAlways)
+    T_HUNT,        // Hunt for a cell by itself: Auto / Off (tetraHuntOff)
+    T_HUNT_SPAN,   // How far a hunt reaches (tetraHuntSpan)
 };
 #endif
 

@@ -996,6 +996,17 @@ static void tetraScenes(unsigned mcc, unsigned mnc, uint32_t group,
     last_state.rssi = -127;
     scene("tetra-1-searching", false);
 
+    /* Hunting for a cell on unknown frequencies */
+    tetra.searching = true;
+    tetra.huntPercent = 43;
+    tetra.huntAny = false;
+    scene("tetra-1b-hunting", false);
+    tetra.huntPercent = 78;
+    tetra.huntAny = true;
+    scene("tetra-1c-hunting-all", false);
+    tetra.searching = false;
+    tetra.huntPercent = TETRA_STATUS_NO_HUNT;
+
     /* Locked to a cell */
     last_state.rssi = -85;
     tetra.sync = true;
@@ -1071,6 +1082,17 @@ static void tetraScenes(unsigned mcc, unsigned mnc, uint32_t group,
     draw("tetra-15a-field-test-middle", SCREEN_FIELD_TEST);
     scroll = 255;
     draw("tetra-15b-field-test-end", SCREEN_FIELD_TEST);
+    /* The networks a hunt for any found */
+    tetra.nNets = 3;
+    tetra.net[0] = (struct tetraStatusNet){ 302, 1, cellFreq, -72 };
+    tetra.net[1] = (struct tetraStatusNet){ 204, 16, 391012500, -88 };
+    tetra.net[2] = (struct tetraStatusNet){ 262, 9, 462012500, -94 };
+    tetra.netsTime = now - 8000;
+    tetra.nNeighbours = 0;
+    tetra.nMeasured = 0;
+    scroll = 255;
+    draw("tetra-15c-field-test-nets", SCREEN_FIELD_TEST);
+    tetra.nNets = 0;
     scroll = 0;
     tetra.nNeighbours = 0;
     tetra.nMeasured = 0;

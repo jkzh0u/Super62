@@ -11,6 +11,24 @@ static volatile bool follow = true;
 static volatile bool join = true;
 static volatile bool roam = true;
 static volatile bool alarmBeep = true;
+static volatile bool huntAuto = true;
+static volatile unsigned huntSpan = 5000000u;
+
+void tetraConfig_setHunt(bool a, unsigned span)
+{
+    huntAuto = a;
+    huntSpan = span;
+}
+
+bool tetraConfig_huntAuto(void)
+{
+    return huntAuto;
+}
+
+unsigned tetraConfig_huntSpan(void)
+{
+    return huntSpan;
+}
 
 void tetraConfig_set(bool f, bool j, bool r, bool a)
 {

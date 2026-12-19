@@ -290,6 +290,7 @@ if(C62_TETRA)
     ${OPENRTX_ROOT}/openrtx/src/protocols/TETRA/TetraFocus.c
     ${OPENRTX_ROOT}/openrtx/src/protocols/TETRA/TetraFollow.c
     ${OPENRTX_ROOT}/openrtx/src/protocols/TETRA/TetraIds.c
+    ${OPENRTX_ROOT}/openrtx/src/protocols/TETRA/TetraHunt.c
     ${OPENRTX_ROOT}/openrtx/src/protocols/TETRA/TetraRoam.c
     ${OPENRTX_ROOT}/openrtx/src/protocols/TETRA/TetraStatus.c
     ${OPENRTX_ROOT}/openrtx/src/protocols/TETRA/TetraConfig.c

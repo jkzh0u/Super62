@@ -29,6 +29,18 @@ extern "C" {
  */
 void tetraConfig_set(bool follow, bool join, bool roam, bool alarmBeep);
 
+/**
+ * The hunt for a cell on unknown frequencies (TetraHunt.h).
+ *
+ * @param autoHunt: hunt by itself when no cell has been found for a while;
+ * the keypad's hunt always runs.
+ * @param spanHz: Hz either side of the centre of a hunt around a frequency.
+ */
+void tetraConfig_setHunt(bool autoHunt, unsigned spanHz);
+
+bool tetraConfig_huntAuto(void);
+unsigned tetraConfig_huntSpan(void);
+
 bool tetraConfig_follow(void);
 bool tetraConfig_join(void);
 bool tetraConfig_roam(void);

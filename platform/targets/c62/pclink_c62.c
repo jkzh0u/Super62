@@ -35,7 +35,9 @@
  *   bat  battery, %
  * T mode: dl, dln (the cell and its name, as the screen names it), la,
  *   mcc, mnc, cc (colour code), load, aenc (air encryption), srch (looking
- *   for a better cell), roam (enum tetraRoamState), fol (followed carrier),
+ *   for a better cell), hunt, hunta (a hunt for a cell on unknown
+ *   frequencies: percent done, 1 for any network), roam (enum
+ *   tetraRoamState), fol (followed carrier),
  *   mv (ms since the last move), pdl, pdln (the cell before), pe (phase
  *   error, %), cfo (carrier offset, Hz), ovr, rsy (overruns, resyncs),
  *   nb (neighbours: freq:la:load:name, separated by |; la 65535 = the
@@ -482,6 +484,12 @@ static void infoPacket(long long now)
             field("load", "%u", tetra.load);
             field("aenc", "%d", tetra.airEncryption);
             field("srch", "%d", tetra.searching);
+            /* Hunting for a cell on unknown frequencies: how far, and
+             * whether for any network */
+            if (tetra.searching && tetra.huntPercent <= 100) {
+                field("hunt", "%u", tetra.huntPercent);
+                field("hunta", "%d", tetra.huntAny);
+            }
             field("roam", "%u", tetra.roamState);
             if (tetra.followHz)
                 field("fol", "%lu", (unsigned long)tetra.followHz);

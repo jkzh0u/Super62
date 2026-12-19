@@ -643,6 +643,35 @@ radio would make (lines starting with `>>`). A recording holds a single
 carrier, so it shows the decisions, not what the radio would hear
 afterwards. Use `-n` for recordings not made with a C62.
 
+
+### Hunt
+
+Cell tracking only knows the carriers of the channel list and the ones a
+cell announces. In another area, with a different set of sites, none of
+them may be there. The hunt sweeps a range of frequencies instead, like a
+TETRA radio does on a cold power on:
+
+- It reads the signal every 25 kHz, takes the strongest peaks, reads again
+  around each on the 6.25 kHz raster a carrier sits on (offsets 0, +-6.25
+  and +12.5 kHz), then tunes to them in turn and waits for a lock and the
+  cell's network codes (MCC and MNC).
+- **Hunt** (Settings > TETRA, Auto at first): when no cell has been found for
+  15 s, the radio hunts by itself, +-5 MHz around the frequency it was on
+  (**Hunt span**: +-2, +-5 or +-10 MHz), and stays on the first cell of the
+  network it had last (any cell at a cold power on). If nothing is found it
+  goes back, and waits a minute before it tries again. Off: only the keys
+  hunt.
+- **Any network:** sweeps all the TETRA bands the radio receives (380-400,
+  410-430 and 450-470 MHz; not the 800 MHz ones) and lists every network
+  found, strongest first, with its MCC-MNC and carrier. It goes to the
+  strongest one; the others are on the field test page (long **\***), where
+  **1** to **8** goes to that network.
+- The keys: pick **TETRA hunt** (around the frequency) or **TETRA nets**
+  (any network) as the action of P1, P2 or red, short or long (Settings >
+  Custom Keys). Pressing again, or red, stops it. A sweep of the whole
+  bands takes about half a minute; the screen shows `hunting` and how far
+  it has got.
+
 ### TETRA settings
 
 **Menu** > **Settings** > **TETRA** switches parts of T mode on and off.
@@ -662,6 +691,8 @@ first.
 | Save calls | Which calls heard are kept on the radio (Saved calls below): All, Marked (talkgroups marked `TF_SAVE` in the channel list), or Filter (the talkgroups the talkgroup filter lets through). Alarm calls are kept in all three. **Up** / **Down** step through them | Off (at first): calls are not kept; the instant replay (**P2**) still works |
 | Freq. correct | The bottom line shows the correction in use on the right, `AFC +120` (Hz), green while it is measuring (blocks decoding), grey when it holds, `AFC off` when turned off. Tunes itself so the signal decodes best: the C62 decodes best about 1.6 kHz off the channel frequency, plus its crystal error. Found within about 20 s of decoding and kept across channel changes. Remembered at power off, so the radio starts corrected even on a weak signal. If a strong signal stops decoding for 8 s, it goes back to the remembered correction, then to none, and searches again | Tunes exactly to the channel frequency |
 | Show freq | The bottom line starts with the frequency in memory mode too | The frequency in VFO mode only, the network in memory mode (at first) |
+| Hunt | Hunts by itself for a cell on unknown frequencies when none was found for 15 s (Hunt above) | Only the keys hunt |
+| Hunt span | How far the hunt reaches either side of the frequency: +-5, +-2 or +-10 MHz | |
 
 Follow calls and Cell tracking only do something in a firmware built with
 them, which is the default (`C62_TETRA_FOLLOW`, `C62_TETRA_ROAM`).

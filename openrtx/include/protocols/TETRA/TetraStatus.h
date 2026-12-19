@@ -21,6 +21,10 @@ extern "C" {
 #define TETRA_STATUS_MEASURED 6
 /** roamState without cell tracking */
 #define TETRA_STATUS_NO_ROAM 0xff
+/** Networks of the last hunt kept (TetraHunt.h) */
+#define TETRA_STATUS_NETS 8
+/** huntPercent when no hunt runs */
+#define TETRA_STATUS_NO_HUNT 0xff
 
 /** A neighbour cell broadcast by the serving cell */
 struct tetraStatusNeighbour {
@@ -29,6 +33,14 @@ struct tetraStatusNeighbour {
     uint16_t la;      /**< Location area, 0xffff if the same as the cell's */
     uint8_t load;     /**< Cell load: 0 unknown, 1 low .. 3 high */
     bool other;       /**< Belongs to another network */
+};
+
+/** A network found by the hunt, strongest first */
+struct tetraStatusNet {
+    uint16_t mcc;
+    uint16_t mnc;
+    uint32_t freq; /**< Carrier that locked, Hz */
+    int16_t rssi;  /**< dBm */
 };
 
 /** A carrier measured by cell tracking */
@@ -48,6 +60,9 @@ struct tetraStatus {
     uint16_t relayAddr;    /**< DMO: repeater or gateway address */
     uint32_t dmoMni;       /**< DMO: MCC << 14 | MNC, 0 if unknown */
     bool cell;             /**< Fields below up to dlFreq are valid */
+    uint16_t cellEvents;   /**< Cell broadcasts heard, counts up (wraps): a
+                                change says the fields are of the cell now
+                                tuned */
     uint16_t mcc;          /**< Mobile country code */
     uint16_t mnc;          /**< Mobile network code */
     uint8_t colourCode;    /**< Colour code */
@@ -99,6 +114,12 @@ struct tetraStatus {
     uint8_t nMeasured;   /**< Carriers of the last measurement */
     struct tetraStatusMeasured measured[TETRA_STATUS_MEASURED];
     long long measuredTime; /**< Tick of the last measurement */
+    uint8_t huntPercent; /**< Hunt for a cell, 0 to 100, TETRA_STATUS_NO_HUNT
+                              when none runs */
+    bool huntAny;        /**< ... for any network (else around a frequency) */
+    uint8_t nNets;       /**< Networks of the last hunt */
+    struct tetraStatusNet net[TETRA_STATUS_NETS];
+    long long netsTime;  /**< Tick the list was made */
 };
 
 /**
@@ -244,6 +265,53 @@ void tetraStatus_requestSearch(void);
  * receiver to notice a new one.
  */
 uint8_t tetraStatus_searchRequests(void);
+
+/**
+ * Ask the receiver to hunt for a cell on frequencies nothing is known about
+ * (TetraHunt.h). Called by the UI.
+ *
+ * @param any: every TETRA band, listing the networks found; else around the
+ * frequency tuned.
+ */
+void tetraStatus_requestHunt(bool any);
+
+/**
+ * @return a number that changes with every hunt request.
+ */
+uint8_t tetraStatus_huntRequests(void);
+
+/** @return whether the last hunt request was for any network. */
+bool tetraStatus_huntRequestAny(void);
+
+/**
+ * Ask the receiver to go to a network of the last hunt's list. Called by
+ * the UI.
+ *
+ * @param index: place in the list, from 0.
+ */
+void tetraStatus_requestNet(uint8_t index);
+
+/** @return a number that changes with every request of a network. */
+uint8_t tetraStatus_netRequests(void);
+
+/** @return the place of the last network requested. */
+uint8_t tetraStatus_netRequested(void);
+
+/**
+ * The progress of a hunt, for the UI.
+ *
+ * @param percent: 0 to 100, or TETRA_STATUS_NO_HUNT when it ended.
+ * @param any: for any network.
+ */
+void tetraStatus_setHunt(uint8_t percent, bool any);
+
+/**
+ * The networks a hunt found.
+ *
+ * @param n: the networks, strongest first.
+ * @param count: how many, at most TETRA_STATUS_NETS are kept.
+ */
+void tetraStatus_setNets(const struct tetraStatusNet *n, unsigned count);
 
 /**
  * Ask the receiver to stop playing and showing the call on, until it ends.

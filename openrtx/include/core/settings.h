@@ -66,6 +66,8 @@ enum p2Key
     P2_ZONES,       // The zones list, to pick one (memory mode)
     P2_KEEP_FREQ,   // Mode change keeps the VFO frequency: on or off
     P2_CHAN_VFO,    // Channel / VFO mode, in turn (red's short default)
+    P2_TETRA_HUNT,  // T mode: hunt for a cell around the frequency
+    P2_TETRA_NETS,  // T mode: hunt for any network, listing them
     P2_KEYS
 };
 /* enum p2Key is the action list of every programmable key (P1 and P2,
@@ -238,6 +240,9 @@ typedef struct
                                   // T mode, search for the best signal)
     uint8_t  tetraFreqAlways;     // T mode: the frequency on the bottom
                                   // line in memory mode too (0: VFO only)
+    uint8_t  tetraHuntOff;        // T mode: 1: no hunt for a cell by itself
+                                  // when none is found (0: hunts)
+    uint8_t  tetraHuntSpan;       // T mode hunt: 0 +-5 MHz, 1 +-2, 2 +-10
 }
 __attribute__((packed)) settings_t;
 
