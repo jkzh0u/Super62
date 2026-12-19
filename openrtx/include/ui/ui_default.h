@@ -702,6 +702,8 @@ struct uiCall {
     uint16_t year;     /**< Its start, network time; 0 if not known */
     uint16_t day;      /**< Day of the year, 0 for 1 January */
     uint32_t sec;      /**< Seconds since midnight */
+    uint32_t hz;       /**< Saved: the frequency heard on, 0 if not known */
+    char channel[16];  /**< Saved: the channel's name, empty in VFO */
 };
 
 /**
@@ -984,6 +986,7 @@ struct uiCallCard {
     const char *name;   /* Its name from the list, or NULL */
     const char *src;    /* The talker, or NULL: unknown */
     const char *place;  /* LA 1  392.51250, NAC 293  Phase 1 */
+    const char *where;  /* A saved call: 462.70000  Home Channel, or NULL */
     bool plain;         /* Grey and green in white (the red alarm screen) */
     bool noMast;        /* The place line is not a place (a saved call) */
 };

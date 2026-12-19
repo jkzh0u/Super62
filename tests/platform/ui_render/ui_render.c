@@ -475,7 +475,9 @@ bool callStore_info(uint16_t n, struct callStoreInfo *out)
           322,
           59000,
           CALLSTORE_GROUP | CALLSTORE_LOCAL_TIME
-              | (OPMODE_DMR << CALLSTORE_MODE_SHIFT) },
+              | (OPMODE_DMR << CALLSTORE_MODE_SHIFT),
+          462700000,
+          "Home Channel" },
         { 50,
           462562500,
           { 0 },

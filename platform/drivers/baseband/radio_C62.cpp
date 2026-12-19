@@ -96,6 +96,9 @@ static bool vhfLna(uint32_t freq)
 #endif
 
 /* Read by the baseband dump: the REG_43 value currently in use for RX */
+/* audio_c62.c: the speaker amplifier kept off while transmitting */
+extern "C" void audio_c62TxMute(bool on);
+
 extern "C" {
 volatile uint16_t c62_rx_reg43 = C62_M17_RX_REG43;
 }
@@ -361,6 +364,8 @@ void radio_disableAfOutput()
 
 void radio_enableRx()
 {
+    if (radioStatus == TX)
+        audio_c62TxMute(false);
     gpioDev_clear(&c62_bk4819_gpio, GPIO_VHF_RX_LNA);
     gpioDev_clear(&c62_bk4819_gpio, GPIO_UHF_RX_LNA);
     gpioDev_clear(&c62_bk4819_gpio, GPIO_VHF_TX_PA);
@@ -432,6 +437,9 @@ void radio_enableTx()
     if (!txBand_rated(config->txFrequency))
         return;
 
+    /* The speaker amplifier off before the transmitter keys up */
+    audio_c62TxMute(true);
+
     bk4819_set_freq(&c62_bk4819, config->txFrequency);
 
     if (flatMode(radioMode))
@@ -472,6 +480,9 @@ void radio_disableRtx()
     gpioDev_clear(&c62_bk4819_gpio, GPIO_ALC_TX_LED);
 
     bk4819_rtx_off(&c62_bk4819);
+    /* After a transmission: the speaker back once the PA is off */
+    if (radioStatus == TX)
+        audio_c62TxMute(false);
     radioStatus = OFF;
 }
 

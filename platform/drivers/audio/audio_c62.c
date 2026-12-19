@@ -29,6 +29,7 @@
 static K_MUTEX_DEFINE(board_mutex);
 static bool initialized;
 static bool paths[3][3]; /* Active routes, by source and sink */
+static bool txMute;      /* Transmitting: the speaker amplifier kept off */
 /* Both device tables use one driver; the config selects capture or playback */
 static const bool input_config = true;
 static const bool output_config = false;
@@ -90,7 +91,31 @@ static void update_mux(enum AudioSource source)
         else
             radio_disableAfOutput();
     }
-    gpio_pin_set_dt(&speaker_enable, speaker);
+    gpio_pin_set_dt(&speaker_enable, speaker && !txMute);
+}
+
+/**
+ * The speaker amplifier off while transmitting (radio_C62.cpp): the
+ * transmitter keying up under a live amplifier pops, as does a received
+ * call's speech cut short. Back to what the routes need after.
+ */
+void audio_c62TxMute(bool on)
+{
+    k_mutex_lock(&board_mutex, K_FOREVER);
+    if (on != txMute) {
+        txMute = on;
+        if (on) {
+            gpio_pin_set_dt(&speaker_enable, 0);
+        } else {
+            bool speaker = false;
+            for (unsigned int i = 0; i < 3; i++)
+                speaker |= paths[i][SINK_SPK];
+            gpio_pin_set_dt(&speaker_enable, speaker);
+        }
+    }
+    k_mutex_unlock(&board_mutex);
+    if (on)
+        k_msleep(2);
 }
 
 uint8_t audio_speakerBoost(void)
@@ -170,6 +195,16 @@ void audio_disconnect(const enum AudioSource source, const enum AudioSink sink)
     k_mutex_lock(&board_mutex, K_FOREVER);
     if (initialized && paths[source][sink]) {
         paths[source][sink] = false;
+        /* The speaker's last route: its amplifier off first. Stopping the
+         * stream or the radio's AF output under a live amplifier pops,
+         * loudest when PTT cuts a call short. */
+        bool speaker = false;
+        for (unsigned int i = 0; i < 3; i++)
+            speaker |= paths[i][SINK_SPK];
+        if (sink == SINK_SPK && !speaker) {
+            gpio_pin_set_dt(&speaker_enable, 0);
+            k_msleep(2);
+        }
         csk6codec_setRoute(source, sink, false);
         update_mux(source);
     }

@@ -3081,11 +3081,33 @@ static bool _ui_fastCopyMode(uint8_t mode)
  *
  * @return true if the key was used.
  */
+static void _ui_keyNote(const char *text);
+
+/**
+ * A zone is locked: in memory mode in a zone, nothing goes to the VFO (red's
+ * Chan/VFO, fast copy, the spectrum view); "No zone" first.
+ *
+ * @return true, the note shown, if the zone keeps it from happening.
+ */
+static bool _ui_zoneLocked(void)
+{
+#ifdef CONFIG_CHLIST
+    if(state.bank_enabled && (state.ui_screen == MAIN_MEM))
+    {
+        _ui_keyNote("In zone: No zone first");
+        return true;
+    }
+#endif
+    return false;
+}
+
 static bool _ui_fastCopyKey(kbd_msg_t msg, bool *sync_rtx)
 {
     if(!msg.long_press || (msg.keys != KEY_STAR)
        || !_ui_fastCopyMode(state.channel.mode))
         return false;
+    if(_ui_zoneLocked())
+        return true;
 
     ui_state.last_main_state = state.ui_screen;
     fastCopyDigital = (state.channel.mode != OPMODE_FM);
@@ -4077,6 +4099,8 @@ static void _ui_spectrumView(void)
  */
 static void _ui_spectrumOpen(void)
 {
+    if(_ui_zoneLocked())
+        return;
     ui_state.last_main_state = state.ui_screen;
     ui_state.spec_center = state.channel.rx_frequency;
     ui_state.spec_zoom = SPECTRUM_ZOOM_START;
@@ -4606,6 +4630,9 @@ static void _ui_tgHoldKey(void)
     _ui_keyNote(note);
 }
 
+/* The zones list was opened by a key: Back goes to the main screen */
+static bool zonesFromKey;
+
 #ifdef CONFIG_REPLAY
 /*
  * The programmable keys, P1 and P2, short and long, as Settings > Custom
@@ -4709,8 +4736,6 @@ static void _ui_keyHoldStop(struct progKey *k, bool *sync_rtx)
 }
 
 /** An action done once */
-/* The zones list was opened by a key: Back goes to the main screen */
-static bool zonesFromKey;
 
 static void _ui_toMemory(bool *sync_rtx);
 static void _ui_toVfo(bool *sync_rtx);
@@ -6067,6 +6092,35 @@ static void _ui_setMode(uint8_t next, bool *sync_rtx,
  * built in). Side key + 5,
  * or a long 5 on the main screens.
  */
+#ifdef CONFIG_CHLIST
+/**
+ * Mode change in a zone: the next mode the zone has (and turned on), on its
+ * first channel in the zone. The zone is locked: no mode it does not have.
+ */
+static void _ui_zoneNextMode(size_t i, bool *sync_rtx)
+{
+    bankHdr_t bank = { 0 };
+    cps_readBankHeader(&bank, state.bank);
+    for(size_t step = 1; step < UI_MODE_COUNT; step++)
+    {
+        uint8_t mode = uiModes[(i + step) % UI_MODE_COUNT];
+        if(!_ui_modeOn(mode))
+            continue;
+        for(uint16_t j = 0; j < bank.ch_count; j++)
+        {
+            channel_t ch;
+            int32_t k = cps_readBankData(state.bank, j);
+            if((cps_readChannel(&ch, k) != -1) && (ch.mode == mode))
+            {
+                _ui_fsm_loadChannel((int16_t)j, sync_rtx);
+                return;
+            }
+        }
+    }
+    _ui_keyNote("No other mode in zone");
+}
+#endif
+
 static void _ui_cycleMode(bool *sync_rtx, enum vpQueueFlags queueFlags)
 {
     size_t i = 0;
@@ -6074,6 +6128,14 @@ static void _ui_cycleMode(bool *sync_rtx, enum vpQueueFlags queueFlags)
     // An unknown mode goes back to the first, so that it is not locked out
     while((i < UI_MODE_COUNT) && (uiModes[i] != state.channel.mode))
         i++;
+    #ifdef CONFIG_CHLIST
+    // In a zone: only the modes it has
+    if((state.ui_screen == MAIN_MEM) && state.bank_enabled)
+    {
+        _ui_zoneNextMode(i, sync_rtx);
+        return;
+    }
+    #endif
     #ifdef CONFIG_SPECTRUM
     // From the spectrum view (FM only): back to the main screen first, so
     // that memory mode stays memory mode
@@ -7650,6 +7712,8 @@ static void _ui_toMemory(bool *sync_rtx)
 /** Memory to VFO mode */
 static void _ui_toVfo(bool *sync_rtx)
 {
+    if(_ui_zoneLocked())
+        return;
 #ifdef UI_MEMORY_BY_MODE
     // Remembered for coming back in this mode
     if(state.channel.mode <= UI_MODE_MAX)

@@ -1732,6 +1732,8 @@ static uint16_t _ui_callListOther(struct uiCall *out, uint16_t max)
         c->year = ci.year;
         c->day = ci.dayOfYear;
         c->sec = ci.secOfDay;
+        c->hz = ci.hz;
+        memcpy(c->channel, ci.channel, sizeof(c->channel));
     }
     return n;
 }
@@ -1925,6 +1927,8 @@ uint16_t _ui_callList(struct uiCall *out, uint16_t max)
         c->year = ci.year;
         c->day = ci.dayOfYear;
         c->sec = ci.secOfDay;
+        c->hz = ci.hz;
+        memcpy(c->channel, ci.channel, sizeof(c->channel));
     }
 #endif
 
@@ -2382,7 +2386,19 @@ static void _ui_callDetailCard(ui_state_t *ui_state, const struct uiCall *c,
         snprintf(place, sizeof(place), "No voice, %s", age);
     else
         snprintf(place, sizeof(place), "%s", age);
-    if (c->mode == OPMODE_FM && c->dst != 0 && (dst[0] < '0' || dst[0] > '9')) {
+    /* Where it was heard: the frequency, then the channel (or for TETRA
+     * the location area) */
+    static char where[40];
+    if (c->hz != 0) {
+        int w = snprintf(where, sizeof(where), "%lu.%05lu",
+                         (unsigned long)(c->hz / 1000000),
+                         (unsigned long)(c->hz % 1000000 / 10));
+        if (c->channel[0] != '\0' && w > 0 && (size_t)w < sizeof(where))
+            snprintf(where + w, sizeof(where) - w, "  %s", c->channel);
+        card.where = where;
+    }
+    if (card.where == NULL && c->mode == OPMODE_FM && c->dst != 0
+        && (dst[0] < '0' || dst[0] > '9')) {
         size_t used = strlen(place);
         snprintf(place + used, sizeof(place) - used, "  %lu.%05lu",
                  (unsigned long)(c->dst / 1000000),
@@ -3590,6 +3606,16 @@ void _ui_drawCallCard(const struct uiCallCard *c)
         gfx_print(p, FONT_SIZE_8PT, TEXT_ALIGN_LEFT, color_white, "%s", buf);
     } else {
         gfx_print(p, FONT_SIZE_8PT, TEXT_ALIGN_LEFT, muted, "unknown");
+    }
+
+    /* A saved call: where it was heard */
+    if (c->where != NULL) {
+        p.x = left;
+        y += gfx_getFontHeight(FONT_SIZE_8PT) + 1;
+        p.y = y;
+        snprintf(buf, sizeof(buf), "%s", c->where);
+        _ui_cardFit(buf, FONT_SIZE_6PT, width);
+        _ui_freqTailLine(p, FONT_SIZE_6PT, muted, buf);
     }
 
     /* Where: centred under a rule, above the footer, with the mast */

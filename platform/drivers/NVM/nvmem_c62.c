@@ -15,6 +15,7 @@
  * valid page, so the partition below must stay inside storage_partition.
  */
 
+#include <stddef.h>
 #include <string.h>
 #include <zephyr/storage/flash_map.h>
 #include "interfaces/nvmem.h"
@@ -525,10 +526,32 @@ int nvm_writeNxdnTable(const void *buf, size_t len)
 #define CALL_SIZE FIXED_PARTITION_SIZE(call_store_partition)
 #define CALL_SECTOR 4096u
 #define CALL_SECTORS (CALL_SIZE / CALL_SECTOR)
-#define CALL_MAGIC 0x4c414354u /* "TCAL" */
+#define CALL_MAGIC 0x4c414354u /* "TCAL": before 0.6.1, no frequency */
+#define CALL_MAGIC2 0x32414354u /* "TCA2": with frequency and channel */
 #define CALL_HDR 64u
+#define CALL_HDR2 128u
 /* Written a page at a time, with a pause after each erase and page */
 #define CALL_PAGE 256u
+
+/* A call's info as saved before 0.6.1: the start of callStoreInfo */
+struct callInfo1 {
+    uint32_t seq;
+    uint32_t dst;
+    uint32_t talkers[CALLSTORE_TALKERS];
+    uint32_t frames;
+    uint16_t la;
+    uint16_t year;
+    uint16_t dayOfYear;
+    uint32_t secOfDay;
+    uint8_t flags;
+};
+
+struct callHeader1 {
+    uint32_t magic;
+    uint32_t live; /* 0xffffffff, 0 once deleted */
+    struct callInfo1 info;
+    uint32_t crc;  /* Of info */
+} __attribute__((packed));
 
 struct callHeader {
     uint32_t magic;
@@ -537,7 +560,10 @@ struct callHeader {
     uint32_t crc;  /* Of info */
 } __attribute__((packed));
 
-BUILD_ASSERT(sizeof(struct callHeader) <= CALL_HDR, "call header too long");
+BUILD_ASSERT(sizeof(struct callHeader1) <= CALL_HDR, "call header too long");
+BUILD_ASSERT(sizeof(struct callHeader) <= CALL_HDR2, "call header too long");
+BUILD_ASSERT(offsetof(struct callStoreInfo, hz) >= sizeof(struct callInfo1),
+             "old call info is not a prefix");
 BUILD_ASSERT(CALL_SECTORS <= 255, "call store too large for the index");
 
 /* The calls saved, newest first */
@@ -545,15 +571,17 @@ static struct {
     uint32_t seq;
     uint8_t sector;
     uint8_t sectors;
+    bool v2; /* Header of CALL_HDR2 */
 } calls[CALL_SECTORS];
 static uint16_t nCalls;
 static uint32_t nextSeq = 1;
 static bool callsReady;
 static K_MUTEX_DEFINE(callMutex);
 
-static uint8_t sectorsOf(uint32_t frames)
+static uint8_t sectorsOf(uint32_t frames, bool v2)
 {
-    uint32_t bytes = CALL_HDR + frames * CALLSTORE_FRAME_BYTES;
+    uint32_t bytes = (v2 ? CALL_HDR2 : CALL_HDR)
+                   + frames * CALLSTORE_FRAME_BYTES;
     return (uint8_t)((bytes + CALL_SECTOR - 1) / CALL_SECTOR);
 }
 
@@ -563,7 +591,7 @@ static uint32_t sectorAddr(uint8_t sector)
 }
 
 /** Insert a call in the index, newest first */
-static void indexAdd(uint32_t seq, uint8_t sector, uint8_t sectors)
+static void indexAdd(uint32_t seq, uint8_t sector, uint8_t sectors, bool v2)
 {
     uint16_t i = nCalls;
     while (i > 0 && calls[i - 1].seq < seq) {
@@ -573,6 +601,7 @@ static void indexAdd(uint32_t seq, uint8_t sector, uint8_t sectors)
     calls[i].seq = seq;
     calls[i].sector = sector;
     calls[i].sectors = sectors;
+    calls[i].v2 = v2;
     nCalls++;
 }
 
@@ -592,30 +621,50 @@ static int indexFind(uint32_t seq)
     return -1;
 }
 
-static bool readHeader(uint8_t sector, struct callHeader *h)
+/**
+ * A call's header, either layout; an old one is read into the new with no
+ * frequency or channel. v2: the frames start at CALL_HDR2.
+ */
+static bool readHeader(uint8_t sector, struct callHeader *h, bool *v2)
 {
     if (nvm_devRead(&eflash, sectorAddr(sector), h, sizeof(*h)) < 0)
         return false;
-    return h->magic == CALL_MAGIC
-        && h->crc == chlist_crc32(&h->info, sizeof(h->info))
-        && h->info.frames > 0
-        && sector + sectorsOf(h->info.frames) <= CALL_SECTORS;
+    if (h->magic == CALL_MAGIC2) {
+        *v2 = true;
+        if (h->crc != chlist_crc32(&h->info, sizeof(h->info)))
+            return false;
+        h->info.channel[sizeof(h->info.channel) - 1] = '\0';
+    } else if (h->magic == CALL_MAGIC) {
+        struct callHeader1 h1;
+        memcpy(&h1, h, sizeof(h1));
+        *v2 = false;
+        if (h1.crc != chlist_crc32(&h1.info, sizeof(h1.info)))
+            return false;
+        memset(&h->info, 0, sizeof(h->info));
+        memcpy(&h->info, &h1.info, sizeof(h1.info));
+        h->live = h1.live;
+    } else {
+        return false;
+    }
+    return h->info.frames > 0
+        && sector + sectorsOf(h->info.frames, *v2) <= CALL_SECTORS;
 }
 
 /** Find the calls saved: at start-up */
 static void callsLoad(void)
 {
     struct callHeader h;
+    bool v2;
 
     nCalls = 0;
     for (uint8_t s = 0; s < CALL_SECTORS;) {
-        if (!readHeader(s, &h)) {
+        if (!readHeader(s, &h, &v2)) {
             s++;
             continue;
         }
-        uint8_t n = sectorsOf(h.info.frames);
+        uint8_t n = sectorsOf(h.info.frames, v2);
         if (h.live == 0xffffffffu)
-            indexAdd(h.info.seq, s, n);
+            indexAdd(h.info.seq, s, n, v2);
         if (h.info.seq >= nextSeq)
             nextSeq = h.info.seq + 1;
         s += n;
@@ -635,17 +684,18 @@ uint16_t callStore_count(void)
 
 uint32_t callStore_maxFrames(void)
 {
-    return ((CALL_SECTORS - 1) * CALL_SECTOR - CALL_HDR)
+    return ((CALL_SECTORS - 1) * CALL_SECTOR - CALL_HDR2)
          / CALLSTORE_FRAME_BYTES;
 }
 
 bool callStore_info(uint16_t n, struct callStoreInfo *out)
 {
     struct callHeader h;
+    bool v2;
     bool ok = false;
 
     k_mutex_lock(&callMutex, K_FOREVER);
-    if (n < nCalls && readHeader(calls[n].sector, &h)) {
+    if (n < nCalls && readHeader(calls[n].sector, &h, &v2)) {
         *out = h.info;
         ok = true;
     }
@@ -661,12 +711,14 @@ int callStore_read(uint32_t seq, uint32_t first, uint8_t *buf, uint32_t count)
     int i = indexFind(seq);
     if (i >= 0) {
         struct callHeader h;
-        if (readHeader(calls[i].sector, &h)) {
+        bool v2;
+        if (readHeader(calls[i].sector, &h, &v2)) {
             if (first >= h.info.frames)
                 count = 0;
             else if (first + count > h.info.frames)
                 count = h.info.frames - first;
-            uint32_t addr = sectorAddr(calls[i].sector) + CALL_HDR
+            uint32_t addr = sectorAddr(calls[i].sector)
+                          + (v2 ? CALL_HDR2 : CALL_HDR)
                           + first * CALLSTORE_FRAME_BYTES;
             if (count == 0
                 || nvm_devRead(&eflash, addr, buf,
@@ -685,7 +737,7 @@ int callStore_save(struct callStoreInfo *info, const uint8_t *frames)
         || info->frames > callStore_maxFrames())
         return -1;
 
-    uint8_t n = sectorsOf(info->frames);
+    uint8_t n = sectorsOf(info->frames, true);
 
     /* After the newest call, or back at the start */
     k_mutex_lock(&callMutex, K_FOREVER);
@@ -716,7 +768,7 @@ int callStore_save(struct callStoreInfo *info, const uint8_t *frames)
     }
 
     uint32_t bytes = info->frames * CALLSTORE_FRAME_BYTES;
-    uint32_t base = sectorAddr(start) + CALL_HDR;
+    uint32_t base = sectorAddr(start) + CALL_HDR2;
     for (uint32_t off = 0; off < bytes; off += CALL_PAGE) {
         uint32_t len = MIN(CALL_PAGE, bytes - off);
         k_mutex_lock(&callMutex, K_FOREVER);
@@ -729,7 +781,7 @@ int callStore_save(struct callStoreInfo *info, const uint8_t *frames)
 
     /* The header last: the call is there once it is written */
     struct callHeader h = {
-        .magic = CALL_MAGIC,
+        .magic = CALL_MAGIC2,
         .live = 0xffffffffu,
         .info = *info,
     };
@@ -737,7 +789,7 @@ int callStore_save(struct callStoreInfo *info, const uint8_t *frames)
     k_mutex_lock(&callMutex, K_FOREVER);
     int ret = nvm_devWrite(&eflash, sectorAddr(start), &h, sizeof(h));
     if (ret >= 0)
-        indexAdd(info->seq, start, n);
+        indexAdd(info->seq, start, n, true);
     k_mutex_unlock(&callMutex);
     return (ret < 0) ? -1 : 0;
 }

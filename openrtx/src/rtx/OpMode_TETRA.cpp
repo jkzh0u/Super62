@@ -385,8 +385,29 @@ static int roamProbeLevel(void)
  * One step of cell tracking: measure another carrier for a few
  * milliseconds, or move to another cell and synchronise there.
  */
+/* The zone the carriers to search were taken from (-1: all channels) */
+static int32_t roamZone = -1;
+static void roamInit(uint32_t home);
+
+/** The zone in use: memory mode in a zone, else -1 (UI_MEMORY zones) */
+static int32_t zoneInUse(void)
+{
+    return (state.bank_enabled && state.settings.memChannel != 0)
+         ? (int32_t)state.bank : -1;
+}
+
+/* A direct mode channel: DMO seen on this frequency. With no constant
+ * carrier, quiet is not a lost cell: no search away from it, unless asked */
+static uint32_t dmoFreq;
+static long long searchAskedAt = -100000;
+
 static void roamStep()
 {
+    /* The zone changed on the same frequency: its carriers to search */
+    if (zoneInUse() != roamZone)
+        roamInit(roam.serving != 0 ? roam.serving
+                 : (rtxCfg != NULL ? rtxCfg->rxFrequency : 0));
+
     /*
      * While following a call, the follower owns the tuning; the receiver is
      * locked elsewhere in the cell, not lost
@@ -436,11 +457,22 @@ static void roamStep()
     }
 
     /* Search for the best signal, asked for on the keypad */
+    if (ts.sync && ts.dmo)
+        dmoFreq = rtxCfg->rxFrequency;
     if (tetraStatus_searchRequests() != searchRequests) {
         searchRequests = tetraStatus_searchRequests();
+        searchAskedAt = getTick();
         tetraRoam_search(&roam, getTick());
         TLOG("roam: search asked, measuring %u carriers", roam.nCand);
         before = roam.state;
+    }
+
+    /* On a direct mode channel only a search asked for moves the radio */
+    if (dmoFreq != 0 && dmoFreq == rtxCfg->rxFrequency
+        && getTick() - searchAskedAt > 15000) {
+        tetraRoam_hold(&roam, getTick());
+        tetraStatus_setSearching(false);
+        return;
     }
 
     int rssi = radio_getRssi();
@@ -497,6 +529,21 @@ static void roamInit(uint32_t home)
 
     tetraRoam_init(&roam, home, getTick());
     searchRequests = tetraStatus_searchRequests();
+    /* In a zone, its TETRA channels only: the radio stays in the zone */
+    roamZone = zoneInUse();
+    if (roamZone >= 0) {
+        bankHdr_t bank = { 0 };
+        cps_readBankHeader(&bank, (uint16_t)roamZone);
+        for (uint16_t j = 0; j < bank.ch_count; j++) {
+            int32_t k = cps_readBankData((uint16_t)roamZone, j);
+            if (k >= 0 && cps_readChannel(&ch, (uint16_t)k) == 0
+                && ch.mode == OPMODE_TETRA)
+                tetraRoam_addScan(&roam, ch.rx_frequency);
+        }
+        TLOG("roam: zone %ld, %u carriers to search", (long)roamZone,
+             roam.nCand);
+        return;
+    }
     for (uint16_t i = 0; cps_readChannel(&ch, i) == 0; i++) {
         if (ch.mode == OPMODE_TETRA)
             tetraRoam_addScan(&roam, ch.rx_frequency);

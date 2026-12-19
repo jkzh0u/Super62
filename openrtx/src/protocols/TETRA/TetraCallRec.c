@@ -252,6 +252,11 @@ static void nameCall(uint8_t mode, const struct replayTag *t)
 {
     if (t->mode != mode)
         return;
+    if (info.hz == 0 && t->hz != 0) {
+        info.hz = t->hz;
+        memcpy(info.channel, t->channel, sizeof(info.channel));
+        info.channel[sizeof(info.channel) - 1] = '\0';
+    }
     switch (mode) {
         case OPMODE_FM:
             if (info.dst == 0)

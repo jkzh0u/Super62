@@ -71,6 +71,9 @@ struct callStoreInfo {
     uint16_t dayOfYear;                  /**< 0 for 1 January */
     uint32_t secOfDay;                   /**< Seconds since midnight */
     uint8_t flags;                       /**< CALLSTORE_... */
+    /* Saved since 0.6.1; 0 and empty in older calls */
+    uint32_t hz;                         /**< Frequency it was heard on */
+    char channel[16];                    /**< Channel name, empty in VFO */
 };
 
 /** @return the mode of a saved call (enum opmode). */
