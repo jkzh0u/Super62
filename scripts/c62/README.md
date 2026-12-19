@@ -112,8 +112,8 @@ On the main screen, in any mode:
 | Button | Does |
 |---|---|
 | **Green** (Enter) | Open the menu. The **Channels** entry lists the channels of your channel list |
-| **Red** (ESC) | FM: switch between VFO mode (a frequency) and memory mode (the channel list), FM channels only. T mode: search for the best signal, as long **0** |
-| Long **Red** | T mode: switch between VFO mode and memory mode, TETRA channels only |
+| **Red** (ESC) | Its short action, Settings > Custom Keys > Red short: by default switch between VFO mode (a frequency) and memory mode (the channel list). T mode: a call heard is stopped and a notice closed first |
+| Long **Red** | Its long action, Red long: by default Scan, in T mode the search for the best signal (as long **0**) |
 | **Up** / **Down** (round key) | VFO: step the frequency. Memory: next / previous channel of the same mode, round from the last to the first |
 | **0** | FM, M17, D: the call history (section 10, Instant replay and call history). T: the calls list (below). In memory mode, after a first digit, it is a digit |
 | **1** to **9** | VFO: type a frequency, on the big line; it tunes after the 7th digit, **Enter** tunes early. Memory: type a channel number, see below. Both act when the key is let go |
@@ -659,7 +659,8 @@ first.
 | Keep filter | Starts with the talkgroup filter you last picked | Starts at `TG All` |
 | Last call | Line 1 shows the last call heard and how long ago, e.g. `Transit Control 25s ago` | Line 1 stays empty (short messages still show there, long **\*** still shows the signal figures) |
 | Save calls | Which calls heard are kept on the radio (Saved calls below): All, Marked (talkgroups marked `TF_SAVE` in the channel list), or Filter (the talkgroups the talkgroup filter lets through). Alarm calls are kept in all three. **Up** / **Down** step through them | Off (at first): calls are not kept; the instant replay (**P2**) still works |
-| Freq. correct | Tunes itself so the signal decodes best: the C62 decodes best about 1.6 kHz off the channel frequency, plus its crystal error. Found within about 20 s of decoding and kept across channel changes. Remembered at power off, so the radio starts corrected even on a weak signal. If a strong signal stops decoding for 8 s, it goes back to the remembered correction, then to none, and searches again | Tunes exactly to the channel frequency |
+| Freq. correct | The bottom line shows the correction in use on the right, `AFC +120` (Hz), green while it is measuring (blocks decoding), grey when it holds, `AFC off` when turned off. Tunes itself so the signal decodes best: the C62 decodes best about 1.6 kHz off the channel frequency, plus its crystal error. Found within about 20 s of decoding and kept across channel changes. Remembered at power off, so the radio starts corrected even on a weak signal. If a strong signal stops decoding for 8 s, it goes back to the remembered correction, then to none, and searches again | Tunes exactly to the channel frequency |
+| Show freq | The bottom line starts with the frequency in memory mode too | The frequency in VFO mode only, the network in memory mode (at first) |
 
 Follow calls and Cell tracking only do something in a firmware built with
 them, which is the default (`C62_TETRA_FOLLOW`, `C62_TETRA_ROAM`).
@@ -849,15 +850,18 @@ choice under the cursor, quietly. Each page opens on the row it was left on.
 
 - **Boot sound**: Motorola (the default), Arpeggio, Data burst, Three beeps,
   Beep, Off.
-- **P1 short / long, P2 short / long**: each one of Replay (the instant
+- **P1 short / long, P2 short / long, Red short / long**: each one of Replay (the instant
   replay), Monitor (squelch open while held), Reverse (listen on the
   transmit frequency while held), Scan, Dual-Watch on/off, Power
   (low/high), Key lock, Spectrum (FM), Torch, TG hold (TETRA, DMR, NXDN
   and P25: hear only the talkgroup of the call, until pressed again; pink
   `Hold` in the header), DW A/B (the Dual-Watch side to transmit on), Step
   size (the next VFO step), Zones (the zone list, to pick one), Keep freq
-  (Mode change on or off) or Nothing. New or reset settings: P1 short
-  Zones, P1 long Torch, P2 short Replay, P2 long TG hold. A short
+  (Mode change on or off), Chan/VFO (VFO or memory mode) or Nothing.
+  Scan in T mode is the search for the best signal. New or reset
+  settings: P1 short Zones, P1 long Torch, P2 short Replay, P2 long TG
+  hold, Red short Chan/VFO, Red long Scan. In DMR, NXDN, P25 and T mode
+  red stops a call heard before its own action. A short
   press acts when let go; Monitor or Reverse as a short press starts at
   once and leaves no long press. Torch and TG hold work on any screen, the
   others on the main screens.
@@ -1233,7 +1237,7 @@ The main screen shows, from the top:
 | Setting | Values |
 |---|---|
 | Squelch | Off, or the signal level that opens it, -123 to -61 dBm (the side key with **Up** / **Down** too) |
-| Width | 12.5 kHz (narrow, most repeaters today) or 25 kHz |
+| Width | 12.5 kHz (narrow, most repeaters today), 25 kHz, or AM: the BK4819's AM demodulator, for the air band (118–137 MHz) and AM on the ham bands, receive only, no tones; the status bar says AM. Side+4 goes through the three |
 | Power | 1, 2.5 or 5 W. New channels and the VFO start at 5 W |
 | Tone mode | None, Encode (send the tone), Decode (open only on the tone), Both |
 | TX tone | The tone sent: Off, a CTCSS tone, 67.0 to 254.1 Hz, or a DCS code, D023N to D754N, then the inverted D023I to D754I. **Green** opens the list of them (below) |
@@ -1254,7 +1258,7 @@ direction:
 | VOX | Transmit while you talk, without PTT: Off (at first), or 1 (needs a loud voice) to 10 (most sensitive). Saved. See VOX below |
 | VOX delay | How long VOX keeps transmitting after you stop talking: 0.5, 1 (at first), 1.5, 2 or 3 s. Saved |
 | Scan resume | What scan does after stopping on a signal: Carrier (at first: goes on 2 s after the signal ends), Time (goes on after 5 s, signal or not) or Stop (the scan ends there). Saved |
-| Scan | This mode (at first) or All modes: a memory scan goes through the FM, M17, DMR and NXDN channels |
+| Scan | This mode (at first) or All modes: a memory scan goes through the FM, M17, DMR and NXDN channels. In a zone the scan always goes through all the zone's channels, any mode but TETRA and trunked ones, and says "Scan" and the zone at the start |
 | Scan from / Scan to | Range scan: the VFO scan goes between these two frequencies instead of the whole band (Band start / Band end at first). See Range scan below. Saved |
 | Scan step | The step of the VFO scan: VFO step (at first, the step you tune with) or 1 to 100 kHz. Saved |
 | Dual-Watch | Off (at first) or On: in FM, listen to a second frequency (Watch freq) as well as the one in use. See Dual-Watch below. Saved |
@@ -1287,10 +1291,12 @@ FM channels with their settings come from the channel list, with
 FM_CHANNEL("2m Calling", 146520000, 146520000, 25000, 0, 0)
 FM_CHANNEL("70cm Rptr", 443150000, 448150000, 12500, 1035, 1035)
 FM_CHANNEL("Marine 16", 156800000, 0, 25000, 0, 0)
+FM_CHANNEL("YYZ Tower", 118700000, 0, AM, 0, 0)
 ```
 
 with the name, the receive and the transmit frequency in Hz (a repeater's
-input; 0 for receive only), the width in Hz, 12500 or 25000, and the
+input; 0 for receive only), the width in Hz, 12500 or 25000, or `AM`
+for AM receive (air band; receive only, no tones), and the
 receive and transmit tones: CTCSS in tenths of Hz (885 for 88.5 Hz), a
 DCS code as `D023N` (normal) or `D023I` (inverted), or 0 for none. `chlist.py` checks the tones against the standard list and
 `--show` prints the result. `CPS_CHANNEL(..., OPMODE_FM)` channels stay

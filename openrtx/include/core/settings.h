@@ -65,6 +65,7 @@ enum p2Key
     P2_STEP,        // The VFO step: the next one
     P2_ZONES,       // The zones list, to pick one (memory mode)
     P2_KEEP_FREQ,   // Mode change keeps the VFO frequency: on or off
+    P2_CHAN_VFO,    // Channel / VFO mode, in turn (red's short default)
     P2_KEYS
 };
 /* enum p2Key is the action list of every programmable key (P1 and P2,
@@ -231,6 +232,12 @@ typedef struct
     /* Zero (as before) when added */
     uint8_t  vfoKeepFreq;         // 1: the VFO keeps its frequency on a
                                   // mode change; 0: each mode's own
+    uint8_t  redShort;            // Red's short press, enum p2Key + 1;
+                                  // 0: Channel / VFO
+    uint8_t  redLong;             // Red held, enum p2Key + 1; 0: Scan (in
+                                  // T mode, search for the best signal)
+    uint8_t  tetraFreqAlways;     // T mode: the frequency on the bottom
+                                  // line in memory mode too (0: VFO only)
 }
 __attribute__((packed)) settings_t;
 
@@ -255,6 +262,20 @@ static inline void settings_defaultKeys(settings_t *s)
 }
 
 /** A long press, an enum p2Key (p1Long, p2Long; 0 nothing) */
+/** Red's short press, an enum p2Key (0 stored: Channel / VFO) */
+static inline uint8_t settings_redShort(const settings_t *s)
+{
+    return (s->redShort != 0 && s->redShort <= P2_KEYS)
+         ? (uint8_t)(s->redShort - 1) : P2_CHAN_VFO;
+}
+
+/** Red held, an enum p2Key (0 stored: Scan) */
+static inline uint8_t settings_redLong(const settings_t *s)
+{
+    return (s->redLong != 0 && s->redLong <= P2_KEYS)
+         ? (uint8_t)(s->redLong - 1) : P2_SCAN;
+}
+
 static inline uint8_t settings_keyLong(uint8_t v)
 {
     return (v != 0 && v <= P2_KEYS) ? (uint8_t)(v - 1) : P2_NONE;

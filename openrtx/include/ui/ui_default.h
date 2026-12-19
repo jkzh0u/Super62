@@ -31,7 +31,13 @@
 // Maximum menu entry length
 #define MAX_ENTRY_LEN 21
 // Frequency digits
+/* Digits of a typed frequency, from the 100 MHz one: 8 reach 10 Hz
+ * (420.05625 MHz), 7 stop at 100 Hz */
+#ifdef CONFIG_UI_FM_SCREEN
+#define FREQ_DIGITS 8
+#else
 #define FREQ_DIGITS 7
+#endif
 // Time & Date digits
 #define TIMEDATE_DIGITS 10
 // Max number of UI events
@@ -251,6 +257,7 @@ enum settingsTetraItems
 #ifdef CONFIG_TETRA_AFC
     T_AFC,
 #endif
+    T_SHOW_FREQ,   // The frequency in memory mode too (tetraFreqAlways)
 };
 #endif
 
@@ -326,6 +333,8 @@ enum settingsRadioItems
     R_P1_LONG,     // P1 held (settings.p1Long)
 #endif
     R_P2_LONG,     // P2 held (settings.p2Long)
+    R_RED_SHORT,   // Red pressed (settings.redShort)
+    R_RED_LONG,    // Red held (settings.redLong)
 #endif
     R_TX_OFF,      // Transmit on or off, every mode (settings.txOff)
     R_KEEP_FREQ,   // Mode change: keep the VFO frequency or not

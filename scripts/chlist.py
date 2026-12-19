@@ -515,7 +515,9 @@ def parse(text):
         elif name == "FM_CHANNEL":
             rx = number(args[1], line)
             tx = number(args[2], line)
-            width = number(args[3], line)
+            # AM: receive only, the AM demodulator (bit 1 of the width)
+            am = args[3].strip().upper() == "AM"
+            width = 25000 if am else number(args[3], line)
             if not 1 <= rx < 1 << 32:
                 raise ListError(f"line {line}: bad frequency {args[1]}")
             if not 0 <= tx < 1 << 32:
@@ -529,8 +531,10 @@ def parse(text):
                       | (RX_DCS_INV if rxi else 0) | (TX_DCS_INV if txi else 0))
             channels.append((rx, tx if tx else rx, string(args[0], line),
                              OPMODES["OPMODE_FM"],
+                             (BW_25 | 2) if am else
                              BW_12_5 if width == 12500 else BW_25,
-                             0 if tx else RX_ONLY, rxt, txt, tflags, 0))
+                             0 if tx and not am else RX_ONLY, rxt, txt,
+                             tflags, 0))
         elif name == "TETRA_ID":
             v = number(args[2], line, filters)
             ids.append((ssi(args[0], line), string(args[1], line),
@@ -893,7 +897,9 @@ def show(data):
                     return "-"
                 c = CTCSS[v & 0x7F]
                 return f"{c // 10}.{c % 10}"
-            extra = (f" {'12.5' if bw == BW_12_5 else '25'} kHz"
+            extra = (" AM" if bw & 2 else
+                     f" {'12.5' if (bw & 1) == BW_12_5 else '25'} kHz")
+            extra += (
                      f" tones {t(rxt, tflags & RX_DCS, tflags & RX_DCS_INV)}"
                      f"/{t(txt, tflags & TX_DCS, tflags & TX_DCS_INV)}")
             if flags & RX_ONLY:

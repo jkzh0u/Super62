@@ -342,6 +342,8 @@ const char *settings_radio_items[] =
     "P1 long",
 #endif
     "P2 long",
+    "Red short",
+    "Red long",
 #endif
     "Transmit",
     "Mode change",
@@ -440,6 +442,7 @@ const char *settings_tetra_items[] =
 #ifdef CONFIG_TETRA_AFC
     "Freq. correct",
 #endif
+    "Show freq",
 };
 #endif
 
@@ -661,7 +664,7 @@ static const uint8_t rgKeys[] = {
     R_P1_KEY, R_P1_LONG,
 #endif
 #ifdef CONFIG_REPLAY
-    R_P2_KEY, R_P2_LONG,
+    R_P2_KEY, R_P2_LONG, R_RED_SHORT, R_RED_LONG,
 #endif
     R_MACRO_LATCH, R_AUTO_LOCK,
 };
@@ -1030,12 +1033,24 @@ static void _ui_drawLowBatteryScreen()
 
 static freq_t _ui_freq_add_digit(freq_t freq, uint8_t pos, uint8_t number)
 {
-    freq_t coefficient = 100;
-    for(uint8_t i=0; i < FREQ_DIGITS - pos; i++)
-    {
-        coefficient *= 10;
-    }
+    /* Digit 1 is the 100 MHz one, whatever FREQ_DIGITS */
+    freq_t coefficient = 100000000;
+    for(uint8_t i = 1; i < pos; i++)
+        coefficient /= 10;
     return freq += number * coefficient;
+}
+
+/** FM's width, in turn: 12.5 kHz, 25 kHz, AM (receive only, 25 kHz) */
+static void _ui_fmWidthNext(channel_t *ch)
+{
+    if (ch->am) {
+        ch->am = 0;
+        ch->bandwidth = BW_12_5;
+    } else if (ch->bandwidth == BW_12_5) {
+        ch->bandwidth = BW_25;
+    } else {
+        ch->am = 1;
+    }
 }
 
 #ifdef CONFIG_RTC
@@ -1484,6 +1499,9 @@ static void _ui_changeTetraSetting(uint8_t item, bool on)
             state.settings.tetraAfcOff = !on;
             break;
 #endif
+        case T_SHOW_FREQ:
+            state.settings.tetraFreqAlways = on;
+            break;
         default:
             return;
     }
@@ -1544,7 +1562,7 @@ static void _ui_tetraShortKey(keyboard_t key)
  * - red on release: stop the call being heard (its talkgroup until quiet),
  *   else close the notice shown, else search the known carriers for the
  *   best signal; long 0: that search;
- * - long red: left to the screen, VFO / memory mode.
+ * - red: the red key's own actions (_ui_redKey), a call or notice first.
  *
  * @return true if the key was used.
  */
@@ -1588,16 +1606,11 @@ static bool _ui_tetraKeys(kbd_msg_t msg)
             tetraStatus_requestSearch();
             return true;
         }
-        // Long red: the screen switches VFO / memory mode
-        if(msg.keys & KEY_ESC)
-            tetraPendingKey = 0;
         return false;
     }
 
     if(msg.keys & KEY_HASH)
         tetraPendingKey = KEY_HASH;
-    else if(msg.keys & KEY_ESC)
-        tetraPendingKey = KEY_ESC;
     else if(msg.keys & KEY_STAR)
         tetraPendingKey = KEY_STAR;
     else if(msg.keys & KEY_0)
@@ -2454,6 +2467,16 @@ static void _ui_changeRadioSetting(uint8_t item, int step)
                 (settings_keyLong(state.settings.p2Long) + P2_KEYS + step)
                 % P2_KEYS);
             break;
+        case R_RED_SHORT:
+            state.settings.redShort = (uint8_t)(1 +
+                (settings_redShort(&state.settings) + P2_KEYS + step)
+                % P2_KEYS);
+            break;
+        case R_RED_LONG:
+            state.settings.redLong = (uint8_t)(1 +
+                (settings_redLong(&state.settings) + P2_KEYS + step)
+                % P2_KEYS);
+            break;
         case R_P2_KEY:
             state.settings.p2Key =
                 (uint8_t)((state.settings.p2Key % P2_KEYS + P2_KEYS + step)
@@ -2613,6 +2636,8 @@ uint8_t _ui_radioChoices(uint8_t item)
 #ifdef CONFIG_REPLAY
         case R_P2_KEY:
         case R_P2_LONG:
+        case R_RED_SHORT:
+        case R_RED_LONG:
 #ifdef CONFIG_TORCH
         case R_P1_KEY:
         case R_P1_LONG:
@@ -2651,6 +2676,10 @@ uint8_t _ui_radioChoiceNow(uint8_t item)
             return state.settings.p2Key;
         case R_P2_LONG:
             return settings_keyLong(state.settings.p2Long);
+        case R_RED_SHORT:
+            return settings_redShort(&state.settings);
+        case R_RED_LONG:
+            return settings_redLong(&state.settings);
 #ifdef CONFIG_TORCH
         case R_P1_KEY:
             return settings_p1Short(&state.settings);
@@ -2697,6 +2726,12 @@ static void _ui_radioChoiceSet(uint8_t item, uint8_t choice)
             break;
         case R_P2_LONG:
             state.settings.p2Long = (uint8_t)(choice + 1);
+            break;
+        case R_RED_SHORT:
+            state.settings.redShort = (uint8_t)(choice + 1);
+            break;
+        case R_RED_LONG:
+            state.settings.redLong = (uint8_t)(choice + 1);
             break;
 #ifdef CONFIG_TORCH
         case R_P1_KEY:
@@ -2804,9 +2839,9 @@ static void _ui_changeFmSetting(uint8_t item, int step)
             break;
 
         case FM_WIDTH:
-            state.channel.bandwidth = (state.channel.bandwidth == BW_12_5)
-                                    ? BW_25 : BW_12_5;
-            vp_announceBandwidth(state.channel.bandwidth, queueFlags);
+            _ui_fmWidthNext(&state.channel);
+            if (!state.channel.am)
+                vp_announceBandwidth(state.channel.bandwidth, queueFlags);
             break;
 
         case FM_POWER:
@@ -3586,7 +3621,8 @@ static bool _ui_scanModeOk(uint8_t mode)
         return false;
     if(state.ui_screen != MAIN_MEM)
         return mode == OPMODE_FM;
-    if(!state.settings.scanAllModes)
+    /* A zone is a list picked to scan: all its channels, any mode */
+    if(!state.settings.scanAllModes && !state.bank_enabled)
         return mode == ui_state.scan_mode;
     switch(mode)
     {
@@ -3807,7 +3843,10 @@ static void _ui_scanStop(void)
 static void _ui_scanStart(bool *sync_rtx)
 {
     ui_state.scan_mode = state.channel.mode;
-    if(!_ui_scanModeOk(state.channel.mode))
+    /* In a zone the channel on can be one not scanned (TETRA, trunked):
+     * the scan starts from it all the same */
+    if(!_ui_scanModeOk(state.channel.mode)
+       && !((state.ui_screen == MAIN_MEM) && state.bank_enabled))
         return;
 
     if(state.ui_screen == MAIN_MEM)
@@ -3815,6 +3854,15 @@ static void _ui_scanStart(bool *sync_rtx)
         ui_state.scan_count = _ui_scanChannelCount();
         if(ui_state.scan_count < 2)
             return;
+#ifdef CONFIG_CHLIST
+        if(state.bank_enabled)
+        {
+            static char note[24];
+            const char *z = chlist_zoneName(state.bank);
+            snprintf(note, sizeof(note), "Scan %s", z ? z : "zone");
+            _ui_keyNote(note);
+        }
+#endif
     }
 
     ui_state.scan_from_index = (int16_t)state.channel_index;
@@ -4664,6 +4712,9 @@ static void _ui_keyHoldStop(struct progKey *k, bool *sync_rtx)
 /* The zones list was opened by a key: Back goes to the main screen */
 static bool zonesFromKey;
 
+static void _ui_toMemory(bool *sync_rtx);
+static void _ui_toVfo(bool *sync_rtx);
+
 static void _ui_keyDo(uint8_t act, bool *sync_rtx)
 {
     if (!_ui_keyActHere(act))
@@ -4700,6 +4751,13 @@ static void _ui_keyDo(uint8_t act, bool *sync_rtx)
 #endif
 #ifdef CONFIG_SCAN
         case P2_SCAN:
+#ifdef CONFIG_TETRA
+            /* T mode: the search for the best signal */
+            if (state.channel.mode == OPMODE_TETRA) {
+                tetraStatus_requestSearch();
+                break;
+            }
+#endif
             if (ui_state.scan_on)
                 _ui_scanStopBack(sync_rtx);
             else
@@ -4737,6 +4795,12 @@ static void _ui_keyDo(uint8_t act, bool *sync_rtx)
             state.ui_screen = MENU_BANK;
             break;
 #endif
+        case P2_CHAN_VFO:
+            if (state.ui_screen == MAIN_VFO)
+                _ui_toMemory(sync_rtx);
+            else if (state.ui_screen == MAIN_MEM)
+                _ui_toVfo(sync_rtx);
+            break;
         case P2_KEEP_FREQ:
             state.settings.vfoKeepFreq = !state.settings.vfoKeepFreq;
             _ui_keyNote(state.settings.vfoKeepFreq ? "Mode change: keep freq"
@@ -4852,6 +4916,38 @@ static bool _ui_p2Key(kbd_msg_t msg, bool *sync_rtx)
         return true;
     return _ui_progKey(msg, KEY_F2, state.settings.p2Key % P2_KEYS,
                        settings_keyLong(state.settings.p2Long), &p2State,
+                       sync_rtx);
+}
+
+static struct progKey redState;
+
+/**
+ * Red on the main screens: short and long actions (settings.redShort,
+ * redLong; Channel / VFO and Scan by default). In T mode a call heard or a
+ * notice shown comes first: red stops or closes it. DMR, NXDN and P25 stop
+ * a call before this (_ui_dmrKeys).
+ */
+static bool _ui_redKey(kbd_msg_t msg, bool *sync_rtx)
+{
+#ifdef CONFIG_TETRA
+    bool fresh = (msg.keys & KEY_ESC) && !msg.long_press && !msg.repeat
+              && !redState.pending && !redState.held && !redState.longDone;
+    if (fresh && state.channel.mode == OPMODE_TETRA) {
+        struct tetraStatus ts;
+        tetra_getStatus(&ts);
+        bool used = true;
+        if (ts.call || tetraSpeech_playing())
+            tetraStatus_requestSkip();
+        else if (!_ui_tetraClosePopup())
+            used = false;
+        if (used) {
+            redState.longDone = true;   /* Its release, used up */
+            return true;
+        }
+    }
+#endif
+    return _ui_progKey(msg, KEY_ESC, settings_redShort(&state.settings),
+                       settings_redLong(&state.settings), &redState,
                        sync_rtx);
 }
 #endif
@@ -5283,7 +5379,7 @@ static void _ui_memFormStep(uint8_t row, int step)
             break;
         }
         case MF_WIDTH:
-            ch->bandwidth = (ch->bandwidth == BW_25) ? BW_12_5 : BW_25;
+            _ui_fmWidthNext(ch);
             break;
         case MF_POWER:
             for (i = 0; i < 2 && ch->power > powers[i]; i++)
@@ -6454,10 +6550,10 @@ static void _ui_fsm_menuMacro(kbd_msg_t msg, bool *sync_rtx)
         case 4:
             if(state.channel.mode == OPMODE_FM)
             {
-                state.channel.bandwidth++;
-                state.channel.bandwidth %= 2;
+                _ui_fmWidthNext(&state.channel);
                 *sync_rtx = true;
-                vp_announceBandwidth(state.channel.bandwidth, queueFlags);
+                if (!state.channel.am)
+                    vp_announceBandwidth(state.channel.bandwidth, queueFlags);
             }
 #ifdef CONFIG_DMR_RX
             // DMR: the timeslot shown (both, then TS1, TS2), as #
@@ -7527,6 +7623,44 @@ static void _ui_lowBatTick(long long now)
     }
 }
 
+/** VFO to memory mode (red, or a key's Chan/VFO) */
+static void _ui_toMemory(bool *sync_rtx)
+{
+    // Save VFO channel
+    state.vfo_channel = state.channel;
+#ifdef UI_MEMORY_BY_MODE
+    if(state.channel.mode <= UI_MODE_MAX)
+    {
+        vfoOfMode[state.channel.mode] = state.channel;
+        vfoOfModeSet[state.channel.mode] = true;
+    }
+    int result = _ui_fsm_enterMemory(sync_rtx);
+#else
+    int result = _ui_fsm_loadChannel(state.channel_index, sync_rtx);
+#endif
+    // Read successful and channel is valid
+    if(result != -1)
+    {
+        state.ui_screen = MAIN_MEM;
+        vp_announceChannelName(&state.channel, state.channel_number,
+                               vp_getVoiceLevelQueueFlags());
+    }
+}
+
+/** Memory to VFO mode */
+static void _ui_toVfo(bool *sync_rtx)
+{
+#ifdef UI_MEMORY_BY_MODE
+    // Remembered for coming back in this mode
+    if(state.channel.mode <= UI_MODE_MAX)
+        memoryIndexOfMode[state.channel.mode] = state.channel_index;
+    _ui_fsm_vfoOfMode();
+#endif
+    state.channel = state.vfo_channel;
+    *sync_rtx = true;
+    state.ui_screen = MAIN_VFO;
+}
+
 void ui_updateFSM(bool *sync_rtx)
 {
     // A sound setting's preview, after the menu was drawn
@@ -7817,6 +7951,13 @@ void ui_updateFSM(bool *sync_rtx)
                     }
                     else
                     #endif
+                    #ifdef CONFIG_REPLAY
+                    if(_ui_redKey(msg, sync_rtx))
+                    {
+                        // Red: its short or long action
+                    }
+                    else
+                    #endif
                     if(msg.keys & KEY_ENTER)
                     {
                         // Save current main state
@@ -7827,28 +7968,7 @@ void ui_updateFSM(bool *sync_rtx)
                     }
                     else if(msg.keys & KEY_ESC)
                     {
-                        // Save VFO channel
-                        state.vfo_channel = state.channel;
-                        #ifdef UI_MEMORY_BY_MODE
-                        if(state.channel.mode <= UI_MODE_MAX)
-                        {
-                            vfoOfMode[state.channel.mode] = state.channel;
-                            vfoOfModeSet[state.channel.mode] = true;
-                        }
-                        int result = _ui_fsm_enterMemory(sync_rtx);
-                        #else
-                        int result = _ui_fsm_loadChannel(state.channel_index, sync_rtx);
-                        #endif
-                        // Read successful and channel is valid
-                        if(result != -1)
-                        {
-                            // Switch to MEM screen
-                            state.ui_screen = MAIN_MEM;
-                            // anounce the active channel name.
-                            vp_announceChannelName(&state.channel,
-                                                   state.channel_number,
-                                                   queueFlags);
-                        }
+                        _ui_toMemory(sync_rtx);
                     }
                     else if(msg.keys & KEY_HASH)
                     {
@@ -8122,6 +8242,13 @@ void ui_updateFSM(bool *sync_rtx)
                     }
                     else
                     #endif
+                    #ifdef CONFIG_REPLAY
+                    if(_ui_redKey(msg, sync_rtx))
+                    {
+                        // Red: its short or long action
+                    }
+                    else
+                    #endif
                     if(msg.keys & KEY_ENTER)
                     {
                         // Save current main state
@@ -8131,19 +8258,7 @@ void ui_updateFSM(bool *sync_rtx)
                     }
                     else if(msg.keys & KEY_ESC)
                     {
-                        #ifdef UI_MEMORY_BY_MODE
-                        // Remembered for coming back in this mode
-                        if(state.channel.mode <= UI_MODE_MAX)
-                            memoryIndexOfMode[state.channel.mode] =
-                                state.channel_index;
-                        _ui_fsm_vfoOfMode();
-                        #endif
-                        // Restore VFO channel
-                        state.channel = state.vfo_channel;
-                        // Update RTX configuration
-                        *sync_rtx = true;
-                        // Switch to VFO screen
-                        state.ui_screen = MAIN_VFO;
+                        _ui_toVfo(sync_rtx);
                     }
                     else if(msg.keys & KEY_HASH)
                     {

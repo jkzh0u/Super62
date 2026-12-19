@@ -692,6 +692,13 @@ static bool statusPacket(long long now)
     field("ad", "%lu", (unsigned long)ringDropped);
     /* Memory mode or VFO, for the page's copy of the screen */
     field("vm", "%d", state.settings.memChannel != 0);
+    /* FM: AM receive */
+    if (state.channel.mode == OPMODE_FM && state.channel.am)
+        field("am", "1");
+#ifdef CONFIG_REPLAY
+    /* Red's short action (enum p2Key), for the footer */
+    field("rd", "%d", settings_redShort(&state.settings));
+#endif
 #ifdef CONFIG_CHLIST
     /* Memory mode in a zone: its name */
     if (state.bank_enabled && chlist_zoneName(state.bank) != NULL)
@@ -752,6 +759,20 @@ static bool statusPacket(long long now)
                 field("mcc", "%u", tetra.mcc);
                 field("mnc", "%u", tetra.mnc);
             }
+#ifdef CONFIG_TETRA_AFC
+            /* The frequency correction in use, and whether it is
+             * measuring (the screen's detail line) */
+            {
+                bool working = false;
+                long hz = (long)tetra_afcHz(&working);
+                if (state.settings.tetraAfcOff)
+                    field("afc", "off");
+                else
+                    field("afc", "%ld", hz);
+                field("afw", "%d", working ? 1 : 0);
+            }
+#endif
+            field("tfa", "%d", state.settings.tetraFreqAlways != 0);
             if (tetra.sysinfo) {
                 field("la", "%u", tetra.la);
                 name("lan", tetraIds_laName(tetra.la));

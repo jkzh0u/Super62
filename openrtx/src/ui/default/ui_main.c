@@ -943,30 +943,68 @@ static void _ui_drawTetraInfo(bool memory)
     _ui_drawTetraIdle(&ts, memory);
     ui_bigNum = NULL;
 #ifdef CONFIG_UI_STATUS_BAR
-    /* The detail line: the network, location area, cell load and
-     * neighbours on the left, the signal on the right */
+    /* The detail line: the frequency (in VFO mode, or always with Show
+     * freq) or the network, then the colour code, cell load and
+     * neighbours as they fit; the frequency correction on the right,
+     * green while it is measuring */
     {
-        char d[40] = "";
+        char d[48] = "", r[16] = "";
         point_t pos = { layout.horizontal_pad, (uint16_t)(tetraLineY + 13) };
+        uint16_t room = CONFIG_SCREEN_WIDTH - 2 * layout.horizontal_pad;
+        bool afcWorking = false;
+#ifdef CONFIG_TETRA_AFC
+        if (ts.sync || ts.tunedHz != 0) {
+            if (last_state.settings.tetraAfcOff)
+                snprintf(r, sizeof(r), "AFC off");
+            else
+                snprintf(r, sizeof(r), "AFC %+ld",
+                         (long)tetra_afcHz(&afcWorking));
+        }
+#endif
+        if (r[0])
+            room -= (uint16_t)(gfx_getTextWidth(FONT_SIZE_6PT, r) + 8);
+
+        size_t n = 0;
+        if (!memory || last_state.settings.tetraFreqAlways) {
+            uint32_t hz = (ts.tunedHz != 0) ? ts.tunedHz
+                                            : last_state.channel.rx_frequency;
+            n = (size_t)snprintf(d, sizeof(d), "%lu.%05lu",
+                                 (unsigned long)(hz / 1000000),
+                                 (unsigned long)(hz % 1000000 / 10));
+        }
         if (ts.sync && ts.dmo) {
-            snprintf(d, sizeof(d), "Direct mode");
+            if (n == 0)
+                snprintf(d, sizeof(d), "Direct mode");
         } else if (ts.sync && ts.cell) {
-            static const char *const load[] = { "", "  low", "  med",
-                                                "  high" };
-            size_t n = (size_t)snprintf(d, sizeof(d), "%u-%u", ts.mcc,
-                                        ts.mnc);
-            if (n < sizeof(d))
-                n += (size_t)snprintf(d + n, sizeof(d) - n, "  CC %u",
-                                      ts.colourCode);
-            if (ts.load > 0 && ts.load < 4 && n < sizeof(d))
-                n += (size_t)snprintf(d + n, sizeof(d) - n, "%s",
-                                      load[ts.load]);
-            if (ts.nNeighbours > 0 && n < sizeof(d))
-                snprintf(d + n, sizeof(d) - n, "  %u nb", ts.nNeighbours);
+            static const char *const load[] = { "", "low", "med", "high" };
+            char seg[4][16];
+            uint8_t k = 0;
+            if (n == 0)
+                snprintf(seg[k++], 16, "%u-%u", ts.mcc, ts.mnc);
+            snprintf(seg[k++], 16, "CC %u", ts.colourCode);
+            if (ts.load > 0 && ts.load < 4)
+                snprintf(seg[k++], 16, "%s", load[ts.load]);
+            if (ts.nNeighbours > 0)
+                snprintf(seg[k++], 16, "%u nb", ts.nNeighbours);
+            /* As many as fit, in order */
+            for (uint8_t i = 0; i < k; i++) {
+                char t[48];
+                snprintf(t, sizeof(t), "%s%s%s", d, d[0] ? "  " : "", seg[i]);
+                if (gfx_getTextWidth(FONT_SIZE_6PT, t) > room)
+                    break;
+                memcpy(d, t, sizeof(d));
+            }
         }
         if (d[0])
             gfx_print(pos, FONT_SIZE_6PT, TEXT_ALIGN_LEFT,
                       _ui_tetraColor(tetraMuted), "%s", d);
+        if (r[0]) {
+            pos.x = CONFIG_SCREEN_WIDTH - layout.horizontal_pad
+                  - gfx_getTextWidth(FONT_SIZE_6PT, r);
+            gfx_print(pos, FONT_SIZE_6PT, TEXT_ALIGN_LEFT,
+                      _ui_tetraColor(afcWorking ? tetraVoice : tetraMuted),
+                      "%s", r);
+        }
     }
 #endif
 #ifdef CONFIG_UI_STATUS_BAR
@@ -3242,7 +3280,10 @@ void _ui_drawStatusBar(ui_state_t *ui_state)
      * screen shows), shortened if it must be
      */
     const char *mode = (frame.mode != NULL)
-                     ? frame.mode : _ui_frameModeName(last_state.channel.mode);
+                     ? frame.mode
+                     : (last_state.channel.mode == OPMODE_FM
+                        && last_state.channel.am)
+                     ? "AM" : _ui_frameModeName(last_state.channel.mode);
     point_t mp = { (uint16_t)(pw + 4), BAR_TEXT_Y };
     int room = (int)right - 4 - (int)mp.x;
     uint16_t wm = _ui_frameTextWidth(font, mode);
@@ -3345,12 +3386,36 @@ static const char *_ui_frameRedLabel(const ui_state_t *ui_state)
             return "Stop";
         if (_ui_tetraSdsShown(&ts, now) || _ui_tetraMoveShown(&ts, now))
             return "Close";
-        return "Search";
     }
 #endif
     /* DMR, NXDN and P25 stop the call shown first */
-    if (frame.pill == UI_PILL_CALL && last_state.channel.mode != OPMODE_M17)
+    if (frame.pill == UI_PILL_CALL && last_state.channel.mode != OPMODE_M17
+        && last_state.channel.mode != OPMODE_TETRA)
         return "Stop";
+#ifdef CONFIG_REPLAY
+    /* Red's own short action (settings.redShort) */
+    switch (settings_redShort(&last_state.settings)) {
+        case P2_CHAN_VFO: break;
+        case P2_SCAN:
+            return (last_state.channel.mode == OPMODE_TETRA) ? "Search"
+                                                             : "Scan";
+        case P2_NONE:     return NULL;
+        case P2_REPLAY:   return "Replay";
+        case P2_MONITOR:  return "Monitor";
+        case P2_REVERSE:  return "Reverse";
+        case P2_DUAL_WATCH: return "D-Watch";
+        case P2_POWER:    return "Power";
+        case P2_LOCK:     return "Lock";
+        case P2_SPECTRUM: return "Scope";
+        case P2_TORCH:    return "Torch";
+        case P2_TG_HOLD:  return "Hold";
+        case P2_DW_SWAP:  return "A/B";
+        case P2_STEP:     return "Step";
+        case P2_ZONES:    return "Zones";
+        case P2_KEEP_FREQ: return "Keep f";
+        default:          break;
+    }
+#endif
     return frameMemory ? "VFO" : "Memory";
 }
 
@@ -4421,9 +4486,7 @@ static void _ui_drawFreqEntry(const ui_state_t *ui_state)
     (void)small;
 #endif
 
-    uint32_t place = 100;
-    for (uint8_t i = 1; i < FREQ_DIGITS; i++)
-        place *= 10;
+    uint32_t place = 100000000;   /* The 100 MHz digit first */
 
     int x = ((int)CONFIG_SCREEN_WIDTH - FREQ_DIGITS * wd - wp) / 2;
     pos.x = (uint16_t)(x < 0 ? 0 : x);

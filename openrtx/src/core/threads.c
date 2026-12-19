@@ -128,11 +128,19 @@ void *ui_threadFunc(void *arg)
                                              state.channel.txDcs,
                                              state.channel.txDcsInv);
             rtx_cfg.toneEn      = state.tone_enabled;
+            /* AM: receive only, no tones */
+            rtx_cfg.am = (state.channel.mode == OPMODE_FM)
+                         && state.channel.am;
+            if (rtx_cfg.am) {
+                rtx_cfg.rxToneEn = false;
+                rtx_cfg.txToneEn = false;
+            }
 
             // Enable Tx if channel allows it and we are in UI main screen
             rtx_cfg.txDisable = state.channel.rx_only || state.txDisable
                                 || state.txTimedOut || state.settings.txOff
-                                || !txBand_rated(state.channel.tx_frequency);
+                                || !txBand_rated(state.channel.tx_frequency)
+                                || rtx_cfg.am;
 
 #ifdef CONFIG_SCAN
             // Dual-Watch looking at, or stopped on, its frequency

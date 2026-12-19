@@ -92,6 +92,10 @@ static void state_sanitiseSettings(void)
         s->p1Long = 0;
     if (s->p2Long > P2_KEYS)
         s->p2Long = 0;
+    if (s->redShort > P2_KEYS)
+        s->redShort = 0;
+    if (s->redLong > P2_KEYS)
+        s->redLong = 0;
     if (s->scanRangeStep > n_freq_steps)
         s->scanRangeStep = 0;
     s->dwEnabled = (s->dwEnabled != 0);

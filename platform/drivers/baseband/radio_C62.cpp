@@ -338,16 +338,24 @@ bool radio_checkRxDigitalSquelch()
     return bk4819_get_ctcss(&c62_bk4819);
 }
 
+/* The AF output on, and demodulating AM (for radio_updateConfiguration) */
+static bool afOn, afAm;
+
 void radio_enableAfOutput()
 {
-    if (flatMode(radioMode))
+    afOn = true;
+    afAm = false;
+    if (flatMode(radioMode)) {
         BK4819_SetAF(&c62_bk4819, BK4819_AF_TYPE_BYPASS);
-    else
-        bk4819_set_modulation(&c62_bk4819, true);
+    } else {
+        afAm = (config != NULL) && config->am;
+        bk4819_set_modulation(&c62_bk4819, !afAm);
+    }
 }
 
 void radio_disableAfOutput()
 {
+    afOn = false;
     BK4819_SetAF(&c62_bk4819, 0);
 }
 
@@ -469,6 +477,12 @@ void radio_disableRtx()
 
 void radio_updateConfiguration()
 {
+    /* AM switched on or off while the audio is on */
+    if (afOn && !flatMode(radioMode) && config->am != afAm) {
+        afAm = config->am;
+        bk4819_set_modulation(&c62_bk4819, !afAm);
+    }
+
     /*
      * TETRA receive: the frequency is the only setting that matters (fixed
      * flat audio path, no tones), and call following retunes it within a

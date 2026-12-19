@@ -121,7 +121,7 @@ static int scale = 4;
 /* Defined elsewhere in the firmware, not built here */
 state_t state;
 bool macro_latched;
-const uint32_t freq_steps[] = { 1000,  5000,  6250,  10000, 12500,
+const uint32_t freq_steps[] = { 1000,  5000,  6250,  7500,  10000, 12500,
                                 15000, 20000, 25000, 50000, 100000 };
 const size_t n_freq_steps = sizeof(freq_steps) / sizeof(freq_steps[0]);
 
@@ -175,6 +175,13 @@ void vp_announceText(const char *text, const enum vpQueueFlags flags)
 void tetra_getStatus(struct tetraStatus *out)
 {
     *out = tetra;
+}
+
+int32_t tetra_afcHz(bool *working)
+{
+    if (working != NULL)
+        *working = true;
+    return 120;
 }
 
 long long getTick()
@@ -1237,6 +1244,14 @@ static void fmScenes(void)
     last_state.channel.rx_frequency = 462662500;
     last_state.channel.tx_frequency = 462662500;
     scene("fm-1d-gmrs", false);
+    /* AM on the air band, receive only */
+    last_state.channel.rx_frequency = 118700000;
+    last_state.channel.tx_frequency = 118700000;
+    last_state.channel.am = 1;
+    scene("fm-1e-am", false);
+    last_state.channel.am = 0;
+    last_state.channel.rx_frequency = 462662500;
+    last_state.channel.tx_frequency = 462662500;
     /* Transmitting: the call card, as in DMR */
     pttStatus = true;
     scene("fm-1h-tx", false);

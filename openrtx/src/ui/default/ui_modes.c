@@ -521,7 +521,9 @@ static void _ui_mdDetail(point_t small, bool memory)
     t[0] = 0;
     switch (ch->mode) {
     case OPMODE_FM:
-        if (ch->rx_only) {
+        if (ch->am) {
+            /* Line 1 says AM, receive only */
+        } else if (ch->rx_only) {
             snprintf(t, sizeof(t), "RX only");
         } else if (ch->tx_frequency != ch->rx_frequency) {
             char f[16];
@@ -768,7 +770,7 @@ static void _ui_drawFmInfo(void)
     char t[10], r[10];
 
     snprintf(p[n].text, sizeof(p[n].text), "%s",
-             (ch->bandwidth == BW_12_5) ? "12.5k" : "25k");
+             ch->am ? "AM" : (ch->bandwidth == BW_12_5) ? "12.5k" : "25k");
     p[n++].color = mdMuted;
 
     _ui_toneName(t, sizeof(t), ch->fm.txTone, ch->txDcs, ch->txDcsInv);
@@ -804,7 +806,7 @@ static void _ui_drawFmInfo(void)
     }
 
     uint32_t mw = ch->power;
-    if (ch->rx_only)
+    if (ch->rx_only || ch->am)
         snprintf(p[n].text, sizeof(p[n].text), "RX only");
     else if (mw % 1000 == 0)
         snprintf(p[n].text, sizeof(p[n].text), "%luW",
@@ -1130,7 +1132,7 @@ void _ui_drawM17Main(ui_state_t *ui_state, bool memory)
     snprintf(p[n].text, sizeof(p[n].text), "to %s", dst);
     p[n++].color = mdDetail;
     uint32_t mw = ch->power;
-    if (ch->rx_only)
+    if (ch->rx_only || ch->am)
         snprintf(p[n].text, sizeof(p[n].text), "RX only");
     else if (mw % 1000 == 0)
         snprintf(p[n].text, sizeof(p[n].text), "%luW",

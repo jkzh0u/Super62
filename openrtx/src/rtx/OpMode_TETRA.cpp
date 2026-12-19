@@ -777,6 +777,7 @@ static long long afcStart;
 static long long lastCrcTick;
 static int32_t afcApplied;
 static bool afcLoaded; /* Stored correction read, once per power on */
+static volatile long long afcReadTick; /* Last reading taken (tetra_afcHz) */
 /* tetra_setAfc(): a correction to take, from another thread */
 static volatile int32_t afcSetValue;
 static volatile bool afcSetRequest;
@@ -843,6 +844,7 @@ static void afcUpdate(void)
         && tetraDemod_phaseError(&demod) < AFC_ERROR_MAX) {
         afcSum += tetraDemod_carrierOffset(&demod);
         afcCount++;
+        afcReadTick = now;
     }
 
     /*
@@ -1472,5 +1474,13 @@ void tetra_setAfc(int32_t hz)
     pthread_mutex_unlock(&state_mutex);
     afcSetValue = hz;
     afcSetRequest = true;
+}
+
+int32_t tetra_afcHz(bool *working)
+{
+    if (working != NULL)
+        *working = afcEnabled() && afcReadTick != 0
+                && (getTick() - afcReadTick) < 2000;
+    return afcApplied;
 }
 #endif

@@ -316,6 +316,15 @@ void tetra_requestReset(bool seedEqualizer);
  */
 void tetra_setAfc(int32_t hz);
 
+/**
+ * The frequency correction in use (CONFIG_TETRA_AFC).
+ *
+ * @param working: set to whether the loop is measuring now (blocks decode
+ * and readings are taken), to show it at work.
+ * @return the correction applied to the receiver, Hz.
+ */
+int32_t tetra_afcHz(bool *working);
+
 #ifdef __cplusplus
 }
 #endif

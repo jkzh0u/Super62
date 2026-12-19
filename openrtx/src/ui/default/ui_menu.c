@@ -498,7 +498,8 @@ static const char *const p2Names[P2_KEYS] = { "Replay", "Monitor", "Reverse",
                                               "Key lock", "Spectrum",
                                               "Nothing", "Torch", "TG hold",
                                               "DW A/B", "Step size",
-                                              "Zones", "Keep freq" };
+                                              "Zones", "Keep freq",
+                                              "Chan/VFO" };
 
 /** A step of the frequency, in kHz */
 static void _ui_stepName(char *buf, uint8_t max_len, uint32_t st)
@@ -551,6 +552,8 @@ static void _ui_radioChoiceName(uint8_t item, uint8_t choice, char *buf,
 #ifdef CONFIG_REPLAY
         case R_P2_KEY:
         case R_P2_LONG:
+        case R_RED_SHORT:
+        case R_RED_LONG:
 #ifdef CONFIG_TORCH
         case R_P1_KEY:
         case R_P1_LONG:
@@ -655,6 +658,14 @@ int _ui_getRadioValueName(char *buf, uint8_t max_len, uint8_t index)
                           ? "Stop replay" : p2Names[l]);
             return 0;
         }
+        case R_RED_SHORT:
+            sniprintf(buf, max_len, "%s",
+                      p2Names[settings_redShort(&last_state.settings)]);
+            return 0;
+        case R_RED_LONG:
+            sniprintf(buf, max_len, "%s",
+                      p2Names[settings_redLong(&last_state.settings)]);
+            return 0;
 #endif
 #ifdef CONFIG_STARTUP_SOUND
         case R_BOOT_SOUND:
@@ -1421,7 +1432,8 @@ int _ui_getFMValueName(char* buf, uint8_t max_len, uint8_t index)
 
         case FM_WIDTH:
             sniprintf(buf, max_len, "%s",
-                      (ch->bandwidth == BW_12_5) ? "12.5 kHz" : "25 kHz");
+                      ch->am ? "AM" : (ch->bandwidth == BW_12_5) ? "12.5 kHz"
+                                                                 : "25 kHz");
             break;
 
         case FM_POWER:
@@ -1690,7 +1702,8 @@ static int _ui_getMemFormValue(char *buf, uint8_t max_len, uint8_t index)
             break;
         case MF_WIDTH:
             sniprintf(buf, max_len, "%s",
-                      (ch->bandwidth == BW_25) ? "25 kHz" : "12.5 kHz");
+                      ch->am ? "AM" : (ch->bandwidth == BW_25) ? "25 kHz"
+                                                               : "12.5 kHz");
             break;
         case MF_POWER:
             sniprintf(buf, max_len, "%lu.%lu W",
@@ -1900,6 +1913,11 @@ int _ui_getTetraValueName(char *buf, uint8_t max_len, uint8_t index)
             on = !last_state.settings.tetraAfcOff;
             break;
 #endif
+        case T_SHOW_FREQ:
+            sniprintf(buf, max_len, "%s",
+                      last_state.settings.tetraFreqAlways ? "Always"
+                                                          : "In VFO");
+            return 0;
         default:
             on = !last_state.settings.tetraFilterReset;
             break;
@@ -3656,14 +3674,8 @@ static uint8_t _ui_keyMap(struct keyMapLine *l)
 #define KM(k, d) do { if (n < KEY_MAP_MAX) { l[n].key = k; l[n].does = d; n++; } } while (0)
 
     KM("Green", "Menu");
-    if (mode == OPMODE_TETRA)
-        KM("Red", "Best signal");
-    else if (fm)
-        KM("Red", "VFO / channels");
-#ifdef CONFIG_NXDN_RX
-    if (mode == OPMODE_NXDN || mode == OPMODE_P25)
-        KM("Red", "Skip the call");
-#endif
+    if (!fm)
+        KM("Red in call", "Stop the call");
     KM("Up/Down", "Freq / channel");
     KM("1-9", "Type freq / ch.");
     KM("Long 1-9", "Its shortcut");
@@ -3708,6 +3720,9 @@ static uint8_t _ui_keyMap(struct keyMapLine *l)
         KM("Long P2", p2Names[settings_keyLong(last_state.settings.p2Long)]);
     else if (last_state.settings.p2Key == P2_REPLAY)
         KM("Long P2", "Stop replay");
+    KM("Red", p2Names[settings_redShort(&last_state.settings)]);
+    if (settings_redLong(&last_state.settings) != P2_NONE)
+        KM("Long Red", p2Names[settings_redLong(&last_state.settings)]);
 #endif
 
 #ifdef CONFIG_CHLIST

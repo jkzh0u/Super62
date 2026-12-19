@@ -261,7 +261,7 @@ typedef struct
             txDcs          : 1,    //< FM: txTone is a DCS code index
             rxDcsInv       : 1,    //< FM: inverted (I) RX DCS code
             txDcsInv       : 1,    //< FM: inverted (I) TX DCS code
-            _unused        : 1;    //< Padding to 8 bits
+            am             : 1;    //< FM mode: AM receive, no transmit
 
     uint32_t power;                //< Tx power, in mW
 

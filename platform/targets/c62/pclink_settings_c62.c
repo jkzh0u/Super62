@@ -74,6 +74,8 @@ static const struct item items[] = {
     { "p2", NUMBER, 0, P2_KEYS - 1, 0 },
     /* Programmable keys, enum p2Key; p2l 0 also "stop the replay" */
     { "p2l", NUMBER, 0, P2_KEYS - 1, 0 },
+    { "rds", NUMBER, 0, P2_KEYS - 1, 0 },
+    { "rdl", NUMBER, 0, P2_KEYS - 1, 0 },
 #ifdef CONFIG_TORCH
     { "p1s", NUMBER, 0, P2_KEYS - 1, 0 },
     { "p1l", NUMBER, 0, P2_KEYS - 1, 0 },
@@ -154,6 +156,7 @@ static const struct item items[] = {
 #ifdef CONFIG_TETRA_AFC
     { "tafc", ON, 0, 1, 0 },
 #endif
+    { "tfrq", ON, 0, 1, 0 },
 #endif
 /* DMR */
 #ifdef CONFIG_DMR_RX
@@ -244,6 +247,10 @@ static uint32_t get(const settings_t *s, const struct item *it)
         return s->p2Key;
     if (!strcmp(k, "p2l"))
         return settings_keyLong(s->p2Long);
+    if (!strcmp(k, "rds"))
+        return settings_redShort(s);
+    if (!strcmp(k, "rdl"))
+        return settings_redLong(s);
 #ifdef CONFIG_TORCH
     if (!strcmp(k, "p1s"))
         return settings_p1Short(s);
@@ -324,6 +331,8 @@ static uint32_t get(const settings_t *s, const struct item *it)
     if (!strcmp(k, "tafc"))
         return !s->tetraAfcOff;
 #endif
+    if (!strcmp(k, "tfrq"))
+        return s->tetraFreqAlways != 0;
 #endif
 #ifdef CONFIG_DMR_RX
     if (!strcmp(k, "slot"))
@@ -426,6 +435,10 @@ static void set(settings_t *s, const struct item *it, uint32_t v)
         s->p2Key = v;
     else if (!strcmp(k, "p2l"))
         s->p2Long = (uint8_t)(v + 1);
+    else if (!strcmp(k, "rds"))
+        s->redShort = (uint8_t)(v + 1);
+    else if (!strcmp(k, "rdl"))
+        s->redLong = (uint8_t)(v + 1);
 #ifdef CONFIG_TORCH
     else if (!strcmp(k, "p1s"))
         s->p1Short = (uint8_t)(v + 1);
@@ -506,6 +519,8 @@ static void set(settings_t *s, const struct item *it, uint32_t v)
     else if (!strcmp(k, "tafc"))
         s->tetraAfcOff = !v;
 #endif
+    else if (!strcmp(k, "tfrq"))
+        s->tetraFreqAlways = (v != 0);
 #endif
 #ifdef CONFIG_DMR_RX
     else if (!strcmp(k, "slot"))
