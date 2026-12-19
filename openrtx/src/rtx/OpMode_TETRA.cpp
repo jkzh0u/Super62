@@ -26,6 +26,9 @@
 #include "protocols/TETRA/TetraSpeech.h"
 #include "protocols/TETRA/TetraStatus.h"
 #include "rtx/OpMode_TETRA.hpp"
+#if TETRA_ENABLE_CRYPTO
+#include "core/keyring.h"
+#endif
 #ifdef CONFIG_TETRA_AFC
 #include "core/state.h"
 #endif
@@ -58,6 +61,38 @@ static int16_t baseband[2 * HALF_SAMPLES];
 static int8_t soft[TETRA_BURST_SOFT_MAX(HALF_SAMPLES)];
 static struct tetraDemod demod;
 static struct tetra_tmo_rx tmo;
+#if TETRA_ENABLE_CRYPTO
+/*
+ * The base key for a cell, from the descrambler keyring (C62_KEYS). Known
+ * key only, no key recovery: one TETRA TEA key is held, returned for every
+ * cell, and libtetra derives the per-cell ECK with TB5. Decrypting traffic
+ * you are not authorised to is the operator's responsibility (README).
+ */
+static bool tetraKeyProvider(void *user,
+                             const struct tetra_tmo_key_request *request,
+                             enum tetra_tea_algorithm *algorithm,
+                             uint8_t ck[TETRA_TEA_KEY_BYTES])
+{
+    (void)user;
+    (void)request;
+    for (size_t i = 0; i < keyring_count(); i++) {
+        const struct keyringEntry *e = keyring_at(i);
+        if (e == NULL || e->proto != KEYRING_PROTO_TETRA
+            || e->keyLen != TETRA_TEA_KEY_BYTES)
+            continue;
+        switch (e->alg) {
+            case KEYRING_ALG_TEA1: *algorithm = TETRA_TEA1; break;
+            case KEYRING_ALG_TEA2: *algorithm = TETRA_TEA2; break;
+            case KEYRING_ALG_TEA3: *algorithm = TETRA_TEA3; break;
+            default: continue;
+        }
+        memcpy(ck, e->key, TETRA_TEA_KEY_BYTES);
+        return true;
+    }
+    return false;
+}
+#endif
+
 /*
  * The direct mode receiver: 30 kB, in PSRAM on the C62 (NOLOAD: cleared in
  * resetDmo()). Internal RAM is the DMR/NXDN speech decoder's stack; DMO
@@ -1035,6 +1070,9 @@ void OpMode_TETRA::resync(bool overrun)
     /* Every call: the talkgroup filter is applied to the events */
     cfg.promiscuous = true;
     tetra_tmo_init(&tmo, &cfg);
+#if TETRA_ENABLE_CRYPTO
+    tetra_tmo_set_key_provider(&tmo, tetraKeyProvider, NULL);
+#endif
     tmoLastCrc = getTick() - MODE_HOLD_MS;
     slots = TETRA_FOLLOW_ALL_SLOTS;
     lastGoodBlock = getTick(); /* A new receiver: time to decode first */

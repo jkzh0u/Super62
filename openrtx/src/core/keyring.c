@@ -42,6 +42,11 @@ bool keyring_add(uint8_t proto, uint8_t keyId, uint8_t alg, const uint8_t *key,
     return true;
 }
 
+const struct keyringEntry *keyring_at(size_t index)
+{
+    return (index < nEntries) ? &entries[index] : NULL;
+}
+
 const struct keyringEntry *keyring_lookup(uint8_t proto, uint8_t keyId)
 {
     for (size_t i = 0; i < nEntries; i++) {
@@ -70,7 +75,7 @@ const struct keyringEntry *keyring_find(uint8_t proto, uint8_t keyId,
                 fromList.keyLen = 1;
                 break;
             default:
-                fromList.keyLen = KEYRING_KEY_BYTES;
+                fromList.keyLen = KEYRING_EP_BYTES;
                 break;
         }
         memset(fromList.key, 0, sizeof(fromList.key));
@@ -159,7 +164,7 @@ static bool parseSeed(const struct token *t, unsigned long *v)
 }
 
 /* An Enhanced Privacy key token (1..10 hex digits) into 5 bytes, MSB first. */
-static bool parseEpKey(const struct token *t, uint8_t key[KEYRING_KEY_BYTES])
+static bool parseEpKey(const struct token *t, uint8_t *key)
 {
     uint64_t v = 0;
     if (t->len == 0 || t->len > 10)
@@ -170,8 +175,23 @@ static bool parseEpKey(const struct token *t, uint8_t key[KEYRING_KEY_BYTES])
             return false;
         v = (v << 4) | (uint64_t)d;
     }
-    for (int i = 0; i < KEYRING_KEY_BYTES; i++)
-        key[i] = (uint8_t)(v >> (8 * (KEYRING_KEY_BYTES - 1 - i)));
+    for (int i = 0; i < KEYRING_EP_BYTES; i++)
+        key[i] = (uint8_t)(v >> (8 * (KEYRING_EP_BYTES - 1 - i)));
+    return true;
+}
+
+/* A TETRA TEA key token (exactly 20 hex digits) into 10 bytes, MSB first. */
+static bool parseTeaKey(const struct token *t, uint8_t *key)
+{
+    if (t->len != 2 * KEYRING_KEY_BYTES)
+        return false;
+    for (int i = 0; i < KEYRING_KEY_BYTES; i++) {
+        int hi = hexDigit(t->s[2 * i]);
+        int lo = hexDigit(t->s[2 * i + 1]);
+        if (hi < 0 || lo < 0)
+            return false;
+        key[i] = (uint8_t)((hi << 4) | lo);
+    }
     return true;
 }
 
@@ -197,6 +217,8 @@ static bool parseLine(const char *line, struct keyringEntry *out)
         out->proto = KEYRING_PROTO_NXDN;
     else if (tokenIs(&proto, "p25"))
         out->proto = KEYRING_PROTO_P25;
+    else if (tokenIs(&proto, "tetra"))
+        out->proto = KEYRING_PROTO_TETRA;
     else
         return false;
 
@@ -224,10 +246,20 @@ static bool parseLine(const char *line, struct keyringEntry *out)
         if (!parseEpKey(&key, out->key))
             return false;
         out->alg = KEYRING_ALG_DMR_EP;
+        out->keyLen = KEYRING_EP_BYTES;
+    } else if (tokenIs(&alg, "tea1") || tokenIs(&alg, "tea2")
+               || tokenIs(&alg, "tea3")) {
+        if (out->proto != KEYRING_PROTO_TETRA || !parseTeaKey(&key, out->key))
+            return false;
+        out->alg = (uint8_t)(KEYRING_ALG_TEA1 + (alg.s[3] - '1'));
         out->keyLen = KEYRING_KEY_BYTES;
     } else {
         return false;
     }
+    /* TEA keys only for TETRA; the scramblers only for their own modes */
+    if ((out->proto == KEYRING_PROTO_TETRA)
+        != (out->alg >= KEYRING_ALG_TEA1))
+        return false;
     return true;
 }
 

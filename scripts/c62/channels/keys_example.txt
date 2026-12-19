@@ -9,11 +9,12 @@
 # firmware: KEY lines (scripts/c62/README.md, Privacy keys); those come first.
 #
 # One entry per line: <proto> <algorithm> <id> <key>
-#   proto      dmr | nxdn | p25
+#   proto      dmr | nxdn | p25 | tetra
 #   algorithm  scrambler (NXDN cipher type 1, key 1..32767, decimal or 0x hex)
 #              bp        (Motorola Basic Privacy, key = index 1..255)
 #              ep        (DMR Enhanced Privacy, key = up to 10 hex digits)
-#   id         the key ID the call advertises (NXDN), 0..255
+#              tea1/tea2/tea3 (TETRA, key = 20 hex digits, 80 bits)
+#   id         the key ID the call advertises (NXDN), 0..255 (a label for TETRA)
 #
 # NXDN scrambler, key ID 1, seed 4096:
 # nxdn scrambler 1 4096
@@ -21,3 +22,7 @@
 # nxdn scrambler 2 0x1a2b
 # Motorola Basic Privacy, key index 7 (DMR):
 # dmr bp 0 7
+#
+# TETRA TEA1 with a known 80-bit key (your own amateur network only; one
+# TETRA key is used, for every cell):
+# tetra tea1 0 00112233445566778899

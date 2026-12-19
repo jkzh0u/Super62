@@ -86,6 +86,49 @@ TEST_CASE("Keyring loads plain text, per protocol and algorithm", "[keyring]")
     REQUIRE(e->key[4] == 0x89);
 }
 
+TEST_CASE("Keyring loads a TETRA TEA key", "[keyring]")
+{
+    const char *cfg = "tetra tea1 0 00112233445566778899\n"
+                      "tetra tea3 7 ffeeddccbbaa99887766\n";
+    REQUIRE(keyring_loadText(cfg) == 2);
+    REQUIRE(keyring_count() == 2);
+
+    const struct keyringEntry *e = keyring_lookup(KEYRING_PROTO_TETRA, 0);
+    REQUIRE(e != nullptr);
+    REQUIRE(e->alg == KEYRING_ALG_TEA1);
+    REQUIRE(e->keyLen == 10);
+    REQUIRE(e->key[0] == 0x00);
+    REQUIRE(e->key[1] == 0x11);
+    REQUIRE(e->key[9] == 0x99);
+
+    e = keyring_lookup(KEYRING_PROTO_TETRA, 7);
+    REQUIRE(e != nullptr);
+    REQUIRE(e->alg == KEYRING_ALG_TEA3);
+    REQUIRE(e->key[0] == 0xff);
+    REQUIRE(e->key[9] == 0x66);
+
+    /* keyring_at iterates the whole table */
+    REQUIRE(keyring_at(0) != nullptr);
+    REQUIRE(keyring_at(1) != nullptr);
+    REQUIRE(keyring_at(2) == nullptr);
+}
+
+TEST_CASE("Keyring rejects malformed TETRA keys", "[keyring]")
+{
+    REQUIRE(keyring_loadText("tetra tea1 0 00112233445566778899\n") == 1);
+
+    /* 19 and 21 hex digits, a non-hex digit, wrong proto, TEA on non-TETRA */
+    REQUIRE(keyring_loadText("tetra tea1 0 0011223344556677889\n") == -1);
+    REQUIRE(keyring_loadText("tetra tea1 0 001122334455667788990\n") == -1);
+    REQUIRE(keyring_loadText("tetra tea1 0 0011223344556677889g\n") == -1);
+    REQUIRE(keyring_loadText("dmr tea1 0 00112233445566778899\n") == -1);
+    REQUIRE(keyring_loadText("tetra scrambler 0 4096\n") == -1);
+
+    /* The good earlier load is still in place */
+    REQUIRE(keyring_count() == 1);
+    REQUIRE(keyring_lookup(KEYRING_PROTO_TETRA, 0) != nullptr);
+}
+
 TEST_CASE("Keyring rejects a malformed list without changing the table",
           "[keyring]")
 {

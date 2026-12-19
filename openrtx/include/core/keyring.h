@@ -32,13 +32,15 @@ extern "C" {
  */
 
 #define KEYRING_MAX_ENTRIES 32
-#define KEYRING_KEY_BYTES 5 /**< The longest key (DMR EP, 40 bits) */
+#define KEYRING_KEY_BYTES 10 /**< The longest key (TETRA TEA, 80 bits) */
+#define KEYRING_EP_BYTES 5   /**< DMR Enhanced Privacy, 40 bits */
 
 /** Protocols a key belongs to */
 enum keyringProto {
     KEYRING_PROTO_DMR = 0,
     KEYRING_PROTO_NXDN = 1,
     KEYRING_PROTO_P25 = 2,
+    KEYRING_PROTO_TETRA = 3,
 };
 
 /** Scrambling algorithms */
@@ -47,6 +49,9 @@ enum keyringAlg {
     KEYRING_ALG_NXDN_SCRAMBLER, /**< key: 2 bytes, 15-bit seed, little-endian */
     KEYRING_ALG_MOTO_BP,        /**< key: 1 byte, Basic Privacy index 1..255 */
     KEYRING_ALG_DMR_EP,         /**< key: 5 bytes, Enhanced Privacy 40-bit */
+    KEYRING_ALG_TEA1,           /**< key: 10 bytes, TETRA TEA1 80-bit */
+    KEYRING_ALG_TEA2,           /**< key: 10 bytes, TETRA TEA2 80-bit */
+    KEYRING_ALG_TEA3,           /**< key: 10 bytes, TETRA TEA3 80-bit */
 };
 
 struct keyringEntry {
@@ -86,6 +91,14 @@ bool keyring_add(uint8_t proto, uint8_t keyId, uint8_t alg, const uint8_t *key,
 const struct keyringEntry *keyring_lookup(uint8_t proto, uint8_t keyId);
 
 /**
+ * \brief The entry at an index, for iterating the whole table.
+ *
+ * @param index: 0 to keyring_count() - 1.
+ * @return the entry, or NULL if the index is out of range.
+ */
+const struct keyringEntry *keyring_at(size_t index);
+
+/**
  * \brief The key for a call on a channel: the channel list's key for that
  * channel (KEY in the list), then the list's key for every channel, then this
  * table's.
@@ -104,10 +117,11 @@ const struct keyringEntry *keyring_find(uint8_t proto, uint8_t keyId,
  *
  * One entry per line, `#` begins a comment, blank lines ignored:
  *   <proto> <algorithm> <id> <key>
- * where <proto> is dmr, nxdn or p25; <algorithm> is scrambler, bp or ep;
- * <id> is decimal; and <key> is the scrambler seed (decimal or 0x hex, 1 to
- * 32767), the Basic Privacy index (decimal, 1 to 255), or the Enhanced
- * Privacy key (up to 10 hex digits). On a parse error nothing is changed.
+ * where <proto> is dmr, nxdn, p25 or tetra; <algorithm> is scrambler, bp, ep,
+ * tea1, tea2 or tea3; <id> is decimal; and <key> is the scrambler seed
+ * (decimal or 0x hex, 1 to 32767), the Basic Privacy index (decimal, 1 to
+ * 255), the Enhanced Privacy key (up to 10 hex digits), or the TETRA TEA key
+ * (exactly 20 hex digits, 80 bits). On a parse error nothing is changed.
  *
  * @param text: the key list.
  * @return the number of entries loaded, or -1 on a parse error.

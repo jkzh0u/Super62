@@ -256,6 +256,12 @@ if(C62_TETRA)
   # cost CPU time while searching for a cell
   set(TETRA_UPLINK_DETECT OFF)
   set(TETRA_UPLINK_DECODE OFF)
+  # TETRA decryption with a known key (C62_KEYS): TEA1/2/3 and TB5 in
+  # libtetra. Known key only, no key recovery. Enabled only when a keyring is
+  # compiled in.
+  if(C62_KEYS)
+    set(TETRA_ENABLE_CRYPTO ON)
+  endif()
   add_subdirectory(${C62_LIBTETRA} ${CMAKE_BINARY_DIR}/libtetra)
   # Build it with the Zephyr compiler flags (CPU, FPU, ABI), without a link
   # dependency on zephyr_interface: libtetra may export its target

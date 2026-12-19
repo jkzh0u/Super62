@@ -1760,6 +1760,30 @@ encryption, and the radio does not guess keys. Use keys you are entitled
 to, for your own radios and systems. DMR Enhanced Privacy keys stay in
 `DMR_CHANNEL` (above); NXDN DES/AES and DMR AES calls can't be played.
 
+#### TETRA air encryption (TEA1, TEA2, TEA3)
+
+A firmware built with `-DC62_KEYS=keys.txt` decrypts TETRA calls on the
+network whose 80-bit key is in that file, so you can hear your own
+amateur TETRA traffic. One key line per algorithm, in
+`scripts/c62/channels/keys_example.txt`:
+
+```
+tetra tea1 0 00112233445566778899   # 20 hex digits = 80 bits
+```
+
+The id field is only a label; one TETRA key is used, for every cell, and
+the radio derives each cell's traffic key from it (TB5). It is a known
+key only: the radio never searches for a key, and TEA decryption is left
+out of the firmware entirely unless `C62_KEYS` is set. Clear calls play
+without any of this.
+
+**Only on a network you are authorised to decrypt** — your own amateur
+TETRA system, or one whose operator has given you the key. TETRA's main
+real-world use is emergency-service and commercial networks, and
+decrypting traffic you are not entitled to is illegal in most places.
+That is on you, the same as staying within your licence when you
+transmit.
+
 ### Receive log
 
 The receive log (section 5, Receive log) gets a line for each DMR call
