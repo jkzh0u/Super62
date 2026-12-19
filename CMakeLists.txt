@@ -23,12 +23,7 @@ cmake_minimum_required(VERSION 3.20.0)
 #
 get_filename_component(WEST_TOPDIR $ENV{ZEPHYR_BASE} DIRECTORY)
 
-if (${BOARD} STREQUAL "ttwrplus")
-    set(ARCH xtensa)
-    set(CONF_FILE ${CMAKE_CURRENT_LIST_DIR}/platform/mcu/ESP32S3/zephyr.conf)
-
-    list(APPEND ZEPHYR_EXTRA_MODULES ${WEST_TOPDIR}/modules/hal/espressif)
-elseif (${BOARD} STREQUAL "c62")
+if (${BOARD} STREQUAL "c62")
     set(ARCH arm)
     set(Zephyr-sdk_DIR $ENV{ZEPHYR_16_SDK_INSTALL_DIR}/cmake/)
     set(CONF_FILE ${CMAKE_CURRENT_LIST_DIR}/platform/mcu/CSK6011B/zephyr.conf)
