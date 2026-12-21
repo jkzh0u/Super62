@@ -196,6 +196,7 @@ In N and P mode, on the main screen:
 | Long **\*** | Fast copy (section 10) |
 | **0** | The call history (section 10) |
 
+A bench tool, only in builds with `-DC62_MIC_TEST=ON` (not in releases):
 **Menu** > **Mic test** shows the microphone level while you talk: a bar,
 the held peak (**Enter** clears it) and a verdict (too quiet, good, loud).
 The orange tick is where M17's gain runs out (about 7%): above it M17 is
@@ -1750,6 +1751,13 @@ DMR_CHANNEL("Mall security", 461287500, "", RX_ONLY)
 the channel sets both the receive and transmit colour code to it. Without
 it, Settings > DMR's stay as they are. Firmware before 0.6.0 ignores it.
 
+`RS(1)`, `RS(2)` or `RS(BOTH)` sets the timeslot the channel hears (Settings >
+DMR > Slot; Menu > Programming > Channels > RX timeslot on the radio): going
+to the channel sets it, and back in VFO mode the VFO's own colour code and
+slot return, so a memory channel's colour code no longer filters the VFO.
+It matters on a repeater, which keeps two calls on one frequency, one in
+each slot. Without it, Settings > DMR's stays as it is.
+
 `TS(1)` or `TS(2)` sets the timeslot the channel transmits in (Settings >
 DMR > TX timeslot; Menu > Programming > Channels > TX timeslot on the radio). It
 goes out only with the build option `C62_DMR_TX_TDMA_DIRECT`, to radios in
@@ -2095,7 +2103,11 @@ and YSF's AMBE+2, patented codecs as DMR's), show the last caller when
 idle, and **red** silences a call until it ends. A channel list takes
 them as `DSTAR_CHANNEL("Name", frequency_hz)` and
 `YSF_CHANNEL("Name", frequency_hz)`, receive only; add `, TX` to transmit
-on one. Menu > Programming > Channels adds them on the radio. The receive log has `dstar` and
+on one. A `YSF_CHANNEL` may take `, TX(hz)` instead, for a repeater's input
+frequency (as P25_CHANNEL's): `YSF_CHANNEL("Repeater", 438950000,
+TX(431350000))` listens on 438.95 and transmits on 431.35. Without it a
+channel is simplex. D-STAR has no `TX(hz)` for now: it transmits on its
+receive frequency only (direct, not through repeaters yet). Menu > Programming > Channels adds them on the radio. The receive log has `dstar` and
 `ysf` lines: each call, its end, and a signal summary every 10 s.
 `-DC62_DV=OFF` builds without them.
 

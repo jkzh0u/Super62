@@ -42,7 +42,8 @@ openrtx/include/protocols/TETRA/TetraIds.h:
                                                    # then TX to transmit
     YSF_CHANNEL("Name", frequency_hz)              # Yaesu System Fusion,
                                                    # receive only; then TX
-                                                   # to transmit
+                                                   # to transmit, or TX(hz)
+                                                   # for a repeater's input
     P25_TG(tg, "Name")                             # a P25 talkgroup; also
                                                    # P25_SKIP | P25_ENC |
                                                    # P25_PRIORITY(n) | TF(ID)
@@ -71,7 +72,8 @@ with Motorola's Enhanced Privacy (RC4, key ID 1); RX_ONLY after the key
 makes it receive only. CC(n), 0 to 15, after the key gives it a colour
 code: received only (and sent) on it, in place of Settings > DMR's.
 TS(n), 1 or 2, sets the timeslot sent on it (Settings > DMR > TX timeslot,
-used with C62_DMR_TX_TDMA_DIRECT). NXDN_CHANNEL is an NXDN48 channel, 12.5 kHz filter,
+used with C62_DMR_TX_TDMA_DIRECT). RS(n), 1, 2 or BOTH, the timeslot heard
+on it (Settings > DMR > Slot). NXDN_CHANNEL is an NXDN48 channel, 12.5 kHz filter,
 for N mode, receive only unless TX follows the frequency. CC after the
 frequency marks a trunked system's control channel, TRUNK one of its
 traffic channels (both receive only): N mode roams between the control
@@ -84,7 +86,9 @@ channel (a conventional one, or a trunked system's control channel),
 then a talkgroup (1 to 65535) and radio ID (1 to 16777215) are the ones
 its transmissions use, in place of Settings > P25's. DSTAR_CHANNEL and YSF_CHANNEL
 are D-STAR and Yaesu System Fusion channels, for S and Y mode, receive
-only unless TX follows (firmware with C62_DV_TX). P25_TG names a P25 talkgroup
+only unless TX follows (firmware with C62_DV_TX); on a YSF_CHANNEL TX(hz) in its place sets a
+separate transmit frequency, for a repeater's input (D-STAR sends on its
+receive frequency only for now). P25_TG names a P25 talkgroup
 (1 to 65535) for P mode's screens and log; its flags: P25_SKIP not
 followed on a trunked system, P25_ENC known encrypted (as when its grants
 say so), P25_PRIORITY(n) from 1 (lowest) to 15: a call to it is followed
@@ -456,12 +460,21 @@ def parse(text):
         # sent, may come after the key
         dmr_cc = None
         dmr_ts = 0
+        dmr_rs = 0
         if name == "DMR_CHANNEL":
             rest = []
             for a in args[want:]:
                 m = re.fullmatch(r"CC\((.+)\)", a.strip())
                 t = re.fullmatch(r"TS\((.+)\)", a.strip())
-                if m:
+                r = re.fullmatch(r"RS\((.+)\)", a.strip())
+                if r:
+                    # The slot heard: 1, 2 or BOTH; kept in rxTone's bits 5-6
+                    v = r.group(1).strip().upper()
+                    if v not in ("1", "2", "BOTH"):
+                        raise ListError(f"line {line}: receive slot {v}: "
+                                        "1, 2 or BOTH")
+                    dmr_rs = 3 if v == "BOTH" else int(v)
+                elif m:
                     dmr_cc = number(m.group(1), line)
                     if not 0 <= dmr_cc <= 15:
                         raise ListError(f"line {line}: colour code {dmr_cc}: "
@@ -478,12 +491,14 @@ def parse(text):
         p25_tx = None
         p25_nac = None
         p25_txhz = 0
-        if name == "P25_CHANNEL":
-            # NAC(0x293) and TX(hz) may come anywhere after the frequency
+        if name in ("P25_CHANNEL", "DSTAR_CHANNEL", "YSF_CHANNEL"):
+            # NAC(0x293) (P25 only) and TX(hz) (not D-STAR) may come anywhere
+            # after the frequency
             rest = []
             for a in args[want:]:
                 w = a.strip()
-                m = re.fullmatch(r"NAC\((.+)\)", w)
+                m = re.fullmatch(r"NAC\((.+)\)", w) \
+                    if name == "P25_CHANNEL" else None
                 if m:
                     p25_nac = number(m.group(1), line)
                     if not 0 <= p25_nac <= 0xFFE:
@@ -491,6 +506,9 @@ def parse(text):
                                         "0xFFE")
                     continue
                 m = re.fullmatch(r"TX\((.+)\)", w)
+                if m and name == "DSTAR_CHANNEL":
+                    raise ListError(f"line {line}: DSTAR_CHANNEL: no TX(hz) "
+                                    "yet, it sends on its receive frequency")
                 if m:
                     p25_txhz = number(m.group(1), line)
                     if not 1 <= p25_txhz < 1 << 32:
@@ -590,7 +608,8 @@ def parse(text):
             channels.append((freq, freq, string(args[0], line),
                              OPMODES["OPMODE_DMR"], BW_12_5,
                              RX_ONLY if tx_word == "RX_ONLY" else 0,
-                             0 if dmr_cc is None else dmr_cc + 1, dmr_ts,
+                             (0 if dmr_cc is None else dmr_cc + 1)
+                             | dmr_rs << 5, dmr_ts,
                              0, 0))
         elif name == "NXDN_CHANNEL":
             freq = number(args[1], line)
@@ -963,14 +982,18 @@ def show(data):
             elif tx != rx:
                 extra += f" TX {tx / 1e6:.5f}"
         elif mode in (OPMODES["OPMODE_DMR"], OPMODES["OPMODE_NXDN"],
-                      OPMODES["OPMODE_P25"]):
+                      OPMODES["OPMODE_P25"], OPMODES["OPMODE_DSTAR"],
+                      OPMODES["OPMODE_YSF"]):
             extra = " RX only" if flags & RX_ONLY else " TX"
             if flags & CONTROL:
                 extra += " control"
             if flags & TRAFFIC:
                 extra += " traffic"
-            if mode == OPMODES["OPMODE_DMR"] and rxt:
-                extra += f" CC{rxt - 1}"
+            if mode == OPMODES["OPMODE_DMR"] and rxt & 0x1f:
+                extra += f" CC{(rxt & 0x1f) - 1}"
+            if mode == OPMODES["OPMODE_DMR"] and rxt >> 5 & 3:
+                extra += " RS" + ("BOTH" if rxt >> 5 & 3 == 3
+                                  else str(rxt >> 5 & 3))
             if mode == OPMODES["OPMODE_DMR"] and txt in (1, 2):
                 extra += f" TS{txt}"
             if mode == OPMODES["OPMODE_P25"] and (rxt or txt):
@@ -981,6 +1004,8 @@ def show(data):
                     extra += f" NAC {v - 1:03X}"
                 if tx != rx:
                     extra += f" TX {tx / 1e6:.5f}"
+            if mode == OPMODES["OPMODE_YSF"] and tx != rx:
+                extra += f" TX {tx / 1e6:.5f}"
         print(f"  {i + 1:3}. {s(name):16} {rx / 1e6:11.5f} "
               f"{MODE_NAMES.get(mode, mode)}{extra}")
     for i in range(nf):

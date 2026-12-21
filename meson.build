@@ -619,6 +619,19 @@ chlist_hbp_test = executable('chlist_hbp_test',
                                  'cpp_args' : linux_cpp_args + ['-DCONFIG_CHLIST',
                                      '-DCHLIST_IMAGE="' + chlist_hbp_image.full_path() + '"']})
 
+# YSF and P25 channels with their own TX frequency, TX(hz)
+chlist_ysftx_image = custom_target('chlist_ysftx_image',
+                                  input   : 'tests/unit/chlist_ysftx_list.h',
+                                  output  : 'chlist_ysftx_list.bin',
+                                  command : [chlist_py, '@INPUT@', '-o', '@OUTPUT@'])
+chlist_ysftx_test = executable('chlist_ysftx_test',
+                              sources : ['openrtx/src/core/chlist.c',
+                                         'tests/unit/chlist_ysftx.cpp'],
+                              kwargs  : unit_test_opts + {
+                                  'c_args'   : chlist_c_args,
+                                  'cpp_args' : linux_cpp_args + ['-DCONFIG_CHLIST',
+                                      '-DCHLIST_IMAGE="' + chlist_ysftx_image.full_path() + '"']})
+
 # The channel list editor (core/chlist_edit.h): lists built by
 # scripts/chlist.py come out of it again byte for byte
 che_images = {}
@@ -810,6 +823,7 @@ test('DMR Hytera Basic Privacy Test', dmr_hbp_test)
 test('Keyring Test',         keyring_test)
 test('Channel List Keys Test', chlist_keys_test, depends : chlist_keys_image)
 test('Channel List Hytera BP Test', chlist_hbp_test, depends : chlist_hbp_image)
+test('Channel List YSF TX Test', chlist_ysftx_test, depends : chlist_ysftx_image)
 test('Channel List Editor Test', chlist_edit_test,
      depends : [che_images['example'], che_images['ttc'], che_images['gmrs'],
                 che_images['cps'], che_images['ids'], che_images['contacts_a'],
