@@ -12,6 +12,7 @@
 #   proto      dmr | nxdn | p25 | tetra
 #   algorithm  scrambler (NXDN cipher type 1, key 1..32767, decimal or 0x hex)
 #              bp        (Motorola Basic Privacy, key = index 1..255)
+#              hbp       (Hytera Basic Privacy, key = 10, 32 or 64 hex digits)
 #              ep        (DMR Enhanced Privacy, key = up to 10 hex digits)
 #              tea1/tea2/tea3 (TETRA, key = 20 hex digits, 80 bits)
 #   id         the key ID the call advertises (NXDN), 0..255 (a label for TETRA)
@@ -22,6 +23,8 @@
 # nxdn scrambler 2 0x1a2b
 # Motorola Basic Privacy, key index 7 (DMR):
 # dmr bp 0 7
+# Hytera Basic Privacy (DMR), 10, 32 or 64 hex digits (40, 128, 256 bits):
+# dmr hbp 0 0123456789
 #
 # TETRA TEA1 with a known 80-bit key (your own amateur network only; one
 # TETRA key is used, for every cell):

@@ -28,6 +28,8 @@
 #include "protocols/P25/P25Tx.h"
 #endif
 #include "protocols/TETRA/TetraCallRec.h"
+#include "protocols/TETRA/TetraHunt.h"
+#include "protocols/TETRA/TetraStatus.h"
 #include "interfaces/audio.h"
 #ifdef CONFIG_MEMCH
 #include "core/memch.h"
@@ -500,8 +502,7 @@ static const char *const p2Names[P2_KEYS] = { "Replay", "Monitor", "Reverse",
                                               "Nothing", "Torch", "TG hold",
                                               "DW A/B", "Step size",
                                               "Zones", "Keep freq",
-                                              "Chan/VFO", "TETRA hunt",
-                                              "TETRA nets" };
+                                              "Chan/VFO", "TETRA finder" };
 
 /** A step of the frequency, in kHz */
 static void _ui_stepName(char *buf, uint8_t max_len, uint32_t st)
@@ -1593,7 +1594,7 @@ static void _ui_drawTypingCursor(const ui_state_t *ui_state, fontSize_t font,
                                        + fontH));
 }
 
-#ifdef CONFIG_MEMCH
+#ifdef CONFIG_MEMCH_MENU
 /* Set by _ui_drawSettingsMemory() for the entry functions below */
 static const ui_state_t *memUi;
 
@@ -1935,6 +1936,965 @@ void _ui_drawSettingsMemory(ui_state_t *ui_state)
 }
 #endif
 
+#ifdef CONFIG_CHLIST_EDIT
+/*
+ * Menu > Channel list: the channel list edited on the radio
+ * (core/chlist_edit.h), drawn from the editor's model and ui_state->chl.
+ */
+static const ui_state_t *chlUi;
+
+/** A mode's name as the list editor shows it */
+static const char *_ui_chlModeName(uint8_t mode)
+{
+    switch (mode) {
+        case OPMODE_FM:
+            return "FM";
+        case OPMODE_DMR:
+            return "DMR";
+        case OPMODE_M17:
+            return "M17";
+        case OPMODE_TETRA:
+            return "TETRA";
+        case OPMODE_NXDN:
+            return "NXDN";
+        case OPMODE_P25:
+            return "P25";
+        case OPMODE_DSTAR:
+            return "D-STAR";
+        case OPMODE_YSF:
+            return "YSF";
+        default:
+            return "?";
+    }
+}
+
+/** A key algorithm's name (enum keyringAlg) */
+static const char *_ui_chlAlgName(uint8_t alg)
+{
+    switch (alg) {
+        case 1:
+            return "Scrambler";
+        case 2:
+            return "Basic";
+        case 3:
+            return "Enhanced";
+        case 4:
+            return "TEA1";
+        case 5:
+            return "TEA2";
+        case 6:
+            return "TEA3";
+        case 7:
+            return "AES-256";
+        case 8:
+            return "Hytera";
+        default:
+            return "None";
+    }
+}
+
+/** A frequency with five decimals: 446.00625 */
+static void _ui_chlFreq(char *buf, size_t max_len, uint32_t hz)
+{
+    sniprintf(buf, max_len, "%lu.%05lu", (unsigned long)(hz / 1000000),
+              (unsigned long)(hz % 1000000 / 10));
+}
+
+/** The key of a channel as a line: a number, or the end of its hex digits */
+static void _ui_chlKeyText(char *buf, size_t max_len, const struct cheKey *k)
+{
+    if (k->alg == 2)
+        sniprintf(buf, max_len, "%u", k->key[0]);
+    else if (k->alg == 1)
+        sniprintf(buf, max_len, "%u", k->key[0] | (k->key[1] << 8));
+    else if (k->keyLen <= 5)
+        sniprintf(buf, max_len, "%02x%02x%02x%02x%02x", k->key[0], k->key[1],
+                  k->key[2], k->key[3], k->key[4]);
+    else
+        sniprintf(buf, max_len, "..%02x%02x%02x", k->key[k->keyLen - 3],
+                  k->key[k->keyLen - 2], k->key[k->keyLen - 1]);
+}
+
+/** The protocol a mode's keys belong to (enum keyringProto), -1 for none */
+int _ui_chlKeyProto(uint8_t mode)
+{
+    switch (mode) {
+        case OPMODE_DMR:
+            return 0;
+        case OPMODE_NXDN:
+            return 1;
+        case OPMODE_P25:
+            return 2;
+        case OPMODE_TETRA:
+            return 3;
+        default:
+            return -1;
+    }
+}
+
+/** A mode with a transmit side: a TX frequency and RX only */
+static bool _ui_chlTransmits(uint8_t mode)
+{
+    return (mode == OPMODE_FM) || (mode == OPMODE_DMR)
+        || (mode == OPMODE_NXDN) || (mode == OPMODE_P25)
+        || (mode == OPMODE_DSTAR) || (mode == OPMODE_YSF);
+}
+
+uint8_t _ui_chlFormRows(size_t channel, uint8_t *out)
+{
+    const struct cheChannel *c = che_get(channel);
+    uint8_t n = 0;
+
+    if (c == NULL)
+        return 0;
+    out[n++] = CF_NAME;
+    out[n++] = CF_MODE;
+    out[n++] = CF_RX;
+    bool tx = _ui_chlTransmits(c->mode);
+    if (tx)
+        out[n++] = CF_TX;
+    switch (c->mode) {
+        case OPMODE_FM:
+            out[n++] = CF_WIDTH;
+            out[n++] = CF_RX_TONE;
+            out[n++] = CF_TX_TONE;
+            break;
+        case OPMODE_DMR:
+            out[n++] = CF_CC;
+            if (tx)
+                out[n++] = CF_TS;
+            break;
+        case OPMODE_NXDN:
+            out[n++] = CF_ROLE;
+            break;
+        case OPMODE_P25:
+            out[n++] = CF_NAC;
+            out[n++] = CF_TG;
+            out[n++] = CF_ID;
+            break;
+        default:
+            break;
+    }
+    int proto = _ui_chlKeyProto(c->mode);
+    if (proto >= 0) {
+        struct cheKey k;
+        out[n++] = CF_KEYTYPE;
+        if (che_key(channel, (uint8_t)proto, &k)) {
+            /* Basic Privacy (both) and TEA send no key ID */
+            if (k.alg != 2 && k.alg != 8 && (k.alg < 4 || k.alg > 6))
+                out[n++] = CF_KEYID;
+            out[n++] = CF_KEY;
+        }
+    }
+    if (tx)
+        out[n++] = CF_RX_ONLY;
+    if (che_zoneCount() > 0)
+        out[n++] = CF_ZONES;
+    return n;
+}
+
+/** A mode this firmware can receive */
+static bool _ui_chlModeBuilt(uint8_t mode)
+{
+    switch (mode) {
+        case OPMODE_FM:
+            return true;
+#ifdef CONFIG_DMR_RX
+        case OPMODE_DMR:
+            return true;
+#endif
+#ifdef CONFIG_TETRA
+        case OPMODE_TETRA:
+            return true;
+#endif
+#ifdef CONFIG_NXDN_RX
+        case OPMODE_NXDN:
+            return true;
+#endif
+#ifdef CONFIG_P25_RX
+        case OPMODE_P25:
+            return true;
+#endif
+#ifdef CONFIG_DSTAR
+        case OPMODE_DSTAR:
+            return true;
+#endif
+#ifdef CONFIG_YSF
+        case OPMODE_YSF:
+            return true;
+#endif
+#ifdef CONFIG_M17
+        case OPMODE_M17:
+            return true;
+#endif
+        default:
+            return false;
+    }
+}
+
+size_t _ui_chlModeCount(uint8_t mode)
+{
+    size_t n = 0;
+
+    for (size_t i = 0; i < che_count(); i++)
+        if (che_get(i)->mode == mode)
+            n++;
+    return n;
+}
+
+uint8_t _ui_chlModeList(uint8_t *out)
+{
+    static const uint8_t all[CHL_MODES_MAX] = {
+        OPMODE_FM, OPMODE_DMR, OPMODE_TETRA, OPMODE_NXDN, OPMODE_P25,
+        OPMODE_DSTAR, OPMODE_YSF, OPMODE_M17
+    };
+    uint8_t n = 0;
+
+    for (uint8_t i = 0; i < CHL_MODES_MAX; i++)
+        if (_ui_chlModeBuilt(all[i]) || _ui_chlModeCount(all[i]) > 0)
+            out[n++] = all[i];
+    return n;
+}
+
+static bool _ui_chlInView(uint8_t page, uint16_t arg, size_t ch)
+{
+    const struct cheChannel *c = che_get(ch);
+
+    if (c == NULL)
+        return false;
+    switch (page) {
+        case CHL_LIST:
+            return c->mode == arg;
+        case CHL_ZCHAN:
+            return che_inZone(ch, arg);
+        case CHL_ZADD:
+            return !che_inZone(ch, arg);
+        default:
+            return false;
+    }
+}
+
+size_t _ui_chlViewCount(uint8_t page, uint16_t arg)
+{
+    size_t n = 0;
+
+    for (size_t i = 0; i < che_count(); i++)
+        if (_ui_chlInView(page, arg, i))
+            n++;
+    return n;
+}
+
+int _ui_chlViewAt(uint8_t page, uint16_t arg, size_t pos)
+{
+    for (size_t i = 0; i < che_count(); i++) {
+        if (_ui_chlInView(page, arg, i)) {
+            if (pos == 0)
+                return (int)i;
+            pos--;
+        }
+    }
+    return -1;
+}
+
+int _ui_chlViewPos(uint8_t page, uint16_t arg, size_t channel)
+{
+    int pos = 0;
+
+    if (!_ui_chlInView(page, arg, channel))
+        return -1;
+    for (size_t i = 0; i < channel; i++)
+        if (_ui_chlInView(page, arg, i))
+            pos++;
+    return pos;
+}
+
+/** The rows of a list, any number of them (the generic ones take 255) */
+static void _ui_chlRows(uint16_t sel, uint16_t count, bool edit,
+                        void (*name)(char *, size_t, uint16_t),
+                        void (*value)(char *, size_t, uint16_t))
+{
+    point_t pos;
+    uint16_t row_h;
+    uint8_t rows;
+
+    _ui_listRows(&pos, &row_h, &rows);
+    uint16_t first = _ui_listFirst(sel, rows, count);
+    for (uint16_t item = 0; item < rows && first + item < count; item++) {
+        char n[40] = "";
+        char v[28] = "";
+        uint16_t i = (uint16_t)(first + item);
+        color_t col = color_white;
+
+        name(n, sizeof(n), i);
+        if (value != NULL)
+            value(v, sizeof(v), i);
+        if (i == sel) {
+            bool full = !edit;
+#ifdef CONFIG_UI_STATUS_BAR
+            color_t rect = listSelected;
+#else
+            color_t rect = color_white;
+#endif
+            col = edit ? color_white : color_black;
+            point_t rp = { 0, (uint16_t)(pos.y - row_h + 3) };
+            gfx_drawRect(rp, CONFIG_SCREEN_WIDTH, row_h, rect, full);
+        }
+        _ui_printNameValue(pos, col, n, v);
+        pos.y += row_h;
+    }
+#ifdef CONFIG_UI_STATUS_BAR
+    if (edit)
+        _ui_drawFooter("Set", "Cancel");
+    else
+        _ui_drawFooter("Select", "Back");
+#endif
+}
+
+static void _ui_chlTitle(const char *text)
+{
+    gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
+              color_white, "%s", text);
+}
+
+/** The last action's result in the title, else the text */
+static void _ui_chlStatusTitle(const ui_state_t *u, const char *text)
+{
+    if (u->chl.status != NULL)
+        gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
+                  yellow_fab413, "%s", u->chl.status);
+    else
+        _ui_chlTitle(text);
+}
+
+/** What the channel pages show: their page and its mode or zone */
+static uint8_t _ui_chlViewPage(void)
+{
+    return chlUi->chl.page;
+}
+
+static uint16_t _ui_chlViewArg(void)
+{
+    return (chlUi->chl.page == CHL_LIST) ? chlUi->chl.mode
+                                         : chlUi->chl.zone;
+}
+
+/** A channel of the view: "12 Home", mode letter and frequency */
+static void _ui_chlListName(char *buf, size_t max_len, uint16_t pos)
+{
+    int ch = _ui_chlViewAt(_ui_chlViewPage(), _ui_chlViewArg(), pos);
+    const struct cheChannel *c = che_get((size_t)ch);
+
+    if (c == NULL) {
+        buf[0] = '\0';
+        return;
+    }
+    sniprintf(buf, max_len, "%u %s", ch + 1, c->name[0] ? c->name : "-");
+}
+
+static void _ui_chlListValue(char *buf, size_t max_len, uint16_t pos)
+{
+    int ch = _ui_chlViewAt(_ui_chlViewPage(), _ui_chlViewArg(), pos);
+    const struct cheChannel *c = che_get((size_t)ch);
+    char tag[3] = { 0 };
+
+    buf[0] = '\0';
+    if (c != NULL) {
+        tag[0] = _ui_chlModeName(c->mode)[0];
+        tag[1] = ' ';
+    }
+    if (c != NULL)
+        sniprintf(buf, max_len, "%s%lu.%03lu",
+                  (c->mode == OPMODE_FM || chlUi->chl.page == CHL_LIST)
+                      ? "" : tag,
+                  (unsigned long)(c->rxHz / 1000000),
+                  (unsigned long)(c->rxHz % 1000000 / 1000));
+}
+
+static void _ui_chlActionName(char *buf, size_t max_len, uint16_t i)
+{
+    static const char *const names[CHA_NUM] = {
+        "Edit channel", "Add channel", "Delete channel", "Move up",
+        "Move down"
+    };
+
+    if (chlUi->chl.armed && chlUi->chl.action == i && i == CHA_DELETE)
+        sniprintf(buf, max_len, "Green again: delete");
+    else
+        sniprintf(buf, max_len, "%s", names[i]);
+}
+
+/** The list's own actions, last rows of the modes and of the zones */
+static void _ui_chlTopName(char *buf, size_t max_len, uint16_t t)
+{
+    static const char *const names[CHT_NUM] = {
+        "Save list", "Discard edits", "Restore flashed list"
+    };
+
+    if (chlUi->chl.armed && t == CHT_RESTORE)
+        sniprintf(buf, max_len, "Green again: restore");
+    else
+        sniprintf(buf, max_len, "%s", names[t]);
+}
+
+/** The modes, "DMR (3)", then the list's actions */
+static void _ui_chlModeRowName(char *buf, size_t max_len, uint16_t i)
+{
+    uint8_t modes[CHL_MODES_MAX];
+    uint8_t n = _ui_chlModeList(modes);
+
+    if (i < n)
+        sniprintf(buf, max_len, "%s (%u)", _ui_chlModeName(modes[i]),
+                  (unsigned)_ui_chlModeCount(modes[i]));
+    else
+        _ui_chlTopName(buf, max_len, (uint16_t)(i - n));
+}
+
+/** The zones, "Home" and its channel count, New zone, the list's actions */
+static void _ui_chlZoneName(char *buf, size_t max_len, uint16_t z)
+{
+    size_t zc = che_zoneCount();
+
+    if (z < zc)
+        sniprintf(buf, max_len, "%s", che_zoneName(z));
+    else if (z == zc)
+        sniprintf(buf, max_len, "New zone");
+    else
+        _ui_chlTopName(buf, max_len, (uint16_t)(z - zc - 1));
+}
+
+static void _ui_chlZoneValue(char *buf, size_t max_len, uint16_t z)
+{
+    buf[0] = '\0';
+    if (z < che_zoneCount())
+        sniprintf(buf, max_len, "%u", (unsigned)che_zoneSize(z));
+}
+
+static void _ui_chlZoneActionName(char *buf, size_t max_len, uint16_t i)
+{
+    static const char *const names[CHZ_NUM] = {
+        "Rename", "Channels", "Add channels", "Delete"
+    };
+
+    if (i == CHZ_DELETE && chlUi->chl.armed)
+        sniprintf(buf, max_len, "Green again: delete");
+    else
+        sniprintf(buf, max_len, "%s", names[i]);
+}
+
+/** The zones of the channel being edited, with a tick box each */
+static void _ui_chlTickName(char *buf, size_t max_len, uint16_t z)
+{
+    sniprintf(buf, max_len, "%s", che_zoneName(z));
+}
+
+static void _ui_chlTickValue(char *buf, size_t max_len, uint16_t z)
+{
+    sniprintf(buf, max_len, "%s",
+              che_inZone(chlUi->chl.sel, z) ? "[x]" : "[ ]");
+}
+
+/** The zones of a channel in one line: "Home, GO", "2 zones", None */
+static void _ui_chlZonesText(char *buf, size_t max_len, size_t ch)
+{
+    size_t n = che_zonesOf(ch);
+
+    if (n == 0) {
+        sniprintf(buf, max_len, "None");
+    } else if (n > 2) {
+        sniprintf(buf, max_len, "%u zones", (unsigned)n);
+    } else {
+        char tmp[2 * CHE_ZONE_NAME_MAX + 4] = "";
+        for (size_t z = 0; z < che_zoneCount(); z++) {
+            if (!che_inZone(ch, z))
+                continue;
+            if (tmp[0] != '\0')
+                strncat(tmp, ", ", sizeof(tmp) - strlen(tmp) - 1);
+            strncat(tmp, che_zoneName(z), sizeof(tmp) - strlen(tmp) - 1);
+        }
+        /* Two long names do not fit the row: count them */
+        if (strlen(tmp) > 14)
+            sniprintf(buf, max_len, "%u zones", (unsigned)n);
+        else
+            sniprintf(buf, max_len, "%s", tmp);
+    }
+}
+
+static void _ui_chlExitName(char *buf, size_t max_len, uint16_t i)
+{
+    static const char *const names[3] = { "Save and restart", "Discard",
+                                          "Keep editing" };
+
+    sniprintf(buf, max_len, "%s", names[i]);
+}
+
+/** A contact's ID: "3020" for a DMR one, "N 100" NXDN, "P 500" P25 */
+static void _ui_chlContactId(char *buf, size_t max_len, uint32_t key)
+{
+    if (key & CHLIST_NXDN_NAME)
+        sniprintf(buf, max_len, "N %lu", (unsigned long)(key & 0xffff));
+    else if (key & CHLIST_P25_NAME)
+        sniprintf(buf, max_len, "P %lu", (unsigned long)(key & 0xffff));
+    else
+        sniprintf(buf, max_len, "%lu", (unsigned long)key);
+}
+
+/** The contacts, name and ID, then New contact, the list's actions */
+static void _ui_chlContactName(char *buf, size_t max_len, uint16_t i)
+{
+    size_t n = che_contactCount();
+    const char *name;
+
+    if (i < n && che_contact(i, NULL, &name))
+        sniprintf(buf, max_len, "%s", name[0] ? name : "-");
+    else if (i == n)
+        sniprintf(buf, max_len, "New contact");
+    else
+        _ui_chlTopName(buf, max_len, (uint16_t)(i - n - 1));
+}
+
+static void _ui_chlContactValue(char *buf, size_t max_len, uint16_t i)
+{
+    uint32_t key;
+
+    buf[0] = '\0';
+    if (che_contact(i, &key, NULL))
+        _ui_chlContactId(buf, max_len, key);
+}
+
+static void _ui_chlContactRowName(char *buf, size_t max_len, uint16_t i)
+{
+    static const char *const names[CC_NUM] = { "Name", "ID", "Delete" };
+
+    if (i == CC_DELETE && chlUi->chl.armed)
+        sniprintf(buf, max_len, "Green again: delete");
+    else if (i < CC_NUM)
+        sniprintf(buf, max_len, "%s", names[i]);
+}
+
+static void _ui_chlContactRowValue(char *buf, size_t max_len, uint16_t i)
+{
+    uint32_t key;
+    const char *name;
+
+    buf[0] = '\0';
+    if (!che_contact(chlUi->chl.contact, &key, &name))
+        return;
+    if (i == CC_NAME) {
+        /* The label stays: a long name is cut to leave room for it */
+        if (strlen(name) > 17)
+            sniprintf(buf, max_len, "%.16s.", name);
+        else
+            sniprintf(buf, max_len, "%s", name[0] ? name : "-");
+    } else if (i == CC_ID) {
+        if (chlUi->chl.typing != 0)
+            sniprintf(buf, max_len, "%s_", chlUi->chl.digits);
+        else
+            _ui_chlContactId(buf, max_len, key);
+    }
+}
+
+static const uint8_t *chlRows;
+static uint8_t chlRowCount;
+
+static void _ui_chlFormName(char *buf, size_t max_len, uint16_t i)
+{
+    const struct cheChannel *c = che_get(chlUi->chl.sel);
+    const char *s = "";
+
+    if (c == NULL || i >= chlRowCount)
+        return;
+    switch (chlRows[i]) {
+        case CF_NAME:
+            s = "Name";
+            break;
+        case CF_MODE:
+            s = "Mode";
+            break;
+        case CF_RX:
+            s = "RX";
+            break;
+        case CF_TX:
+            s = "TX";
+            break;
+        case CF_WIDTH:
+            s = "Width";
+            break;
+        case CF_RX_TONE:
+            s = "RX tone";
+            break;
+        case CF_TX_TONE:
+            s = "TX tone";
+            break;
+        case CF_CC:
+            s = "Colour code";
+            break;
+        case CF_TS:
+            s = "TX timeslot";
+            break;
+        case CF_NAC:
+            s = "NAC";
+            break;
+        case CF_TG:
+            s = "TX talkgroup";
+            break;
+        case CF_ID:
+            s = "TX radio ID";
+            break;
+        case CF_ROLE:
+            s = "Role";
+            break;
+        case CF_KEYTYPE:
+            s = (c->mode == OPMODE_TETRA) ? "Cipher" : "Key type";
+            break;
+        case CF_KEYID:
+            s = "Key ID";
+            break;
+        case CF_KEY:
+            s = "Key";
+            break;
+        case CF_RX_ONLY:
+            s = "RX only";
+            break;
+        case CF_ZONES:
+            s = "Zones";
+            break;
+    }
+    sniprintf(buf, max_len, "%s", s);
+}
+
+static void _ui_chlFormValue(char *buf, size_t max_len, uint16_t i)
+{
+    size_t ch = chlUi->chl.sel;
+    const struct cheChannel *c = che_get(ch);
+    buf[0] = '\0';
+
+    if (c == NULL || i >= chlRowCount)
+        return;
+    uint8_t row = chlRows[i];
+
+    if (chlUi->chl.typing == row && row != 0) {
+        const char *d = chlUi->chl.digits;
+        size_t len = strlen(d);
+        if ((row == CF_RX || row == CF_TX) && len > 3)
+            sniprintf(buf, max_len, "%.3s.%s_", d, d + 3);
+        else
+            sniprintf(buf, max_len, "%s_", d);
+        return;
+    }
+
+    struct cheKey k;
+    int proto = _ui_chlKeyProto(c->mode);
+    bool haveKey = (proto >= 0) && che_key(ch, (uint8_t)proto, &k);
+
+    switch (row) {
+        case CF_NAME:
+            sniprintf(buf, max_len, "%s", c->name[0] ? c->name : "-");
+            break;
+        case CF_MODE:
+            sniprintf(buf, max_len, "%s", _ui_chlModeName(c->mode));
+            break;
+        case CF_RX:
+            _ui_chlFreq(buf, max_len, c->rxHz);
+            break;
+        case CF_TX:
+            _ui_chlFreq(buf, max_len, c->txHz);
+            break;
+        case CF_WIDTH:
+            sniprintf(buf, max_len, "%s",
+                      (c->bandwidth & 2) ? "AM"
+                      : (c->bandwidth & 1) ? "25 kHz" : "12.5 kHz");
+            break;
+        case CF_RX_TONE:
+            if (!(c->rxTone & 0x80))
+                sniprintf(buf, max_len, "%s", currentLanguage->off);
+            else
+                _ui_toneName(buf, max_len, c->rxTone & 0x7f,
+                             c->toneFlags & CHLIST_RX_DCS,
+                             c->toneFlags & CHLIST_RX_DCS_INV);
+            break;
+        case CF_TX_TONE:
+            if (!(c->txTone & 0x80))
+                sniprintf(buf, max_len, "%s", currentLanguage->off);
+            else
+                _ui_toneName(buf, max_len, c->txTone & 0x7f,
+                             c->toneFlags & CHLIST_TX_DCS,
+                             c->toneFlags & CHLIST_TX_DCS_INV);
+            break;
+        case CF_CC:
+            if (c->rxTone == 0)
+                sniprintf(buf, max_len, "Settings");
+            else
+                sniprintf(buf, max_len, "%u", c->rxTone - 1);
+            break;
+        case CF_TS:
+            /* TS(n) in the list, in txTone: 0 Settings > DMR's */
+            if (c->txTone == 1 || c->txTone == 2)
+                sniprintf(buf, max_len, "TS%u", c->txTone);
+            else
+                sniprintf(buf, max_len, "Settings");
+            break;
+        case CF_NAC:
+            if (che_nac(c) < 0)
+                sniprintf(buf, max_len, "Any");
+            else
+                sniprintf(buf, max_len, "%03X", che_nac(c));
+            break;
+        case CF_TG: {
+            unsigned tg = c->rxTone | (c->txTone << 8);
+            if (tg == 0)
+                sniprintf(buf, max_len, "Settings");
+            else
+                sniprintf(buf, max_len, "%u", tg);
+            break;
+        }
+        case CF_ID: {
+            unsigned long id = c->toneFlags | ((unsigned long)c->spare << 8);
+            if (id == 0)
+                sniprintf(buf, max_len, "Settings");
+            else
+                sniprintf(buf, max_len, "%lu", id);
+            break;
+        }
+        case CF_ROLE:
+            sniprintf(buf, max_len, "%s",
+                      (c->flags & CHLIST_CONTROL) ? "Control"
+                      : (c->flags & CHLIST_TRAFFIC) ? "Traffic" : "Normal");
+            break;
+        case CF_KEYTYPE:
+            sniprintf(buf, max_len, "%s",
+                      haveKey ? _ui_chlAlgName(k.alg) : "None");
+            break;
+        case CF_KEYID:
+            sniprintf(buf, max_len, "%u", haveKey ? k.keyId : 0);
+            break;
+        case CF_KEY:
+            if (haveKey)
+                _ui_chlKeyText(buf, max_len, &k);
+            break;
+        case CF_RX_ONLY:
+            sniprintf(buf, max_len, "%s", (c->flags & CHLIST_RX_ONLY)
+                                              ? "Yes" : "No");
+            break;
+        case CF_ZONES:
+            _ui_chlZonesText(buf, max_len, ch);
+            break;
+    }
+}
+
+/** The typed text, in lines of 16 under a title (names are shorter) */
+static void _ui_chlDrawText(const ui_state_t *u)
+{
+    static const color_t hintGrey = { 150, 150, 150, 255 };
+    static const char *const titles[] = { "Name", "Key (hex)", "New zone",
+                                          "Zone name", "Contact name" };
+    const char *buf = u->chl.buf;
+    bool key = (u->chl.text == CT_KEY);
+    gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
+              color_white, "%s", titles[u->chl.text]);
+    uint16_t rect_width = CONFIG_SCREEN_WIDTH - (layout.horizontal_pad * 2);
+    uint16_t rect_height = (CONFIG_SCREEN_HEIGHT
+                            - (layout.top_h + layout.bottom_h)) / 2;
+    point_t rect_origin = { (CONFIG_SCREEN_WIDTH - rect_width) / 2,
+                            (CONFIG_SCREEN_HEIGHT - rect_height) / 2 };
+    if (key) {
+        /* Room for four lines of digits */
+        rect_origin.y = (uint16_t)(layout.top_h + 2);
+        rect_height = 60;
+    }
+    gfx_drawRect(rect_origin, rect_width, rect_height, color_white, false);
+    if (!key) {
+        gfx_printLine(1, 1, layout.top_h, CONFIG_SCREEN_HEIGHT - layout.bottom_h,
+                      layout.horizontal_pad, layout.menu_font,
+                      TEXT_ALIGN_CENTER, color_white, buf);
+        _ui_drawTypingCursor(u, layout.menu_font, buf);
+    } else {
+        /* A key of up to 64 digits: four lines of 16 */
+        size_t len = strlen(buf);
+        point_t p = { (uint16_t)(layout.horizontal_pad + 4),
+                      (uint16_t)(rect_origin.y + 14) };
+        for (size_t at = 0; at < len || at == 0; at += 16) {
+            char line[17];
+            snprintf(line, sizeof(line), "%.16s", buf + at);
+            gfx_print(p, FONT_SIZE_6PT, TEXT_ALIGN_LEFT, color_white, "%s",
+                      line);
+            p.y += 14;
+        }
+    }
+    point_t hint = { layout.horizontal_pad,
+                     (uint16_t)(rect_origin.y + rect_height + 16) };
+    gfx_print(hint, FONT_SIZE_6PT, TEXT_ALIGN_CENTER, hintGrey,
+              key ? "2, 3: a-f by pressing again" : "Arrows: delete");
+    hint.y += 14;
+    gfx_print(hint, FONT_SIZE_6PT, TEXT_ALIGN_CENTER, hintGrey,
+              "OK: keep  Back: cancel");
+}
+
+void _ui_drawChlist(ui_state_t *ui_state)
+{
+    gfx_clearScreen();
+    chlUi = ui_state;
+
+    switch (ui_state->chl.page) {
+        case CHL_TEXT:
+            _ui_chlDrawText(ui_state);
+            break;
+        case CHL_FORM: {
+            uint8_t rows[CF_NUM];
+            chlRowCount = _ui_chlFormRows(ui_state->chl.sel, rows);
+            chlRows = rows;
+            char title[24];
+            sniprintf(title, sizeof(title), "Channel %u",
+                      ui_state->chl.sel + 1);
+            if (ui_state->chl.status == NULL && ui_state->chl.typing != 0)
+                gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
+                          yellow_fab413, "Type, green keeps");
+            else
+                _ui_chlStatusTitle(ui_state, title);
+            uint16_t sel = ui_state->chl.row;
+            if (sel >= chlRowCount && chlRowCount > 0)
+                sel = (uint16_t)(chlRowCount - 1);
+            _ui_chlRows(sel, chlRowCount, ui_state->chl.edit, _ui_chlFormName,
+                        _ui_chlFormValue);
+            break;
+        }
+        case CHL_ACTIONS: {
+            const struct cheChannel *c = che_get(ui_state->chl.sel);
+            char title[24] = "Channel";
+            if (c != NULL)
+                sniprintf(title, sizeof(title), "%u %.12s",
+                          ui_state->chl.sel + 1, c->name);
+            _ui_chlTitle(title);
+            _ui_chlRows(ui_state->chl.action, CHA_NUM, false,
+                        _ui_chlActionName, NULL);
+            break;
+        }
+        case CHL_MODES: {
+            uint8_t modes[CHL_MODES_MAX];
+            uint8_t n = _ui_chlModeList(modes);
+            _ui_chlStatusTitle(ui_state, che_dirty() ? "Edit channels *"
+                                                     : "Edit channels");
+            _ui_chlRows(ui_state->chl.top, (uint16_t)(n + CHT_NUM), false,
+                        _ui_chlModeRowName, NULL);
+            break;
+        }
+        case CHL_ZTICK: {
+            const struct cheChannel *c = che_get(ui_state->chl.sel);
+            char title[24] = "Zones";
+            if (c != NULL)
+                sniprintf(title, sizeof(title), "Zones: %.8s", c->name);
+            _ui_chlStatusTitle(ui_state, title);
+            if (che_zoneCount() == 0)
+                gfx_print(layout.line2_pos, layout.menu_font,
+                          TEXT_ALIGN_CENTER, color_white, "No zones");
+            _ui_chlRows(ui_state->chl.tick, (uint16_t)che_zoneCount(), false,
+                        _ui_chlTickName, _ui_chlTickValue);
+            break;
+        }
+        case CHL_ZONES:
+            _ui_chlStatusTitle(ui_state, che_dirty() ? "Edit zones *"
+                                                     : "Edit zones");
+            _ui_chlRows(ui_state->chl.zone,
+                        (uint16_t)(che_zoneCount() + 1 + CHT_NUM), false,
+                        _ui_chlZoneName, _ui_chlZoneValue);
+            break;
+        case CHL_CONTACTS:
+            _ui_chlStatusTitle(ui_state, che_dirty() ? "Edit contacts *"
+                                                     : "Edit contacts");
+            _ui_chlRows(ui_state->chl.contact,
+                        (uint16_t)(che_contactCount() + 1 + CHT_NUM), false,
+                        _ui_chlContactName, _ui_chlContactValue);
+            break;
+        case CHL_CONTACT: {
+            uint32_t key = 0;
+            uint16_t rows = CC_NUM;
+            uint16_t sel = ui_state->chl.row;
+
+            if (che_contact(ui_state->chl.contact, &key, NULL)
+                && !che_contactIsDmr(key))
+                rows = CC_DELETE;
+            if (sel >= rows)
+                sel = (uint16_t)(rows - 1);
+            if (ui_state->chl.status == NULL && ui_state->chl.typing != 0)
+                gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
+                          yellow_fab413, "Type, green keeps");
+            else
+                _ui_chlStatusTitle(ui_state, "Contact");
+            _ui_chlRows(sel, rows, false, _ui_chlContactRowName,
+                        _ui_chlContactRowValue);
+            break;
+        }
+        case CHL_ZONE_ACTIONS:
+            _ui_chlTitle(che_zoneName(ui_state->chl.zone));
+            _ui_chlRows(ui_state->chl.zaction, CHZ_NUM, false,
+                        _ui_chlZoneActionName, NULL);
+            break;
+        case CHL_ZCHAN:
+        case CHL_ZADD: {
+            char title[24];
+            size_t n = _ui_chlViewCount(ui_state->chl.page,
+                                        ui_state->chl.zone);
+            sniprintf(title, sizeof(title),
+                      (ui_state->chl.page == CHL_ZCHAN) ? "In %.12s"
+                                                        : "To %.12s",
+                      che_zoneName(ui_state->chl.zone));
+            _ui_chlStatusTitle(ui_state, title);
+            if (n == 0)
+                gfx_print(layout.line2_pos, layout.menu_font,
+                          TEXT_ALIGN_CENTER, color_white, "No channels");
+            _ui_chlRows(ui_state->chl.pos, (uint16_t)n, false,
+                        _ui_chlListName, _ui_chlListValue);
+            break;
+        }
+        case CHL_EXIT:
+            _ui_chlTitle("Save changes?");
+            _ui_chlRows(ui_state->chl.exitSel, 3, false, _ui_chlExitName,
+                        NULL);
+            break;
+        case CHL_SAVING:
+            gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
+                      color_white, "Channel list");
+            gfx_print(layout.line2_pos, layout.top_font, TEXT_ALIGN_CENTER,
+                      yellow_fab413,
+                      ui_state->chl.restored ? "Restoring..." : "Saving...");
+            /* On the screen: the write that blocks the UI can start */
+            ui_state->chl.drawn = true;
+            gfx_print(layout.line3_pos, FONT_SIZE_6PT, TEXT_ALIGN_CENTER,
+                      color_white, "Do not turn the radio off");
+            break;
+        case CHL_DONE:
+            gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
+                      color_white, "Channel list");
+            if (ui_state->chl.result == 0)
+                gfx_print(layout.line2_pos, layout.top_font,
+                          TEXT_ALIGN_CENTER, yellow_fab413,
+                          ui_state->chl.restored ? "Restored" : "Saved");
+            else
+                gfx_print(layout.line2_pos, layout.top_font,
+                          TEXT_ALIGN_CENTER, yellow_fab413, "Failed (%d)",
+                          ui_state->chl.result);
+            gfx_print(layout.line3_pos, FONT_SIZE_6PT, TEXT_ALIGN_CENTER,
+                      color_white,
+                      ui_state->chl.result == 0 ? "Restarting..." : "Back");
+            break;
+        default: {
+            /* CHL_LIST: the channels of a mode */
+            size_t n = _ui_chlViewCount(CHL_LIST, ui_state->chl.mode);
+            char title[16];
+            sniprintf(title, sizeof(title), "%s%s",
+                      _ui_chlModeName(ui_state->chl.mode),
+                      che_dirty() ? " *" : "");
+            _ui_chlStatusTitle(ui_state, title);
+            if (n == 0)
+                gfx_print(layout.line2_pos, layout.menu_font,
+                          TEXT_ALIGN_CENTER, color_white, "No channels");
+            _ui_chlRows(ui_state->chl.pos, (uint16_t)n, false,
+                        _ui_chlListName, _ui_chlListValue);
+            break;
+        }
+    }
+}
+#endif /* CONFIG_CHLIST_EDIT */
+
 int _ui_getAccessibilityEntryName(char *buf, uint8_t max_len, uint8_t index)
 {
     if(index >= settings_accessibility_num) return -1;
@@ -2030,7 +2990,7 @@ int _ui_getTetraValueName(char *buf, uint8_t max_len, uint8_t index)
         case T_HUNT:
             sniprintf(buf, max_len, "%s",
                       last_state.settings.tetraHuntOff ? currentLanguage->off
-                                                       : "Auto");
+                                                       : currentLanguage->on);
             return 0;
         case T_HUNT_SPAN: {
             static const char *const spans[] = { "+-5 MHz", "+-2 MHz",
@@ -2086,6 +3046,12 @@ int _ui_getDmrValueName(char *buf, uint8_t max_len, uint8_t index)
         case DMR_TX_CC:
             sniprintf(buf, max_len, "%u",
                       dmrTx_colourCode(last_state.settings.dmrTxCc));
+            break;
+        case DMR_TX_SLOT:
+            /* Sent only with C62_DMR_TX_TDMA_DIRECT: the simplex sync
+             * carries no timeslot */
+            sniprintf(buf, max_len, "TS%u",
+                      last_state.settings.dmrTxSlot ? 2 : 1);
             break;
         case DMR_TX_TG:
             sniprintf(buf, max_len, "%lu", (unsigned long)
@@ -2658,6 +3624,23 @@ void _ui_drawMenuBackupRestore(ui_state_t* ui_state)
     _ui_drawMenuList(ui_state->menu_selected, _ui_getBackupRestoreEntryName);
 }
 
+#ifdef CONFIG_CHLIST_EDIT
+static int _ui_getProgramEntryName(char *buf, uint8_t max_len, uint8_t index)
+{
+    if(index >= programming_num) return -1;
+    sniprintf(buf, max_len, "%s", programming_items[index]);
+    return 0;
+}
+
+void _ui_drawMenuProgram(ui_state_t* ui_state)
+{
+    gfx_clearScreen();
+    gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
+              color_white, "Programming");
+    _ui_drawMenuList(ui_state->menu_selected, _ui_getProgramEntryName);
+}
+#endif
+
 void _ui_drawMenuBackup(ui_state_t* ui_state)
 {
     (void) ui_state;
@@ -2986,6 +3969,446 @@ void _ui_drawSettingsAccessibility(ui_state_t* ui_state)
 }
 
 #ifdef CONFIG_TETRA
+/*
+ * The TETRA finder: the two hunts (with how far the one running has got),
+ * their settings, then the networks the last hunt found
+ */
+static struct tetraStatus finderStatus;
+
+/** Networks among the cells a hunt found */
+static unsigned _ui_huntNetworks(const struct tetraStatus *ts)
+{
+    unsigned n = 0;
+    for (unsigned i = 0; i < ts->nNets; i++) {
+        bool seen = false;
+        for (unsigned j = 0; j < i; j++)
+            seen = seen || (ts->net[j].mcc == ts->net[i].mcc
+                            && ts->net[j].mnc == ts->net[i].mnc);
+        if (!seen)
+            n++;
+    }
+    return n;
+}
+
+/** A cell found: "LA 28" of the one network, else "2013 LA28" */
+static void _ui_huntCellName(char *buf, size_t len,
+                             const struct tetraStatus *ts, unsigned i)
+{
+    const struct tetraStatusNet *n = &ts->net[i];
+    if (n->la == 0)
+        snprintf(buf, len, "%u-%u", (unsigned)n->mcc, (unsigned)n->mnc);
+    else if (_ui_huntNetworks(ts) <= 1)
+        snprintf(buf, len, "LA %u", (unsigned)n->la);
+    else
+        snprintf(buf, len, "%u LA%u", (unsigned)n->mnc, (unsigned)n->la);
+}
+
+/* The finder's spans, as tetraHuntSpan */
+static const char *const finderSpans[] = { "+-5 MHz", "+-2 MHz",
+                                           "+-10 MHz" };
+
+static const char *_ui_finderSpan(void)
+{
+    uint8_t v = last_state.settings.tetraHuntSpan;
+    return finderSpans[v < 3 ? v : 0];
+}
+
+static int _ui_getFinderEntryName(char *buf, uint8_t max_len, uint8_t index)
+{
+    const struct tetraStatus *ts = &finderStatus;
+    bool hunting = ts->searching && ts->huntPercent <= 100;
+    switch (index) {
+        case TF_NEARBY:
+            sniprintf(buf, max_len, "%s", (hunting && !ts->huntAny)
+                                          ? "Finding cell"
+                                          : "Find nearby cell");
+            return 0;
+        case TF_ALL:
+            sniprintf(buf, max_len, "%s", (hunting && ts->huntAny)
+                                          ? "Scanning" : "Scan all bands");
+            return 0;
+        case TF_HISTORY:
+            sniprintf(buf, max_len, "History");
+            return 0;
+        case TF_SPAN:
+            sniprintf(buf, max_len, "Find span");
+            return 0;
+        case TF_AUTO:
+            sniprintf(buf, max_len, "Auto find");
+            return 0;
+        default:
+            return -1;
+    }
+}
+
+static int _ui_getFinderValueName(char *buf, uint8_t max_len, uint8_t index)
+{
+    const struct tetraStatus *ts = &finderStatus;
+    bool hunting = ts->searching && ts->huntPercent <= 100;
+    switch (index) {
+        case TF_NEARBY:
+        case TF_ALL:
+            if (hunting && ts->huntAny == (index == TF_ALL))
+                sniprintf(buf, max_len, "%u%%", (unsigned)ts->huntPercent);
+            else
+                buf[0] = '\0';
+            return 0;
+        case TF_HISTORY: {
+            struct tetraHuntSeen seen[TETRA_HUNT_HISTORY];
+            unsigned n = tetraStatus_history(seen);
+            if (n != 0)
+                sniprintf(buf, max_len, "%u", n);
+            else
+                buf[0] = '\0';
+            return 0;
+        }
+        case TF_SPAN:
+            sniprintf(buf, max_len, "%s", _ui_finderSpan());
+            return 0;
+        case TF_AUTO:
+            sniprintf(buf, max_len, "%s",
+                      last_state.settings.tetraHuntOff ? currentLanguage->off
+                                                       : currentLanguage->on);
+            return 0;
+        default:
+            return -1;
+    }
+}
+
+void _ui_drawTetraFinder(ui_state_t* ui_state)
+{
+    static const color_t muted = { 150, 150, 150, 255 };
+    char help[40];
+
+    tetra_getStatus(&finderStatus);
+    if (ui_state->menu_selected >= TETRA_FINDER_ROWS)
+        ui_state->menu_selected = TETRA_FINDER_ROWS - 1;
+    gfx_clearScreen();
+    gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
+              color_white, "TETRA finder");
+    _ui_drawMenuListValue(ui_state, ui_state->menu_selected,
+                          _ui_getFinderEntryName, _ui_getFinderValueName);
+
+    /* Under the rows: what the one selected does */
+    switch (ui_state->menu_selected) {
+        case TF_NEARBY:
+            snprintf(help, sizeof(help), "This network, %s",
+                     _ui_finderSpan());
+            break;
+        case TF_ALL:
+            snprintf(help, sizeof(help), "Any network, every band");
+            break;
+        case TF_HISTORY:
+            snprintf(help, sizeof(help), "Cells found before");
+            break;
+        case TF_SPAN:
+            snprintf(help, sizeof(help), "How far Find nearby looks");
+            break;
+        default:
+            snprintf(help, sizeof(help), "No cell 15 s: finds nearby");
+            break;
+    }
+    point_t pos;
+    uint16_t rowH;
+    uint8_t fit;
+    _ui_listRows(&pos, &rowH, &fit);
+    if (fit <= TETRA_FINDER_ROWS)
+        return;
+    pos.x = layout.horizontal_pad;
+    pos.y = (uint16_t)(pos.y + TETRA_FINDER_ROWS * rowH - 2);
+    gfx_print(pos, FONT_SIZE_6PT, TEXT_ALIGN_LEFT, muted, "%s", help);
+}
+
+/** "422.68750" */
+static void _ui_huntMhz(char *buf, size_t len, uint32_t hz)
+{
+    snprintf(buf, len, "%lu.%05lu", (unsigned long)(hz / 1000000),
+             (unsigned long)(hz % 1000000 / 10));
+}
+
+/*
+ * A hunt running: what it does (sweeping, checking the peaks, trying one),
+ * the frequency, the span and a bar. Ended: what it found.
+ */
+void _ui_drawTetraHunt(ui_state_t* ui_state)
+{
+    static const color_t muted = { 150, 150, 150, 255 };
+    static const color_t busy = { 255, 191, 0, 255 };
+    static const color_t good = { 60, 230, 90, 255 };
+    static const color_t bad = { 240, 60, 50, 255 };
+    struct tetraStatus ts;
+    char text[40], mhz[16], mhz2[16];
+
+    tetra_getStatus(&ts);
+    const struct tetraStatusHunt *h = &ts.hunt;
+    bool running = ts.searching && ts.huntPercent <= 100;
+    uint16_t pad = layout.horizontal_pad;
+    uint16_t width = CONFIG_SCREEN_WIDTH - 2 * pad;
+    point_t p = { pad, (uint16_t)(layout.line1_pos.y + 2) };
+    point_t hint = { pad, (uint16_t)(CONFIG_SCREEN_HEIGHT - 3) };
+
+    gfx_clearScreen();
+    gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
+              color_white, ts.huntAny ? "Scan all bands" : "Find nearby cell");
+
+    if (running) {
+        const char *what = "Starting";
+        switch (h->phase) {
+            case TETRA_HUNT_SWEEP:
+                what = "Sweeping";
+                break;
+            case TETRA_HUNT_REFINE:
+                what = "Checking peaks";
+                break;
+            case TETRA_HUNT_TRY:
+                snprintf(text, sizeof(text), "Trying %u of %u",
+                         (unsigned)h->tryIndex + 1, (unsigned)h->tries);
+                what = text;
+                break;
+            default:
+                break;
+        }
+        gfx_print(p, FONT_SIZE_10PT, TEXT_ALIGN_LEFT, busy, "%s", what);
+        p.y += 20;
+        if (h->hz != 0) {
+            _ui_huntMhz(mhz, sizeof(mhz), h->hz);
+            gfx_print(p, FONT_SIZE_10PT, TEXT_ALIGN_LEFT, color_white,
+                      "%s", mhz);
+        }
+        p.y += 15;
+        if (h->hi > h->lo) {
+            snprintf(mhz, sizeof(mhz), "%lu.%lu",
+                     (unsigned long)(h->lo / 1000000),
+                     (unsigned long)(h->lo % 1000000 / 100000));
+            snprintf(mhz2, sizeof(mhz2), "%lu.%lu",
+                     (unsigned long)(h->hi / 1000000),
+                     (unsigned long)(h->hi % 1000000 / 100000));
+            gfx_print(p, FONT_SIZE_6PT, TEXT_ALIGN_LEFT, muted,
+                      "%s-%s MHz", mhz, mhz2);
+        }
+        /* The percent at the end of that line, then the bar */
+        gfx_print(p, FONT_SIZE_6PT, TEXT_ALIGN_RIGHT, color_white, "%u%%",
+                  (unsigned)ts.huntPercent);
+        p.y += 4;
+        gfx_drawRect(p, width, 7, muted, false);
+        uint16_t fill = (uint16_t)((width - 2) * ts.huntPercent / 100);
+        if (fill != 0) {
+            point_t f = { (uint16_t)(p.x + 1), (uint16_t)(p.y + 1) };
+            gfx_drawRect(f, fill, 5, busy, true);
+        }
+        if (ts.huntAny && ts.nNets != 0) {
+            p.y += 17;
+            gfx_print(p, FONT_SIZE_6PT, TEXT_ALIGN_LEFT, good,
+                      "%u network%s so far", (unsigned)ts.nNets,
+                      ts.nNets == 1 ? "" : "s");
+        }
+        gfx_print(hint, FONT_SIZE_6PT, TEXT_ALIGN_CENTER, muted,
+                  "OK or Back: stop");
+        return;
+    }
+
+    const char *what = "Starting";
+    color_t col = busy;
+    switch (h->result) {
+        case TETRA_STATUS_HUNT_CELL:
+        case TETRA_STATUS_HUNT_NETS: {
+            /* One network: its code; the rows are its cells */
+            unsigned nets = _ui_huntNetworks(&ts);
+            if (nets == 1)
+                snprintf(text, sizeof(text), "%s%u-%u",
+                         h->result == TETRA_STATUS_HUNT_CELL ? "Found " : "",
+                         (unsigned)ts.net[0].mcc, (unsigned)ts.net[0].mnc);
+            else if (nets > 1)
+                snprintf(text, sizeof(text), "%u networks", nets);
+            else
+                snprintf(text, sizeof(text), "Found a cell");
+            what = text;
+            col = good;
+            break;
+        }
+        case TETRA_STATUS_HUNT_NOTHING:
+            what = "Nothing found";
+            col = bad;
+            break;
+        case TETRA_STATUS_HUNT_STOPPED:
+            what = "Stopped";
+            col = muted;
+            break;
+        default:
+            break;
+    }
+    gfx_print(p, FONT_SIZE_10PT, TEXT_ALIGN_LEFT, col, "%s", what);
+    if (h->result == TETRA_STATUS_HUNT_NONE)
+        return;
+
+    /* Under it: the countries of the cells (stopped with one network: its
+     * code first, the line above does not say it) */
+    if (ts.nNets != 0) {
+        char line[40] = "";
+        size_t len = 0;
+        unsigned named = 0;
+        if (h->result == TETRA_STATUS_HUNT_STOPPED
+            && _ui_huntNetworks(&ts) == 1)
+            len = (size_t)snprintf(line, sizeof(line), "%u-%u",
+                                   (unsigned)ts.net[0].mcc,
+                                   (unsigned)ts.net[0].mnc);
+        for (unsigned i = 0; i < ts.nNets; i++) {
+            const char *c = tetraHunt_country(ts.net[i].mcc);
+            bool seen = (c == NULL);
+            for (unsigned j = 0; j < i && !seen; j++)
+                seen = tetraHunt_country(ts.net[j].mcc) == c;
+            if (seen)
+                continue;
+            char more[56];
+            snprintf(more, sizeof(more), "%s%s%s", line,
+                     named != 0 ? ", " : (len != 0 ? " " : ""), c);
+            if (_ui_menuTextWidth(FONT_SIZE_6PT, more) > width)
+                break;
+            len = (size_t)snprintf(line, sizeof(line), "%s", more);
+            named++;
+        }
+        if (len != 0) {
+            p.y += 11;
+            gfx_print(p, FONT_SIZE_6PT, TEXT_ALIGN_LEFT, muted, "%s", line);
+            p.y -= 3;
+        }
+    }
+
+    /* The networks found, then Hunt again: green tunes the one picked */
+    uint8_t rows = (uint8_t)(ts.nNets + 1);
+    if (ui_state->menu_selected >= rows)
+        ui_state->menu_selected = rows - 1;
+    uint8_t sel = ui_state->menu_selected;
+    const uint8_t shown = 4;
+    uint8_t first = (sel >= shown) ? (uint8_t)(sel - shown + 1) : 0;
+    static const color_t selBg = { 70, 70, 70, 255 };
+    p.y += 8;
+    for (uint8_t r = first; r < rows && r < first + shown; r++) {
+        point_t box = { pad, p.y };
+        p.y += 13;
+        if (r == sel)
+            gfx_drawRect(box, width, 13, selBg, true);
+        point_t t = { (uint16_t)(pad + 2), (uint16_t)(p.y - 3) };
+        if (r < ts.nNets) {
+            const struct tetraStatusNet *n = &ts.net[r];
+            char name[16];
+            _ui_huntCellName(name, sizeof(name), &ts, r);
+            _ui_huntMhz(mhz, sizeof(mhz), n->freq);
+            gfx_print(t, FONT_SIZE_6PT, TEXT_ALIGN_LEFT, color_white,
+                      "%s  %s", name, mhz);
+            point_t rt = { (uint16_t)(pad + 2), t.y };
+            gfx_print(rt, FONT_SIZE_6PT, TEXT_ALIGN_RIGHT, muted, "%d",
+                      (int)n->rssi);
+        } else {
+            gfx_print(t, FONT_SIZE_6PT, TEXT_ALIGN_LEFT,
+                      ts.nNets ? muted : color_white, "Hunt again");
+        }
+    }
+    if (ts.nNets == 0 && h->resultHz != 0) {
+        _ui_huntMhz(mhz, sizeof(mhz), h->resultHz);
+        p.y += 12;
+        gfx_print(p, FONT_SIZE_6PT, TEXT_ALIGN_LEFT, muted, "back on %s",
+                  mhz);
+    }
+    gfx_print(hint, FONT_SIZE_6PT, TEXT_ALIGN_CENTER, muted, "%s",
+              sel < ts.nNets ? "OK: tune  Back: finder"
+                             : "OK: hunt  Back: finder");
+}
+
+/** How long ago, short: "now", "40s", "12m", "3h", "2d" */
+static void _ui_huntAgo(char *buf, size_t len, long long ms)
+{
+    long s = (long)(ms / 1000);
+    if (s < 5)
+        snprintf(buf, len, "now");
+    else if (s < 60)
+        snprintf(buf, len, "%lds", s);
+    else if (s < 3600)
+        snprintf(buf, len, "%ldm", s / 60);
+    else if (s < 86400)
+        snprintf(buf, len, "%ldh", s / 3600);
+    else
+        snprintf(buf, len, "%ldd", s / 86400);
+}
+
+/*
+ * The finder's History: the cells the hunts found, newest first, two
+ * lines each: the network and its country, how long ago; the location
+ * area, frequency and level.
+ */
+void _ui_drawTetraHistory(ui_state_t* ui_state)
+{
+    static const color_t muted = { 150, 150, 150, 255 };
+    static const color_t selBg = { 70, 70, 70, 255 };
+    struct tetraHuntSeen seen[TETRA_HUNT_HISTORY];
+    struct tetraStatus ts;
+    char mhz[16], ago[16];
+
+    unsigned n = tetraStatus_history(seen);
+    tetra_getStatus(&ts);
+    bool hunting = ts.searching && ts.huntPercent <= 100;
+    long long now = getTick();
+    uint16_t pad = layout.horizontal_pad;
+    uint16_t width = CONFIG_SCREEN_WIDTH - 2 * pad;
+    point_t hint = { pad, (uint16_t)(CONFIG_SCREEN_HEIGHT - 3) };
+
+    gfx_clearScreen();
+    gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
+              color_white, "Hunt history");
+    if (n == 0) {
+        point_t p = { pad, (uint16_t)(layout.line1_pos.y + 2) };
+        gfx_print(p, FONT_SIZE_8PT, TEXT_ALIGN_LEFT, muted,
+                  "Nothing found yet");
+        p.y += 16;
+        gfx_print(p, FONT_SIZE_6PT, TEXT_ALIGN_LEFT, muted,
+                  "Cells the hunts find");
+        p.y += 10;
+        gfx_print(p, FONT_SIZE_6PT, TEXT_ALIGN_LEFT, muted,
+                  "come here, newest first");
+        gfx_print(hint, FONT_SIZE_6PT, TEXT_ALIGN_CENTER, muted,
+                  "Back: finder");
+        return;
+    }
+
+    if (ui_state->menu_selected >= n)
+        ui_state->menu_selected = (uint8_t)(n - 1);
+    uint8_t sel = ui_state->menu_selected;
+    const uint8_t shown = 3;
+    const uint16_t rowH = 25;
+    uint8_t first = (sel >= shown) ? (uint8_t)(sel - shown + 1) : 0;
+    uint16_t y = (uint16_t)(layout.line1_pos.y - 10);
+    for (uint8_t r = first; r < n && r < first + shown; r++) {
+        const struct tetraHuntSeen *e = &seen[r];
+        if (r == sel) {
+            point_t box = { pad, y };
+            gfx_drawRect(box, width, rowH - 1, selBg, true);
+        }
+        const char *country = tetraHunt_country(e->mcc);
+        point_t t = { (uint16_t)(pad + 2), (uint16_t)(y + 10) };
+        gfx_print(t, FONT_SIZE_8PT, TEXT_ALIGN_LEFT, color_white,
+                  "%u-%u%s%s", (unsigned)e->mcc, (unsigned)e->mnc,
+                  country ? " " : "", country ? country : "");
+        /* The place and frequency; how long ago on the right */
+        _ui_huntAgo(ago, sizeof(ago), now - e->when);
+        _ui_huntMhz(mhz, sizeof(mhz), e->freq);
+        char where[32];
+        if (e->la != 0)
+            snprintf(where, sizeof(where), "LA %u  %s", (unsigned)e->la, mhz);
+        else
+            snprintf(where, sizeof(where), "%s", mhz);
+        if (_ui_menuTextWidth(FONT_SIZE_6PT, where) + 6
+            + _ui_menuTextWidth(FONT_SIZE_6PT, ago) > width - 4)
+            snprintf(where, sizeof(where), "%s", mhz);
+        point_t rt = { (uint16_t)(pad + 2), (uint16_t)(y + 21) };
+        gfx_print(rt, FONT_SIZE_6PT, TEXT_ALIGN_LEFT, muted, "%s", where);
+        gfx_print(rt, FONT_SIZE_6PT, TEXT_ALIGN_RIGHT, muted, "%s", ago);
+        y = (uint16_t)(y + rowH);
+    }
+    gfx_print(hint, FONT_SIZE_6PT, TEXT_ALIGN_CENTER, muted, "%s",
+              hunting ? "Hunt running  Back: finder"
+                      : "OK: tune  Back: finder");
+}
+
 void _ui_drawSettingsTetra(ui_state_t* ui_state)
 {
     gfx_clearScreen();
@@ -3447,7 +4870,7 @@ static bool _ui_drawMacroGrid(ui_state_t *ui_state)
 #ifdef CONFIG_DV_TX
     tx = tx || (ch->mode == OPMODE_DSTAR) || (ch->mode == OPMODE_YSF);
 #endif
-    // 4: the width in FM, the timeslot shown in DMR
+    // 4: the width in FM, the timeslot received in DMR
     bool dmr = (ch->mode == OPMODE_DMR);
     const char *key4 = "width";
 
@@ -3498,7 +4921,7 @@ static bool _ui_drawMacroGrid(ui_state_t *ui_state)
     if(dmr)
     {
         static const char *const slots[] = { "both", "TS1", "TS2" };
-        key4 = "slot";
+        key4 = "rx slot";
         sniprintf(width, sizeof(width), "%s",
                   slots[last_state.settings.dmrSlotFilter % 3]);
     }
@@ -3829,7 +5252,7 @@ static uint8_t _ui_keyMap(struct keyMapLine *l)
         KM("Long #", "Hold talkgroup");
         KM("Long *", "Call / signal");
     } else if (mode == OPMODE_DMR) {
-        KM("#", "Timeslot");
+        KM("#", "RX timeslot");
         KM("*", "CC filter");
         KM("Long *", "Fast copy");
     } else if (mode == OPMODE_NXDN || mode == OPMODE_P25) {

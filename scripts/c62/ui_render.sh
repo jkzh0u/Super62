@@ -58,6 +58,10 @@ if [ ! -s "$BUILD/ui_items.inc" ]; then
     exit 1
 fi
 
+# The channel list editor's screens, on a list with keys and zones
+python3 "$ROOT/scripts/chlist.py" "$ROOT/tests/unit/chlist_keys_list.h" \
+    -o "$BUILD/che_render.bin" 2>/dev/null
+
 # newlib's sniprintf() is the firmware's; the host has snprintf()
 set -- -std=gnu17 -O1 -w -o "$BUILD/ui_render" \
     -DPLATFORM_LINUX -DFONT_UBUNTU_REGULAR -D_GNU_SOURCE \
@@ -66,6 +70,9 @@ set -- -std=gnu17 -O1 -w -o "$BUILD/ui_render" \
     -I"$ROOT/tests/platform/ui_render" -I"$BUILD" \
     -I"$ROOT/openrtx/include" -I"$ROOT/lib/QRCode/include" \
     "$ROOT/tests/platform/ui_render/ui_render.c" \
+    -DCHE_RENDER_IMAGE="\"$BUILD/che_render.bin\"" \
+    "$ROOT/openrtx/src/core/chlist.c" \
+    "$ROOT/openrtx/src/core/chlist_edit.c" \
     "$ROOT/openrtx/src/core/graphics.c" \
     "$ROOT/openrtx/src/core/utils.c" \
     "$ROOT/openrtx/src/core/roger_beep.c" \
@@ -81,6 +88,7 @@ set -- -std=gnu17 -O1 -w -o "$BUILD/ui_render" \
     "$ROOT/openrtx/src/protocols/TETRA/TetraIds.c" \
     "$ROOT/openrtx/src/protocols/TETRA/TetraCalls.c" \
     "$ROOT/openrtx/src/protocols/TETRA/TetraActivity.c" \
+    "$ROOT/openrtx/src/protocols/TETRA/TetraHunt.c" \
     "$ROOT/lib/QRCode/qrcode.c"
 if [ -n "$CHANNELS" ]; then
     set -- "$@" "-DCPS_BUILTIN_LIST=\"$CHANNELS\"" \

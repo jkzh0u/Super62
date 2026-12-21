@@ -285,6 +285,7 @@ static size_t _ui_mdFitHeard(struct mdPiece *p, size_t n, bool mode)
             n--;
         } else if (step == 2 && n > 1
                    && (strncmp(p[n - 1].text, "CC", 2) == 0
+                       || strncmp(p[n - 1].text, "Tier", 4) == 0
                        || strncmp(p[n - 1].text, "RAN", 3) == 0
                        || strncmp(p[n - 1].text, "NAC", 3) == 0)) {
             n--;
@@ -461,12 +462,32 @@ static void _ui_mdBigFreq(point_t pos, uint32_t hz, color_t color)
  * with 5 decimals, "Ch 3  146.52000"), its last 2 digits are smaller, as on
  * the big line in VFO mode.
  */
+bool _ui_channelJustChanged(void)
+{
+    static freq_t lastHz;
+    static long long changedAt = -10000;
+    freq_t hz = last_state.channel.rx_frequency;
+    if (hz != lastHz) {
+        lastHz = hz;
+        changedAt = getTick();
+    }
+    return getTick() - changedAt < 1000;
+}
+
+uint32_t _ui_tunedHz(uint32_t tunedHz)
+{
+    if (tunedHz == 0 || _ui_channelJustChanged())
+        return last_state.channel.rx_frequency;
+    return tunedHz;
+}
+
+/* Returns where the text ends, x */
 #ifdef CONFIG_UI_STATUS_BAR
-void _ui_freqTailLine(point_t pos, fontSize_t font, color_t color,
-                      const char *text)
+uint16_t _ui_freqTailLine(point_t pos, fontSize_t font, color_t color,
+                          const char *text)
 #else
-static void _ui_freqTailLine(point_t pos, fontSize_t font, color_t color,
-                             const char *text)
+static uint16_t _ui_freqTailLine(point_t pos, fontSize_t font, color_t color,
+                                 const char *text)
 #endif
 {
     const fontSize_t tail = (font > FONT_SIZE_5PT) ? (fontSize_t)(font - 1) :
@@ -483,7 +504,9 @@ static void _ui_freqTailLine(point_t pos, fontSize_t font, color_t color,
     if (!freq) {
         gfx_print(pos, font, centre ? TEXT_ALIGN_CENTER : TEXT_ALIGN_LEFT,
                   color, "%s", text);
-        return;
+        uint16_t w = _ui_mdTextWidth(font, text);
+        return centre ? (uint16_t)((CONFIG_SCREEN_WIDTH + w) / 2)
+                      : (uint16_t)(pos.x + w);
     }
 
     char head[64];
@@ -497,6 +520,7 @@ static void _ui_freqTailLine(point_t pos, fontSize_t font, color_t color,
     gfx_print(pos, font, TEXT_ALIGN_LEFT, color, "%s", head);
     pos.x += wh + 1;
     gfx_print(pos, tail, TEXT_ALIGN_LEFT, color, "%s", text + n - 2);
+    return (uint16_t)(pos.x + wt);
 }
 
 static void _ui_mdSmallLine(point_t pos, color_t color, const char *text)
@@ -535,16 +559,18 @@ static void _ui_mdDetail(point_t small, bool memory)
         break;
 #ifdef CONFIG_DMR_RX
     case OPMODE_DMR: {
-        unsigned ts = ch->dmr.dmr_timeslot ? ch->dmr.dmr_timeslot : 1;
 #ifdef CONFIG_DMR_TX
+        /* What is sent: Settings > DMR > TX timeslot (the channel's own is
+         * never set); the timeslot received is on the filter line */
+        unsigned ts = last_state.settings.dmrTxSlot ? 2 : 1;
         if (ch->rx_only)
-            snprintf(t, sizeof(t), "TS%u  RX only", ts);
+            snprintf(t, sizeof(t), "RX only");
         else
-            snprintf(t, sizeof(t), "TS%u  TG %lu  ID %lu", ts,
+            snprintf(t, sizeof(t), "TX TS%u  TG %lu  ID %lu", ts,
                      (unsigned long)dmrTx_talkgroup(last_state.settings.dmrTxTg),
                      (unsigned long)dmrTx_radioId(last_state.settings.dmrTxId));
 #else
-        snprintf(t, sizeof(t), "TS%u  RX only", ts);
+        snprintf(t, sizeof(t), "RX only");
 #endif
         break;
     }
@@ -665,8 +691,16 @@ static void _ui_mdIdleSmall(point_t pos, bool memory, const char *freq)
         /* The mode's code */
         text[0] = 0;
         if (last_state.channel.mode == OPMODE_DMR) {
+            /* The code in use (the list channel's CC(n), or Settings >
+             * DMR's), not the channel record's, which a list channel
+             * leaves at 0 */
+#ifdef CONFIG_DMR_TX
+            snprintf(text, sizeof(text), "CC%u",
+                     dmrTx_colourCode(last_state.settings.dmrTxCc));
+#else
             snprintf(text, sizeof(text), "CC%u",
                      last_state.channel.dmr.rxColorCode);
+#endif
         }
 #ifdef CONFIG_CHLIST
         else if (last_state.channel.mode == OPMODE_P25) {
@@ -1256,6 +1290,10 @@ void _ui_fastCopyReadIds(uint32_t hz, uint8_t mode, struct fastCopyIds *ids)
             static struct dmrStatus st;
             dmr_getStatus(&st);
             fastCopyIds_dmr(&st, hz, ids);
+            /* The colour code voted over several bursts, not the last */
+            struct fcCcResult cc;
+            fastCopy_dmrCc(hz, &cc);
+            fastCopyIds_dmrVotes(ids, &cc);
             break;
         }
 #endif
@@ -1297,7 +1335,10 @@ static void _ui_drawFastCopyReading(uint32_t hz, uint8_t mode, point_t l1,
 
     /* The first line: the code, then the call */
     int n;
-    if (!ids.codeKnown)
+    if (!ids.codeKnown && ids.codeHeard)
+        /* DMR: a colour code heard, not confirmed yet */
+        n = snprintf(code, sizeof(code), "CC %u?", ids.code);
+    else if (!ids.codeKnown)
         n = snprintf(code, sizeof(code), ids.dstKnown ? "%s" : "%s, reading",
                      name);
     else if (mode == OPMODE_P25)
@@ -1315,7 +1356,11 @@ static void _ui_drawFastCopyReading(uint32_t hz, uint8_t mode, point_t l1,
     _ui_mdFreq(freq, sizeof(freq), hz);
     _ui_mdBigLine(big, FONT_SIZE_16PT, 0, NULL, mdVoice, freq, mdVoice);
 
-    if (ids.srcKnown)
+    if (mode == OPMODE_DMR && !ids.codeKnown
+        && (ids.codeHeard || ids.srcKnown))
+        /* Green now would keep the frequency, not the colour code */
+        snprintf(from, sizeof(from), "CC not sure yet, wait");
+    else if (ids.srcKnown)
         snprintf(from, sizeof(from), "ID %lu, green keeps",
                  (unsigned long)ids.src);
     else
@@ -2172,7 +2217,7 @@ static void _ui_mdHeaderStd(bool memory, const char *filter, point_t *l1,
         small->y += 6;
 }
 
-/** The DMR filters: TS1, CC3, or both; empty with none */
+/** The DMR receive filters: "RX TS1", "RX TS1 CC3", "CC3"; empty with none */
 static void _ui_dmrFilterText(char *text, size_t len)
 {
     uint8_t slots = last_state.settings.dmrSlotFilter;
@@ -2180,30 +2225,11 @@ static void _ui_dmrFilterText(char *text, size_t len)
 
     text[0] = '\0';
     if (slots != 0)
-        snprintf(text, len, "TS%u", slots);
+        snprintf(text, len, "RX TS%u", slots);
     if (cc != 0) {
         size_t n = strlen(text);
         snprintf(text + n, len - n, "%sCC%u", (n > 0) ? " " : "", cc - 1);
     }
-}
-
-/** The DMR filters, in the top bar, yellow while they hide calls */
-static void _ui_drawDmrTop(void)
-{
-    char text[24] = "";
-    uint8_t slots = last_state.settings.dmrSlotFilter;
-    uint8_t cc = last_state.settings.dmrColourCode;
-
-    if (slots == 0 && cc == 0)
-        return;
-    if (slots != 0)
-        snprintf(text, sizeof(text), "TS%u", slots);
-    if (cc != 0) {
-        size_t n = strlen(text);
-        snprintf(text + n, sizeof(text) - n, "%sCC%u", (n > 0) ? " " : "",
-                 cc - 1);
-    }
-    _ui_mdTopText("", text, yellow_fab413);
 }
 
 /** The DMR meter: volume, signal and decoding quality */
@@ -2396,10 +2422,8 @@ void _ui_drawDmrMain(ui_state_t *ui_state, bool memory)
     dmr_getStatus(&ds);
 
     const struct dmrStatusCall *sc = dmr_shownCall(&ds, now);
-    /* A call on screen: the filters on the status bar; else in the
-     * header, with the zone */
-    if (sc != NULL)
-        _ui_drawDmrTop();
+    /* A call on screen: nothing on the status bar (the call card has its
+     * own place and colour code); else the header has the zone */
     if (sc != NULL) {
         const struct dmrCall *c = &sc->call;
 #ifdef CONFIG_UI_STATUS_BAR
@@ -2432,6 +2456,9 @@ void _ui_drawDmrMain(ui_state_t *ui_state, bool memory)
                 .name = name,
                 .src = c->ids ? src : NULL,
                 .place = place,
+                .info = (ds.sync != DMR_SYNC_BS) ? "Tier I  direct"
+                        : ds.tier3 ? "Tier III  trunked"
+                                   : "Tier II  repeater",
             };
             _ui_mdCardState(&card, state, sizeof(state),
                             c->encrypted ? "Encrypted" : NULL, sc->active,
@@ -2568,17 +2595,23 @@ void _ui_drawDmrMain(ui_state_t *ui_state, bool memory)
         snprintf(p[n].text, sizeof(p[n].text), "CC %u", ds.colourCode);
         p[n++].color = mdPlace;
     }
+    if (ds.locked) {
+        /* Tier I direct, II a conventional repeater, III trunked */
+        snprintf(p[n].text, sizeof(p[n].text), "%s",
+                 (ds.sync != DMR_SYNC_BS) ? "Tier I"
+                 : ds.tier3               ? "Tier III"
+                                          : "Tier II");
+        p[n++].color = mdMuted;
+    }
     n = _ui_mdFitHeard(p, n, true);
     _ui_mdPieces(l1, FONT_SIZE_6PT, p, n);
 
-    uint32_t hz = (ds.tunedHz != 0) ? ds.tunedHz :
-                                      last_state.channel.rx_frequency;
+    uint32_t hz = _ui_tunedHz(ds.tunedHz);
     _ui_mdFreq(freq, sizeof(freq), hz);
 
     /*
      * As the FM screen: in memory mode the channel's name large and its
-     * number and frequency below, with a lock when it has a privacy key; in
-     * VFO mode the frequency large
+     * number and frequency below; in VFO mode the frequency large
      */
     if (memory)
         _ui_mdBigLine(big, FONT_SIZE_16PT, 0, NULL, color_white,
@@ -2601,16 +2634,8 @@ void _ui_drawDmrMain(ui_state_t *ui_state, bool memory)
         }
         _ui_mdPieces(small, layout.line4_font, p, n);
     }
-#ifdef CONFIG_CHLIST
-    /* A channel with a privacy key: a lock left of the line below (the
-     * channel number is in the header, the name says which channel) */
-    {
-        uint8_t key[5], keyId;
-        if (memory && chlist_dmrKey(last_state.channel_index, key, &keyId))
-            gfx_drawSymbol(small, layout.line4_symbol_size, TEXT_ALIGN_LEFT,
-                           mdWarn, SYMBOL_LOCK);
-    }
-#endif
+    /* A channel with a privacy key: the padlock is on the status bar, by
+     * the mode (_ui_mdHeader) */
 
     _ui_drawDmrMeter(&ds);
 }
@@ -2998,8 +3023,7 @@ void _ui_drawNxdnMain(ui_state_t *ui_state, bool memory)
     n = _ui_mdFitHeard(p, n, true);
     _ui_mdPieces(l1, FONT_SIZE_6PT, p, n);
 
-    uint32_t hz = (ns.tunedHz != 0) ? ns.tunedHz :
-                                      last_state.channel.rx_frequency;
+    uint32_t hz = _ui_tunedHz(ns.tunedHz);
     _ui_mdFreq(freq, sizeof(freq), hz);
 
     /* Roamed to another site of the list: its channel's name */
@@ -3347,8 +3371,7 @@ void _ui_drawP25Main(ui_state_t *ui_state, bool memory)
     n = _ui_mdFitHeard(p, n, true);
     _ui_mdPieces(l1, FONT_SIZE_6PT, p, n);
 
-    uint32_t hz = (ps.tunedHz != 0) ? ps.tunedHz :
-                                      last_state.channel.rx_frequency;
+    uint32_t hz = _ui_tunedHz(ps.tunedHz);
     _ui_mdFreq(freq, sizeof(freq), hz);
 
     /* Roamed to another site of the list: its channel's name */

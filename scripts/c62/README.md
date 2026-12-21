@@ -142,7 +142,7 @@ own does the same, without the side key.
 |---|---|
 | **5** | Change mode: FM, M17, T (TETRA), D (DMR), N (NXDN), P (P25) |
 | **1** / **2** / **3** | FM: CTCSS off, encode, decode or both / tone down / tone up. D: the colour code received, any or one (1, the one heard last, else the one sent) / colour code sent down (2) / up (3) |
-| **4** | FM: bandwidth 12.5 or 25 kHz |
+| **4** | FM: bandwidth 12.5 or 25 kHz. D: the RX timeslot, as **#** |
 | **6** | Transmit power |
 | **7** / **8** | Brightness down / up |
 | **9** | Lock or unlock the keypad |
@@ -179,7 +179,7 @@ In D mode, on the main screen:
 
 | Button | Does |
 |---|---|
-| **#** | Timeslot shown: both, TS1 only, TS2 only |
+| **#** | RX timeslot: both, TS1 only, TS2 only. Only calls that carry a timeslot are filtered (repeaters, dual capacity direct mode); an ordinary simplex call has none and is always heard. The TX timeslot is in Settings > DMR |
 | **\*** | Show only the colour code being heard, or any colour code again |
 | **0** | The call history (section 10) |
 
@@ -202,8 +202,8 @@ for the best signal (as long **0**), **ESC** to go back:
 
 - the lock and phase error, signal in dBm, carrier offset, resyncs and
   samples lost (orange when any were lost);
-- the cell: network, colour code, location area with its name, main
-  carrier, load, air encryption;
+- the cell: network and its country (from the MCC), colour code, location
+  area with its name, main carrier, load, air encryption;
 - the frequency tuned, if not the main carrier, and a call's carrier while
   following it;
 - what cell tracking is doing (on the cell, checking neighbours, measuring
@@ -291,6 +291,13 @@ docker run --rm -it --user "$(id -u):$(id -g)" \
 | `C62_DMR_TX` | `ON` | DMR transmit: PTT in D mode calls a talkgroup, simplex. Add `C62_DMR_VOICE=ON`, or it sends silence (section 11) |
 | `C62_DMR_TX_SRC` | `1` | With `C62_DMR_TX`: the radio ID sent until one is set in the menu |
 | `C62_DMR_TX_TG` | `1` | With `C62_DMR_TX`: the talkgroup called until one is set in the menu |
+| `C62_DMR_TX_TDMA_DIRECT` | `OFF` | `ON`: DMR transmit uses the TDMA direct mode sync of Settings > DMR > TX timeslot, for radios whose channel is set to dual capacity direct mode. `OFF`: the ordinary simplex sync, no timeslot, which radios on a simplex channel decode (a Motorola R7 on simplex did not decode the TDMA direct syncs) |
+| `C62_DMR_TX_PULSED` | `ON` | With `C62_DMR_TX`: key the power amplifier only during the burst (a DMR radio's own timeslot), not for the whole call. Bursts seen on an SDR waterfall (2026-12-20); the log shows the switch times |
+| `C62_DMR_TX_PULSE_OFFSET_US` | `0` | With `C62_DMR_TX_PULSED`: both switches later by this many microseconds (negative: earlier) |
+| `C62_DMR_TX_PULSE_GUARD_US` | `1000` | With `C62_DMR_TX_PULSED`: amplifier on this long before the burst and off this long after it |
+| `C62_DMR_TX_RAMP` | `ON` | With `C62_DMR_TX_PULSED`: soft burst edges, the amplifier's bias stepped along a raised cosine through the guards instead of one hard step (no streaks beside each burst on an SDR waterfall; an R7 decodes it) |
+| `C62_DMR_TX_RAMP_US` | `1000` | With `C62_DMR_TX_RAMP`: the ramp's length in microseconds (up to the guard) |
+| `C62_DMR_TX_RAMP_STEPS` | `10` | With `C62_DMR_TX_RAMP`: bias levels in a ramp (up to 10) |
 | `C62_NXDN` | `ON` | NXDN receive mode "N" (section 12). Needs `C62_DMR` |
 | `C62_NXDN_TX` | `ON` | NXDN transmit: PTT in N mode calls a talkgroup. Needs `C62_DMR_TX`; add `C62_DMR_VOICE=ON`, or it sends silence (section 12) |
 | `C62_NXDN_ROAM` | `ON` | On a trunked NXDN system, move to a stronger site's control channel (section 12) |
@@ -655,22 +662,40 @@ TETRA radio does on a cold power on:
   around each on the 6.25 kHz raster a carrier sits on (offsets 0, +-6.25
   and +12.5 kHz), then tunes to them in turn and waits for a lock and the
   cell's network codes (MCC and MNC).
-- **Hunt** (Settings > TETRA, Auto at first): when no cell has been found for
-  15 s, the radio hunts by itself, +-5 MHz around the frequency it was on
-  (**Hunt span**: +-2, +-5 or +-10 MHz), and stays on the first cell of the
+- **Auto find** (Settings > TETRA, on at first): when no cell has been found
+  for 15 s, the radio hunts by itself, +-5 MHz around the frequency it was on
+  (**Find span**: +-2, +-5 or +-10 MHz), and stays on the first cell of the
   network it had last (any cell at a cold power on). If nothing is found it
   goes back, and waits a minute before it tries again. Off: only the keys
   hunt.
-- **Any network:** sweeps all the TETRA bands the radio receives (380-400,
+- **Scan all bands:** sweeps all the TETRA bands the radio receives (380-400,
   410-430 and 450-470 MHz; not the 800 MHz ones) and lists every network
-  found, strongest first, with its MCC-MNC and carrier. It goes to the
-  strongest one; the others are on the field test page (long **\***), where
-  **1** to **8** goes to that network.
-- The keys: pick **TETRA hunt** (around the frequency) or **TETRA nets**
-  (any network) as the action of P1, P2 or red, short or long (Settings >
-  Custom Keys). Pressing again, or red, stops it. A sweep of the whole
-  bands takes about half a minute; the screen shows `hunting` and how far
-  it has got.
+  found, strongest first, with its MCC-MNC and carrier, then goes to the
+  strongest one.
+- **TETRA finder:** pick it as the action of P1, P2 or red, short or long
+  (Settings > Custom Keys). Its rows: **Find nearby cell** (this network's
+  cells around the frequency), **Scan all bands** (every TETRA band, any
+  network), **History**, **Find span**, **Auto find**. A grey line at the
+  bottom says what the selected row does. Red goes back.
+- **History** lists the cells the hunts found since power on, newest first
+  (up to 10; a cell found again moves to the top): network and country
+  (`302-2013 Canada`), location area, frequency and how long ago. Green
+  tunes one (not while a hunt runs). Kept in memory only.
+- **Hunt screen:** green on Find nearby cell or Scan all bands starts it and
+  opens its screen: what it is doing (`Sweeping`, `Checking peaks`,
+  `Trying 2 of 6`), the frequency, the span and a bar. At the end it says
+  the network found (`302-2013`), `3 networks`, `Nothing found` or
+  `Stopped`, then lists the cells found, each on its main carrier
+  (`LA 28  422.68750  -89`; with several networks `2013 LA28 ...`), and
+  **Hunt again**:
+  Up/Down picks one, green tunes it. Under the result, the country of the
+  network (from its MCC). Green or red during a hunt stops it; the screen
+  then says `Stopped` and lists the cells found so far. After the end, red
+  goes back to the finder. A carrier that doesn't lock is
+  also tried 6.25 kHz below and above, and passed over by the hunts of
+  the next 30 minutes, so that weaker peaks get their turn. A hunt of all
+  networks started on a cell comes back to it at the end. The main screen also shows `hunting`
+  and how far it has got.
 
 ### TETRA settings
 
@@ -691,8 +716,8 @@ first.
 | Save calls | Which calls heard are kept on the radio (Saved calls below): All, Marked (talkgroups marked `TF_SAVE` in the channel list), or Filter (the talkgroups the talkgroup filter lets through). Alarm calls are kept in all three. **Up** / **Down** step through them | Off (at first): calls are not kept; the instant replay (**P2**) still works |
 | Freq. correct | The bottom line shows the correction in use on the right, `AFC +120` (Hz), green while it is measuring (blocks decoding), grey when it holds, `AFC off` when turned off. Tunes itself so the signal decodes best: the C62 decodes best about 1.6 kHz off the channel frequency, plus its crystal error. Found within about 20 s of decoding and kept across channel changes. Remembered at power off, so the radio starts corrected even on a weak signal. If a strong signal stops decoding for 8 s, it goes back to the remembered correction, then to none, and searches again | Tunes exactly to the channel frequency |
 | Show freq | The bottom line starts with the frequency in memory mode too | The frequency in VFO mode only, the network in memory mode (at first) |
-| Hunt | Hunts by itself for a cell on unknown frequencies when none was found for 15 s (Hunt above) | Only the keys hunt |
-| Hunt span | How far the hunt reaches either side of the frequency: +-5, +-2 or +-10 MHz | |
+| Auto find | Hunts by itself for a cell on unknown frequencies when none was found for 15 s (Hunt above) | Only the keys hunt |
+| Find span | How far the hunt reaches either side of the frequency: +-5, +-2 or +-10 MHz | |
 
 Follow calls and Cell tracking only do something in a firmware built with
 them, which is the default (`C62_TETRA_FOLLOW`, `C62_TETRA_ROAM`).
@@ -714,8 +739,8 @@ A call received meanwhile does not stop the playback: it is decoded, logged and 
 The speech is kept as it arrives, still coded, about 38 kB a minute, and
 decoded again when played, so it sounds as it did live. A call is held in
 memory while it lasts (up to 3 minutes: the rest of a longer one is not
-kept) and written to flash after it ends, in a 512 kB area after the
-channel list (about 13 minutes of calls); when it is full the oldest calls
+kept) and written to flash after it ends, in a 704 kB area after the
+channel list (about 18 minutes of calls); when it is full the oldest calls
 make room. Calls under a second, and encrypted calls (no speech to keep),
 are not saved. A call that starts while the one before is still being
 written is not saved either.
@@ -763,7 +788,12 @@ python3 Super62/scripts/c62_log.py -p /dev/ttyUSB0 -o ride.log
 The script prints each line and appends it to the file, after the
 computer's clock time. On the radio, **side key + 0** sends the kept lines,
 between `--- stored log` and `--- end of stored log` (256 kB take about
-25 s). Any serial terminal at 115200 baud works too, and so does a phone
+25 s). The log is also kept in flash (64 kB, written every 30 s, not while
+transmitting), so it survives turning the radio off: **side key + 0** first
+sends the earlier sessions, between `--- previous sessions` and `--- end of
+previous sessions`, each starting `--- session, boot N ---`. Up to the last
+30 s before a power off can be missing. The per-second `dmr 1s:` lines are
+not kept in flash. Any serial terminal at 115200 baud works too, and so does a phone
 with a USB OTG serial app.
 
 Each line starts with the seconds since power on. A real log, from a
@@ -1334,52 +1364,47 @@ DCS code as `D023N` (normal) or `D023I` (inverted), or 0 for none. `chlist.py` c
 `--show` prints the result. `CPS_CHANNEL(..., OPMODE_FM)` channels stay
 receive only, 25 kHz, without tones.
 
-### Saving channels on the radio (Channel edit)
+### Editing the channel list on the radio (Programming)
 
-**Menu** > **Channel edit** keeps your own channels on the radio itself, as
-on the Quansheng UV-K5, in 200 slots (M1 to M200), in any mode the radio
-receives: FM, DMR, NXDN, P25, TETRA and M17. It lists the slots, each with
-its name, the mode's letter (not for FM) and frequency, or `empty`;
-**up** / **down** go through them, **\*** / **#** ten at a time. **Green**
-on a slot shows what can be done with it:
+The channel list you flashed can be changed on the radio itself.
+**Menu** > **Programming** opens Channels, Zones and Contacts; **red** in
+any of them goes back to Programming.
 
-| Action | Does |
-|---|---|
-| Edit (New channel) | The slot's form, below; an empty slot's starts from the channel in use |
-| Go to channel | Memory mode on that channel |
-| Save current here (Replace with current) | Saves the channel in use (the VFO, or a memory channel with any changes made to it) to the slot, with its mode's codes as the radio has them. Without a name it is named after its frequency |
-| Delete | **Green** twice clears the slot |
+**Programming** > **Channels** lists the modes with their number of
+channels (`DMR (3)`); **green** on one lists that mode's channels, with
+their place in the list. **Green** on a channel offers Edit, Add (a
+channel of the same mode after it), Delete (**green** twice) and Move up /
+down (past the previous or next channel of the same mode). The form has
+the channel's name, mode, RX and TX frequency, its mode's codes (colour
+code, RAN, NAC, talkgroup), key, RX only and Zones. On a number row, type
+the digits straight away (`44600625` is 446.00625 MHz); **green** still
+works. Zones opens a list of all zones with a tick box each: **green**
+puts the channel in or takes it out, and a channel can be in several
+zones.
 
-An empty slot offers New channel and Save current here. **Red** goes back a
-step. The title shows what the last action did (`Saved to M5`) until the
-next key.
+**Programming** > **Zones** lists the zones with their number of channels,
+then New zone. **Green** on a zone offers Rename, Channels (**green**
+twice takes one out), Add channels and Delete (**green** twice; its
+channels stay, in no zone).
 
-The form has the rows of the channel's mode: Name, Mode, RX, then for the
-modes that transmit TX, Power and RX only; FM also Width, RX tone and TX
-tone; DMR Colour code, TX colour code and TX talkgroup; NXDN RAN, TX RAN and
-TX talkgroup; M17 CAN. **Up** / **down** choose a row. **Green** on Name
-types the name (up to 15 characters, as the callsign in Settings > General). On RX, TX or TX
-talkgroup, type the number on the keypad (a digit also starts it) and
-**green**: `44600625` is 446.00625 MHz, three digits before the point; a
-new RX frequency takes TX along when they were the same. **Green** on the
-other rows changes them with **up** / **down** until **green** or **red**.
-**Save to M5**, the last row, writes the slot; **red** leaves the form
-without saving.
+**Programming** > **Contacts** lists the names of DMR IDs and talkgroups
+(and the NXDN and P25 names, with an `N` or `P` before the ID), then New
+contact. **Green** on a contact opens its form: Name, ID (type the digits
+straight away, 1 to 16777215) and Delete (**green** twice, DMR contacts
+only). New contact adds a DMR contact named New with the lowest free ID.
+NXDN and P25 names can be renamed but not deleted or given another ID. The
+radio holds up to 1024 contacts and 31 characters per typed name.
 
-The codes are radio-wide settings, set when you go to the channel: the
-colour code or RAN received (Any for all), the one sent and the talkgroup
-called (Default: the transmit settings' own), the M17 CAN (Keep leaves
-it).
-
-Saved channels come after the channel list's channels in memory mode, in
-slot order: with the TTC list's 43 channels, M1 is channel 44; a mode's
-memory mode shows that mode's ones. An FM channel's width, power and tones
-can also be changed on Settings > FM while on it: the change is saved to
-the slot a few seconds later. They are kept in the flash area after the
-settings (0x2b4000, 16 kB) and survive a new firmware or channel list;
-Default Settings does not clear them. Channels saved by earlier firmware
-(FM only) read as they were. The multi-mode slots follow Ultra62's
-(ralfstingervip).
+All three end with Save list, Discard edits and Restore flashed list
+(**green** twice). Save writes the edited list to flash and restarts the
+radio (about 2 s); **red** with edits not saved asks first. The edited list
+is kept apart from the flashed one, in two copies written in turn, so a
+save cut short by a power loss leaves the one before. Flashing a different
+`channels.bin` makes the radio use that one again and drops the edits
+(the same file again keeps them); Restore flashed list drops them too.
+TETRA names, talkgroup filters and ranges, and the NXDN and P25 talkgroup
+filters, are kept as they are and cannot be edited on the radio. Width and tones
+changed on Settings > FM are folded into the list at the next save.
 
 ### Fast copy
 
@@ -1668,7 +1693,7 @@ from the link control in the voice, so calls joined late are named too.
 
 | Key | Does |
 |---|---|
-| **#** | Timeslot shown: both, TS1 only, TS2 only |
+| **#** | RX timeslot: both, TS1 only, TS2 only. Only calls that carry a timeslot are filtered (repeaters, dual capacity direct mode); an ordinary simplex call has none and is always heard. The TX timeslot is in Settings > DMR |
 | **\*** | Show only the colour code being heard, or any colour code again |
 | **0** | The call history (section 10) |
 
@@ -1694,6 +1719,8 @@ Set it up in **Menu** > **Settings** > **DMR**:
 | Talkgroup | The talkgroup called, typed with the number keys. Until set, `C62_DMR_TX_TG` (1) |
 | Radio ID | Your DMR ID, typed with the number keys. Until set, `C62_DMR_TX_SRC` (1): set your own |
 | Power | 1, 2.5 or 5 W |
+| TX timeslot | TS1 or TS2. Sent only with the build option `C62_DMR_TX_TDMA_DIRECT` (off by default), for radios in dual capacity direct mode. Without it, transmit has no timeslot (ordinary simplex) and every radio on the frequency hears you |
+
 Talk permit, roger beep and VOX are the ones of **Settings** > **Radio**
 (section 10).
 
@@ -1716,6 +1743,13 @@ DMR_CHANNEL("Mall security", 461287500, "", RX_ONLY)
 `CC(n)` (0 to 15) after the key gives a channel its colour code: going to
 the channel sets both the receive and transmit colour code to it. Without
 it, Settings > DMR's stay as they are. Firmware before 0.6.0 ignores it.
+
+`TS(1)` or `TS(2)` sets the timeslot the channel transmits in (Settings >
+DMR > TX timeslot; Menu > Programming > Channels > TX timeslot on the radio). It
+goes out only with the build option `C62_DMR_TX_TDMA_DIRECT`, to radios in
+dual capacity direct mode. On ordinary simplex a DMR call carries no
+timeslot, so every radio on the frequency hears it whatever their slot,
+and the C62 hears theirs (it logs them as `simplex`).
 
 A key as the third field (1 to 10 hex digits) makes the channel's calls
 encrypted, and decrypts calls received on it, with Enhanced Privacy (key
@@ -1746,16 +1780,20 @@ ZONE()
 ### Privacy keys
 
 Scrambled calls play when the radio has their key. `KEY` lines in the
-channel list give it keys for Motorola's DMR Basic Privacy, NXDN's
-scrambler and TETRA air encryption (TEA1, TEA2, TEA3):
+channel list give it keys for Motorola's DMR Basic Privacy, Hytera's DMR
+Basic Privacy, NXDN's scrambler and TETRA air encryption (TEA1, TEA2,
+TEA3):
 
 ```c
 KEY(DMR, BP, 0, 7)                          /* every DMR channel, and the VFO */
 KEY(DMR, BP, 0, 12, "Fire Dispatch")        /* only this channel */
+KEY(DMR, HBP, 0, 0123456789, "Hytera DMR")  /* Hytera Basic Privacy, 40-bit */
 KEY(NXDN, SCRAMBLER, 1, 1234)               /* NXDN key ID 1, every channel */
 KEY(NXDN, SCRAMBLER, 1, 777, "GO*")         /* every channel named GO... */
 KEY(NXDN, SCRAMBLER, 2, 4321, "GO1 Barrie") /* this one, key ID 2 too */
 KEY(TETRA, TEA1, 0, 00112233445566778899)   /* TETRA TEA1, 80-bit key */
+KEY(DMR, AES256, 2, 0123...def)             /* DMR AES-256 transmit, 64 hex */
+KEY(P25, AES256, 1, 0123...def, "Home P25") /* P25 AES-256 transmit */
 ```
 
 The fields are the mode, the scheme, the key ID and the key:
@@ -1763,8 +1801,10 @@ The fields are the mode, the scheme, the key ID and the key:
 | Scheme | Mode | Key ID | Key |
 |---|---|---|---|
 | `BP` | `DMR` | `0` (Basic Privacy sends no key ID) | The key index, 1 to 255 |
+| `HBP` | `DMR` | `0` (Hytera Basic Privacy sends no key ID) | 10, 32 or 64 hex digits (40, 128 or 256 bits) |
 | `SCRAMBLER` | `NXDN` | The key ID the calls send, 0 to 255 | 1 to 32767 |
 | `TEA1`, `TEA2`, `TEA3` | `TETRA` | `0` (TETRA sends no key ID) | 20 hex digits (80 bits) |
+| `AES256` | `DMR`, `P25` | The key ID the call sends, 0 to 255 | 64 hex digits (256 bits) |
 
 The TETRA decryption is in every build since 0.7.0, so a TEA key works
 straight from the channel list and changes with it, no reflash. TETRA
@@ -1788,7 +1828,33 @@ own (format in `scripts/c62/channels/keys_example.txt`), used last.
 These schemes hide speech from a casual listener; they are not
 encryption, and the radio does not guess keys. Use keys you are entitled
 to, for your own radios and systems. DMR Enhanced Privacy keys stay in
-`DMR_CHANNEL` (above); NXDN DES/AES and DMR AES calls can't be played.
+`DMR_CHANNEL` (above); the radio does not decode other people's DMR AES,
+P25 AES or NXDN DES/AES calls.
+
+#### Hytera Basic Privacy (DMR)
+
+`KEY(DMR, HBP, 0, key)` descrambles Hytera's Basic Privacy on receive and
+scrambles your own transmissions with it. The key is 10, 32 or 64 hex
+digits (40, 128 or 256 bits), the same you enter in the Hytera radio. It
+is a repeating key pattern laid over the voice bits, not strong
+encryption, and it is applied only to calls that carry Hytera's feature
+ID (0x68) with the privacy flag; other calls on the channel play as they
+are. Known key only: the radio does not guess keys. Written from the
+published DSD-FME and DSD-neo decoders; confirm it against a Hytera
+radio before relying on it.
+
+#### AES-256 transmit (DMR and P25)
+
+`KEY(DMR, AES256, ...)` and `KEY(P25, AES256, ...)` encrypt **your own
+transmissions** with a 256-bit AES key, so a radio that holds the same key
+and key ID (a MOTOTRBO or a P25 radio, or another Super62) decodes you.
+DMR sends it as DMRA AES-256 (algorithm 0x25) with the key ID and message
+indicator in the PI header; P25 as AES-256 (ALGID 0x84) with the key ID
+and MI in the header and LDU2. The radio does not decode AES it receives,
+only sends it. Give the same 64-hex key and key ID to both ends. This is
+for your own radios on a ham band; staying within your licence is up to
+you. Verify on air before relying on it: it is unit-tested, not yet
+confirmed against every radio.
 
 #### TETRA air encryption (TEA1, TEA2, TEA3)
 
@@ -2023,7 +2089,7 @@ and YSF's AMBE+2, patented codecs as DMR's), show the last caller when
 idle, and **red** silences a call until it ends. A channel list takes
 them as `DSTAR_CHANNEL("Name", frequency_hz)` and
 `YSF_CHANNEL("Name", frequency_hz)`, receive only; add `, TX` to transmit
-on one. Menu > Channel edit saves them. The receive log has `dstar` and
+on one. Menu > Programming > Channels adds them on the radio. The receive log has `dstar` and
 `ysf` lines: each call, its end, and a signal summary every 10 s.
 `-DC62_DV=OFF` builds without them.
 

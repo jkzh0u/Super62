@@ -241,6 +241,28 @@ static bool _ui_tetraSdsShown(const struct tetraStatus *ts, long long now)
         && (ts->sdsTime != tetraSdsClosed);
 }
 
+/*
+ * The TETRA status for the screen. Just after a channel change (memory to
+ * VFO, another channel) the receiver still reports the last one, its cell
+ * and frequency, for a moment: shown as a receiver not yet locked on the
+ * new frequency instead, so that the old frequency and station do not
+ * flash.
+ */
+static void _ui_tetraGet(struct tetraStatus *ts)
+{
+    tetra_getStatus(ts);
+    if (_ui_channelJustChanged()
+        && ts->tunedHz != last_state.channel.rx_frequency) {
+        ts->sync = ts->dmo = ts->cell = ts->sysinfo = false;
+        ts->call = ts->voice = false;
+        ts->searching = false;
+        ts->followHz = 0;
+        ts->cellChanged = 0;
+        ts->huntPercent = TETRA_STATUS_NO_HUNT;
+        ts->tunedHz = last_state.channel.rx_frequency;
+    }
+}
+
 static bool _ui_tetraMoveShown(const struct tetraStatus *ts, long long now)
 {
     return (ts->cellChanged != 0)
@@ -257,7 +279,7 @@ static bool _ui_tetraMoveShown(const struct tetraStatus *ts, long long now)
 bool _ui_tetraClosePopup(void)
 {
     struct tetraStatus ts;
-    tetra_getStatus(&ts);
+    _ui_tetraGet(&ts);
     long long now = getTick();
 
     if (_ui_tetraSdsShown(&ts, now)) {
@@ -411,7 +433,8 @@ static void _ui_tetraSsiName(char *buf, size_t len, uint32_t ssi, bool group)
 /**
  * Name of a cell: the name of its location area from the built-in list,
  * else the channel of the list on its main carrier if there is only one
- * (without a trailing carrier number), else the location area.
+ * (without a trailing carrier number), else the location area. In VFO mode
+ * no channel names: the frequency typed in is not a channel.
  */
 static void _ui_tetraCellName(uint16_t laNum, uint32_t dlFreq, char *buf,
                               size_t len)
@@ -420,6 +443,10 @@ static void _ui_tetraCellName(uint16_t laNum, uint32_t dlFreq, char *buf,
 
     if (la != NULL) {
         snprintf(buf, len, "%s", la);
+        return;
+    }
+    if (last_state.settings.memChannel == 0) {
+        snprintf(buf, len, "LA %u", laNum);
         return;
     }
 
@@ -449,7 +476,7 @@ static void _ui_tetraCellName(uint16_t laNum, uint32_t dlFreq, char *buf,
 static bool _ui_tetraIsGroup(uint32_t ssi)
 {
     struct tetraStatus ts;
-    tetra_getStatus(&ts);
+    _ui_tetraGet(&ts);
 
     if (ts.call && ts.callDst == ssi)
         return ts.callGroup;
@@ -497,6 +524,10 @@ static void _ui_tetraLocation(const struct tetraStatus *ts, char *buf,
 static bool _ui_tetraChannelName(uint32_t freq, char *buf, size_t len)
 {
     channel_t ch;
+
+    /* VFO mode: a frequency typed in, no channel's */
+    if (last_state.settings.memChannel == 0)
+        return false;
 
     // Channels can share a frequency: the selected one first
     if (last_state.channel.rx_frequency == freq
@@ -703,14 +734,17 @@ static void _ui_drawTetraIdle(const struct tetraStatus *ts, bool memory)
         _ui_tetraBigLine(big, FONT_SIZE_16PT, TETRA_BIG_PREFIX, tetraMuted,
                          ts->searching ? "scanning" : "searching",
                          ts->searching ? tetraWarn : tetraMuted);
-        if (_ui_tetraChannelName(freq, where, sizeof(where)))
+        bool named = _ui_tetraChannelName(freq, where, sizeof(where));
+        if (named)
             _ui_scrollFit(text, sizeof(text), layout.line4_font, width, "",
                           where, "");
         else
             snprintf(text, sizeof(text), "%s%s", channel, freqStr);
 #ifdef CONFIG_UI_STATUS_BAR
-        /* Not scanning: the last call below, not the frequency */
-        if (!ts->searching)
+        /* Not scanning: the last call below, not the frequency. Scanning
+         * a frequency of no channel: the detail line has it already, the
+         * talkgroup filter stays */
+        if (!ts->searching || !named)
             return;
         tetraLineCall = false;
 #endif
@@ -798,7 +832,7 @@ static void _ui_drawTetraInfo(bool memory)
 {
     tetraLineFree = false;
     struct tetraStatus ts;
-    tetra_getStatus(&ts);
+    _ui_tetraGet(&ts);
 
     if (_ui_tetraCallShown(&ts)) {
 #ifdef CONFIG_UI_STATUS_BAR
@@ -1009,7 +1043,18 @@ static void _ui_drawTetraInfo(bool memory)
                 memcpy(d, t, sizeof(d));
             }
         }
-        if (d[0])
+        /* The frequency first, its last 2 digits small, as in the other
+         * modes; then the rest */
+        if (n > 0 && n < sizeof(d)) {
+            char hz[16];
+            snprintf(hz, sizeof(hz), "%.*s", (int)n, d);
+            point_t after = pos;
+            after.x = _ui_freqTailLine(pos, FONT_SIZE_6PT,
+                                       _ui_tetraColor(tetraMuted), hz);
+            if (d[n])
+                gfx_print(after, FONT_SIZE_6PT, TEXT_ALIGN_LEFT,
+                          _ui_tetraColor(tetraMuted), "%s", d + n);
+        } else if (d[0])
             gfx_print(pos, FONT_SIZE_6PT, TEXT_ALIGN_LEFT,
                       _ui_tetraColor(tetraMuted), "%s", d);
         if (r[0]) {
@@ -1053,7 +1098,7 @@ static void _ui_drawTetraInfo(bool memory)
 static void _ui_drawTetraLine1(ui_state_t *ui_state)
 {
     struct tetraStatus ts;
-    tetra_getStatus(&ts);
+    _ui_tetraGet(&ts);
 
     if (_ui_tetraCallShown(&ts))
         return;
@@ -1884,7 +1929,7 @@ uint16_t _ui_callList(struct uiCall *out, uint16_t max)
     struct tetraStatus ts;
     uint16_t n = 0;
 
-    tetra_getStatus(&ts);
+    _ui_tetraGet(&ts);
     for (uint8_t i = 0; i < ts.recent.count && n < max; i++) {
         const struct tetraCallEntry *e = &ts.recent.entry[i];
         struct uiCall *c = &out[n++];
@@ -2300,7 +2345,7 @@ void _ui_drawTetraRecent(ui_state_t *ui_state)
 uint32_t _ui_tetraHoldCandidate(void)
 {
     struct tetraStatus ts;
-    tetra_getStatus(&ts);
+    _ui_tetraGet(&ts);
 
     if (_ui_tetraCallShown(&ts)) {
         if (ts.callDst != 0 && (ts.callGroup || tetraIds_name(ts.callDst)))
@@ -2328,7 +2373,7 @@ bool _ui_tetraCallActive(void)
 
     if (last_state.channel.mode != OPMODE_TETRA)
         return false;
-    tetra_getStatus(&ts);
+    _ui_tetraGet(&ts);
 #ifdef CONFIG_TETRA_SPEECH
     return _ui_tetraCallShown(&ts) && tetraSpeech_playing();
 #else
@@ -2645,6 +2690,9 @@ static void _ui_fieldTestFill(const struct tetraStatus *ts, rssi_t rssi,
     } else {
         _ui_fieldTestRow(color_white, "Network %u-%u, CC %u", ts->mcc,
                          ts->mnc, ts->colourCode);
+        const char *country = tetraHunt_country(ts->mcc);
+        if (country != NULL)
+            _ui_fieldTestRow(color_white, "Country %s", country);
         if (ts->sysinfo) {
             const char *place = tetraIds_laName(ts->la);
             char prefix[16];
@@ -2683,24 +2731,12 @@ static void _ui_fieldTestFill(const struct tetraStatus *ts, rssi_t rssi,
                              : "?");
     }
 
-    // Hunt for a cell, and the networks it found
+    // Hunt for a cell (the TETRA finder lists what it found)
     if (ts->huntPercent <= 100 && ts->searching)
-        _ui_fieldTestRow(tetraWarn, "Hunt %s %u%%",
-                         ts->huntAny ? "all bands" : "nearby",
+        _ui_fieldTestRow(tetraWarn, "%s %u%%",
+                         ts->huntAny ? "Scanning all bands"
+                                     : "Finding nearby cell",
                          (unsigned)ts->huntPercent);
-    if (ts->nNets != 0) {
-        _ui_tetraAge(age, sizeof(age), now - ts->netsTime);
-        _ui_fieldTestRow(tetraMuted, "Networks %s ago, 1-%u goes", age,
-                         (unsigned)ts->nNets);
-        for (uint8_t i = 0; i < ts->nNets; i++) {
-            const struct tetraStatusNet *n = &ts->net[i];
-            bool serving = n->freq == ts->tunedHz;
-            _ui_fieldTestRow(serving ? tetraGood : color_white,
-                             "%u %u-%u %s %d", (unsigned)i + 1,
-                             (unsigned)n->mcc, (unsigned)n->mnc,
-                             _ui_fieldTestMhz(f, sizeof(f), n->freq), n->rssi);
-        }
-    }
 
     // Network time
     if (ts->time) {
@@ -2776,7 +2812,7 @@ void _ui_drawTetraFieldTest(ui_state_t *ui_state)
         return;
     }
 
-    tetra_getStatus(&ts);
+    _ui_tetraGet(&ts);
     _ui_fieldTestFill(&ts, last_state.rssi, getTick());
 
     // Rows that fit, scrolled without going past the last one
@@ -2830,7 +2866,7 @@ static void _ui_drawTetraMeter(point_t pos, uint16_t width, uint16_t height,
                                rssi_t rssi, uint8_t volume)
 {
     struct tetraStatus ts;
-    tetra_getStatus(&ts);
+    _ui_tetraGet(&ts);
 
     // Decoding quality: full at 10% phase error or better, empty at 45%,
     // where decoding fails
@@ -2889,7 +2925,7 @@ static void _ui_drawTetraAlarm(void)
     tetraAlarmScreen = false;
     if (last_state.channel.mode != OPMODE_TETRA)
         return;
-    tetra_getStatus(&ts);
+    _ui_tetraGet(&ts);
     tetraAlarmScreen = _ui_tetraCallShown(&ts) && ts.callAlarm;
     if (tetraAlarmScreen) {
         point_t origin = { 0, 0 };
@@ -3429,7 +3465,7 @@ static const char *_ui_frameRedLabel(const ui_state_t *ui_state)
 #ifdef CONFIG_TETRA
     if (last_state.channel.mode == OPMODE_TETRA) {
         struct tetraStatus ts;
-        tetra_getStatus(&ts);
+        _ui_tetraGet(&ts);
         long long now = getTick();
         if (ts.call || tetraSpeech_playing())
             return "Stop";
@@ -3462,8 +3498,7 @@ static const char *_ui_frameRedLabel(const ui_state_t *ui_state)
         case P2_STEP:     return "Step";
         case P2_ZONES:    return "Zones";
         case P2_KEEP_FREQ: return "Keep f";
-        case P2_TETRA_HUNT: return "Hunt";
-        case P2_TETRA_NETS: return "Nets";
+        case P2_TETRA_FINDER: return "Finder";
         default:          break;
     }
 #endif
@@ -3618,7 +3653,8 @@ void _ui_drawCallCard(const struct uiCallCard *c)
     const bool named = (c->name != NULL) && (c->name[0] != '\0');
     snprintf(buf, sizeof(buf), "%s",
              named ? c->name : ((c->dst != NULL) ? c->dst : ""));
-    for (size_t i = 0; i < sizeof(fonts) / sizeof(fonts[0]); i++) {
+    /* A name starts a size down: it is words, not a number to read at once */
+    for (size_t i = named ? 1 : 0; i < sizeof(fonts) / sizeof(fonts[0]); i++) {
         big = fonts[i];
         if (_ui_frameTextWidth(big, buf) <= width)
             break;
@@ -3653,7 +3689,18 @@ void _ui_drawCallCard(const struct uiCallCard *c)
         _ui_freqTailLine(p, FONT_SIZE_6PT, muted, buf);
     }
 
-    /* Where: centred under a rule, above the footer, with the mast */
+    /* A small line more, under the rest (DMR's tier) */
+    if (c->info != NULL && c->info[0] != '\0') {
+        p.x = left;
+        y += gfx_getFontHeight(FONT_SIZE_8PT) + 1;
+        p.y = y;
+        snprintf(buf, sizeof(buf), "%s", c->info);
+        _ui_cardFit(buf, FONT_SIZE_6PT, width);
+        gfx_print(p, FONT_SIZE_6PT, TEXT_ALIGN_LEFT, muted, "%s", buf);
+    }
+
+    /* Where: under a rule, above the footer, with the mast, from the left
+     * as the rest of the card */
     if (c->place != NULL) {
         uint16_t ry = UI_FOOTER_Y - 15;
         point_t ra = { left, ry };
@@ -3662,9 +3709,7 @@ void _ui_drawCallCard(const struct uiCallCard *c)
         snprintf(place, sizeof(place), "%s", c->place);
         const uint16_t icon = c->noMast ? 0 : 12;
         _ui_cardFit(place, FONT_SIZE_6PT, width - icon);
-        uint16_t wt = _ui_frameTextWidth(FONT_SIZE_6PT, place);
-        int x = ((int)CONFIG_SCREEN_WIDTH - (int)wt - icon) / 2;
-        point_t tp = { (uint16_t)(x < 0 ? 0 : x), (uint16_t)(UI_FOOTER_Y - 3) };
+        point_t tp = { left, (uint16_t)(UI_FOOTER_Y - 3) };
         if (!c->noMast)
             _ui_cardTower(tp, mast);
         tp.x += icon;

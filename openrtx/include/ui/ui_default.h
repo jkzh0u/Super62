@@ -59,6 +59,7 @@ enum uiScreen
     MENU_BACKUP_RESTORE,
     MENU_BACKUP,
     MENU_RESTORE,
+    MENU_PROGRAM,     /* Menu > Programming: channels, zones, contacts */
     MENU_INFO,
     MENU_ABOUT,
     SETTINGS_TIMEDATE,
@@ -93,7 +94,11 @@ enum uiScreen
     SETTINGS_NXDN,
     SETTINGS_REPEATER,
     SETTINGS_P25,
-    SETTINGS_KEYMAP   /* Custom Keys > Key map: what each key does */
+    SETTINGS_KEYMAP,  /* Custom Keys > Key map: what each key does */
+    TETRA_FINDER,     /* Hunt for cells and networks, and those found */
+    TETRA_HUNT_VIEW,  /* A hunt: what it is doing, then how it ended */
+    TETRA_HISTORY_VIEW, /* The cells the hunts found, newest first */
+    SETTINGS_CHLIST   /* Menu > Channel list: the list edited on the radio */
 };
 
 /*
@@ -143,8 +148,11 @@ enum menuItems
     M_BANK,   /* The channel list has no banks */
 #endif
     M_CHANNEL,
-#ifdef CONFIG_MEMCH
+#ifdef CONFIG_MEMCH_MENU
     M_CHEDIT,
+#endif
+#ifdef CONFIG_CHLIST_EDIT
+    M_PROGRAM,
 #endif
     M_CONTACTS,
 #ifdef CONFIG_GPS
@@ -261,6 +269,17 @@ enum settingsTetraItems
     T_HUNT,        // Hunt for a cell by itself: Auto / Off (tetraHuntOff)
     T_HUNT_SPAN,   // How far a hunt reaches (tetraHuntSpan)
 };
+
+/* The TETRA finder's rows */
+enum tetraFinderRows
+{
+    TF_NEARBY = 0, // Find nearby cell: this network, around the frequency
+    TF_ALL,        // Scan all bands: every TETRA band, any network
+    TF_HISTORY,    // The cells the hunts found (TETRA_HISTORY_VIEW)
+    TF_SPAN,       // How far the nearby hunt reaches
+    TF_AUTO,       // Find nearby by itself when no cell is heard
+    TETRA_FINDER_ROWS
+};
 #endif
 
 enum settingsRadioItems
@@ -352,7 +371,7 @@ enum settingsM17Items
 #endif
 };
 
-#ifdef CONFIG_MEMCH
+#ifdef CONFIG_MEMCH_MENU
 /*
  * What can be done with a slot (Menu > Channel edit): a saved channel's
  * four, an empty slot's MEM_EDIT (New) and MEM_SAVE
@@ -392,6 +411,150 @@ enum memFormRows
  * @return how many.
  */
 uint8_t _ui_memFormRows(const channel_t *ch, uint8_t *out);
+#endif
+
+#ifdef CONFIG_CHLIST_EDIT
+#include "core/chlist_edit.h"
+
+/*
+ * Menu > Programming (front panel programming): its items, and the pages of
+ * the editors. Channels starts at CHL_MODES, Zones at CHL_ZONES, Contacts at
+ * CHL_CONTACTS.
+ */
+enum programItems
+{
+    PG_CHANNELS = 0,
+    PG_ZONES,
+    PG_CONTACTS,
+    PG_NUM
+};
+
+enum chlistPages
+{
+    CHL_MODES = 0,  // The modes with their channel count, then the list's
+                    // own actions (enum chlistTop)
+    CHL_LIST,       // The channels of a mode
+    CHL_ACTIONS,    // What to do with the one selected
+    CHL_FORM,       // A channel's fields
+    CHL_TEXT,       // A name or a key being typed
+    CHL_ZTICK,      // The zones a channel is in, to tick
+    CHL_ZONES,      // The zones, New zone, then the list's own actions
+    CHL_ZONE_ACTIONS,
+    CHL_ZCHAN,      // The channels in a zone, to take out
+    CHL_ZADD,       // The channels not in it, to put in
+    CHL_CONTACTS,   // The contacts, New contact, then the list's own actions
+    CHL_CONTACT,    // A contact's fields
+    CHL_EXIT,       // Back from an edited list: save, discard or go on
+    CHL_SAVING,     // The list is being written
+    CHL_DONE        // It was; the radio restarts
+};
+
+enum chlistActions
+{
+    CHA_EDIT = 0,
+    CHA_ADD,        // A new channel after this one, of the same mode
+    CHA_DELETE,     // After a second green
+    CHA_UP,         // Past the channel of the same mode before it
+    CHA_DOWN,
+    CHA_NUM
+};
+
+/* The list's own actions, last rows of the modes and of the zones */
+enum chlistTop
+{
+    CHT_SAVE = 0,
+    CHT_DISCARD,
+    CHT_RESTORE,    // The flashed list again, after a second green
+    CHT_NUM
+};
+
+enum chlistZoneActions
+{
+    CHZ_RENAME = 0,
+    CHZ_CHANNELS,   // Its channels, to take out
+    CHZ_ADD,        // Channels to put in
+    CHZ_DELETE,     // After a second green
+    CHZ_NUM
+};
+
+/* The rows of a channel's form, those of its mode (_ui_chlFormRows()) */
+enum chlistRows
+{
+    CF_NAME = 0,
+    CF_MODE,
+    CF_RX,
+    CF_TX,
+    CF_WIDTH,
+    CF_RX_TONE,
+    CF_TX_TONE,
+    CF_CC,          // DMR colour code
+    CF_TS,          // DMR timeslot sent
+    CF_NAC,         // P25 network access code
+    CF_TG,          // P25 talkgroup sent
+    CF_ID,          // P25 radio ID sent
+    CF_ROLE,        // NXDN: normal, control channel, traffic channel
+    CF_KEYTYPE,
+    CF_KEYID,
+    CF_KEY,
+    CF_RX_ONLY,
+    CF_ZONES,       // Opens the zones to tick
+    CF_NUM
+};
+
+/* What the text page is typing */
+enum chlistText
+{
+    CT_NAME = 0,
+    CT_KEY,
+    CT_ZONE_NEW,
+    CT_ZONE_NAME,
+    CT_CONTACT      // A contact's name
+};
+
+/* The rows of a contact's form */
+enum chlistContactRows
+{
+    CC_NAME = 0,
+    CC_ID,
+    CC_DELETE,      // After a second green; DMR contacts only
+    CC_NUM
+};
+
+/**
+ * The rows of a channel's form.
+ *
+ * @param channel: its index.
+ * @param out: CF_NUM entries, enum chlistRows.
+ * @return how many.
+ */
+uint8_t _ui_chlFormRows(size_t channel, uint8_t *out);
+
+/**
+ * The modes the mode list shows: those built in, and any other with
+ * channels in the list.
+ *
+ * @param out: CHL_MODES_MAX entries, enum opmode.
+ * @return how many.
+ */
+#define CHL_MODES_MAX 8
+uint8_t _ui_chlModeList(uint8_t *out);
+
+/** @return the channels of a mode. */
+size_t _ui_chlModeCount(uint8_t mode);
+
+/**
+ * The channels a list page shows: those of a mode (CHL_LIST, arg the mode),
+ * those in a zone (CHL_ZCHAN) or not in it (CHL_ZADD, arg the zone).
+ *
+ * @return how many (_ui_chlViewAt() 0 ... count - 1).
+ */
+size_t _ui_chlViewCount(uint8_t page, uint16_t arg);
+
+/** @return the channel (its index in the list) at a place of the view, -1. */
+int _ui_chlViewAt(uint8_t page, uint16_t arg, size_t pos);
+
+/** @return the place of a channel in the view, or -1 if it is not in it. */
+int _ui_chlViewPos(uint8_t page, uint16_t arg, size_t channel);
 #endif
 
 enum settingsFMItems
@@ -452,6 +615,7 @@ enum settingsDmrItems
     DMR_COLOUR_CODE,
 #ifdef CONFIG_DMR_TX
     DMR_TX_CC,
+    DMR_TX_SLOT,
     DMR_TX_TG,
     DMR_TX_ID,
     DMR_POWER,
@@ -576,6 +740,43 @@ typedef struct ui_state_t
     struct memchCodes mem_codes;
     uint8_t mem_typing;
     char mem_digits[10];
+#endif
+#ifdef CONFIG_CHLIST_EDIT
+    // Menu > Programming: the page (enum chlistPages), the
+    // channel selected (its index in the list) and its place on a list
+    // page (pos), the mode chosen, the row on the mode and zone pages
+    // (top), the channel's action and form row, the zone and its action,
+    // the zone ticked in the zone list, the choice on leaving; editing a
+    // row with up and down, a delete waiting for its second green, the
+    // text page's target (enum chlistText) and text, a number typed in a
+    // row (its row, else 0) and its digits, the contact selected (its index
+    // in the editor's contacts, on the contact pages), and what the last
+    // action did
+    struct {
+        uint8_t page;
+        uint8_t action;
+        uint8_t row;
+        uint8_t zaction;
+        uint8_t exitSel;
+        uint8_t text;
+        uint8_t typing;
+        uint8_t mode;
+        uint8_t back;
+        bool edit;
+        bool armed;
+        bool drawn;
+        bool restored;
+        uint16_t sel;
+        uint16_t pos;
+        uint16_t top;
+        uint16_t tick;
+        uint16_t zone;
+        uint16_t contact;
+        int8_t result;
+        const char *status;
+        char buf[68];
+        char digits[12];
+    } chl;
 #endif
     // Tone picker: TX or RX tone, the kind selected (TP_KIND_...), whether
     // its list is open, the choice selected in it (_ui_tonePick...()),
@@ -889,6 +1090,10 @@ extern const uint8_t settings_m17_num;
 extern const uint8_t settings_fm_num;
 extern const uint8_t settings_accessibility_num;
 extern const uint8_t backup_restore_num;
+#ifdef CONFIG_CHLIST_EDIT
+extern const char *programming_items[];
+extern const uint8_t programming_num;
+#endif
 extern const uint8_t info_num;
 extern const uint8_t author_num;
 extern const color_t color_black;
@@ -989,6 +1194,7 @@ struct uiCallCard {
     const char *src;    /* The talker, or NULL: unknown */
     const char *place;  /* LA 1  392.51250, NAC 293  Phase 1 */
     const char *where;  /* A saved call: 462.70000  Home Channel, or NULL */
+    const char *info;   /* A small line under who talks (DMR: Tier II), or NULL */
     bool plain;         /* Grey and green in white (the red alarm screen) */
     bool noMast;        /* The place line is not a place (a saved call) */
 };
@@ -1020,12 +1226,25 @@ void _ui_tgFilterText(char *buf, size_t len);
 void _ui_drawSplash(void);
 
 /**
+ * The channel's frequency changed less than a second ago (ui_modes.c): the
+ * receiver may not have caught up, and what it reports (the frequency it
+ * is on, the cell) is still the last channel's.
+ */
+bool _ui_channelJustChanged(void);
+
+/**
+ * The frequency a receiver reports it is on, unless it is 0 or the channel
+ * just changed: then the channel's (ui_modes.c).
+ */
+uint32_t _ui_tunedHz(uint32_t tunedHz);
+
+/**
  * A line in a font, from pos.x, or centred when pos.x is 0; when it ends
  * with a frequency (MHz with 5 decimals) its last 2 digits go a size
  * smaller (ui_modes.c).
  */
-void _ui_freqTailLine(point_t pos, fontSize_t font, color_t color,
-                      const char *text);
+uint16_t _ui_freqTailLine(point_t pos, fontSize_t font, color_t color,
+                          const char *text);
 #endif
 
 /**

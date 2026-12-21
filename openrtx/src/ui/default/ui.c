@@ -161,6 +161,9 @@ extern void _ui_drawSettingsGPS(ui_state_t* ui_state);
 extern void _ui_drawSettingsAccessibility(ui_state_t* ui_state);
 extern void _ui_drawMenuSettings(ui_state_t* ui_state);
 extern void _ui_drawMenuBackupRestore(ui_state_t* ui_state);
+#ifdef CONFIG_CHLIST_EDIT
+extern void _ui_drawMenuProgram(ui_state_t* ui_state);
+#endif
 extern void _ui_drawMenuBackup(ui_state_t* ui_state);
 extern void _ui_drawMenuRestore(ui_state_t* ui_state);
 extern void _ui_drawMenuInfo(ui_state_t* ui_state);
@@ -187,8 +190,11 @@ const char *menu_items[] =
     "Banks",
 #endif
     "Channels",
-#ifdef CONFIG_MEMCH
+#ifdef CONFIG_MEMCH_MENU
     "Channel edit",
+#endif
+#ifdef CONFIG_CHLIST_EDIT
+    "Programming",
 #endif
     "Contacts",
 #ifdef CONFIG_GPS
@@ -383,6 +389,7 @@ const char *settings_dmr_items[] =
     "RX colour code",
 #ifdef CONFIG_DMR_TX
     "TX colour code",
+    "TX timeslot",
     "Talkgroup",
     "Radio ID",
     "Power",
@@ -444,8 +451,8 @@ const char *settings_tetra_items[] =
     "Freq. correct",
 #endif
     "Show freq",
-    "Hunt",
-    "Hunt span",
+    "Auto find",
+    "Find span",
 };
 #endif
 
@@ -461,6 +468,16 @@ const char *backup_restore_items[] =
     "Backup",
     "Restore"
 };
+
+#ifdef CONFIG_CHLIST_EDIT
+/* Menu > Programming (enum programItems) */
+const char *programming_items[] =
+{
+    "Channels",
+    "Zones",
+    "Contacts"
+};
+#endif
 
 const char *info_items[] =
 {
@@ -793,6 +810,9 @@ const uint8_t settings_accessibility_num = sizeof(settings_accessibility_items)/
 const uint8_t settings_tetra_num = sizeof(settings_tetra_items)/sizeof(settings_tetra_items[0]);
 #endif
 const uint8_t backup_restore_num = sizeof(backup_restore_items)/sizeof(backup_restore_items[0]);
+#ifdef CONFIG_CHLIST_EDIT
+const uint8_t programming_num = sizeof(programming_items)/sizeof(programming_items[0]);
+#endif
 const uint8_t info_num = sizeof(info_items)/sizeof(info_items[0]);
 const uint8_t author_num = sizeof(authors)/sizeof(authors[0]);
 
@@ -1298,17 +1318,22 @@ static int _ui_fsm_loadChannel(int16_t channel_index, bool *sync_rtx)
 #endif
 #if defined(CONFIG_CHLIST) && defined(CONFIG_DMR_RX)
         // A list DMR channel with a colour code (CC(n), kept + 1 in rxTone):
-        // received and sent on it, in place of Settings > DMR's
+        // received and sent on it, in place of Settings > DMR's. Its
+        // timeslot sent (TS(n), 1 or 2 in txTone) likewise.
         if((channel.mode == OPMODE_DMR)
            && ((size_t)channel_index < chlist_channelCount()))
         {
             struct chlistChannel lc;
-            if(chlist_channel((size_t)channel_index, &lc)
-               && (lc.rxTone >= 1) && (lc.rxTone <= 16))
+            if(chlist_channel((size_t)channel_index, &lc))
             {
-                state.settings.dmrColourCode = lc.rxTone;
-                state.settings.dmrTxCc = lc.rxTone;
-                _ui_dmrApplySettings();
+                if((lc.rxTone >= 1) && (lc.rxTone <= 16))
+                {
+                    state.settings.dmrColourCode = lc.rxTone;
+                    state.settings.dmrTxCc = lc.rxTone;
+                    _ui_dmrApplySettings();
+                }
+                if((lc.txTone == 1) || (lc.txTone == 2))
+                    state.settings.dmrTxSlot = (lc.txTone == 2);
             }
         }
 #endif
@@ -1416,6 +1441,9 @@ extern void _ui_tetraToggleLine1(void);
 extern bool _ui_tetraClosePopup(void);
 extern void _ui_drawTetraRecent(ui_state_t *ui_state);
 extern void _ui_drawTetraFieldTest(ui_state_t *ui_state);
+extern void _ui_drawTetraFinder(ui_state_t *ui_state);
+extern void _ui_drawTetraHunt(ui_state_t *ui_state);
+extern void _ui_drawTetraHistory(ui_state_t *ui_state);
 extern void _ui_drawSettingsTetra(ui_state_t *ui_state);
 extern uint32_t _ui_tetraHoldCandidate(void);
 extern void _ui_drawTetraRecentDetail(ui_state_t *ui_state);
@@ -1455,13 +1483,201 @@ static void _ui_toggleSaveMode(uint8_t mode)
 }
 #endif
 
+/*
+ * T mode in VFO: the talkgroup filter goes to All (a typed frequency is
+ * not the network the filters are for); back in memory mode the filter
+ * before comes back
+ */
+static bool tetraVfoFilterSaved;
+static size_t tetraVfoFilter;
+
+static void _ui_tetraVfoFilter(void)
+{
+    if (state.channel.mode != OPMODE_TETRA)
+        return;
+    if (state.ui_screen == MAIN_VFO && !tetraVfoFilterSaved) {
+        tetraVfoFilter = tetraIds_selectedFilter();
+        tetraVfoFilterSaved = true;
+        if (tetraVfoFilter != 0)
+            tetraIds_selectFilter(0);
+    } else if (state.ui_screen == MAIN_MEM && tetraVfoFilterSaved) {
+        tetraVfoFilterSaved = false;
+        if (tetraVfoFilter < tetraIds_filterCount()
+            && tetraVfoFilter != tetraIds_selectedFilter())
+            tetraIds_selectFilter(tetraVfoFilter);
+    }
+}
+
+/**
+ * The TETRA finder (a programmable key): Up / Down pick a row, green does
+ * it, red goes back.
+ * - Find nearby cell, Scan all bands: start that hunt (one running is only
+ *   shown), on the hunt's screen.
+ * - History: the cells the hunts found.
+ * - Span, Auto find: the next value (as Settings > TETRA).
+ */
+static void _ui_tetraFinderKey(kbd_msg_t msg)
+{
+    struct tetraStatus ts;
+    tetra_getStatus(&ts);
+    uint8_t rows = TETRA_FINDER_ROWS;
+    bool hunting = ts.searching && ts.huntPercent <= 100;
+
+    if(msg.keys & KEY_UP || msg.keys & KNOB_LEFT)
+    {
+        ui_state.menu_selected = (ui_state.menu_selected > 0)
+                               ? ui_state.menu_selected - 1 : rows - 1;
+    }
+    else if(msg.keys & KEY_DOWN || msg.keys & KNOB_RIGHT)
+    {
+        ui_state.menu_selected = (uint8_t)((ui_state.menu_selected + 1)
+                                           % rows);
+    }
+    else if(msg.keys & KEY_ENTER)
+    {
+        switch(ui_state.menu_selected)
+        {
+            case TF_NEARBY:
+            case TF_ALL:
+                /* Starts it, and shows it; one running is only shown (it
+                 * is stopped from there) */
+                if(!hunting)
+                    tetraStatus_requestHunt(ui_state.menu_selected == TF_ALL);
+                ui_state.menu_selected = 0;
+                state.ui_screen = TETRA_HUNT_VIEW;
+                break;
+            case TF_SPAN:
+                state.settings.tetraHuntSpan =
+                    (uint8_t)((state.settings.tetraHuntSpan + 1) % 3);
+                _ui_tetraApplySettings();
+                break;
+            case TF_AUTO:
+                state.settings.tetraHuntOff = !state.settings.tetraHuntOff;
+                _ui_tetraApplySettings();
+                break;
+            case TF_HISTORY:
+                ui_state.menu_selected = 0;
+                state.ui_screen = TETRA_HISTORY_VIEW;
+                break;
+            default:
+                break;
+        }
+    }
+    else if(msg.keys & KEY_ESC)
+    {
+        state.ui_screen = ui_state.last_main_state;
+    }
+}
+
+/**
+ * The finder's History: Up / Down pick a cell, green tunes it (back to the
+ * main screen; not while a hunt runs), red goes back to the finder.
+ */
+static void _ui_tetraHistoryKey(kbd_msg_t msg)
+{
+    struct tetraHuntSeen seen[TETRA_HUNT_HISTORY];
+    unsigned n = tetraStatus_history(seen);
+    struct tetraStatus ts;
+    tetra_getStatus(&ts);
+    bool hunting = ts.searching && ts.huntPercent <= 100;
+
+    if(msg.keys & KEY_ESC)
+    {
+        ui_state.menu_selected = TF_HISTORY;
+        state.ui_screen = TETRA_FINDER;
+        return;
+    }
+    if(n == 0)
+        return;
+    if(msg.keys & KEY_UP || msg.keys & KNOB_LEFT)
+    {
+        ui_state.menu_selected = (ui_state.menu_selected > 0)
+                               ? ui_state.menu_selected - 1
+                               : (uint8_t)(n - 1);
+    }
+    else if(msg.keys & KEY_DOWN || msg.keys & KNOB_RIGHT)
+    {
+        ui_state.menu_selected = (uint8_t)((ui_state.menu_selected + 1) % n);
+    }
+    else if(msg.keys & KEY_ENTER)
+    {
+        if(ui_state.menu_selected < n && !hunting)
+        {
+            tetraStatus_requestCell(seen[ui_state.menu_selected].freq);
+            ui_state.menu_selected = 0;
+            state.ui_screen = ui_state.last_main_state;
+        }
+    }
+}
+
+/**
+ * The hunt's screen: while it runs green or red stops it (the screen then
+ * says Stopped, with what it found so far). Once it ended, Up/Down pick a
+ * network found and green tunes it (back to the main screen), or the last
+ * row hunts again; red goes back to the finder.
+ */
+static void _ui_tetraHuntKey(kbd_msg_t msg)
+{
+    struct tetraStatus ts;
+    tetra_getStatus(&ts);
+    bool running = ts.searching && ts.huntPercent <= 100;
+    uint8_t rows = (uint8_t)(ts.nNets + 1);
+
+    if(running)
+    {
+        /* A stop request never starts one (the receiver may end it on its
+         * own meanwhile) */
+        if(msg.keys & (KEY_ENTER | KEY_ESC))
+        {
+            ui_state.menu_selected = 0;
+            tetraStatus_requestHuntStop();
+        }
+        return;
+    }
+    if(msg.keys & KEY_ESC)
+    {
+        ui_state.menu_selected = (ts.huntAny ? TF_ALL : TF_NEARBY);
+        state.ui_screen = TETRA_FINDER;
+        return;
+    }
+    /* Not begun yet: nothing to pick */
+    if(ts.hunt.result == TETRA_STATUS_HUNT_NONE)
+        return;
+    if(msg.keys & KEY_UP || msg.keys & KNOB_LEFT)
+    {
+        ui_state.menu_selected = (ui_state.menu_selected > 0)
+                               ? ui_state.menu_selected - 1 : rows - 1;
+    }
+    else if(msg.keys & KEY_DOWN || msg.keys & KNOB_RIGHT)
+    {
+        ui_state.menu_selected = (uint8_t)((ui_state.menu_selected + 1)
+                                           % rows);
+    }
+    else if(msg.keys & KEY_ENTER)
+    {
+        if(ui_state.menu_selected < ts.nNets)
+        {
+            tetraStatus_requestNet(ui_state.menu_selected);
+            ui_state.menu_selected = 0;
+            state.ui_screen = ui_state.last_main_state;
+        }
+        else
+        {
+            ui_state.menu_selected = 0;
+            tetraStatus_requestHunt(ts.huntAny);
+        }
+    }
+}
+
 /**
  * Remember the talkgroup filter for the next power on. A held talkgroup
- * is not kept: the filter before it is.
+ * is not kept: the filter before it is. In VFO the memory mode's filter,
+ * which comes back there.
  */
 static void _ui_tetraRememberFilter(void)
 {
-    size_t filter = tetraIds_selectedFilter();
+    size_t filter = tetraVfoFilterSaved ? tetraVfoFilter
+                                        : tetraIds_selectedFilter();
 
     if (filter < tetraIds_filterCount())
         state.settings.tetraFilter = (uint8_t)filter;
@@ -1686,6 +1902,10 @@ static void _ui_changeDmrSetting(uint8_t item, int step)
             state.settings.dmrTxCc = (uint8_t)(((cc + 16 + step) % 16) + 1);
             return;
         }
+        case DMR_TX_SLOT:
+            (void)step;
+            state.settings.dmrTxSlot = !state.settings.dmrTxSlot;
+            return;
         case DMR_TX_TG:
             state.settings.dmrTxTg =
                 _ui_stepDmrId(dmrTx_talkgroup(state.settings.dmrTxTg), step);
@@ -2990,6 +3210,7 @@ static void _ui_fastCopyTune(freq_t hz, bool *sync_rtx)
 {
     fastCopyHz = hz;
     fastCopyTryAt = getTick();
+    fastCopy_readAt(hz); // The bursts there vote for the colour code
     state.channel = fastCopyFrom;
     state.channel.rx_frequency = hz;
     state.channel.tx_frequency = hz;
@@ -3008,7 +3229,7 @@ static void _ui_fastCopyRetry(bool *sync_rtx)
         return;
     struct fastCopyIds ids;
     _ui_fastCopyReadIds(fastCopyHz, fastCopyFrom.mode, &ids);
-    if(ids.codeKnown || ids.dstKnown)
+    if(ids.codeKnown || ids.codeHeard || ids.dstKnown)
     {
         fastCopyDecoded = true;
         return;
@@ -3062,6 +3283,7 @@ static void _ui_fastCopyTick(bool *sync_rtx)
         _ui_fastCopyAddTry(m + 5000);
         _ui_fastCopyAddTry(m - 5000);
     }
+    fastCopy_readAt(fastCopyHz);
     state.channel = fastCopyFrom;
     state.channel.rx_frequency = fastCopyHz;
     state.channel.tx_frequency = fastCopyHz;
@@ -3152,6 +3374,7 @@ static bool _ui_fastCopyKey(kbd_msg_t msg, bool *sync_rtx)
 static void _ui_fastCopyCancel(bool *sync_rtx)
 {
     fastCopy_stop();
+    fastCopy_readAt(0);
     if(fastCopyDigital)
     {
         state.channel = fastCopyFrom;
@@ -3183,12 +3406,17 @@ static void _ui_fastCopyApply(bool *sync_rtx)
 
         fastCopyDigital = false;
         fastCopyReading = false;
+        fastCopy_readAt(0);
         state.channel = fastCopyFrom;
         state.channel.name[0] = '\0';
         state.channel.rx_frequency = hz;
         state.channel.tx_frequency = hz;
         state.vfo_channel = state.channel;
         state.ui_screen = MAIN_VFO;
+        // DMR: a colour code not confirmed is not kept (a wrong one would
+        // be worse than the one already set): say so
+        if((state.channel.mode == OPMODE_DMR) && !ids.codeKnown)
+            _ui_keyNote("CC unsure: not copied");
         if(fastCopyIds_keep(&state.settings, state.channel.mode, &ids))
         {
             #ifdef CONFIG_DMR_RX
@@ -4846,15 +5074,14 @@ static void _ui_keyDo(uint8_t act, bool *sync_rtx)
                 _ui_toVfo(sync_rtx);
             break;
 #ifdef CONFIG_TETRA
-        case P2_TETRA_HUNT:
-        case P2_TETRA_NETS:
+        case P2_TETRA_FINDER:
             if (state.channel.mode != OPMODE_TETRA) {
                 _ui_keyNote("TETRA mode only");
                 break;
             }
-            tetraStatus_requestHunt(act == P2_TETRA_NETS);
-            _ui_keyNote(act == P2_TETRA_NETS ? "Hunting all bands"
-                                                : "Hunting around here");
+            ui_state.last_main_state = state.ui_screen;
+            ui_state.menu_selected = 0;
+            state.ui_screen = TETRA_FINDER;
             break;
 #endif
         case P2_KEEP_FREQ:
@@ -5193,16 +5420,23 @@ static void _ui_bcastKey(kbd_msg_t msg)
 }
 #endif
 
-#ifdef CONFIG_MEMCH
-/* In ui_menu.c */
-extern void _ui_drawSettingsMemory(ui_state_t *ui_state);
-
 static void _ui_textInputReset(char *buf, size_t bufSize);
 static void _ui_textInputKeypad(char *buf, uint8_t max_len, kbd_msg_t msg,
                                 bool callsign);
 static void _ui_textInputConfirm(char *buf);
 static void _ui_textInputDel(char *buf);
 static void _ui_menuBack(uint8_t prev_state);
+
+/*
+ * Menu > Channel edit (the saved channel slots of core/memch.h): left out of
+ * the menu since 2026-12-20, the front panel programming of the channel list
+ * does what it did. Define CONFIG_MEMCH_MENU to build it again. The slots
+ * themselves stay: they are channels after the list's (channel selection,
+ * scan) and the PC link reads them.
+ */
+#ifdef CONFIG_MEMCH_MENU
+/* In ui_menu.c */
+extern void _ui_drawSettingsMemory(ui_state_t *ui_state);
 
 /* Menu > Channel edit: status shown in the title for a while */
 static char memStatusText[24];
@@ -5314,6 +5548,10 @@ static void _ui_memCodesNow(uint8_t mode, struct memchCodes *c)
     }
 }
 
+#endif /* CONFIG_MEMCH_MENU */
+
+/* Loading a saved channel (channel selection) uses this one */
+#ifdef CONFIG_MEMCH
 static void _ui_memApplyCodes(uint16_t slot, uint8_t mode)
 {
     struct memchCodes c;
@@ -5351,7 +5589,9 @@ static void _ui_memApplyCodes(uint16_t slot, uint8_t mode)
             break;
     }
 }
+#endif /* CONFIG_MEMCH */
 
+#ifdef CONFIG_MEMCH_MENU
 /** Go to a saved channel: memory mode on it (after the list's channels) */
 static void _ui_memoryGo(uint8_t slot, bool *sync_rtx)
 {
@@ -5723,6 +5963,1154 @@ static void _ui_memoryKeys(kbd_msg_t msg, bool *sync_rtx)
     }
 }
 #endif
+
+#ifdef CONFIG_CHLIST_EDIT
+/*
+ * Menu > Channel list (front panel programming): the channel list edited on
+ * the radio (core/chlist_edit.h). The list of channels; green on one shows
+ * what can be done with it and with the list (edit, add, delete, move,
+ * zones, save, discard, restore the flashed list); its form changes the
+ * model at once, and saving writes the whole list and restarts the radio.
+ */
+extern void _ui_drawChlist(ui_state_t *ui_state);
+extern int _ui_chlKeyProto(uint8_t mode);
+
+static const uint8_t chlModes[] = {
+    OPMODE_FM, OPMODE_DMR, OPMODE_NXDN, OPMODE_P25, OPMODE_TETRA,
+    OPMODE_M17, OPMODE_DSTAR, OPMODE_YSF
+};
+
+/* Hex typing: 2 and 3 also give a-f when pressed again */
+static const char *const hexSyms[12] = {
+    "0", "1", "2abc", "3def", "4", "5", "6", "7", "8", "9", "", ""
+};
+static bool textHexMode;
+
+static long long chlDoneAt;
+
+/** A mode with a transmit side: a TX frequency and RX only */
+static bool _ui_chlTransmitsMode(uint8_t mode)
+{
+    return (mode == OPMODE_FM) || (mode == OPMODE_DMR)
+        || (mode == OPMODE_NXDN) || (mode == OPMODE_P25)
+        || (mode == OPMODE_DSTAR) || (mode == OPMODE_YSF);
+}
+
+/** Menu > Programming > Channels (the modes), Zones or Contacts (enum
+ * programItems) */
+static void _ui_chlOpen(uint8_t what)
+{
+    state.ui_screen = SETTINGS_CHLIST;
+    ui_state.chl.page = (what == PG_ZONES) ? CHL_ZONES
+                      : (what == PG_CONTACTS) ? CHL_CONTACTS : CHL_MODES;
+    ui_state.chl.back = ui_state.chl.page;
+    ui_state.chl.edit = false;
+    ui_state.chl.armed = false;
+    ui_state.chl.typing = 0;
+    ui_state.chl.status = NULL;
+    ui_state.chl.top = 0;
+    ui_state.chl.zone = 0;
+    ui_state.chl.contact = 0;
+    ui_state.chl.pos = 0;
+    ui_state.chl.sel = 0;
+    if (che_open() != 0) {
+        ui_state.chl.status = "List too big to edit";
+        ui_state.chl.page = CHL_MODES;
+    }
+}
+
+/** The channel list page shown: its mode or zone */
+static uint16_t _ui_chlViewArg(void)
+{
+    return (ui_state.chl.page == CHL_LIST) ? ui_state.chl.mode
+                                           : ui_state.chl.zone;
+}
+
+/** Select the channel at a place of the page's view (kept in range) */
+static void _ui_chlViewSelect(size_t pos)
+{
+    size_t n = _ui_chlViewCount(ui_state.chl.page, _ui_chlViewArg());
+    int ch;
+
+    if (pos >= n)
+        pos = (n > 0) ? n - 1 : 0;
+    ui_state.chl.pos = (uint16_t)pos;
+    ch = _ui_chlViewAt(ui_state.chl.page, _ui_chlViewArg(), pos);
+    if (ch >= 0)
+        ui_state.chl.sel = (uint16_t)ch;
+}
+
+/** After the model changed: the channel selected stays in view */
+static void _ui_chlViewFollow(void)
+{
+    _ui_chlViewSelect(ui_state.chl.pos);
+}
+
+/** Leave the list pages for the page the editor was opened on */
+static void _ui_chlHome(void)
+{
+    ui_state.chl.page = ui_state.chl.back;
+    ui_state.chl.armed = false;
+}
+
+/** A mode's key algorithms (enum keyringAlg), None first */
+static uint8_t _ui_chlAlgs(uint8_t mode, const uint8_t **list)
+{
+    static const uint8_t dmr[] = { 0, 2, 8, 3, 7 };
+    static const uint8_t nxdn[] = { 0, 1 };
+    static const uint8_t p25[] = { 0, 7 };
+    static const uint8_t tetra[] = { 0, 4, 5, 6 };
+
+    switch (mode) {
+        case OPMODE_DMR:
+            *list = dmr;
+            return sizeof(dmr);
+        case OPMODE_NXDN:
+            *list = nxdn;
+            return sizeof(nxdn);
+        case OPMODE_P25:
+            *list = p25;
+            return sizeof(p25);
+        case OPMODE_TETRA:
+            *list = tetra;
+            return sizeof(tetra);
+        default:
+            *list = nxdn;
+            return 0;
+    }
+}
+
+/** Give a channel a key of a kind, with a key that can be changed */
+static void _ui_chlSetAlg(size_t ch, uint8_t proto, uint8_t alg)
+{
+    struct cheKey k;
+
+    che_clearKey(ch, proto);
+    if (alg == 0)
+        return;
+    memset(&k, 0, sizeof(k));
+    k.proto = proto;
+    k.alg = alg;
+    k.keyId = (alg == 2 || alg == 8 || (alg >= 4 && alg <= 6)) ? 0 : 1;
+    k.keyLen = (alg == 1) ? 2 : (alg == 2) ? 1 : (alg == 3 || alg == 8) ? 5
+             : (alg == 7) ? 32 : 10;
+    k.key[(alg == 3 || alg == 8) ? 4 : 0] = (alg <= 3 || alg == 8) ? 1 : 0;
+    che_setKey(ch, &k);
+}
+
+/** A new channel's fields: a mode's defaults, receive only */
+static void _ui_chlModeDefaults(struct cheChannel *c, uint8_t mode)
+{
+    c->mode = mode;
+    c->bandwidth = (mode == OPMODE_FM || mode == OPMODE_TETRA
+                    || mode == OPMODE_M17) ? 1 : 0;
+    c->flags = CHLIST_RX_ONLY;
+    c->rxTone = c->txTone = c->toneFlags = 0;
+    c->spare = 0;
+    if (mode != OPMODE_FM)
+        c->txHz = c->rxHz;
+}
+
+/** Change a row of the form one step */
+static void _ui_chlFormStep(uint8_t row, int step)
+{
+    size_t ch = ui_state.chl.sel;
+    struct cheChannel *c = che_edit(ch);
+
+    if (c == NULL)
+        return;
+    switch (row) {
+        case CF_MODE: {
+            size_t n = sizeof(chlModes), i;
+            for (i = 0; i < n && chlModes[i] != c->mode; i++)
+                ;
+            i = (i < n) ? i : 0;
+            for (uint8_t p = 0; p < 4; p++)
+                che_clearKey(ch, p);
+            _ui_chlModeDefaults(c, chlModes[(i + n + step) % n]);
+            break;
+        }
+        case CF_WIDTH:
+            if (c->bandwidth == 0) {
+                c->bandwidth = (step > 0) ? 1 : 3;
+            } else if (c->bandwidth == 1) {
+                c->bandwidth = (step > 0) ? 3 : 0;
+            } else {
+                c->bandwidth = (step > 0) ? 0 : 1;
+            }
+            if (c->bandwidth == 3)
+                c->flags |= CHLIST_RX_ONLY;
+            break;
+        case CF_RX_TONE:
+        case CF_TX_TONE: {
+            bool tx = (row == CF_TX_TONE);
+            uint8_t t = tx ? c->txTone : c->rxTone;
+            uint8_t dcsBit = tx ? CHLIST_TX_DCS : CHLIST_RX_DCS;
+            uint8_t invBit = tx ? CHLIST_TX_DCS_INV : CHLIST_RX_DCS_INV;
+            uint16_t count = _ui_tonePickCount();
+            uint16_t pos = _ui_tonePickPos((t >> 7) & 1, t & 0x7f,
+                                           (c->toneFlags & dcsBit) != 0,
+                                           (c->toneFlags & invBit) != 0);
+            pos = (uint16_t)((pos + count + step) % count);
+            bool on, dcs, inv;
+            uint8_t idx;
+            _ui_tonePickGet(pos, &on, &idx, &dcs, &inv);
+            t = (uint8_t)((on ? 0x80 : 0) | idx);
+            c->toneFlags &= (uint8_t)~(dcsBit | invBit);
+            c->toneFlags |= (uint8_t)((dcs ? dcsBit : 0) | (inv ? invBit : 0));
+            if (tx)
+                c->txTone = t;
+            else
+                c->rxTone = t;
+            break;
+        }
+        case CF_CC:
+            c->rxTone = (uint8_t)((c->rxTone + 17 + step) % 17);
+            break;
+        case CF_TS:
+            /* Settings, TS1, TS2 */
+            c->txTone = (uint8_t)(((c->txTone % 3) + 3 + step) % 3);
+            break;
+        case CF_ROLE: {
+            int role = (c->flags & CHLIST_CONTROL) ? 1
+                     : (c->flags & CHLIST_TRAFFIC) ? 2 : 0;
+            role = (role + 3 + step) % 3;
+            c->flags &= (uint8_t)~(CHLIST_CONTROL | CHLIST_TRAFFIC);
+            if (role == 1)
+                c->flags |= CHLIST_CONTROL | CHLIST_RX_ONLY;
+            else if (role == 2)
+                c->flags |= CHLIST_TRAFFIC | CHLIST_RX_ONLY;
+            break;
+        }
+        case CF_KEYTYPE: {
+            const uint8_t *algs;
+            uint8_t n = _ui_chlAlgs(c->mode, &algs);
+            int proto = _ui_chlKeyProto(c->mode);
+            struct cheKey k;
+            if (n == 0 || proto < 0)
+                break;
+            uint8_t cur = che_key(ch, (uint8_t)proto, &k) ? k.alg : 0;
+            uint8_t i = 0;
+            while (i < n && algs[i] != cur)
+                i++;
+            i = (uint8_t)((i + n + step) % n);
+            _ui_chlSetAlg(ch, (uint8_t)proto, algs[i]);
+            break;
+        }
+        case CF_RX_ONLY:
+            c->flags ^= CHLIST_RX_ONLY;
+            break;
+        default:
+            break;
+    }
+}
+
+/** The digits typed in a frequency row, as Hz: three before the point */
+static uint32_t _ui_chlTypedHz(void)
+{
+    char d[10] = "000000000";
+    size_t n = strlen(ui_state.chl.digits);
+    memcpy(d, ui_state.chl.digits, (n > 9) ? 9 : n);
+    return (uint32_t)strtoul(d, NULL, 10);
+}
+
+/** Take the number typed in a row */
+static void _ui_chlTypedApply(void)
+{
+    size_t ch = ui_state.chl.sel;
+    struct cheChannel *c = che_edit(ch);
+    const char *d = ui_state.chl.digits;
+    unsigned long v;
+
+    if (c == NULL || d[0] == '\0')
+        return;
+    switch (ui_state.chl.typing) {
+        case CF_CC:
+            /* 0 ... 15; the list holds it as the number + 1 (0: Settings) */
+            v = strtoul(d, NULL, 10);
+            c->rxTone = (uint8_t)((v > 15) ? 16 : v + 1);
+            break;
+        case CF_RX:
+        case CF_TX: {
+            uint32_t hz = _ui_chlTypedHz();
+            if (!_ui_freq_check_limits(hz)) {
+                ui_state.chl.status = "Out of band";
+                return;
+            }
+            if (ui_state.chl.typing == CF_RX) {
+                if (c->txHz == c->rxHz || !_ui_chlTransmitsMode(c->mode))
+                    c->txHz = hz;
+                c->rxHz = hz;
+            } else {
+                c->txHz = hz;
+            }
+            break;
+        }
+        case CF_NAC:
+            v = strtoul(d, NULL, 16);
+            che_setNac(c, (v > 0x3ff) ? 0x3ff : (int)v);
+            break;
+        case CF_TG:
+            v = strtoul(d, NULL, 10);
+            if (v > 65535)
+                v = 65535;
+            c->rxTone = (uint8_t)v;
+            c->txTone = (uint8_t)(v >> 8);
+            break;
+        case CF_ID:
+            v = strtoul(d, NULL, 10);
+            if (v > 16777215)
+                v = 16777215;
+            c->toneFlags = (uint8_t)v;
+            c->spare = (uint16_t)(v >> 8);
+            break;
+        case CF_KEYID: {
+            struct cheKey k;
+            int proto = _ui_chlKeyProto(c->mode);
+            v = strtoul(d, NULL, 10);
+            if (proto >= 0 && che_key(ch, (uint8_t)proto, &k)) {
+                k.keyId = (uint8_t)((v > 255) ? 255 : v);
+                che_setKey(ch, &k);
+            }
+            break;
+        }
+        default:
+            break;
+    }
+}
+
+/** Take the key typed: false, and say so, if it is not one */
+static bool _ui_chlKeyApply(char *text)
+{
+    size_t ch = ui_state.chl.sel;
+    const struct cheChannel *c = che_get(ch);
+    struct cheKey k;
+    int proto = (c != NULL) ? _ui_chlKeyProto(c->mode) : -1;
+
+    if (proto < 0 || !che_key(ch, (uint8_t)proto, &k))
+        return false;
+    size_t len = strlen(text);
+    if (len == 0 || text[0] == '_')
+        return true;
+
+    bool hex = true, dec = true;
+    for (size_t i = 0; i < len; i++) {
+        hex &= (text[i] >= '0' && text[i] <= '9')
+            || (text[i] >= 'a' && text[i] <= 'f');
+        dec &= (text[i] >= '0' && text[i] <= '9');
+    }
+    unsigned long v = dec ? strtoul(text, NULL, 10) : 0;
+    uint8_t key[32] = { 0 };
+
+    switch (k.alg) {
+        case 2:
+            if (!dec || v < 1 || v > 255 || len > 3)
+                return false;
+            key[0] = (uint8_t)v;
+            break;
+        case 1:
+            if (!dec || v < 1 || v > 32767 || len > 5)
+                return false;
+            key[0] = (uint8_t)v;
+            key[1] = (uint8_t)(v >> 8);
+            break;
+        case 8:
+            /* Hytera Basic Privacy: 10, 32 or 64 hex digits, as typed */
+            if (!hex || (len != 10 && len != 32 && len != 64))
+                return false;
+            for (size_t i = 0; i < len / 2; i++) {
+                char h[3] = { text[2 * i], text[2 * i + 1], '\0' };
+                key[i] = (uint8_t)strtoul(h, NULL, 16);
+            }
+            k.keyLen = (uint8_t)(len / 2);
+            break;
+        default: {
+            size_t want = (k.alg == 3) ? 10 : (k.alg == 7) ? 64 : 20;
+            if (!hex || len > want || (k.alg != 3 && len != want))
+                return false;
+            /* Fewer digits are the low ones, as chlist.py takes them */
+            char full[65];
+            memset(full, '0', want);
+            memcpy(full + want - len, text, len);
+            for (size_t i = 0; i < want / 2; i++) {
+                char h[3] = { full[2 * i], full[2 * i + 1], '\0' };
+                key[i] = (uint8_t)strtoul(h, NULL, 16);
+            }
+            break;
+        }
+    }
+    memcpy(k.key, key, sizeof(k.key));
+    che_setKey(ch, &k);
+    return true;
+}
+
+/** Start typing a text: its target and what the keypad gives */
+static void _ui_chlTextOpen(uint8_t target)
+{
+    ui_state.chl.page = CHL_TEXT;
+    ui_state.chl.text = target;
+    textHexMode = (target == CT_KEY);
+    _ui_textInputReset(ui_state.chl.buf, sizeof(ui_state.chl.buf));
+}
+
+/** The longest text of a target */
+static uint8_t _ui_chlTextMax(void)
+{
+    if (ui_state.chl.text == CT_KEY)
+        return 64;
+    if (ui_state.chl.text == CT_CONTACT)
+        return CHE_CONTACT_NAME_MAX;
+    return (ui_state.chl.text == CT_NAME) ? CHE_NAME_MAX : CHE_ZONE_NAME_MAX;
+}
+
+/** Where the text page goes back to (and after keeping the text) */
+static uint8_t _ui_chlTextBack(uint8_t target)
+{
+    if (target == CT_CONTACT)
+        return CHL_CONTACT;
+    return (target >= CT_ZONE_NEW) ? CHL_ZONES : CHL_FORM;
+}
+
+/** The text typed, kept; back to where it was asked */
+static void _ui_chlTextDone(void)
+{
+    char *p = ui_state.chl.buf;
+    uint8_t target = ui_state.chl.text;
+
+    _ui_textInputConfirm(p);
+    textHexMode = false;
+    if (target == CT_KEY) {
+        ui_state.chl.page = CHL_FORM;
+        if (!_ui_chlKeyApply(p))
+            ui_state.chl.status = "Not a valid key";
+        return;
+    }
+    if (p[0] == '_')
+        p[0] = '\0';
+    if (target == CT_CONTACT) {
+        ui_state.chl.page = CHL_CONTACT;
+        if (p[0] != '\0' && che_contactSetName(ui_state.chl.contact, p) != 0)
+            ui_state.chl.status = "Out of room for names";
+    } else if (target == CT_NAME) {
+        ui_state.chl.page = CHL_FORM;
+        if (che_setName(ui_state.chl.sel, p) != 0)
+            ui_state.chl.status = "Out of room for names";
+    } else {
+        ui_state.chl.page = CHL_ZONES;
+        if (p[0] == '\0')
+            return;
+        int r = (target == CT_ZONE_NEW) ? che_zoneAdd(p)
+                                        : che_zoneRename(ui_state.chl.zone, p);
+        if (r < 0)
+            ui_state.chl.status = "No more zones or room";
+    }
+}
+
+/**
+ * Back from a channel's form to the channels of its mode (the form may have
+ * changed it)
+ */
+static void _ui_chlFormLeave(void)
+{
+    const struct cheChannel *c = che_get(ui_state.chl.sel);
+    int pos;
+
+    if (c != NULL)
+        ui_state.chl.mode = c->mode;
+    ui_state.chl.page = CHL_LIST;
+    pos = _ui_chlViewPos(CHL_LIST, ui_state.chl.mode, ui_state.chl.sel);
+    ui_state.chl.pos = (uint16_t)((pos > 0) ? pos : 0);
+}
+
+/** The channel list's form: up and down choose a row, green changes it */
+static void _ui_chlFormKeys(kbd_msg_t msg)
+{
+    uint8_t rows[CF_NUM];
+    uint8_t n = _ui_chlFormRows(ui_state.chl.sel, rows);
+
+    if (n == 0) {
+        _ui_chlFormLeave();
+        return;
+    }
+    if (ui_state.chl.row >= n)
+        ui_state.chl.row = (uint8_t)(n - 1);
+    uint8_t row = rows[ui_state.chl.row];
+
+    // A number being typed
+    if (ui_state.chl.typing != 0) {
+        size_t len = strlen(ui_state.chl.digits);
+        uint8_t t = ui_state.chl.typing;
+        size_t max = (t == CF_ID) ? 8 : (t == CF_TG) ? 5
+                   : (t == CF_NAC || t == CF_KEYID) ? 3
+                   : (t == CF_CC) ? 2 : 9;
+        if (msg.keys & KEY_ENTER) {
+            _ui_chlTypedApply();
+            ui_state.chl.typing = 0;
+        } else if (msg.keys & KEY_ESC) {
+            ui_state.chl.typing = 0;
+        } else if (msg.keys & (KEY_UP | KEY_DOWN | KEY_LEFT | KEY_RIGHT)) {
+            if (len > 0)
+                ui_state.chl.digits[len - 1] = '\0';
+        } else if (input_isNumberPressed(msg) && (len < max)) {
+            ui_state.chl.digits[len] = (char)('0' + input_getPressedNumber(msg));
+            ui_state.chl.digits[len + 1] = '\0';
+        }
+        return;
+    }
+
+    if (msg.long_press)
+        return;
+
+    if (ui_state.chl.edit) {
+        if (msg.keys & (KEY_UP | KEY_RIGHT | KNOB_RIGHT))
+            _ui_chlFormStep(row, 1);
+        else if (msg.keys & (KEY_DOWN | KEY_LEFT | KNOB_LEFT))
+            _ui_chlFormStep(row, -1);
+        else if (msg.keys & (KEY_ENTER | KEY_ESC))
+            ui_state.chl.edit = false;
+        return;
+    }
+
+    /* A digit on a number's row starts typing it, green not needed first */
+    bool numberRow = (row == CF_RX) || (row == CF_TX) || (row == CF_NAC)
+                  || (row == CF_TG) || (row == CF_ID) || (row == CF_KEYID)
+                  || (row == CF_CC);
+    ui_state.chl.status = NULL;
+    if (msg.keys & (KEY_UP | KNOB_LEFT)) {
+        if (ui_state.chl.row > 0)
+            ui_state.chl.row--;
+    } else if (msg.keys & (KEY_DOWN | KNOB_RIGHT)) {
+        if (ui_state.chl.row + 1 < n)
+            ui_state.chl.row++;
+    } else if (msg.keys & KEY_ESC) {
+        _ui_chlFormLeave();
+    } else if (numberRow && input_isNumberPressed(msg)) {
+        ui_state.chl.typing = row;
+        ui_state.chl.digits[0] = (char)('0' + input_getPressedNumber(msg));
+        ui_state.chl.digits[1] = '\0';
+    } else if (row == CF_KEY && input_isNumberPressed(msg)) {
+        /* The key (BP index, hex digits) typed from its row: this digit
+         * is the first */
+        _ui_chlTextOpen(CT_KEY);
+        _ui_textInputKeypad(ui_state.chl.buf, _ui_chlTextMax(), msg, false);
+    } else if (msg.keys & KEY_ENTER) {
+        switch (row) {
+            case CF_NAME:
+                _ui_chlTextOpen(CT_NAME);
+                break;
+            case CF_KEY:
+                _ui_chlTextOpen(CT_KEY);
+                break;
+            case CF_ZONES:
+                ui_state.chl.page = CHL_ZTICK;
+                ui_state.chl.tick = 0;
+                break;
+            case CF_RX:
+            case CF_TX:
+            case CF_NAC:
+            case CF_TG:
+            case CF_ID:
+            case CF_KEYID:
+                ui_state.chl.typing = row;
+                ui_state.chl.digits[0] = '\0';
+                break;
+            default:
+                ui_state.chl.edit = true;
+                break;
+        }
+    }
+}
+
+/**
+ * A new channel of the mode on the page, after the one selected (the last of
+ * the mode's if none is), like it, receive only
+ */
+static void _ui_chlAdd(void)
+{
+    struct cheChannel c;
+    const struct cheChannel *like = NULL;
+    uint8_t mode = ui_state.chl.mode;
+    size_t at = che_count();
+
+    if (_ui_chlViewCount(CHL_LIST, mode) > 0) {
+        like = che_get(ui_state.chl.sel);
+        if (like != NULL && like->mode != mode)
+            like = NULL;
+    }
+    if (like != NULL) {
+        at = ui_state.chl.sel + 1;
+    } else {
+        /* After the last channel of the mode, else at the end */
+        for (size_t i = 0; i < che_count(); i++)
+            if (che_get(i)->mode == mode)
+                at = i + 1;
+    }
+
+    memset(&c, 0, sizeof(c));
+    c.name = "New";
+    c.rxHz = c.txHz = (like != NULL) ? like->rxHz
+                    : (mode == OPMODE_FM) ? 146520000
+                    : (mode == OPMODE_TETRA) ? 420000000 : 446000000;
+    if (like != NULL) {
+        c.zones[0] = like->zones[0];
+        c.zones[1] = like->zones[1];
+    }
+    _ui_chlModeDefaults(&c, mode);
+    c.txHz = c.rxHz;
+    int i = che_insert(at, &c);
+    if (i < 0) {
+        ui_state.chl.status = "List is full";
+        ui_state.chl.page = CHL_LIST;
+        return;
+    }
+    ui_state.chl.sel = (uint16_t)i;
+    ui_state.chl.pos = (uint16_t)_ui_chlViewPos(CHL_LIST, mode, (size_t)i);
+    ui_state.chl.page = CHL_FORM;
+    ui_state.chl.row = 0;
+    ui_state.chl.typing = 0;
+    ui_state.chl.edit = false;
+}
+
+/** The rows of a contact's form: DMR ones can be deleted, others not */
+static uint8_t _ui_chlContactRows(void)
+{
+    uint32_t key;
+
+    if (!che_contact(ui_state.chl.contact, &key, NULL))
+        return 0;
+    return che_contactIsDmr(key) ? CC_NUM : CC_DELETE;
+}
+
+/** Back to the list of contacts, on the one edited */
+static void _ui_chlContactLeave(void)
+{
+    ui_state.chl.page = CHL_CONTACTS;
+    ui_state.chl.armed = false;
+    ui_state.chl.typing = 0;
+}
+
+/** The ID typed in a contact's form, kept if it is free */
+static void _ui_chlContactIdApply(void)
+{
+    unsigned long id = strtoul(ui_state.chl.digits, NULL, 10);
+    int r;
+
+    if (ui_state.chl.digits[0] == '\0')
+        return;
+    r = che_contactSetId(ui_state.chl.contact,
+                         (id > CHE_DMR_ID_MAX) ? 0 : (uint32_t)id);
+    if (r >= 0)
+        ui_state.chl.contact = (uint16_t)r;
+    else if (r == -3)
+        ui_state.chl.status = (id == 0 || id > CHE_DMR_ID_MAX)
+                            ? "ID 1 to 16777215" : "ID already listed";
+}
+
+/** A contact's form: up and down choose a row, green changes it */
+static void _ui_chlContactKeys(kbd_msg_t msg)
+{
+    uint8_t n = _ui_chlContactRows();
+    uint32_t key = 0;
+
+    if (n == 0) {
+        _ui_chlContactLeave();
+        return;
+    }
+    che_contact(ui_state.chl.contact, &key, NULL);
+    if (ui_state.chl.row >= n)
+        ui_state.chl.row = (uint8_t)(n - 1);
+    uint8_t row = ui_state.chl.row;
+
+    // An ID being typed
+    if (ui_state.chl.typing != 0) {
+        size_t len = strlen(ui_state.chl.digits);
+        if (msg.keys & KEY_ENTER) {
+            _ui_chlContactIdApply();
+            ui_state.chl.typing = 0;
+        } else if (msg.keys & KEY_ESC) {
+            ui_state.chl.typing = 0;
+        } else if (msg.keys & (KEY_UP | KEY_DOWN | KEY_LEFT | KEY_RIGHT)) {
+            if (len > 0)
+                ui_state.chl.digits[len - 1] = '\0';
+        } else if (input_isNumberPressed(msg) && (len < 8)) {
+            ui_state.chl.digits[len] = (char)('0' + input_getPressedNumber(msg));
+            ui_state.chl.digits[len + 1] = '\0';
+        }
+        return;
+    }
+
+    if (msg.long_press)
+        return;
+
+    bool idRow = (row == CC_ID) && che_contactIsDmr(key);
+    ui_state.chl.status = NULL;
+    if (row != CC_DELETE)
+        ui_state.chl.armed = false;
+    if (msg.keys & (KEY_UP | KNOB_LEFT)) {
+        if (ui_state.chl.row > 0)
+            ui_state.chl.row--;
+        ui_state.chl.armed = false;
+    } else if (msg.keys & (KEY_DOWN | KNOB_RIGHT)) {
+        if (ui_state.chl.row + 1 < n)
+            ui_state.chl.row++;
+        ui_state.chl.armed = false;
+    } else if (msg.keys & KEY_ESC) {
+        _ui_chlContactLeave();
+    } else if (idRow && input_isNumberPressed(msg)) {
+        ui_state.chl.typing = CC_ID + 1;
+        ui_state.chl.digits[0] = (char)('0' + input_getPressedNumber(msg));
+        ui_state.chl.digits[1] = '\0';
+    } else if (msg.keys & KEY_ENTER) {
+        switch (row) {
+            case CC_NAME:
+                _ui_chlTextOpen(CT_CONTACT);
+                break;
+            case CC_ID:
+                if (idRow) {
+                    ui_state.chl.typing = CC_ID + 1;
+                    ui_state.chl.digits[0] = '\0';
+                }
+                break;
+            default:
+                if (!ui_state.chl.armed) {
+                    ui_state.chl.armed = true;
+                } else {
+                    che_contactDelete(ui_state.chl.contact);
+                    _ui_chlContactLeave();
+                    ui_state.chl.status = "Deleted";
+                    if (ui_state.chl.contact > che_contactCount())
+                        ui_state.chl.contact = (uint16_t)che_contactCount();
+                }
+                break;
+        }
+    }
+}
+
+/** A new DMR contact, "New" with the lowest ID not listed, to be edited */
+static void _ui_chlContactAdd(void)
+{
+    uint32_t id = 1;
+    int i;
+
+    while (che_contactFind(id) >= 0)
+        id++;
+    i = che_contactInsert(id, "New");
+    if (i < 0) {
+        ui_state.chl.status = (i == -1) ? "List is full"
+                                        : "Out of room for names";
+        return;
+    }
+    ui_state.chl.contact = (uint16_t)i;
+    ui_state.chl.page = CHL_CONTACT;
+    ui_state.chl.row = 0;
+    ui_state.chl.typing = 0;
+    ui_state.chl.armed = false;
+}
+
+static void _ui_chlSaveStart(void)
+{
+    if (!che_dirty()) {
+        ui_state.chl.status = "No changes";
+        _ui_chlHome();
+        return;
+    }
+    ui_state.chl.page = CHL_SAVING;
+    ui_state.chl.drawn = false;
+    ui_state.chl.restored = false;
+}
+
+/** Back from the first page: out of the menu, asking first if edited */
+static void _ui_chlLeave(void)
+{
+    if (che_dirty()) {
+        ui_state.chl.page = CHL_EXIT;
+        ui_state.chl.exitSel = 0;
+    } else {
+        _ui_menuBack(MENU_PROGRAM);
+    }
+}
+
+/** One of the list's own actions (enum chlistTop) */
+static void _ui_chlTopAction(uint8_t action)
+{
+    if (action == CHT_RESTORE && !ui_state.chl.armed) {
+        ui_state.chl.armed = true;
+        return;
+    }
+    ui_state.chl.armed = false;
+    switch (action) {
+        case CHT_SAVE:
+            _ui_chlSaveStart();
+            break;
+        case CHT_DISCARD:
+            che_discard();
+            ui_state.chl.sel = 0;
+            ui_state.chl.zone = 0;
+            ui_state.chl.contact = 0;
+            ui_state.chl.top = 0;
+            ui_state.chl.status = "Edits discarded";
+            break;
+        default:
+            ui_state.chl.page = CHL_SAVING;
+            ui_state.chl.drawn = false;
+            ui_state.chl.restored = true;
+            break;
+    }
+}
+
+/**
+ * Writing the list, once its page has been drawn (called from the FSM
+ * update); then, for a moment, the result and the restart that uses it.
+ */
+static void _ui_chlTick(void)
+{
+    if (state.ui_screen != SETTINGS_CHLIST)
+        return;
+    if (ui_state.chl.page == CHL_SAVING && ui_state.chl.drawn) {
+        int r;
+        if (ui_state.chl.restored) {
+            r = che_restore();
+        } else {
+            r = che_save();
+#ifdef CONFIG_CHEDITS
+            /* Their width and tones are in the list now */
+            if (r == 0)
+                chedits_clearList();
+#endif
+        }
+        ui_state.chl.result = (int8_t)r;
+        ui_state.chl.page = CHL_DONE;
+        chlDoneAt = getTick();
+        redraw_needed = true;
+    } else if (ui_state.chl.page == CHL_DONE && ui_state.chl.result == 0
+               && (getTick() - chlDoneAt) > 1500) {
+        che_restart();
+    }
+}
+
+static void _ui_chlKeys(kbd_msg_t msg)
+{
+    uint16_t sel = ui_state.chl.sel;
+
+    // Text being typed: a name, a key or a zone's name
+    if (ui_state.chl.page == CHL_TEXT) {
+        if (msg.keys & KEY_ENTER) {
+            _ui_chlTextDone();
+        } else if (msg.keys & KEY_ESC) {
+            textHexMode = false;
+            ui_state.chl.page = _ui_chlTextBack(ui_state.chl.text);
+        } else if (msg.keys & (KEY_UP | KEY_DOWN | KEY_LEFT | KEY_RIGHT)) {
+            _ui_textInputDel(ui_state.chl.buf);
+        } else if (input_isCharPressed(msg)) {
+            _ui_textInputKeypad(ui_state.chl.buf, _ui_chlTextMax(), msg, false);
+        }
+        return;
+    }
+
+    if (ui_state.chl.page == CHL_FORM) {
+        _ui_chlFormKeys(msg);
+        return;
+    }
+    if (ui_state.chl.page == CHL_CONTACT) {
+        _ui_chlContactKeys(msg);
+        return;
+    }
+
+    if (msg.long_press)
+        return;
+
+    bool up = (msg.keys & (KEY_UP | KNOB_LEFT)) != 0;
+    bool down = (msg.keys & (KEY_DOWN | KNOB_RIGHT)) != 0;
+
+    switch (ui_state.chl.page) {
+        case CHL_SAVING:
+            return;
+        case CHL_DONE:
+            if (ui_state.chl.result != 0 && (msg.keys & (KEY_ENTER | KEY_ESC)))
+                _ui_chlHome();
+            return;
+        case CHL_EXIT:
+            if (up && ui_state.chl.exitSel > 0)
+                ui_state.chl.exitSel--;
+            else if (down && ui_state.chl.exitSel < 2)
+                ui_state.chl.exitSel++;
+            else if (msg.keys & KEY_ESC)
+                _ui_chlHome();
+            else if (msg.keys & KEY_ENTER) {
+                switch (ui_state.chl.exitSel) {
+                    case 0:
+                        _ui_chlSaveStart();
+                        break;
+                    case 1:
+                        che_discard();
+                        ui_state.chl.sel = 0;
+                        _ui_chlHome();
+                        _ui_menuBack(MENU_PROGRAM);
+                        break;
+                    default:
+                        _ui_chlHome();
+                        break;
+                }
+            }
+            return;
+        case CHL_MODES: {
+            uint8_t modes[CHL_MODES_MAX];
+            uint8_t nm = _ui_chlModeList(modes);
+            uint16_t rows = (uint16_t)(nm + CHT_NUM);
+
+            ui_state.chl.status = NULL;
+            if (ui_state.chl.top >= rows)
+                ui_state.chl.top = 0;
+            if (up && ui_state.chl.top > 0) {
+                ui_state.chl.top--;
+                ui_state.chl.armed = false;
+            } else if (down && ui_state.chl.top + 1 < rows) {
+                ui_state.chl.top++;
+                ui_state.chl.armed = false;
+            } else if (msg.keys & KEY_ESC) {
+                _ui_chlLeave();
+            } else if (msg.keys & KEY_ENTER) {
+                if (ui_state.chl.top < nm) {
+                    ui_state.chl.mode = modes[ui_state.chl.top];
+                    ui_state.chl.page = CHL_LIST;
+                    ui_state.chl.pos = 0;
+                    _ui_chlViewSelect(0);
+                } else {
+                    _ui_chlTopAction(ui_state.chl.top - nm);
+                }
+            }
+            return;
+        }
+        case CHL_ZTICK: {
+            uint16_t zc = (uint16_t)che_zoneCount();
+            if (up && ui_state.chl.tick > 0)
+                ui_state.chl.tick--;
+            else if (down && ui_state.chl.tick + 1 < zc)
+                ui_state.chl.tick++;
+            else if (msg.keys & KEY_ESC)
+                ui_state.chl.page = CHL_FORM;
+            else if ((msg.keys & KEY_ENTER) && ui_state.chl.tick < zc)
+                che_setZone(sel, ui_state.chl.tick,
+                            !che_inZone(sel, ui_state.chl.tick));
+            return;
+        }
+        case CHL_ZONES: {
+            uint16_t zc = (uint16_t)che_zoneCount();
+            uint16_t rows = (uint16_t)(zc + 1 + CHT_NUM);
+            ui_state.chl.status = NULL;
+            if (ui_state.chl.zone >= rows)
+                ui_state.chl.zone = 0;
+            if (up && ui_state.chl.zone > 0) {
+                ui_state.chl.zone--;
+                ui_state.chl.armed = false;
+            } else if (down && ui_state.chl.zone + 1 < rows) {
+                ui_state.chl.zone++;
+                ui_state.chl.armed = false;
+            } else if (msg.keys & KEY_ESC) {
+                _ui_chlLeave();
+            } else if (msg.keys & KEY_ENTER) {
+                if (ui_state.chl.zone > zc) {
+                    _ui_chlTopAction(ui_state.chl.zone - zc - 1);
+                } else if (ui_state.chl.zone == zc) {
+                    _ui_chlTextOpen(CT_ZONE_NEW);
+                } else {
+                    ui_state.chl.page = CHL_ZONE_ACTIONS;
+                    ui_state.chl.zaction = 0;
+                    ui_state.chl.armed = false;
+                }
+            }
+            return;
+        }
+        case CHL_CONTACTS: {
+            uint16_t cc = (uint16_t)che_contactCount();
+            uint16_t rows = (uint16_t)(cc + 1 + CHT_NUM);
+            ui_state.chl.status = NULL;
+            if (ui_state.chl.contact >= rows)
+                ui_state.chl.contact = 0;
+            if (up && ui_state.chl.contact > 0) {
+                ui_state.chl.contact--;
+                ui_state.chl.armed = false;
+            } else if (down && ui_state.chl.contact + 1 < rows) {
+                ui_state.chl.contact++;
+                ui_state.chl.armed = false;
+            } else if (msg.keys & (KEY_STAR | KEY_HASH)) {
+                // Ten at a time
+                long p = (long)ui_state.chl.contact
+                       + ((msg.keys & KEY_HASH) ? 10 : -10);
+                if (p < 0)
+                    p = 0;
+                if (p >= (long)rows)
+                    p = (long)rows - 1;
+                ui_state.chl.contact = (uint16_t)p;
+                ui_state.chl.armed = false;
+            } else if (msg.keys & KEY_ESC) {
+                _ui_chlLeave();
+            } else if (msg.keys & KEY_ENTER) {
+                if (ui_state.chl.contact > cc) {
+                    _ui_chlTopAction(ui_state.chl.contact - cc - 1);
+                } else if (ui_state.chl.contact == cc) {
+                    _ui_chlContactAdd();
+                } else {
+                    ui_state.chl.page = CHL_CONTACT;
+                    ui_state.chl.row = 0;
+                    ui_state.chl.typing = 0;
+                    ui_state.chl.armed = false;
+                }
+            }
+            return;
+        }
+        case CHL_ZONE_ACTIONS:
+            if (up && ui_state.chl.zaction > 0) {
+                ui_state.chl.zaction--;
+                ui_state.chl.armed = false;
+            } else if (down && ui_state.chl.zaction + 1 < CHZ_NUM) {
+                ui_state.chl.zaction++;
+                ui_state.chl.armed = false;
+            } else if (msg.keys & KEY_ESC) {
+                ui_state.chl.page = CHL_ZONES;
+                ui_state.chl.armed = false;
+            } else if (msg.keys & KEY_ENTER) {
+                switch (ui_state.chl.zaction) {
+                    case CHZ_RENAME:
+                        _ui_chlTextOpen(CT_ZONE_NAME);
+                        break;
+                    case CHZ_CHANNELS:
+                    case CHZ_ADD:
+                        ui_state.chl.page = (ui_state.chl.zaction == CHZ_ADD)
+                                                ? CHL_ZADD : CHL_ZCHAN;
+                        ui_state.chl.pos = 0;
+                        ui_state.chl.armed = false;
+                        _ui_chlViewSelect(0);
+                        break;
+                    default:
+                        if (!ui_state.chl.armed) {
+                            ui_state.chl.armed = true;
+                        } else {
+                            che_zoneDelete(ui_state.chl.zone);
+                            ui_state.chl.armed = false;
+                            ui_state.chl.page = CHL_ZONES;
+                            if (ui_state.chl.zone > che_zoneCount())
+                                ui_state.chl.zone = (uint16_t)che_zoneCount();
+                        }
+                        break;
+                }
+            }
+            return;
+        case CHL_ZCHAN:
+        case CHL_ZADD: {
+            bool in = (ui_state.chl.page == CHL_ZCHAN);
+            size_t n = _ui_chlViewCount(ui_state.chl.page, ui_state.chl.zone);
+
+            ui_state.chl.status = NULL;
+            if (up && n > 0) {
+                ui_state.chl.armed = false;
+                _ui_chlViewSelect((ui_state.chl.pos + n - 1) % n);
+            } else if (down && n > 0) {
+                ui_state.chl.armed = false;
+                _ui_chlViewSelect((ui_state.chl.pos + 1) % n);
+            } else if (msg.keys & KEY_ESC) {
+                ui_state.chl.page = CHL_ZONE_ACTIONS;
+                ui_state.chl.armed = false;
+            } else if ((msg.keys & KEY_ENTER) && n > 0) {
+                /* Out of the zone after a second green; in at once */
+                if (in && !ui_state.chl.armed) {
+                    ui_state.chl.armed = true;
+                    ui_state.chl.status = "Green again: remove";
+                } else {
+                    che_setZone(ui_state.chl.sel, ui_state.chl.zone, !in);
+                    ui_state.chl.armed = false;
+                    _ui_chlViewSelect(ui_state.chl.pos);
+                }
+            }
+            return;
+        }
+        case CHL_ACTIONS:
+            if (up && ui_state.chl.action > 0) {
+                ui_state.chl.action--;
+                ui_state.chl.armed = false;
+            } else if (down && ui_state.chl.action + 1 < CHA_NUM) {
+                ui_state.chl.action++;
+                ui_state.chl.armed = false;
+            } else if (msg.keys & KEY_ESC) {
+                ui_state.chl.page = CHL_LIST;
+                ui_state.chl.armed = false;
+            } else if (msg.keys & KEY_ENTER) {
+                bool two = (ui_state.chl.action == CHA_DELETE);
+                if (two && !ui_state.chl.armed) {
+                    ui_state.chl.armed = true;
+                    return;
+                }
+                ui_state.chl.armed = false;
+                ui_state.chl.status = NULL;
+                switch (ui_state.chl.action) {
+                    case CHA_EDIT:
+                        ui_state.chl.page = CHL_FORM;
+                        ui_state.chl.row = 0;
+                        ui_state.chl.typing = 0;
+                        ui_state.chl.edit = false;
+                        break;
+                    case CHA_ADD:
+                        _ui_chlAdd();
+                        break;
+                    case CHA_DELETE:
+                        che_delete(sel);
+                        ui_state.chl.status = "Deleted";
+                        ui_state.chl.page = CHL_LIST;
+                        _ui_chlViewFollow();
+                        break;
+                    case CHA_UP:
+                    case CHA_DOWN: {
+                        /* Past the channel of the same mode before or after
+                         * it: the mode's order changes, the others' do not */
+                        int dir = (ui_state.chl.action == CHA_UP) ? -1 : 1;
+                        size_t pos = ui_state.chl.pos;
+                        size_t n = _ui_chlViewCount(CHL_LIST, ui_state.chl.mode);
+                        if ((dir < 0 && pos == 0) || (dir > 0 && pos + 1 >= n))
+                            break;
+                        int other = _ui_chlViewAt(CHL_LIST, ui_state.chl.mode,
+                                                  (size_t)((int)pos + dir));
+                        if (other >= 0 && che_swap(sel, (size_t)other) == 0) {
+                            ui_state.chl.sel = (uint16_t)other;
+                            ui_state.chl.pos = (uint16_t)((int)pos + dir);
+                        }
+                        break;
+                    }
+                }
+            }
+            return;
+        default:
+            break;
+    }
+
+    // The channels of a mode
+    size_t n = _ui_chlViewCount(CHL_LIST, ui_state.chl.mode);
+    ui_state.chl.status = NULL;
+    if (up && n > 0) {
+        _ui_chlViewSelect((ui_state.chl.pos + n - 1) % n);
+    } else if (down && n > 0) {
+        _ui_chlViewSelect((ui_state.chl.pos + 1) % n);
+    } else if ((msg.keys & (KEY_STAR | KEY_HASH)) && n > 0) {
+        // Ten at a time
+        long step = (msg.keys & KEY_HASH) ? 10 : -10;
+        long p = (long)ui_state.chl.pos + step;
+        if (p < 0)
+            p = 0;
+        if (p >= (long)n)
+            p = (long)n - 1;
+        _ui_chlViewSelect((size_t)p);
+    } else if (msg.keys & KEY_ENTER) {
+        if (n == 0) {
+            _ui_chlAdd();
+        } else {
+            ui_state.chl.page = CHL_ACTIONS;
+            ui_state.chl.action = 0;
+            ui_state.chl.armed = false;
+        }
+    } else if (msg.keys & KEY_ESC) {
+        ui_state.chl.page = CHL_MODES;
+    }
+}
+#endif /* CONFIG_CHLIST_EDIT */
 
 #ifdef CONFIG_UI_FM_SCREEN
 /**
@@ -6778,7 +8166,7 @@ static bool _ui_remembersPlace(uint8_t screen)
 {
     switch(screen)
     {
-        case MENU_TOP: case MENU_SETTINGS: case MENU_INFO:
+        case MENU_TOP: case MENU_SETTINGS: case MENU_INFO: case MENU_PROGRAM:
         case SETTINGS_DISPLAY: case SETTINGS_RADIO: case SETTINGS_M17:
         case SETTINGS_FM: case SETTINGS_TETRA: case SETTINGS_DMR:
         case SETTINGS_NXDN: case SETTINGS_P25: case SETTINGS_MEMORY:
@@ -6840,6 +8228,15 @@ static void _ui_textInputKeypad(char *buf, uint8_t max_len, kbd_msg_t msg,
         if(num_symbols == 0)
             return;
     }
+#ifdef CONFIG_CHLIST_EDIT
+    else if(textHexMode)
+    {
+        // A key typed in hexadecimal (Menu > Channel list)
+        num_symbols = strlen(hexSyms[num_key]);
+        if(num_symbols == 0)
+            return;
+    }
+#endif
     else
         num_symbols = strlen(symbols_ITU_T_E161[num_key]);
 
@@ -6865,6 +8262,10 @@ static void _ui_textInputKeypad(char *buf, uint8_t max_len, kbd_msg_t msg,
     // Show current character on buffer
     if(callsign)
         buf[ui_state.input_position] = symbols_ITU_T_E161_callsign[num_key][ui_state.input_set];
+#ifdef CONFIG_CHLIST_EDIT
+    else if(textHexMode)
+        buf[ui_state.input_position] = hexSyms[num_key][ui_state.input_set];
+#endif
     else
     {
         buf[ui_state.input_position] = symbols_ITU_T_E161[num_key][ui_state.input_set];
@@ -7176,6 +8577,7 @@ static bool _ui_repeatScreen()
         case MENU_CONTACTS:
         case MENU_SETTINGS:
         case MENU_BACKUP_RESTORE:
+        case MENU_PROGRAM:
         case MENU_INFO:
         case SETTINGS_TIMEDATE:
         case SETTINGS_DISPLAY:
@@ -7188,9 +8590,12 @@ static bool _ui_repeatScreen()
         case SETTINGS_ACCESSIBILITY:
         case SETTINGS_TETRA:
         case SETTINGS_MEMORY:
+        case SETTINGS_CHLIST:
         case TONE_PICK:
         case TETRA_RECENT:
         case TETRA_FIELD_TEST:
+        case TETRA_FINDER:
+        case TETRA_HISTORY_VIEW:
         case TETRA_MESSAGES:
         case TETRA_ACTIVITY:
 #ifdef CONFIG_DMR_RX
@@ -7760,6 +9165,13 @@ void ui_updateFSM(bool *sync_rtx)
 {
     // A sound setting's preview, after the menu was drawn
     _ui_radioPreviewTick();
+#ifdef CONFIG_CHLIST_EDIT
+    // The channel list being written, once its page is on the screen
+    _ui_chlTick();
+#endif
+#ifdef CONFIG_TETRA
+    _ui_tetraVfoFilter();
+#endif
 
 #if !defined(PLATFORM_TTWRPLUS)
     // The side key's menu, not latched, goes when the side key is up, even
@@ -8516,6 +9928,24 @@ void ui_updateFSM(bool *sync_rtx)
             case TETRA_RECENT_DETAIL:
                 _ui_callDetailKey(msg);
                 break;
+            // TETRA finder: hunts, their settings, the networks found
+            case TETRA_FINDER:
+                if(msg.long_press)
+                    break;
+                _ui_tetraFinderKey(msg);
+                break;
+            // A hunt: stop it, or hunt again
+            case TETRA_HUNT_VIEW:
+                if(msg.long_press)
+                    break;
+                _ui_tetraHuntKey(msg);
+                break;
+            // The cells the hunts found: green tunes one
+            case TETRA_HISTORY_VIEW:
+                if(msg.long_press)
+                    break;
+                _ui_tetraHistoryKey(msg);
+                break;
             // TETRA field test: scrolls; Enter searches for the best signal
             case TETRA_FIELD_TEST:
                 if(msg.long_press)
@@ -8533,19 +9963,7 @@ void ui_updateFSM(bool *sync_rtx)
                 {
                     tetraStatus_requestSearch();
                 }
-                else if(msg.keys & (KEY_1 | KEY_2 | KEY_3 | KEY_4 | KEY_5
-                                    | KEY_6 | KEY_7 | KEY_8))
-                {
-                    // A network the hunt found: go there
-                    static const keyboard_t digits[] = {
-                        KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6, KEY_7,
-                        KEY_8 };
-                    for(uint8_t i = 0; i < 8; i++)
-                    {
-                        if(msg.keys & digits[i])
-                            tetraStatus_requestNet(i);
-                    }
-                }
+
                 else if(msg.keys & KEY_ESC)
                 {
                     _ui_menuBack(MENU_TOP);
@@ -8573,9 +9991,14 @@ void ui_updateFSM(bool *sync_rtx)
                         case M_CONTACTS:
                             state.ui_screen = MENU_CONTACTS;
                             break;
-#ifdef CONFIG_MEMCH
+#ifdef CONFIG_MEMCH_MENU
                         case M_CHEDIT:
                             _ui_memoryOpen();
+                            break;
+#endif
+#ifdef CONFIG_CHLIST_EDIT
+                        case M_PROGRAM:
+                            state.ui_screen = MENU_PROGRAM;
                             break;
 #endif
 #ifdef CONFIG_GPS
@@ -8942,6 +10365,19 @@ void ui_updateFSM(bool *sync_rtx)
                 else if(msg.keys & KEY_ESC)
                     _ui_menuBack(MENU_TOP);
                 break;
+#ifdef CONFIG_CHLIST_EDIT
+            // Programming menu: the editors of the channel list
+            case MENU_PROGRAM:
+                if(msg.keys & KEY_UP || msg.keys & KNOB_LEFT)
+                    _ui_menuUp(programming_num);
+                else if(msg.keys & KEY_DOWN || msg.keys & KNOB_RIGHT)
+                    _ui_menuDown(programming_num);
+                else if(msg.keys & KEY_ENTER)
+                    _ui_chlOpen(ui_state.menu_selected);
+                else if(msg.keys & KEY_ESC)
+                    _ui_menuBack(MENU_TOP);
+                break;
+#endif
             case MENU_BACKUP:
             case MENU_RESTORE:
                 if(msg.keys & KEY_ESC)
@@ -9503,10 +10939,16 @@ void ui_updateFSM(bool *sync_rtx)
                 }
                 break;
 #endif
-#ifdef CONFIG_MEMCH
+#ifdef CONFIG_MEMCH_MENU
             // Memory: choose a slot, then save, rename or delete
             case SETTINGS_MEMORY:
                 _ui_memoryKeys(msg, sync_rtx);
+                break;
+#endif
+#ifdef CONFIG_CHLIST_EDIT
+            // The channel list edited on the radio
+            case SETTINGS_CHLIST:
+                _ui_chlKeys(msg);
                 break;
 #endif
             // FM settings: Enter, then Up / Down change the value
@@ -9989,6 +11431,15 @@ bool ui_updateGUI()
         case TETRA_FIELD_TEST:
             _ui_drawTetraFieldTest(&ui_state);
             break;
+        case TETRA_FINDER:
+            _ui_drawTetraFinder(&ui_state);
+            break;
+        case TETRA_HUNT_VIEW:
+            _ui_drawTetraHunt(&ui_state);
+            break;
+        case TETRA_HISTORY_VIEW:
+            _ui_drawTetraHistory(&ui_state);
+            break;
 #endif
 #ifdef UI_CALL_HISTORY
         case CALLS_MENU:
@@ -10027,6 +11478,12 @@ bool ui_updateGUI()
         case MENU_BACKUP_RESTORE:
             _ui_drawMenuBackupRestore(&ui_state);
             break;
+#ifdef CONFIG_CHLIST_EDIT
+        // Programming menu
+        case MENU_PROGRAM:
+            _ui_drawMenuProgram(&ui_state);
+            break;
+#endif
         // Flash backup screen
         case MENU_BACKUP:
             _ui_drawMenuBackup(&ui_state);
@@ -10100,9 +11557,14 @@ bool ui_updateGUI()
             _ui_drawSelfTest(&ui_state);
             break;
 #endif
-#ifdef CONFIG_MEMCH
+#ifdef CONFIG_MEMCH_MENU
         case SETTINGS_MEMORY:
             _ui_drawSettingsMemory(&ui_state);
+            break;
+#endif
+#ifdef CONFIG_CHLIST_EDIT
+        case SETTINGS_CHLIST:
+            _ui_drawChlist(&ui_state);
             break;
 #endif
 #ifdef CONFIG_TETRA
