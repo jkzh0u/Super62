@@ -406,6 +406,7 @@ static void dataBurst(struct dmrLink *l, const struct dmrBurst *b,
         ev.u.data.crcOk = infoOk
                        && crc == (((uint16_t)info[10] << 8) | info[11]);
         ev.u.data.csbko = info[0] & 0x3f;
+        ev.u.data.fid = info[1];
     }
     emit(l, &ev);
 

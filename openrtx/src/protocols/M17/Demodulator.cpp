@@ -132,7 +132,8 @@ static inline void pushLog(const log_entry_t& e)
 #endif
 
 
-Demodulator::Demodulator() : basebandId(-1), basebandPath(-1)
+Demodulator::Demodulator() : basebandId(-1), basebandPath(-1),
+                             noSamples(false)
 {
 
 }
@@ -281,6 +282,7 @@ bool Demodulator::sample(int16_t rawSample, bool invertPhase)
 bool Demodulator::update(const bool invertPhase)
 {
     // Audio path closed, nothing to do
+    noSamples = true;
     if(audioPath_getStatus(basebandPath) != PATH_OPEN)
         return false;
 
@@ -288,6 +290,7 @@ bool Demodulator::update(const bool invertPhase)
     dataBlock_t baseband = inputStream_getData(basebandId);
     if(baseband.data == NULL)
         return false;
+    noSamples = false;
 
     // Process samples
     for(size_t i = 0; i < baseband.len; i++)

@@ -559,6 +559,17 @@ MBE_API int mbe_encodeAmbe2400ParmsShort(mbe_ambe2400_encoder* enc, const short*
  */
 MBE_API int mbe_encodeAmbe3600x2400Frame(const char ambe_d[49], char ambe_fr[4][24]);
 
+/**
+ * @brief OpenRTX: encode a single tone (hz, rounded to 31.25 Hz steps; peak
+ *        amplitude on the 16-bit scale) as a D-STAR AMBE 2400 tone frame,
+ *        with the calling sequence of mbe_encodeAmbe2400Parms(). Built with
+ *        MBE_OPENRTX only, where mbe_encodeAmbe2400Parms() codes every frame
+ *        as speech.
+ * @return 0, or a negative `MBE_STATUS_*` code.
+ */
+MBE_API int mbe_openrtxAmbe2400Tone(mbe_ambe2400_encoder* enc, unsigned hz, float amplitude, char ambe_d[49],
+                                    mbe_parms* cur_mp, const mbe_parms* prev_mp);
+
 /* === D-STAR DV framing === */
 
 /**

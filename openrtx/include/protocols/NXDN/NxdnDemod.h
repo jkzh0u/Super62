@@ -20,7 +20,9 @@ extern "C" {
  * RX audio), cut into 80 ms frames.
  *
  *  1. two samples averaged into one: 24 kHz, 10 samples per symbol
- *  2. root raised cosine filter (alpha 0.2), as DMR's at its own rate
+ *  2. the receive filter of NXDN TS 1-A: root raised cosine (alpha 0.2)
+ *     times the inverse sinc, for transmitters' root raised cosine times
+ *     the sinc
  *  3. synchronisation: the frame sync word (FSW), 10 symbols at the start of
  *     every frame (-3 +1 -3 +3 -3 -3 +3 +3 -1 +3); its best fit gives the
  *     symbol timing, the DC offset and the deviation, and its sign the

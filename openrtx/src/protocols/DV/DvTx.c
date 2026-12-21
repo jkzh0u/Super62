@@ -18,10 +18,14 @@
 const uint8_t dstarTx_silence[9] = { 0x9e, 0x8d, 0x32, 0x88, 0x26,
                                      0x1a, 0x3f, 0x61, 0xe8 };
 
-/* Slow data: 4 blocks of the message, then the header in 9 blocks */
+/*
+ * Slow data, as ircDDBGateway's encoder lays out a message and the header:
+ * 10 blocks of 6 bytes a superframe (frames 1-2, 3-4 ... 19-20 after the
+ * data sync), the message in the first 4 blocks of one superframe, the
+ * header in the first 9 of the next (8 blocks of 0x55 and 5 bytes, then
+ * 0x51 and its last byte), filler ('f') in the rest; then over again.
+ */
 #define TEXT_BLOCKS 4
-#define HEADER_BLOCKS 9 /* 41 bytes, 5 a block */
-#define SD_CYCLE (TEXT_BLOCKS + HEADER_BLOCKS)
 #define SD_FILLER 0x66
 
 static void pad(uint8_t *dst, const char *s, unsigned n)
@@ -74,22 +78,27 @@ unsigned dstarTx_header(struct dstarTxCall *c, uint8_t *bits)
     return n + DSTAR_HEADER_BITS;
 }
 
-/** The next slow data block, 6 bytes */
-static void nextBlock(struct dstarTxCall *c)
+/**
+ * The slow data block of superframe sf, block k (0 to 9), 6 bytes
+ */
+static void nextBlock(struct dstarTxCall *c, unsigned sf, unsigned k)
 {
-    unsigned k = c->block % SD_CYCLE;
-    c->block++;
-    if (k < TEXT_BLOCKS) {
-        c->sd[0] = (uint8_t)(0x40 | k);
-        memcpy(&c->sd[1], &c->text[5 * k], 5);
+    memset(c->sd, SD_FILLER, sizeof(c->sd));
+    if ((sf % 2) == 0) {
+        if (k < TEXT_BLOCKS) {
+            c->sd[0] = (uint8_t)(0x40 | k);
+            memcpy(&c->sd[1], &c->text[5 * k], 5);
+        }
         return;
     }
-    k -= TEXT_BLOCKS;
-    c->sd[0] = 0x55; /* Header, 5 bytes */
-    for (unsigned i = 0; i < 5; i++) {
-        unsigned at = 5 * k + i;
-        c->sd[1 + i] = (at < sizeof(c->header)) ? c->header[at] : SD_FILLER;
-    }
+    unsigned at = 5 * k;
+    if (at >= sizeof(c->header))
+        return;
+    unsigned n = sizeof(c->header) - at;
+    if (n > 5)
+        n = 5;
+    c->sd[0] = (uint8_t)(0x50 | n); /* Header, n bytes */
+    memcpy(&c->sd[1], &c->header[at], n);
 }
 
 void dstarTx_frame(struct dstarTxCall *c, const uint8_t *voice, uint8_t *bits)
@@ -101,6 +110,7 @@ void dstarTx_frame(struct dstarTxCall *c, const uint8_t *voice, uint8_t *bits)
             bits[8 * k + i] = (voice[k] >> i) & 1;
 
     unsigned pos = c->frame % DSTAR_SUPERFRAME;
+    unsigned sf = c->frame / DSTAR_SUPERFRAME;
     c->frame++;
     if (pos == 0) {
         putMsb(&bits[72], DSTAR_DATA_SYNC, 24);
@@ -108,7 +118,7 @@ void dstarTx_frame(struct dstarTxCall *c, const uint8_t *voice, uint8_t *bits)
     }
     unsigned half = (pos - 1) % 2;
     if (half == 0)
-        nextBlock(c);
+        nextBlock(c, sf, (pos - 1) / 2);
     for (unsigned k = 0; k < 3; k++) {
         uint8_t b = c->sd[3 * half + k] ^ dstar_scrambler[k];
         for (unsigned i = 0; i < 8; i++)
@@ -125,54 +135,62 @@ unsigned dstarTx_end(uint8_t *bits)
 
 void gmskMod_init(struct gmskMod *m, float dev)
 {
+    float h[GMSK_MOD_TAPS];
     memset(m, 0, sizeof(*m));
     /* Gaussian, BT 0.5: sigma = sqrt(ln 2) / (2 pi BT) bits */
     const float sigma = 0.8326f / (2.0f * PI_F * 0.5f) * GMSK_MOD_SPS;
     float sum = 0;
     for (int i = 0; i < GMSK_MOD_TAPS; i++) {
         float t = (float)(i - GMSK_MOD_TAPS / 2);
-        m->h[i] = expf(-t * t / (2.0f * sigma * sigma));
-        sum += m->h[i];
+        h[i] = expf(-t * t / (2.0f * sigma * sigma));
+        sum += h[i];
     }
-    for (int i = 0; i < GMSK_MOD_TAPS; i++)
-        m->h[i] /= sum;
-    m->gain = dev;
-    for (int i = 0; i < GMSK_MOD_TAPS - 1; i++)
-        m->hist[i] = (i % (2 * GMSK_MOD_SPS) < GMSK_MOD_SPS) ? 1 : -1;
+    /*
+     * The input is each bit's level held for GMSK_MOD_SPS samples, so the
+     * filter's taps over one bit add up: output sample p of bit k is the
+     * sum over m of w[p][m] times bit k - m's level. Tap i of output
+     * sample p falls on bit k - m with m = ceil((i - p) / SPS).
+     */
+    for (int p = 0; p < GMSK_MOD_SPS; p++)
+        for (int i = 0; i < GMSK_MOD_TAPS; i++) {
+            int m2 = (i - p + GMSK_MOD_SPS - 1) / GMSK_MOD_SPS;
+            if (i < p)
+                m2 = 0;
+            m->w[p][m2] += h[i] / sum * dev;
+        }
+    /* Before the first bit, ones and zeros by turns (as the preamble) */
+    for (int i = 0; i < GMSK_MOD_SPAN - 1; i++)
+        m->hist[i] = (i % 2) ? -1 : 1;
+}
+
+void dstarMod_init(struct gmskMod *m, float perHz)
+{
+    /* Ones up (JARL D-STAR standard, Ap1.5) */
+    gmskMod_init(m, perHz * DSTAR_DEV_HZ);
 }
 
 void gmskMod_bits(struct gmskMod *m, const uint8_t *bits, unsigned n,
                   int16_t *out)
 {
-    const unsigned H = GMSK_MOD_TAPS - 1;
-    unsigned total = n * GMSK_MOD_SPS;
+    /* The levels of bit k - 1 ... k - SPAN + 1, newest first */
+    int8_t *last = m->hist;
 
-    /* Level of input sample j: the history, then the bits held */
-    for (unsigned s = 0; s < total; s++) {
-        float y = 0;
-        for (unsigned i = 0; i < GMSK_MOD_TAPS; i++) {
-            /* Input index s + H - i over history (H) then new samples */
-            unsigned j = s + H - i;
-            int8_t v = (j < H) ? m->hist[j] :
-                                 ((bits[(j - H) / GMSK_MOD_SPS] & 1) ? 1 : -1);
-            y += m->h[i] * (float)v;
+    for (unsigned k = 0; k < n; k++) {
+        float l[GMSK_MOD_SPAN];
+        l[0] = (bits[k] & 1) ? 1.0f : -1.0f;
+        for (unsigned j = 1; j < GMSK_MOD_SPAN; j++)
+            l[j] = (float)last[j - 1];
+        for (unsigned p = 0; p < GMSK_MOD_SPS; p++) {
+            float y = 0;
+            for (unsigned j = 0; j < GMSK_MOD_SPAN; j++)
+                y += m->w[p][j] * l[j];
+            *out++ = (int16_t)(y > 32767.0f  ? 32767 :
+                               y < -32768.0f ? -32768 :
+                                               (int)y);
         }
-        y *= m->gain;
-        out[s] = (int16_t)(y > 32767.0f  ? 32767 :
-                           y < -32768.0f ? -32768 :
-                                           (int)y);
-    }
-
-    /* The last H levels for the next call */
-    for (unsigned k = 0; k < H; k++) {
-        long j = (long)total + (long)k; /* Over history then new */
-        long newIdx = j - (long)H;
-        int8_t v;
-        if (newIdx < 0)
-            v = m->hist[j];
-        else
-            v = (bits[newIdx / GMSK_MOD_SPS] & 1) ? 1 : -1;
-        m->hist[k] = v;
+        for (unsigned j = GMSK_MOD_SPAN - 2; j > 0; j--)
+            last[j] = last[j - 1];
+        last[0] = (int8_t)l[0];
     }
 }
 
@@ -216,6 +234,9 @@ static void headerOrEnd(const struct ysfTxCall *c, uint8_t fi, uint8_t *bits)
     memcpy(d, c->dest, 10);
     memcpy(d + 10, c->src, 10);
     ysf_encodeData20(d, bits);
+    /* CSD2: no downlink or uplink, spaces (as MMDVMHost's YSFControl) */
+    memset(d, ' ', sizeof(d));
+    ysf_encodeData20b(d, bits);
 }
 
 void ysfTx_header(const struct ysfTxCall *c, uint8_t *bits)

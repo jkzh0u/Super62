@@ -574,6 +574,14 @@ ambe2400_encode(mbe_ambe2400_encoder* enc, const float* samples, char ambe_d[49]
     if (status < 0) {
         return status;
     }
+#ifdef MBE_OPENRTX
+    /* OpenRTX: no tone detection, every frame speech, as the AMBE+2 and IMBE
+     * encoders. The tone tracker took about 37% of this encoder's
+     * instructions (callgrind, host), which the C62 does not have to spare;
+     * the roger beep's tones come from mbe_openrtxAmbe2400Tone(). */
+    (void)ambe2400_encode_tone;
+    return ambe2400_encode_voice(enc, &res, ambe_d, cur_mp, prev_mp);
+#endif
     status = ambe2400_encode_tone(enc, ambe_d);
     if (status < 0) {
         return status;
@@ -594,6 +602,17 @@ mbe_encodeAmbe2400Parms(mbe_ambe2400_encoder* enc, const float* samples, char am
         || !mbe_encoder_samples_valid(samples) || !mbe_encoder_history_valid(prev_mp)) {
         return MBE_STATUS_INVALID_ARGUMENT;
     }
+#ifdef MBE_OPENRTX
+    /* OpenRTX: no copy of the analysis state (13 kB) to roll back to: on
+     * the C62 it doubled the stack's top frame and was copied PSRAM to
+     * PSRAM every frame. A failed frame keeps its samples in the analysis
+     * history, as a stream that goes on must; the caller drops its bits. */
+    mbe_parms out = *cur_mp;
+    int status = ambe2400_encode(enc, samples, ambe_d, &out, prev_mp);
+    if (status < 0) {
+        return status;
+    }
+#else
     /* A frame that fails (a history whose model would overflow) leaves no trace. */
     const struct mbe_analysis_state saved = enc->fe.analysis;
     const struct mbe_tone_tracker saved_tones = enc->tones;
@@ -604,6 +623,7 @@ mbe_encodeAmbe2400Parms(mbe_ambe2400_encoder* enc, const float* samples, char am
         enc->tones = saved_tones;
         return status;
     }
+#endif
     *cur_mp = out;
     return 0;
 }
@@ -653,3 +673,31 @@ mbe_encodeAmbe3600x2400Frame(const char ambe_d[49], char ambe_fr[4][24]) {
     ambe_fr[2][10] = (char)ambe_enc_fec(ambe_d, ambe_fr);
     return 0;
 }
+
+#ifdef MBE_OPENRTX
+/* OpenRTX: a single tone as a D-STAR tone frame, for the roger beep, as
+ * mbe_openrtxImbe4400Tone(): hz rounded to the 31.25 Hz steps of the single
+ * tones (IDs 7 to 122), amplitude the peak on the 16-bit scale. The decoder
+ * keeps its prediction history across a tone frame; cur_mp mirrors that. */
+int
+mbe_openrtxAmbe2400Tone(mbe_ambe2400_encoder* enc, unsigned hz, float amplitude, char ambe_d[49], mbe_parms* cur_mp,
+                        const mbe_parms* prev_mp) {
+    if (enc == NULL || ambe_d == NULL || cur_mp == NULL || prev_mp == NULL || cur_mp == prev_mp
+        || !mbe_encoder_history_valid(prev_mp)) {
+        return MBE_STATUS_INVALID_ARGUMENT;
+    }
+    int id = (int)((float)hz / 31.25f + 0.5f);
+    if (id < 7) {
+        id = 7;
+    }
+    if (id > 122) {
+        id = 122;
+    }
+    if (!mbe_encoder_model_valid(prev_mp)) {
+        return MBE_STATUS_INVALID_ARGUMENT;
+    }
+    ambe2400_enc_pack_tone(ambe2400_enc_tone_index(id), ambe2400_enc_tone_volume(amplitude), ambe_d);
+    *cur_mp = *prev_mp;
+    return 0;
+}
+#endif

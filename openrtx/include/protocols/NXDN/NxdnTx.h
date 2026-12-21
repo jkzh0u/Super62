@@ -19,8 +19,11 @@ extern "C" {
  * NXDN48 frames to transmit, as a conventional radio sends a voice call
  * (RDCH, direction inbound): a header frame twice (VCALL in both FACCH1),
  * voice frames in superframes of four (the VCALL spread over their SACCH,
- * four AMBE+2 frames each), then a TX_REL frame. Then the 4FSK modulator:
- * 2400 symbols/s, root raised cosine (roll-off 0.2), to 48 kHz.
+ * four AMBE+2 frames each), then a TX_REL frame. The header and TX_REL
+ * frames carry an IDLE message in their SACCH. Frames checked bit for bit
+ * against MMDVMHost's NXDN coding (tests/unit/nxdn_tx.cpp). Then the 4FSK
+ * modulator: 2400 symbols/s, root raised cosine (roll-off 0.2) times the
+ * sinc of a held symbol (NXDN TS 1-A), to 48 kHz.
  */
 
 #define NXDN_TX_HEADERS 2
@@ -77,6 +80,25 @@ void nxdnTx_endFrame(uint8_t bits[384], const struct nxdnTxCall *c);
  * Four AMBE+2 silence frames, 288 bits, for a voice frame.
  */
 void nxdnTx_silence(uint8_t *vch);
+
+#define NXDN_TX_PAD_BITS 192 /**< A modulator period, 40 ms */
+
+/**
+ * The preamble sent before the first frame, as MMDVM sends it: idle
+ * symbols (+3 +3 -3 -3 repeated), then the 24 bits 0x5775FD just before
+ * the FSW.
+ *
+ * @param bits: NXDN_TX_PAD_BITS bits, one bit per byte.
+ */
+void nxdnTx_preamble(uint8_t bits[NXDN_TX_PAD_BITS]);
+
+/**
+ * Idle symbols (+3 +3 -3 -3 repeated), after the last frame: they push its
+ * last symbols out of the modulator's filter.
+ *
+ * @param bits: NXDN_TX_PAD_BITS bits, one bit per byte.
+ */
+void nxdnTx_idle(uint8_t bits[NXDN_TX_PAD_BITS]);
 
 #define NXDN_MOD_RATE 48000
 #define NXDN_MOD_SPS 20

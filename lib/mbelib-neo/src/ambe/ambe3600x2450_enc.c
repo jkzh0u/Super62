@@ -411,6 +411,17 @@ mbe_encodeAmbe2450Parms(mbe_ambe2450_encoder* enc, const float* samples, char am
         || !mbe_encoder_samples_valid(samples) || !mbe_encoder_history_valid(prev_mp)) {
         return MBE_STATUS_INVALID_ARGUMENT;
     }
+#ifdef MBE_OPENRTX
+    /* OpenRTX: no copy of the analysis state (13 kB) to roll back to: on
+     * the C62 it doubled the stack's top frame and was copied PSRAM to
+     * PSRAM every frame. A failed frame keeps its samples in the analysis
+     * history, as a stream that goes on must; the caller drops its bits. */
+    mbe_parms out = *cur_mp;
+    int status = ambe2450_encode(enc, samples, ambe_d, &out, prev_mp);
+    if (status < 0) {
+        return status;
+    }
+#else
     /* A frame that fails (a history whose model would overflow) leaves no trace. */
     const struct mbe_analysis_state saved = enc->fe.analysis;
     const struct mbe_tone_tracker saved_tones = enc->tones;
@@ -421,6 +432,7 @@ mbe_encodeAmbe2450Parms(mbe_ambe2450_encoder* enc, const float* samples, char am
         enc->tones = saved_tones;
         return status;
     }
+#endif
     *cur_mp = out;
     return status;
 }

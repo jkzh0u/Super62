@@ -38,10 +38,17 @@ extern "C" {
 #define TETRA_HUNT_STEP_HZ 25000u
 /** The raster a carrier is on, Hz */
 #define TETRA_HUNT_RASTER_HZ 6250u
-/** Peaks kept to try, strongest first */
-#define TETRA_HUNT_MAX_CANDIDATES 12
-/** Networks listed (any hunt) */
-#define TETRA_HUNT_MAX_NETS 8
+/** Peaks kept to try, strongest first: around a frequency, and of all
+ * the bands (strong carriers that are not TETRA took all 12 in Toronto,
+ * 2026-12-19: TTC's main carriers were never tried) */
+#define TETRA_HUNT_MAX_CANDIDATES 20
+#define TETRA_HUNT_AROUND_CANDIDATES 12
+/** Cells listed (one network has several) */
+#define TETRA_HUNT_MAX_NETS 12
+/** Frequencies to pass over (they did not lock in a recent hunt) */
+#define TETRA_HUNT_MAX_SKIP 24
+/** A peak this close to one passed over is that one, Hz */
+#define TETRA_HUNT_SKIP_HZ 25000u
 /** Peaks must be at least this strong, dBm */
 #define TETRA_HUNT_MIN_DBM (-100)
 /** ... and this far above the average of the grid, dB */
@@ -50,10 +57,19 @@ extern "C" {
 #define TETRA_HUNT_MIN_SPACING_HZ 50000u
 /** Refinement: this many raster steps either side of a peak */
 #define TETRA_HUNT_REFINE_STEPS 3
-/** A tuned carrier gets this long to lock and name its network, ms */
-#define TETRA_HUNT_TRY_MS 9000
-/** The receiver needs this long after a tune before it can lock, ms */
-#define TETRA_HUNT_SETTLE_MS 2500
+/** A tuned carrier gets this long to lock (on the air: 0.6 to 2.6 s), ms */
+#define TETRA_HUNT_LOCK_MS 3000
+/** No lock there: then 6.25 kHz below and above, this long each, ms. The
+ * peak of a carrier's level is flat over its 25 kHz, and the middle taken
+ * lands a raster step off (423.39375 for 423.38750, 2026-12-19): further
+ * than the demodulator pulls in (2.25 kHz). */
+#define TETRA_HUNT_ALT_LOCK_MS 1800
+/** A carrier's whole time, for the progress, ms */
+#define TETRA_HUNT_CAND_MS (TETRA_HUNT_LOCK_MS + 2 * TETRA_HUNT_ALT_LOCK_MS)
+/** ... and, locked, this long in all to name its network, ms */
+#define TETRA_HUNT_TRY_MS 8000
+/** A lock this soon after a tune is not taken, ms */
+#define TETRA_HUNT_SETTLE_MS 300
 /** Span choices of the AROUND hunt, Hz either side of the centre */
 #define TETRA_HUNT_SPAN_5 5000000u
 #define TETRA_HUNT_SPAN_2 2000000u
@@ -77,11 +93,13 @@ struct tetraHuntStep {
 };
 
 /** A network found: its strongest carrier that locked */
+/** A cell found: its network, location area and main carrier */
 struct tetraHuntNet {
     uint16_t mcc;
     uint16_t mnc;
     uint32_t freq; /**< Hz */
     int16_t rssi;  /**< dBm */
+    uint16_t la;   /**< Location area, 0 unknown */
 };
 
 enum tetraHuntPhase {
@@ -130,11 +148,22 @@ struct tetraHunt {
     uint8_t trying;      /**< Candidate tuned to */
     long long tuned;     /**< When */
     bool tunePending;    /**< The TUNE step has not been handed out */
+    bool sawLock;        /**< The carrier tried has locked */
+    uint8_t alt;         /**< Tried at: 0 the peak, 1 below, 2 above */
+    uint32_t mainHz;     /**< The main carrier the cell tried names, 0 */
+    uint16_t mainLa;     /**< ... and its location area */
+    uint8_t maxCand;     /**< Peaks kept, for the mode */
+    uint32_t skip[TETRA_HUNT_MAX_SKIP]; /**< Passed over */
+    uint8_t nSkip;
+    uint32_t failed[TETRA_HUNT_MAX_CANDIDATES]; /**< Tried, no lock */
+    uint8_t nFailed;
+    long long candStart; /**< When the candidate's first tune was */
+    long long now;       /**< Of the last tick, for the progress */
 
     uint16_t wantMcc;    /**< AROUND: the network wanted, 0 for any */
     uint16_t wantMnc;
     uint32_t found;      /**< AROUND: the carrier that locked, else 0 */
-    struct tetraHuntNet net[TETRA_HUNT_MAX_NETS];
+    struct tetraHuntNet net[TETRA_HUNT_MAX_NETS]; /**< Cells */
     uint8_t nNets;
 };
 
@@ -190,6 +219,40 @@ void tetraHunt_stop(struct tetraHunt *h);
 /** @return true while the hunt runs. */
 bool tetraHunt_active(const struct tetraHunt *h);
 
+/**
+ * The cell locked broadcast its main carrier: found and listed there, not
+ * on the frequency tried (that can be a raster step off, or a secondary
+ * carrier). Cleared at each tune.
+ *
+ * @param h: hunt.
+ * @param hz: the main carrier, Hz.
+ * @param la: its location area, 0 unknown.
+ */
+void tetraHunt_mainCarrier(struct tetraHunt *h, uint32_t hz, uint16_t la);
+
+/**
+ * Frequencies to pass over: they did not lock in a recent hunt
+ * (tetraHunt_failed()), so their places go to weaker peaks.
+ *
+ * @param h: hunt, started (before the first tick).
+ * @param freq: frequencies, Hz.
+ * @param n: how many, at most TETRA_HUNT_MAX_SKIP are kept.
+ */
+void tetraHunt_skip(struct tetraHunt *h, const uint32_t *freq, unsigned n);
+
+/**
+ * A network known without a try: the cell the radio is locked to as the
+ * hunt starts (the sweep may not take its carrier for a peak).
+ *
+ * @param h: hunt, started.
+ * @param mcc, mnc: its network.
+ * @param freq: its main carrier, Hz.
+ * @param rssi: its level, dBm.
+ * @param la: its location area, 0 unknown.
+ */
+void tetraHunt_addNet(struct tetraHunt *h, uint16_t mcc, uint16_t mnc,
+                      uint32_t freq, int rssi, uint16_t la);
+
 /** @return how far the hunt has got, 0 to 100. */
 uint8_t tetraHunt_percent(const struct tetraHunt *h);
 
@@ -201,6 +264,44 @@ uint32_t tetraHunt_found(const struct tetraHunt *h);
 
 /** @return the TETRA frequency band (Hz) f is in, else false. */
 bool tetraHunt_inBands(uint32_t f);
+
+/** Cells the hunts found that are remembered (the finder's History) */
+#define TETRA_HUNT_HISTORY 10
+
+/** A cell a hunt found, remembered */
+struct tetraHuntSeen {
+    long long when; /**< Tick it was last found, ms */
+    uint32_t freq;  /**< Its main carrier, Hz */
+    uint16_t mcc;
+    uint16_t mnc;
+    uint16_t la;    /**< Location area, 0 unknown */
+    int16_t rssi;   /**< dBm */
+};
+
+/** The cells the hunts found, newest first */
+struct tetraHuntHistory {
+    uint8_t n;
+    struct tetraHuntSeen e[TETRA_HUNT_HISTORY];
+};
+
+/**
+ * Remember a cell a hunt found: first in the list. One with the same
+ * network, location area and frequency already there moves up (its level
+ * and time are the new ones); when the list is full the oldest goes.
+ *
+ * @param h: the list, zeroed to start.
+ * @param s: the cell.
+ */
+void tetraHunt_historyAdd(struct tetraHuntHistory *h,
+                          const struct tetraHuntSeen *s);
+
+/**
+ * The country of a mobile country code (ITU-T E.212), for the screen.
+ *
+ * @param mcc: TETRA MCC.
+ * @return a short name ("Canada", "UK"), or NULL if not in the table.
+ */
+const char *tetraHunt_country(uint16_t mcc);
 
 #ifdef __cplusplus
 }

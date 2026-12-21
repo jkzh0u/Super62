@@ -10,6 +10,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include "protocols/TETRA/TetraCalls.h"
+#include "protocols/TETRA/TetraHunt.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -21,10 +22,33 @@ extern "C" {
 #define TETRA_STATUS_MEASURED 6
 /** roamState without cell tracking */
 #define TETRA_STATUS_NO_ROAM 0xff
-/** Networks of the last hunt kept (TetraHunt.h) */
-#define TETRA_STATUS_NETS 8
+/** Cells of the last hunt kept (TetraHunt.h) */
+#define TETRA_STATUS_NETS 12
 /** huntPercent when no hunt runs */
 #define TETRA_STATUS_NO_HUNT 0xff
+
+/** How the last hunt ended (tetraStatusHunt.result) */
+enum tetraStatusHuntResult {
+    TETRA_STATUS_HUNT_NONE,    /**< None yet, or one runs */
+    TETRA_STATUS_HUNT_CELL,    /**< Found a cell, stays on it */
+    TETRA_STATUS_HUNT_NETS,    /**< Listed networks, on the strongest */
+    TETRA_STATUS_HUNT_NOTHING, /**< Nothing found, back where it began */
+    TETRA_STATUS_HUNT_STOPPED, /**< Stopped, back where it began */
+};
+
+/** What a hunt is doing, and how the last one ended, for its screen */
+struct tetraStatusHunt {
+    uint8_t phase;       /**< enum tetraHuntPhase (TetraHunt.h) */
+    uint8_t tryIndex;    /**< Trying: the carrier tuned, from 0 */
+    uint8_t tries;       /**< Carriers to try: the peaks found */
+    uint32_t hz;         /**< Measured or tuned now */
+    uint32_t lo, hi;     /**< The span swept, Hz */
+    uint8_t result;      /**< enum tetraStatusHuntResult */
+    uint32_t resultHz;   /**< Where it ended */
+    uint16_t resultMcc;  /**< The network there, 0 unknown */
+    uint16_t resultMnc;
+    uint8_t resultNets;  /**< Networks listed */
+};
 
 /** A neighbour cell broadcast by the serving cell */
 struct tetraStatusNeighbour {
@@ -36,11 +60,13 @@ struct tetraStatusNeighbour {
 };
 
 /** A network found by the hunt, strongest first */
+/** A cell a hunt found */
 struct tetraStatusNet {
     uint16_t mcc;
     uint16_t mnc;
-    uint32_t freq; /**< Carrier that locked, Hz */
+    uint32_t freq; /**< Its main carrier (else the one that locked), Hz */
     int16_t rssi;  /**< dBm */
+    uint16_t la;   /**< Location area, 0 unknown */
 };
 
 /** A carrier measured by cell tracking */
@@ -117,9 +143,10 @@ struct tetraStatus {
     uint8_t huntPercent; /**< Hunt for a cell, 0 to 100, TETRA_STATUS_NO_HUNT
                               when none runs */
     bool huntAny;        /**< ... for any network (else around a frequency) */
-    uint8_t nNets;       /**< Networks of the last hunt */
+    uint8_t nNets;       /**< Cells of the last hunt */
     struct tetraStatusNet net[TETRA_STATUS_NETS];
     long long netsTime;  /**< Tick the list was made */
+    struct tetraStatusHunt hunt; /**< The hunt's steps and result */
 };
 
 /**
@@ -298,12 +325,67 @@ uint8_t tetraStatus_netRequests(void);
 uint8_t tetraStatus_netRequested(void);
 
 /**
+ * Ask the receiver to stop the hunt running (none running: nothing).
+ * Called by the UI.
+ */
+void tetraStatus_requestHuntStop(void);
+
+/** @return a number that changes with every request to stop a hunt. */
+uint8_t tetraStatus_huntStopRequests(void);
+
+/**
+ * Ask the receiver to go to a cell found before (the finder's History),
+ * as to a network of the hunt's list. Called by the UI.
+ *
+ * @param hz: its main carrier.
+ */
+void tetraStatus_requestCell(uint32_t hz);
+
+/** @return a number that changes with every request of a cell. */
+uint8_t tetraStatus_cellRequests(void);
+
+/** @return the frequency of the last cell requested, Hz. */
+uint32_t tetraStatus_cellRequested(void);
+
+/**
+ * The cells the hunts found since power on (each list handed to
+ * tetraStatus_setNets goes in), newest first.
+ *
+ * @param out: TETRA_HUNT_HISTORY places.
+ * @return how many there are.
+ */
+unsigned tetraStatus_history(struct tetraHuntSeen *out);
+
+/**
  * The progress of a hunt, for the UI.
  *
  * @param percent: 0 to 100, or TETRA_STATUS_NO_HUNT when it ended.
  * @param any: for any network.
  */
 void tetraStatus_setHunt(uint8_t percent, bool any);
+
+/**
+ * What a hunt is doing, for its screen.
+ *
+ * @param phase: enum tetraHuntPhase.
+ * @param tryIndex: trying: the carrier tuned, from 0.
+ * @param tries: carriers to try.
+ * @param hz: measured or tuned now.
+ * @param lo, hi: the span swept, Hz.
+ */
+void tetraStatus_setHuntStep(uint8_t phase, uint8_t tryIndex, uint8_t tries,
+                             uint32_t hz, uint32_t lo, uint32_t hi);
+
+/**
+ * How a hunt ended (TETRA_STATUS_HUNT_NONE as it starts).
+ *
+ * @param result: enum tetraStatusHuntResult.
+ * @param hz: where it ended.
+ * @param mcc, mnc: the network there, 0 unknown.
+ * @param nets: networks listed.
+ */
+void tetraStatus_setHuntResult(uint8_t result, uint32_t hz, uint16_t mcc,
+                               uint16_t mnc, uint8_t nets);
 
 /**
  * The networks a hunt found.

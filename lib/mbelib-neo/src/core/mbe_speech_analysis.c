@@ -890,6 +890,50 @@ noise_bands(const struct mbe_analysis_state* s, struct mbe_analysis_result* r) {
  * E at the tracked pitch candidate on the history high-passed at 100 Hz
  * (gate_buf), for the noise estimator; w is reused as scratch.
  */
+#ifdef MBE_OPENRTX
+/*
+ * OpenRTX: the gate's E at one candidate needs r(t) at its own few lags only
+ * (at most 15 of the 152), each summed directly, rather than the whole
+ * autocorrelation by two 512-point FFTs: about half the analysis's FFT work
+ * and the encoder's largest share of data cache misses (cachegrind, a 16 kB
+ * cache as the C62's in front of PSRAM). The sums round differently from the
+ * FFT's: E moves in its last bits, and a frame at the gate's threshold can
+ * flip; the coded bits barely change (measured, docs/c62/notes/dmr.md).
+ */
+static int
+gate_error(const struct mbe_analysis_tables* t, const struct mbe_analysis_state* s, mbe_acf_plan* acf,
+           struct pitch_work* w, int index, float* error) {
+    (void)acf;
+    const int span = (2 * MBE_ANALYSIS_PITCH_HALF) + 1;
+    const float* buf = s->gate_buf;
+    float energy = 0.0f;
+    for (int j = 0; j < span; ++j) {
+        const float* x = buf + SAMPLE_CENTRE - MBE_ANALYSIS_PITCH_HALF + j; /* sample j - 150 */
+        float acc = 0.0f;
+        for (int k = -MBE_ANALYSIS_LPF_HALF; k <= MBE_ANALYSIS_LPF_HALF; ++k) {
+            acc += x[-k] * t->lpf[k + MBE_ANALYSIS_LPF_HALF]; /* eq (9) */
+        }
+        float wi2 = t->w_i[j] * t->w_i[j];
+        w->u[j] = acc * wi2;
+        energy += acc * acc * wi2;
+    }
+    const int harmonics = PITCH_SPAN_GRID / (PITCH_MIN_GRID + index);
+    /* r(0), then each tap's pair of lags as pitch_error_group() reads them */
+    for (int n = 0; n <= harmonics; ++n) {
+        const int base = (n * (PITCH_MIN_GRID + index)) / PITCH_GRID;
+        for (int lag = base; lag <= base + 1 && lag <= MBE_ANALYSIS_PITCH_HALF + 1; ++lag) {
+            float sum = 0.0f;
+            for (int j = 0; j + lag < span; ++j) {
+                sum += w->u[j] * w->u[j + lag];
+            }
+            w->r[lag] = sum;
+        }
+    }
+    pitch_error_group(t, w, energy, index, index + 1, harmonics);
+    *error = w->error[index];
+    return 0;
+}
+#else
 static int
 gate_error(const struct mbe_analysis_tables* t, const struct mbe_analysis_state* s, mbe_acf_plan* acf,
            struct pitch_work* w, int index, float* error) {
@@ -902,6 +946,7 @@ gate_error(const struct mbe_analysis_tables* t, const struct mbe_analysis_state*
     *error = w->error[index];
     return 0;
 }
+#endif
 
 int
 mbe_analysis_frame(const struct mbe_analysis_tables* tables, struct mbe_analysis_state* state, mbe_fft_plan* fft,

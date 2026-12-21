@@ -95,6 +95,12 @@ static unsigned dch72Pos(unsigned k)
     return PAYLOAD_AT + (k / 72) * BLOCK_BITS + k % 72;
 }
 
+/* The second 72 bit data channel: the other half of each block */
+static unsigned dch72bPos(unsigned k)
+{
+    return dch72Pos(k) + 72;
+}
+
 /** Viterbi over `steps` pairs; nbits bytes' worth of bits out */
 static bool convRead(const uint8_t *bits, chanPos pos, unsigned rows,
                      unsigned steps, uint8_t *bytes, unsigned nbytes)
@@ -223,6 +229,15 @@ void ysf_encodeData20(const uint8_t data[20], uint8_t *bits)
         b[i] = data[i] ^ whitening[i];
     crcAdd(b, 22);
     convWrite(b, 22, bits, dch72Pos, 9, 180);
+}
+
+void ysf_encodeData20b(const uint8_t data[20], uint8_t *bits)
+{
+    uint8_t b[22];
+    for (int i = 0; i < 20; i++)
+        b[i] = data[i] ^ whitening[i];
+    crcAdd(b, 22);
+    convWrite(b, 22, bits, dch72bPos, 9, 180);
 }
 
 /* Voice channel bit i (of 104) is block bit 40 + vchPos(i) */

@@ -96,6 +96,16 @@ public:
      */
     bool isLocked();
 
+    /**
+     * @return true if the last update() got no samples: the baseband path
+     * is closed or the input stream failed. update() then returns at once,
+     * and the caller must wait before calling it again.
+     */
+    bool starved() const
+    {
+        return noSamples;
+    }
+
 private:
 
     /**
@@ -188,6 +198,7 @@ private:
     std::unique_ptr<frame_t >      demodFrame;      ///< Frame being demodulated.
     std::unique_ptr<frame_t >      readyFrame;      ///< Fully demodulated frame to be returned.
     bool                           newFrame;        ///< A new frame has been fully decoded.
+    bool                           noSamples;       ///< The last update() got no samples.
     bool                           resetClockRec;   ///< Clock recovery reset request.
     bool                           updateSampPoint; ///< Sampling point update pending.
     uint16_t                       frameIndex;      ///< Index for filling the raw frame.

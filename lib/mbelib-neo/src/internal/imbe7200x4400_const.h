@@ -48,17 +48,24 @@ MBE_DIAG_IGN_MISSING_BRACES
 /*
  * Quantizer step size for higher order DCT coefficients
  */
-static const float quantstep[11] = {1.2, 0.85, 0.65, 0.40, 0.28, 0.15, 0.08, 0.04, 0.02, 0.01};
+/*
+ * One copy of these tables in flash: imbe7200x4400.c defines them
+ * (MBE_IMBE4400_TABLES_HERE before this header), every other file includes
+ * the extern declarations below. As static tables each file had its own
+ * copy (2026-12-20: 64 kB of the firmware were duplicates).
+ */
+#ifdef MBE_IMBE4400_TABLES_HERE
+const float quantstep[11] = {1.2, 0.85, 0.65, 0.40, 0.28, 0.15, 0.08, 0.04, 0.02, 0.01};
 
 /*
  * Standard Dev. for higer order DCT coefficients
  */
-static const float standdev[9] = {0.307, 0.241, 0.207, 0.190, 0.179, 0.173, 0.165, 0.170, 0.170};
+const float standdev[9] = {0.307, 0.241, 0.207, 0.190, 0.179, 0.173, 0.165, 0.170, 0.170};
 
 /*
  *
  */
-static const float B2[64] = {-2.842205, -2.694235, -2.558260, -2.382850, -2.221042, -2.095574, -1.980845, -1.836058,
+const float B2[64] = {-2.842205, -2.694235, -2.558260, -2.382850, -2.221042, -2.095574, -1.980845, -1.836058,
                              -1.645556, -1.417658, -1.261301, -1.125631, -0.958207, -0.781591, -0.555837, -0.346976,
                              -0.147249, 0.027755,  0.211495,  0.388380,  0.552873,  0.737223,  0.932197,  1.139032,
                              1.320955,  1.483433,  1.648297,  1.801447,  1.942731,  2.118613,  2.321486,  2.504443,
@@ -70,7 +77,7 @@ static const float B2[64] = {-2.842205, -2.694235, -2.558260, -2.382850, -2.2210
 /*
  * bit allocation and step size for transformed gain vector
  */
-static const float ba[48][5][2] = {
+const float ba[48][5][2] = {
 
     // L=9
     10, 0.003100, 9, 0.004020, 9, 0.003360, 9, 0.002900, 9, 0.002640,
@@ -172,7 +179,7 @@ static const float ba[48][5][2] = {
 /*
  * Bit allocation for higher Order DCT Coefficients
  */
-static const int hoba[48][50] = {
+const int hoba[48][50] = {
     // L=9
     {9, 8, 7, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
      0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0},
@@ -324,7 +331,7 @@ static const int hoba[48][50] = {
  */
 
 // L=9
-static const int bo[48][79][2] = {
+const int bo[48][79][2] = {
     2, 5, 2, 4, 2, 3, 3, 9, 3, 8, 4, 8, 5, 8, 6, 8, 7, 8, 8, 8, 3, 7, 4, 7, 5, 7, 6, 7, 7, 7, 8, 7, 9, 7, 3, 6, 4, 6, 5,
     6, 6, 6, 7, 6, 8, 6, 9, 6, 10, 6, 3, 5, 4, 5, 5, 5, 6, 5, 7, 5, 8, 5, 9, 5, 10, 5, 3, 4, 4, 4, 5, 4, 6, 4, 7, 4, 8,
     4, 9, 4, 10, 4, 3, 3, 1, 2, 1, 1, 1, 0, 2, 2, 2, 1, 4, 3, 5, 3, 6, 3, 7, 3, 8, 3, 9, 3, 10, 3, 3, 2, 4, 2, 5, 2, 6,
@@ -663,7 +670,7 @@ static const int bo[48][79][2] = {
 /*
  * log magnitude residual block lengths
  */
-static const int ImbeJi[48][6] = {
+const int ImbeJi[48][6] = {
     {1, 1, 1, 2, 2, 2}, {1, 1, 2, 2, 2, 2},  {1, 2, 2, 2, 2, 2},  {2, 2, 2, 2, 2, 2}, {2, 2, 2, 2, 2, 3},
     {2, 2, 2, 2, 3, 3}, {2, 2, 2, 3, 3, 3},  {2, 2, 3, 3, 3, 3},  {2, 3, 3, 3, 3, 3}, {3, 3, 3, 3, 3, 3},
     {3, 3, 3, 3, 3, 4}, {3, 3, 3, 3, 4, 4},  {3, 3, 3, 4, 4, 4},  {3, 3, 4, 4, 4, 4}, {3, 4, 4, 4, 4, 4},
@@ -674,6 +681,16 @@ static const int ImbeJi[48][6] = {
     {7, 7, 7, 7, 8, 8}, {7, 7, 7, 8, 8, 8},  {7, 7, 8, 8, 8, 8},  {7, 8, 8, 8, 8, 8}, {8, 8, 8, 8, 8, 8},
     {8, 8, 8, 8, 8, 9}, {8, 8, 8, 8, 9, 9},  {8, 8, 8, 9, 9, 9},  {8, 8, 9, 9, 9, 9}, {8, 9, 9, 9, 9, 9},
     {9, 9, 9, 9, 9, 9}, {9, 9, 9, 9, 9, 10}, {9, 9, 9, 9, 10, 10}};
+#else
+/* The tables, defined once in imbe7200x4400.c (MBE_IMBE4400_TABLES_HERE) */
+extern const float quantstep[11];
+extern const float standdev[9];
+extern const float B2[64];
+extern const float ba[48][5][2];
+extern const int hoba[48][50];
+extern const int bo[48][79][2];
+extern const int ImbeJi[48][6];
+#endif /* MBE_IMBE4400_TABLES_HERE */
 
 MBE_DIAG_POP
 

@@ -154,6 +154,8 @@ bool dmrStatus_onEvent(const struct dmrEvent *ev, long long now)
             status.sync = ev->u.lock.sync;
             if (!status.locked)
                 status.ccKnown = false;
+            if (status.sync != DMR_SYNC_BS)
+                status.tier3 = false;
             break;
 
         case DMR_EV_CALL: {
@@ -242,6 +244,12 @@ bool dmrStatus_onEvent(const struct dmrEvent *ev, long long now)
             status.lastData = now;
             status.lastDataType = ev->u.data.dataType;
             status.lastDataSlot = ev->u.data.slot;
+            /* The Tier III control channel's own broadcasts (ETSI TS 102
+             * 361-4: C_ALOHA 0x19, C_BCAST 0x28), not a manufacturer's */
+            if (ev->u.data.dataType == DMR_DT_CSBK && ev->u.data.crcOk
+                && ev->u.data.fid == 0
+                && (ev->u.data.csbko == 0x19 || ev->u.data.csbko == 0x28))
+                status.tier3 = true;
             break;
     }
     pthread_mutex_unlock(&statusMutex);

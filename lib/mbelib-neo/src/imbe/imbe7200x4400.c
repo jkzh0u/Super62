@@ -19,6 +19,7 @@
 #include <string.h>
 
 #include "imbe4400_internal.h"
+#define MBE_IMBE4400_TABLES_HERE /* this file holds the tables */
 #include "imbe7200x4400_const.h"
 #include "mbe_adaptive.h"
 #include "mbe_bitpack.h"

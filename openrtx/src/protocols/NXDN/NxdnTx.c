@@ -44,14 +44,16 @@ static void sacch(uint8_t structure, uint8_t ran, const uint8_t *msg,
     }
 }
 
-/** A frame with a message in both FACCH1 */
+/** A frame with a message in both FACCH1, an IDLE message in its SACCH (as
+ * MMDVMHost sends them) */
 static void facchFrame(uint8_t bits[384], uint8_t ran, const uint8_t msg[10])
 {
+    static const uint8_t idle[3] = { NXDN_MSG_IDLE, 0, 0 };
     uint8_t s[4];
     memset(bits, 0, 384);
     nxdn_putFsw(bits);
     nxdn_putLich(bits, LICH_HEADER);
-    sacch(NXDN_SR_SINGLE, ran, NULL, 0, s);
+    sacch(NXDN_SR_SINGLE, ran, idle, 0, s);
     nxdn_putSacch(bits, s);
     nxdn_putFacch1(bits, NXDN_PAYLOAD_AT, msg);
     nxdn_putFacch1(bits, NXDN_PAYLOAD_AT + NXDN_FACCH1_BITS, msg);
@@ -97,6 +99,27 @@ void nxdnTx_silence(uint8_t *vch)
         memcpy(&vch[i * NXDN_VCH_BITS], three, NXDN_VCH_BITS);
 }
 
+/** Bytes of dibits into bits, one per byte */
+static void putBytes(uint8_t *bits, const uint8_t *bytes, unsigned n)
+{
+    for (unsigned i = 0; i < 8 * n; i++)
+        bits[i] = (uint8_t)((bytes[i / 8] >> (7 - i % 8)) & 1);
+}
+
+void nxdnTx_idle(uint8_t bits[NXDN_TX_PAD_BITS])
+{
+    static const uint8_t idle = 0x5F; /* +3 +3 -3 -3 */
+    for (unsigned i = 0; i < NXDN_TX_PAD_BITS / 8; i++)
+        putBytes(&bits[8 * i], &idle, 1);
+}
+
+void nxdnTx_preamble(uint8_t bits[NXDN_TX_PAD_BITS])
+{
+    static const uint8_t preamble[3] = { 0x57, 0x75, 0xFD };
+    nxdnTx_idle(bits);
+    putBytes(&bits[NXDN_TX_PAD_BITS - 24], preamble, 3);
+}
+
 #define PI_F 3.14159265f
 #define ALPHA 0.2f
 
@@ -115,16 +138,36 @@ static float rrc(float t)
          / (PI_F * t * (1.0f - (4.0f * a * t) * (4.0f * a * t)));
 }
 
+/*
+ * The transmit pulse (NXDN TS 1-A 3.4): the root raised cosine H(f) times
+ * P(f) = sin(pi f T) / (pi f T), the spectrum of a symbol held for its
+ * period; in time, the root raised cosine averaged over one symbol. The
+ * receivers take it through H(f) times the inverse sinc (MMDVM, dsd-neo):
+ * together a raised cosine, no intersymbol interference. Without P(f),
+ * their inverse sinc lifts the band edge by up to 6 dB.
+ */
+#define PULSE_STEPS 32
+
+static float pulse(float t)
+{
+    float sum = 0;
+    for (int k = 0; k < PULSE_STEPS; k++)
+        sum += rrc(t - 0.5f + ((float)k + 0.5f) / PULSE_STEPS);
+    return sum / PULSE_STEPS;
+}
+
 void nxdnMod_init(struct nxdnMod *m, float outer)
 {
     memset(m, 0, sizeof(*m));
+    /* A sustained symbol's deviation: its mean over a symbol, what any
+     * receive filter passes (the pulse is not Nyquist: its samples a
+     * symbol apart sum to about 2% more) */
     float dc = 0;
     for (int i = 0; i < NXDN_MOD_TAPS; i++) {
-        m->h[i] = rrc((float)(i - NXDN_MOD_TAPS / 2) / NXDN_MOD_SPS);
-        if (i % NXDN_MOD_SPS == 0)
-            dc += m->h[i];
+        m->h[i] = pulse((float)(i - NXDN_MOD_TAPS / 2) / NXDN_MOD_SPS);
+        dc += m->h[i];
     }
-    m->gain = outer / (3.0f * dc);
+    m->gain = outer / (3.0f * dc / NXDN_MOD_SPS);
 }
 
 /** A dibit to its symbol: 01 +3, 00 +1, 10 -1, 11 -3 */

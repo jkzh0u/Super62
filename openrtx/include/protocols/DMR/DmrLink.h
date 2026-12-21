@@ -115,6 +115,7 @@ struct dmrEvent {
             uint8_t colourCode;
             uint8_t dataType;
             uint8_t csbko; /**< CSBK opcode, for DMR_DT_CSBK */
+            uint8_t fid;   /**< Its feature set ID: 0 standard */
             bool crcOk;    /**< CSBK CRC passed */
         } data;
         struct {

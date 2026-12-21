@@ -58,6 +58,8 @@ void tetraHunt_start(struct tetraHunt *h, enum tetraHuntMode mode,
 {
     memset(h, 0, sizeof(*h));
     h->mode = mode;
+    h->maxCand = (mode == TETRA_HUNT_AROUND) ? TETRA_HUNT_AROUND_CANDIDATES
+                                             : TETRA_HUNT_MAX_CANDIDATES;
     h->wantMcc = wantMcc;
     h->wantMnc = wantMnc;
 
@@ -87,6 +89,21 @@ void tetraHunt_stop(struct tetraHunt *h)
     h->phase = TETRA_HUNT_IDLE;
 }
 
+void tetraHunt_mainCarrier(struct tetraHunt *h, uint32_t hz, uint16_t la)
+{
+    h->mainHz = hz;
+    h->mainLa = la;
+}
+
+void tetraHunt_skip(struct tetraHunt *h, const uint32_t *freq, unsigned n)
+{
+    if (n > TETRA_HUNT_MAX_SKIP)
+        n = TETRA_HUNT_MAX_SKIP;
+    for (unsigned i = 0; i < n; i++)
+        h->skip[i] = freq[i];
+    h->nSkip = (uint8_t)n;
+}
+
 bool tetraHunt_active(const struct tetraHunt *h)
 {
     return h->phase != TETRA_HUNT_IDLE && h->phase != TETRA_HUNT_FINISHED;
@@ -106,8 +123,19 @@ uint8_t tetraHunt_percent(const struct tetraHunt *h)
         case TETRA_HUNT_REFINE:
             return (uint8_t)(70 + 10 * h->refining
                                   / (h->nCand ? h->nCand : 1));
-        case TETRA_HUNT_TRY:
-            return (uint8_t)(80 + 20 * h->trying / (h->nCand ? h->nCand : 1));
+        case TETRA_HUNT_TRY: {
+            /* Each try in time, so that it moves while one waits */
+            long long t = (h->tunePending && h->alt == 0)
+                        ? 0 : h->now - h->candStart;
+            if (t < 0)
+                t = 0;
+            if (t > TETRA_HUNT_CAND_MS)
+                t = TETRA_HUNT_CAND_MS;
+            long long done = (long long)h->trying * TETRA_HUNT_CAND_MS + t;
+            long long all = (long long)(h->nCand ? h->nCand : 1)
+                          * TETRA_HUNT_CAND_MS;
+            return (uint8_t)(80 + 19 * done / all);
+        }
         case TETRA_HUNT_FINISHED:
             return 100;
         default:
@@ -122,6 +150,12 @@ static void addCandidate(struct tetraHunt *h, uint32_t freq, int rssi)
 {
     if (rssi < TETRA_HUNT_MIN_DBM)
         return;
+    for (unsigned i = 0; i < h->nSkip; i++) {
+        uint32_t d = (freq > h->skip[i]) ? freq - h->skip[i]
+                                         : h->skip[i] - freq;
+        if (d < TETRA_HUNT_SKIP_HZ)
+            return;
+    }
 
     /* Next to one already kept: the stronger of the two */
     for (unsigned i = 0; i < h->nCand; i++) {
@@ -136,7 +170,7 @@ static void addCandidate(struct tetraHunt *h, uint32_t freq, int rssi)
         }
     }
 
-    if (h->nCand < TETRA_HUNT_MAX_CANDIDATES) {
+    if (h->nCand < h->maxCand) {
         h->cand[h->nCand].freq = freq;
         h->cand[h->nCand].rssi = (int16_t)rssi;
         h->nCand++;
@@ -262,11 +296,13 @@ static void sortCandidates(struct tetraHunt *h)
 
 /* ---- trying ---- */
 
+/** A cell heard: once per network and location area, its strongest */
 static void recordNet(struct tetraHunt *h, uint16_t mcc, uint16_t mnc,
-                      uint32_t freq, int rssi)
+                      uint32_t freq, int rssi, uint16_t la)
 {
     for (unsigned i = 0; i < h->nNets; i++) {
-        if (h->net[i].mcc == mcc && h->net[i].mnc == mnc) {
+        if (h->net[i].mcc == mcc && h->net[i].mnc == mnc
+            && h->net[i].la == la) {
             if (rssi > h->net[i].rssi) {
                 h->net[i].freq = freq;
                 h->net[i].rssi = (int16_t)rssi;
@@ -280,7 +316,14 @@ static void recordNet(struct tetraHunt *h, uint16_t mcc, uint16_t mnc,
     h->net[h->nNets].mnc = mnc;
     h->net[h->nNets].freq = freq;
     h->net[h->nNets].rssi = (int16_t)rssi;
+    h->net[h->nNets].la = la;
     h->nNets++;
+}
+
+void tetraHunt_addNet(struct tetraHunt *h, uint16_t mcc, uint16_t mnc,
+                      uint32_t freq, int rssi, uint16_t la)
+{
+    recordNet(h, mcc, mnc, freq, rssi, la);
 }
 
 static void sortNets(struct tetraHunt *h)
@@ -296,10 +339,22 @@ static void sortNets(struct tetraHunt *h)
     }
 }
 
+/** Where the candidate is tried now: its peak, or a raster step aside */
+static uint32_t tryFreq(const struct tetraHunt *h)
+{
+    uint32_t f = h->cand[h->trying].freq;
+    if (h->alt == 1)
+        return f - TETRA_HUNT_RASTER_HZ;
+    if (h->alt == 2)
+        return f + TETRA_HUNT_RASTER_HZ;
+    return f;
+}
+
 static struct tetraHuntStep nextCandidate(struct tetraHunt *h)
 {
     struct tetraHuntStep s = { TETRA_HUNT_NONE, 0 };
 
+    h->alt = 0;
     h->trying++;
     if (h->trying >= h->nCand) {
         sortNets(h);
@@ -317,6 +372,7 @@ struct tetraHuntStep tetraHunt_tick(struct tetraHunt *h, long long now,
 {
     struct tetraHuntStep s = { TETRA_HUNT_NONE, 0 };
 
+    h->now = now;
     switch (h->phase) {
         case TETRA_HUNT_SWEEP:
             while (h->range < h->nRanges && h->next > h->hi[h->range]) {
@@ -340,6 +396,7 @@ struct tetraHuntStep tetraHunt_tick(struct tetraHunt *h, long long now,
                 sortCandidates(h);
                 h->phase = TETRA_HUNT_TRY;
                 h->trying = 0;
+                h->alt = 0;
                 h->tunePending = true;
                 return s;
             }
@@ -353,22 +410,45 @@ struct tetraHuntStep tetraHunt_tick(struct tetraHunt *h, long long now,
             if (h->tunePending) {
                 h->tunePending = false;
                 h->tuned = now;
+                if (h->alt == 0)
+                    h->candStart = now;
+                h->sawLock = false;
+                h->mainHz = 0;
+                h->mainLa = 0;
                 s.action = TETRA_HUNT_TUNE;
-                s.freq = h->cand[h->trying].freq;
+                s.freq = tryFreq(h);
                 return s;
             }
             long long since = now - h->tuned;
+            if (since >= TETRA_HUNT_SETTLE_MS && locked)
+                h->sawLock = true;
             if (since >= TETRA_HUNT_SETTLE_MS && locked && cell) {
-                recordNet(h, mcc, mnc, h->cand[h->trying].freq, rssi);
+                uint32_t at = h->mainHz ? h->mainHz : tryFreq(h);
+                recordNet(h, mcc, mnc, at, rssi, h->mainHz ? h->mainLa : 0);
                 if (h->mode == TETRA_HUNT_AROUND
                     && (h->wantMcc == 0
                         || (mcc == h->wantMcc && mnc == h->wantMnc))) {
-                    h->found = h->cand[h->trying].freq;
+                    h->found = at;
                     sortNets(h);
                     h->phase = TETRA_HUNT_FINISHED;
                     s.action = TETRA_HUNT_DONE;
                     return s;
                 }
+                return nextCandidate(h);
+            }
+            /* No lock soon: a raster step either side, then not a TETRA
+             * carrier */
+            long long lockMs = h->alt ? TETRA_HUNT_ALT_LOCK_MS
+                                      : TETRA_HUNT_LOCK_MS;
+            if (!h->sawLock && since >= lockMs) {
+                if (h->alt < 2) {
+                    h->alt++;
+                    h->tunePending = true;
+                    return s;
+                }
+                /* Not TETRA: passed over in the next hunts */
+                if (h->nFailed < TETRA_HUNT_MAX_CANDIDATES)
+                    h->failed[h->nFailed++] = h->cand[h->trying].freq;
                 return nextCandidate(h);
             }
             if (since >= TETRA_HUNT_TRY_MS)
@@ -400,4 +480,77 @@ void tetraHunt_probed(struct tetraHunt *h, uint32_t freq, int rssi)
             h->refinePoint = 0;
         }
     }
+}
+
+void tetraHunt_historyAdd(struct tetraHuntHistory *h,
+                          const struct tetraHuntSeen *s)
+{
+    /* The same cell: taken out, to go in first */
+    unsigned n = h->n;
+    for (unsigned i = 0; i < n; i++) {
+        const struct tetraHuntSeen *e = &h->e[i];
+        if (e->mcc == s->mcc && e->mnc == s->mnc && e->la == s->la
+            && e->freq == s->freq) {
+            memmove(&h->e[i], &h->e[i + 1], (n - i - 1) * sizeof(h->e[0]));
+            n--;
+            break;
+        }
+    }
+    if (n >= TETRA_HUNT_HISTORY)
+        n = TETRA_HUNT_HISTORY - 1;
+    memmove(&h->e[1], &h->e[0], n * sizeof(h->e[0]));
+    h->e[0] = *s;
+    h->n = (uint8_t)(n + 1);
+}
+
+/*
+ * Countries of the mobile country codes (ITU-T E.212): the ones with TETRA
+ * networks, and their neighbours. A code and the ones after it (UK 234-235).
+ */
+static const struct {
+    uint16_t mcc;
+    uint8_t more; /* Codes after mcc of the same country */
+    char name[12];
+} countries[] = {
+    { 202, 0, "Greece" },      { 204, 0, "Netherlands" },
+    { 206, 0, "Belgium" },     { 208, 0, "France" },
+    { 214, 0, "Spain" },       { 216, 0, "Hungary" },
+    { 219, 0, "Croatia" },     { 220, 0, "Serbia" },
+    { 222, 0, "Italy" },       { 226, 0, "Romania" },
+    { 228, 0, "Switzerland" }, { 230, 0, "Czechia" },
+    { 231, 0, "Slovakia" },    { 232, 0, "Austria" },
+    { 234, 1, "UK" },          { 238, 0, "Denmark" },
+    { 240, 0, "Sweden" },      { 242, 0, "Norway" },
+    { 244, 0, "Finland" },     { 246, 0, "Lithuania" },
+    { 247, 0, "Latvia" },      { 248, 0, "Estonia" },
+    { 250, 0, "Russia" },      { 255, 0, "Ukraine" },
+    { 257, 0, "Belarus" },     { 260, 0, "Poland" },
+    { 262, 0, "Germany" },     { 268, 0, "Portugal" },
+    { 270, 0, "Luxembourg" },  { 272, 0, "Ireland" },
+    { 274, 0, "Iceland" },     { 278, 0, "Malta" },
+    { 280, 0, "Cyprus" },      { 284, 0, "Bulgaria" },
+    { 286, 0, "Turkey" },      { 293, 0, "Slovenia" },
+    { 302, 0, "Canada" },      { 310, 6, "USA" },
+    { 334, 0, "Mexico" },      { 404, 1, "India" },
+    { 420, 0, "S. Arabia" },   { 424, 0, "UAE" },
+    { 425, 0, "Israel" },      { 427, 0, "Qatar" },
+    { 440, 1, "Japan" },       { 450, 0, "S. Korea" },
+    { 454, 0, "Hong Kong" },   { 460, 0, "China" },
+    { 466, 0, "Taiwan" },      { 502, 0, "Malaysia" },
+    { 505, 0, "Australia" },   { 510, 0, "Indonesia" },
+    { 515, 0, "Philippines" }, { 520, 0, "Thailand" },
+    { 525, 0, "Singapore" },   { 530, 0, "N. Zealand" },
+    { 602, 0, "Egypt" },       { 655, 0, "S. Africa" },
+    { 722, 0, "Argentina" },   { 724, 0, "Brazil" },
+    { 730, 0, "Chile" },       { 732, 0, "Colombia" },
+};
+
+const char *tetraHunt_country(uint16_t mcc)
+{
+    for (unsigned i = 0; i < sizeof(countries) / sizeof(countries[0]); i++) {
+        if (mcc >= countries[i].mcc
+            && mcc <= countries[i].mcc + countries[i].more)
+            return countries[i].name;
+    }
+    return NULL;
 }

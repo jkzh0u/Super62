@@ -275,6 +275,54 @@ ambe_enc_row_delta(const float* y, const float* c, int used, const struct ambe_e
  * pointer leaves the row it points into. Inline at the call sites so the fixed
  * codebook shapes specialize the loops.
  */
+#ifdef MBE_OPENRTX
+/*
+ * OpenRTX: the 512-row b3 search, the encoder's largest loop (30% of the
+ * AMBE+2 encoder's instructions, callgrind), with the 3x3 form unrolled and
+ * the current row's differences hoisted: the same sums in the same order as
+ * ambe_enc_row_delta(), so the same rows win.
+ */
+static inline int
+ambe_enc_best_row3(const float (*table)[3], int rows, int current, const struct ambe_enc_row_form* form) {
+    int best = current;
+    float best_delta = 0.0f;
+    const float c0 = table[current][0];
+    const float c1 = table[current][1];
+    const float c2 = table[current][2];
+    const float l0 = form->lin[0];
+    const float l1 = form->lin[1];
+    const float l2 = form->lin[2];
+    const float a00 = form->A[0][0], a01 = form->A[0][1], a02 = form->A[0][2];
+    const float a10 = form->A[1][0], a11 = form->A[1][1], a12 = form->A[1][2];
+    const float a20 = form->A[2][0], a21 = form->A[2][1], a22 = form->A[2][2];
+    for (int r = 0; r < rows; r++) {
+        const float d0 = table[r][0] - c0;
+        const float d1 = table[r][1] - c1;
+        const float d2 = table[r][2] - c2;
+        float s0 = l0;
+        s0 += a00 * d0;
+        s0 += a01 * d1;
+        s0 += a02 * d2;
+        float s1 = l1;
+        s1 += a10 * d0;
+        s1 += a11 * d1;
+        s1 += a12 * d2;
+        float s2 = l2;
+        s2 += a20 * d0;
+        s2 += a21 * d1;
+        s2 += a22 * d2;
+        float delta = 0.0f;
+        delta += d0 * s0;
+        delta += d1 * s1;
+        delta += d2 * s2;
+        if (delta < best_delta) {
+            best_delta = delta;
+            best = r;
+        }
+    }
+    return best;
+}
+#else
 static inline int
 ambe_enc_best_row3(const float (*table)[3], int rows, int current, const struct ambe_enc_row_form* form) {
     int best = current;
@@ -288,6 +336,7 @@ ambe_enc_best_row3(const float (*table)[3], int rows, int current, const struct 
     }
     return best;
 }
+#endif
 
 static inline int
 ambe_enc_best_row4(const float (*table)[4], int rows, int step, int used, int current,

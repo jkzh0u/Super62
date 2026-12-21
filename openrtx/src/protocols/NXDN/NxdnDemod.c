@@ -45,7 +45,7 @@
 #endif
 #define DC_TRACK_SPAN 0.5f
 
-static float rrc[TAPS];
+static float rxTaps[TAPS];
 static bool ready;
 
 /* The FSW, -3 +1 -3 +3 -3 -3 +3 +3 -1 +3, in units of the outer level */
@@ -53,33 +53,43 @@ static const float fsw[FSW] = { -1.0f, 1.0f / 3, -1.0f, 1.0f,      -1.0f,
                                 -1.0f, 1.0f,     1.0f,  -1.0f / 3, 1.0f };
 static float fswMean, fswVar;
 
+/*
+ * The receive filter of NXDN TS 1-A 3.5: the root raised cosine H(f)
+ * (roll-off 0.2) times D(f) = pi f T / sin(pi f T), from its inverse
+ * Fourier transform (T = 1, H zero from f = 0.6). Transmitters send H(f)
+ * times sin(pi f T) / (pi f T): together a raised cosine. A root raised
+ * cosine alone left up to a third of the outer level of intersymbol
+ * interference on such a signal (tests/unit/nxdn_rx.cpp). MMDVM and
+ * dsd-neo receive the same way.
+ */
+#define RX_STEPS 240
+
 static void initTables(void)
 {
-    const double a = 0.2;
+    const float pi = 3.14159265f;
+    float hd[RX_STEPS];
 
     if (ready)
         return;
 
-    double sum = 0;
-    for (int i = 0; i < TAPS; i++) {
-        double t = (double)(i - TAPS / 2) / SPS;
-        double h;
-        if (fabs(t) < 1e-9) {
-            h = 1.0 - a + 4.0 * a / M_PI;
-        } else if (fabs(fabs(t) - 1.0 / (4.0 * a)) < 1e-9) {
-            h = a / sqrt(2.0)
-              * ((1.0 + 2.0 / M_PI) * sin(M_PI / (4.0 * a))
-                 + (1.0 - 2.0 / M_PI) * cos(M_PI / (4.0 * a)));
-        } else {
-            h = (sin(M_PI * t * (1.0 - a))
-                 + 4.0 * a * t * cos(M_PI * t * (1.0 + a)))
-              / (M_PI * t * (1.0 - (4.0 * a * t) * (4.0 * a * t)));
-        }
-        rrc[i] = (float)h;
-        sum += h;
+    for (int k = 0; k < RX_STEPS; k++) {
+        float f = ((float)k + 0.5f) * 0.6f / RX_STEPS;
+        float h = (f <= 0.4f) ? 1.0f : cosf(pi * (f - 0.4f) / 0.4f);
+        hd[k] = h * pi * f / sinf(pi * f);
+    }
+    float sum = 0;
+    for (int i = 0; i <= TAPS / 2; i++) {
+        float t = (float)(TAPS / 2 - i) / SPS, h = 0;
+        for (int k = 0; k < RX_STEPS; k++)
+            h += hd[k] * cosf(2.0f * pi * ((float)k + 0.5f) * 0.6f
+                              / RX_STEPS * t);
+        rxTaps[i] = h;
+        rxTaps[TAPS - 1 - i] = h;
     }
     for (int i = 0; i < TAPS; i++)
-        rrc[i] = (float)(rrc[i] / sum);
+        sum += rxTaps[i];
+    for (int i = 0; i < TAPS; i++)
+        rxTaps[i] /= sum;
 
     float m = 0;
     for (int j = 0; j < FSW; j++)
@@ -314,7 +324,7 @@ void nxdnDemod_process(struct nxdnDemod *d, const int16_t *samples, unsigned n)
         const float *x = &d->in[d->inPos];
         float y = 0;
         for (int i = 0; i < TAPS; i++)
-            y += rrc[i] * x[i];
+            y += rxTaps[i] * x[i];
 
         uint32_t cur = d->n++;
         d->ring[cur & MASK] = y;

@@ -627,6 +627,21 @@ mbe_encodeImbe4400Parms(mbe_imbe4400_encoder* enc, const float* samples, char im
      * context and cur_mp as they were: the analysis, the tracker and the band
      * decisions are rolled back (trail_id is written only after a frame
      * succeeds); imbe_d may already hold the frame's bits. */
+#ifdef MBE_OPENRTX
+    /* OpenRTX: no copy of the analysis state (13 kB) to roll back to: on
+     * the C62 it doubled the stack's top frame and was copied PSRAM to
+     * PSRAM every frame. The band decisions are
+     * still rolled back. A failed frame keeps its samples in the analysis
+     * history, as a stream that goes on must; the caller drops its bits. */
+    unsigned char saved_bands[MBE_ANALYSIS_BANDS];
+    memcpy(saved_bands, enc->bands_prev, sizeof(saved_bands));
+    mbe_parms out = *cur_mp;
+    int status = imbe_encode(enc, samples, imbe_d, &out, prev_mp);
+    if (status < 0) {
+        memcpy(enc->bands_prev, saved_bands, sizeof(saved_bands));
+        return status;
+    }
+#else
     const struct mbe_analysis_state saved = enc->fe.analysis;
     const struct mbe_tone_tracker saved_tones = enc->tones;
     unsigned char saved_bands[MBE_ANALYSIS_BANDS];
@@ -639,6 +654,7 @@ mbe_encodeImbe4400Parms(mbe_imbe4400_encoder* enc, const float* samples, char im
         memcpy(enc->bands_prev, saved_bands, sizeof(saved_bands));
         return status;
     }
+#endif
     *cur_mp = out;
     return 0;
 }

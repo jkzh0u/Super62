@@ -23,8 +23,10 @@ extern "C" {
  * D-STAR: preamble, frame sync and the radio header, then voice frames of
  * 96 bits (72 of AMBE, 24 of slow data or, every 21st frame, the data sync),
  * then the end pattern. The slow data carries a 20 character message and
- * the header again, for a receiver that joins late. GMSK, 4800 bit/s,
- * BT 0.5.
+ * the header again, for a receiver that joins late, in alternate
+ * superframes. GMSK, 4800 bit/s, BT 0.5; a one is the positive frequency
+ * deviation (JARL D-STAR standard, Ap1.5). Each byte goes lowest bit first
+ * (Ap1.4).
  *
  * YSF: a header frame, voice frames in V/D mode 2 (DN: five AMBE+2 frames
  * of 49 bits each, the callsigns in the data channel), then an end frame;
@@ -49,7 +51,6 @@ struct dstarTxCall {
     uint8_t header[41];
     char text[20];
     unsigned frame;  /**< Voice frames built */
-    unsigned block;  /**< Slow data blocks built */
     uint8_t sd[6];   /**< The slow data block being sent */
 };
 
@@ -95,10 +96,14 @@ extern const uint8_t dstarTx_silence[9];
 #define GMSK_MOD_SPS 10 /**< 4800 bit/s at 48 kHz */
 #define GMSK_MOD_TAPS 25
 
+/** Bits a filter's output sample depends on: (TAPS - 1) / SPS + 2 */
+#define GMSK_MOD_SPAN 4
+
 struct gmskMod {
-    float h[GMSK_MOD_TAPS];
-    float gain;                     /**< Sample value at full deviation */
-    int8_t hist[GMSK_MOD_TAPS - 1]; /**< Last levels of the previous bits */
+    /** The Gaussian's taps summed over each bit, times the deviation:
+     * sample p of a bit from that bit (0) and the 3 before */
+    float w[GMSK_MOD_SPS][GMSK_MOD_SPAN];
+    int8_t hist[GMSK_MOD_SPAN - 1]; /**< Last bits' levels, newest first */
 };
 
 /**
@@ -106,6 +111,17 @@ struct gmskMod {
  * sign sets the polarity.
  */
 void gmskMod_init(struct gmskMod *m, float dev);
+
+#define DSTAR_DEV_HZ 1200.0f /**< Modulation index 0.5 at 4800 bit/s */
+
+/**
+ * D-STAR's modulator: ones at +DSTAR_DEV_HZ, zeros at -DSTAR_DEV_HZ, as the
+ * JARL standard wants (Ap1.5: "Make the 1 in the bitstring a positive
+ * frequency deviation"; MMDVM's modem sends them so).
+ *
+ * @param perHz: sample value of a sustained deviation of +1 Hz on air.
+ */
+void dstarMod_init(struct gmskMod *m, float perHz);
 
 /**
  * Modulate bits, one per byte: a one is the positive deviation.

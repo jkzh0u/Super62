@@ -58,6 +58,23 @@ void tetraLog_printf(long long now, const char *fmt, ...)
     __attribute__((format(printf, 2, 3)));
 
 /**
+ * Lines of the history ring, whole ones, from a position, for the log kept
+ * in flash. One reader.
+ * @param pos: position in bytes since the start, 0 at first; moved on.
+ * @return bytes copied, 0 if there is no new line.
+ */
+size_t tetraLog_readFrom(uint32_t *pos, char *buf, size_t len);
+
+/**
+ * Sessions kept over power offs (log_store_c62.c), sent before the history
+ * when it is asked for.
+ * @param begin: opens them, returns their size (an estimate), 0 if none.
+ * @param read: next bytes, 0 at the end.
+ */
+void tetraLog_setPrevious(uint32_t (*begin)(void),
+                          size_t (*read)(char *buf, size_t len));
+
+/**
  * Ask for the history to be sent, after the lines already queued. Live
  * lines keep being queued meanwhile.
  */

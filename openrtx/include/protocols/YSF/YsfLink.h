@@ -89,6 +89,12 @@ bool ysf_decodeData20(const uint8_t *bits, uint8_t out[20]);
 void ysf_encodeData20(const uint8_t data[20], uint8_t *bits);
 
 /**
+ * The second 72 bit data channel (the other half of each block): in a
+ * header or end the downlink and uplink callsigns (CSD2), 20 bytes.
+ */
+void ysf_encodeData20b(const uint8_t data[20], uint8_t *bits);
+
+/**
  * The voice bits of one V/D mode 2 block, in AMBE+2's order (as
  * mbe_processAmbe2450Dataf() takes them).
  *

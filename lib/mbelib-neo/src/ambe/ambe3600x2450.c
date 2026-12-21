@@ -19,6 +19,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#define MBE_AMBE2450_TABLES_HERE /* this file holds the tables */
 #include "ambe3600x2450_const.h"
 #include "ambe3600x2450_internal.h"
 #include "ambe_common.h"

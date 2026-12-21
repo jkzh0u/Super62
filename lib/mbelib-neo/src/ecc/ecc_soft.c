@@ -28,8 +28,14 @@ soft_input_init(struct mbe_soft_input* s, const mbe_soft_bit* in, const char* ha
     }
 }
 
+/*
+ * OpenRTX: the hard decoder is passed in, not chosen by comparing code with
+ * each table: a comparison with &provoice_code kept ProVoice's 8 kB table in
+ * the firmware, which never decodes ProVoice (2026-12-20).
+ */
 static int
-soft_decode(const mbe_soft_bit* in, char* out, const struct mbe_soft_code* code) {
+soft_decode(const mbe_soft_bit* in, char* out, const struct mbe_soft_code* code,
+            int (*hard)(const char* in, char* out)) {
     if (!out) {
         return MBE_STATUS_INVALID_ARGUMENT;
     }
@@ -42,13 +48,7 @@ soft_decode(const mbe_soft_bit* in, char* out, const struct mbe_soft_code* code)
     for (int i = 0; i < width; ++i) {
         hard_in[i] = (char)in[i].bit;
     }
-    if (code == &golay_code) {
-        (void)mbe_golay2312(hard_in, hard_out);
-    } else if (code == &provoice_code) {
-        (void)mbe_7100x4400hamming1511(hard_in, hard_out);
-    } else {
-        (void)mbe_hamming1511(hard_in, hard_out);
-    }
+    (void)hard(hard_in, hard_out);
     struct mbe_soft_input s;
     soft_input_init(&s, in, hard_out, width);
     uint32_t best = mbe_ecc_soft_search(&s, code);
@@ -63,15 +63,15 @@ soft_decode(const mbe_soft_bit* in, char* out, const struct mbe_soft_code* code)
 
 int
 mbe_golay2312Soft(const mbe_soft_bit* in, char* out) {
-    return soft_decode(in, out, &golay_code);
+    return soft_decode(in, out, &golay_code, mbe_golay2312);
 }
 
 int
 mbe_hamming1511Soft(const mbe_soft_bit* in, char* out) {
-    return soft_decode(in, out, &hamming_code);
+    return soft_decode(in, out, &hamming_code, mbe_hamming1511);
 }
 
 int
 mbe_7100x4400hamming1511Soft(const mbe_soft_bit* in, char* out) {
-    return soft_decode(in, out, &provoice_code);
+    return soft_decode(in, out, &provoice_code, mbe_7100x4400hamming1511);
 }

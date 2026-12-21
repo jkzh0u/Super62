@@ -40,6 +40,12 @@ static volatile uint32_t historyWriting; /* Bytes being written, >= head */
 static volatile uint8_t requests;
 static uint8_t requestsDone; /* Reader */
 
+/* Sessions kept over power offs, sent before the history */
+static uint32_t (*prevBegin)(void);
+static size_t (*prevRead)(char *buf, size_t len);
+static bool prevSending;
+static bool startPending; /* History next, after the previous sessions */
+
 /* Notice being sent, reader only */
 static char note[64];
 static size_t noteLen;
@@ -106,6 +112,47 @@ void tetraLog_printf(long long now, const char *fmt, ...)
         live[(head + i) % TETRA_LOG_LIVE_SIZE] = line[i];
     barrier();
     liveHead = head + len;
+}
+
+void tetraLog_setPrevious(uint32_t (*begin)(void),
+                          size_t (*read)(char *buf, size_t len))
+{
+    prevBegin = begin;
+    prevRead = read;
+}
+
+size_t tetraLog_readFrom(uint32_t *pos, char *buf, size_t len)
+{
+    uint32_t p = *pos;
+    uint32_t head = historyHead;
+
+    if (history == NULL || len == 0)
+        return 0;
+
+    /* Overwritten before it was read: on from the oldest line left */
+    if (historyWriting - p > historySize) {
+        p = historyWriting - historySize;
+        while (p != head && history[p % historySize] != '\n')
+            p++;
+        if (p != head)
+            p++;
+        *pos = p;
+    }
+
+    uint32_t n = head - p;
+    if (n > len)
+        n = (uint32_t)len;
+    for (uint32_t i = 0; i < n; i++)
+        buf[i] = history[(p + i) % historySize];
+    barrier();
+    if (historyWriting - p > historySize)
+        return 0; /* Overwritten while copying: again from the oldest */
+
+    /* Whole lines only */
+    while (n > 0 && buf[n - 1] != '\n')
+        n--;
+    *pos = p + n;
+    return n;
 }
 
 void tetraLog_requestHistory(void)
@@ -213,8 +260,29 @@ size_t tetraLog_next(char *buf, size_t len)
                     lost);
     }
 
-    if (!sending && requests != requestsDone) {
-        requestsDone = requests;
+    if (prevSending) {
+        size_t n = prevRead(buf, len);
+        if (n > 0)
+            return n;
+        prevSending = false;
+        return text(buf, len, "--- end of previous sessions ---\n", 0);
+    }
+
+    if (!sending && (startPending || requests != requestsDone)) {
+        if (!startPending) {
+            requestsDone = requests;
+            /* Sessions before this power on first */
+            uint32_t b = (prevBegin != NULL && prevRead != NULL)
+                       ? prevBegin() : 0;
+            if (b > 0) {
+                prevSending = true;
+                startPending = true;
+                return text(buf, len,
+                            "--- previous sessions, up to %lu bytes ---\n",
+                            (unsigned long)b);
+            }
+        }
+        startPending = false;
         if (history == NULL)
             return text(buf, len, "--- no stored log ---\n", 0);
 
