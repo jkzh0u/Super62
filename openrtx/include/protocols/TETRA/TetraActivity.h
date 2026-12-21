@@ -92,6 +92,19 @@ void tetraActivity_note(struct tetraActivity *a, uint8_t what, uint16_t callId,
                         uint32_t dst, bool group, long long now);
 
 /**
+ * Who a call still followed is for.
+ *
+ * @param a: activity log.
+ * @param callId: call identifier.
+ * @param dst: the called talkgroup or radio.
+ * @param group: a group call.
+ * @return false if the call is not followed or its called party is not
+ * known.
+ */
+bool tetraActivity_openDst(const struct tetraActivity *a, uint16_t callId,
+                           uint32_t *dst, bool *group);
+
+/**
  * End transmissions without news for TETRA_ACTIVITY_IDLE_MS.
  *
  * @param a: activity log.

@@ -540,3 +540,32 @@ TEST_CASE("Country of a mobile country code")
     REQUIRE(tetraHunt_country(999) == nullptr);
     REQUIRE(tetraHunt_country(1023) == nullptr);
 }
+
+TEST_CASE("Country of a mobile country code, short for a small space")
+{
+    REQUIRE(std::string(tetraHunt_countryShort(302)) == "Canada");
+    REQUIRE(std::string(tetraHunt_countryShort(234)) == "UK");
+    REQUIRE(std::string(tetraHunt_countryShort(262)) == "Germany");
+    REQUIRE(std::string(tetraHunt_countryShort(204)) == "NETH");
+    REQUIRE(std::string(tetraHunt_countryShort(228)) == "SWIZ");
+    REQUIRE(std::string(tetraHunt_countryShort(515)) == "PHIL");
+    REQUIRE(tetraHunt_countryShort(999) == nullptr);
+
+    /* Every country in the table fits: its name, or four letters */
+    unsigned longNames = 0;
+    for (uint16_t mcc = 200; mcc < 750; mcc++) {
+        const char *full = tetraHunt_country(mcc);
+        const char *shortName = tetraHunt_countryShort(mcc);
+        if (full == nullptr) {
+            REQUIRE(shortName == nullptr);
+            continue;
+        }
+        if (std::string(full).size() <= TETRA_COUNTRY_SHORT_MAX) {
+            REQUIRE(std::string(shortName) == full);
+        } else {
+            longNames++;
+            REQUIRE(std::string(shortName).size() == 4);
+        }
+    }
+    REQUIRE(longNames > 15);
+}

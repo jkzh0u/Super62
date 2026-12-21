@@ -147,3 +147,30 @@ TEST_CASE("TETRA activity: full, the least busy goes", "[tetra][activity]")
     REQUIRE(tetraActivity_get(&a, 1, t + 5000, &e));
     REQUIRE(e.dst == 200000 + TETRA_ACTIVITY_MAX - 1);
 }
+
+TEST_CASE("TETRA activity tells who a followed call is for", "[tetra][activity]")
+{
+    static tetraActivity a;
+    uint32_t dst = 0;
+    bool group = false;
+    tetraActivity_init(&a, T0);
+
+    // Speech heard first: the called party is not known
+    tetraActivity_note(&a, TETRA_ACTIVITY_TALK, 12, 0, false, T0);
+    REQUIRE_FALSE(tetraActivity_openDst(&a, 12, &dst, &group));
+
+    // Its setup tells it; another call keeps its own
+    tetraActivity_note(&a, TETRA_ACTIVITY_SETUP, 12, 100003, true, T0 + 500);
+    tetraActivity_note(&a, TETRA_ACTIVITY_SETUP, 13, 101011, true, T0 + 600);
+    REQUIRE(tetraActivity_openDst(&a, 12, &dst, &group));
+    REQUIRE(dst == 100003);
+    REQUIRE(group);
+    REQUIRE(tetraActivity_openDst(&a, 13, &dst, &group));
+    REQUIRE(dst == 101011);
+
+    // Unknown identifiers, 0, and a released call
+    REQUIRE_FALSE(tetraActivity_openDst(&a, 99, &dst, &group));
+    REQUIRE_FALSE(tetraActivity_openDst(&a, 0, &dst, &group));
+    tetraActivity_note(&a, TETRA_ACTIVITY_RELEASE, 12, 0, false, T0 + 900);
+    REQUIRE_FALSE(tetraActivity_openDst(&a, 12, &dst, &group));
+}

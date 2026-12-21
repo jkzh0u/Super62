@@ -436,8 +436,21 @@ static void _ui_tetraSsiName(char *buf, size_t len, uint32_t ssi, bool group)
  * (without a trailing carrier number), else the location area. In VFO mode
  * no channel names: the frequency typed in is not a channel.
  */
-static void _ui_tetraCellName(uint16_t laNum, uint32_t dlFreq, char *buf,
-                              size_t len)
+/** The location area, led by the network's country when its code (MCC)
+ * names one: with several networks an LA number alone says little */
+static void _ui_tetraLaText(uint16_t mcc, uint16_t laNum, char *buf,
+                            size_t len)
+{
+    const char *country = tetraHunt_countryShort(mcc);
+
+    if (country != NULL)
+        snprintf(buf, len, "%s LA %u", country, laNum);
+    else
+        snprintf(buf, len, "LA %u", laNum);
+}
+
+static void _ui_tetraCellName(uint16_t mcc, uint16_t laNum, uint32_t dlFreq,
+                              char *buf, size_t len)
 {
     const char *la = tetraIds_laName(laNum);
 
@@ -446,7 +459,7 @@ static void _ui_tetraCellName(uint16_t laNum, uint32_t dlFreq, char *buf,
         return;
     }
     if (last_state.settings.memChannel == 0) {
-        snprintf(buf, len, "LA %u", laNum);
+        _ui_tetraLaText(mcc, laNum, buf, len);
         return;
     }
 
@@ -466,7 +479,7 @@ static void _ui_tetraCellName(uint16_t laNum, uint32_t dlFreq, char *buf,
         return;
     }
 
-    snprintf(buf, len, "LA %u", laNum);
+    _ui_tetraLaText(mcc, laNum, buf, len);
 }
 
 /**
@@ -510,7 +523,7 @@ static void _ui_tetraLocation(const struct tetraStatus *ts, char *buf,
     if (ts->dmo)
         _ui_formatDmo(buf, len, ts);
     else if (ts->sysinfo)
-        _ui_tetraCellName(ts->la, ts->dlFreq, buf, len);
+        _ui_tetraCellName(ts->mcc, ts->la, ts->dlFreq, buf, len);
     else
         snprintf(buf, len, "%u-%u", ts->mcc, ts->mnc);
 }
@@ -788,7 +801,8 @@ static void _ui_drawTetraIdle(const struct tetraStatus *ts, bool memory)
     if (moved) {
         _ui_tetraBigLine(big, FONT_SIZE_16PT, NULL, tetraVoice, where, tetraVoice);
         char prev[CPS_STR_SIZE];
-        _ui_tetraCellName(ts->prevLa, ts->prevDlFreq, prev, sizeof(prev));
+        _ui_tetraCellName(ts->mcc, ts->prevLa, ts->prevDlFreq, prev,
+                          sizeof(prev));
         if (ts->prevDlFreq != 0)
             _ui_scrollFit(text, sizeof(text), layout.line4_font, width,
                           "from ", prev, "");

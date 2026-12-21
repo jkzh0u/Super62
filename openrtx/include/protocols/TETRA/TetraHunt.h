@@ -303,6 +303,19 @@ void tetraHunt_historyAdd(struct tetraHuntHistory *h,
  */
 const char *tetraHunt_country(uint16_t mcc);
 
+/** Names longer than this are shown by their four-letter form */
+#define TETRA_COUNTRY_SHORT_MAX 7
+
+/**
+ * The country of a network code for a small space: the name if it is
+ * TETRA_COUNTRY_SHORT_MAX letters or fewer ("Canada", "UK"), else four
+ * letters ("NETH", "PHIL").
+ *
+ * @param mcc: the mobile country code.
+ * @return the name or its short form, or NULL if not in the table.
+ */
+const char *tetraHunt_countryShort(uint16_t mcc);
+
 #ifdef __cplusplus
 }
 #endif

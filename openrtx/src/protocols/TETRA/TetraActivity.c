@@ -177,6 +177,22 @@ void tetraActivity_note(struct tetraActivity *a, uint8_t what, uint16_t callId,
     }
 }
 
+bool tetraActivity_openDst(const struct tetraActivity *a, uint16_t callId,
+                           uint32_t *dst, bool *group)
+{
+    if (callId == 0)
+        return false;
+    for (unsigned i = 0; i < TETRA_ACTIVITY_OPEN; i++) {
+        const struct tetraActivityOpen *o = &a->open[i];
+        if (o->used && o->callId == callId && o->dst != 0) {
+            *dst = o->dst;
+            *group = o->group;
+            return true;
+        }
+    }
+    return false;
+}
+
 /** True if entry x comes before entry y */
 static bool busier(const struct tetraActivityEntry *x,
                    const struct tetraActivityEntry *y)

@@ -554,3 +554,44 @@ const char *tetraHunt_country(uint16_t mcc)
     }
     return NULL;
 }
+
+/* The four-letter forms of the names longer than TETRA_COUNTRY_SHORT_MAX */
+static const struct {
+    const char *name;
+    const char *abbr;
+} countryAbbr[] = {
+    { "Netherlands", "NETH" },
+    { "Switzerland", "SWIZ" },
+    { "Luxembourg", "LUXB" },
+    { "Lithuania", "LITH" },
+    { "Portugal", "PORT" },
+    { "Bulgaria", "BULG" },
+    { "Slovenia", "SLVN" },
+    { "Slovakia", "SLVK" },
+    { "S. Arabia", "SAUD" },
+    { "S. Korea", "SKOR" },
+    { "Hong Kong", "HKNG" },
+    { "Malaysia", "MALY" },
+    { "Indonesia", "INDO" },
+    { "Philippines", "PHIL" },
+    { "Thailand", "THAI" },
+    { "Singapore", "SING" },
+    { "N. Zealand", "NZLD" },
+    { "S. Africa", "SAFR" },
+    { "Argentina", "ARGE" },
+    { "Colombia", "COLO" },
+    { "Australia", "AUST" },
+};
+
+const char *tetraHunt_countryShort(uint16_t mcc)
+{
+    const char *name = tetraHunt_country(mcc);
+
+    if (name == NULL || strlen(name) <= TETRA_COUNTRY_SHORT_MAX)
+        return name;
+    for (unsigned i = 0; i < sizeof(countryAbbr) / sizeof(countryAbbr[0]); i++) {
+        if (strcmp(countryAbbr[i].name, name) == 0)
+            return countryAbbr[i].abbr;
+    }
+    return name;
+}

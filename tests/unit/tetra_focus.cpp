@@ -67,3 +67,27 @@ TEST_CASE("TETRA focus gives way to an alarm and on release", "[tetra][focus]")
     tetraFocus_release(&f, 40);
     REQUIRE(tetraFocus_offer(&f, 8, 3, false, 50));
 }
+
+TEST_CASE("TETRA focus held by speech heard on a followed carrier",
+          "[tetra][focus]")
+{
+    tetraFocus f;
+    tetraFocus_init(&f);
+
+    // Call 8 takes the focus, then only its speech is heard (no offers)
+    REQUIRE(tetraFocus_offer(&f, 8, 3, false, 0));
+    for (long long t = 500; t <= 6000; t += 500)
+        tetraFocus_hold(&f, t);
+
+    // Another call's setup long after the first offer: still refused
+    REQUIRE_FALSE(tetraFocus_offer(&f, 9, 4, false, 6100));
+    REQUIRE(tetraFocus_offer(&f, 8, 3, false, 6200));
+
+    // Without speech for the hang time it can be taken
+    REQUIRE(tetraFocus_offer(&f, 9, 4, false, 6200 + TETRA_FOCUS_HANG_MS));
+
+    // Nothing to hold once released
+    tetraFocus_release(&f, 9);
+    tetraFocus_hold(&f, 99999);
+    REQUIRE(tetraFocus_offer(&f, 10, 5, false, 100000));
+}

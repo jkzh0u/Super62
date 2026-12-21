@@ -57,6 +57,15 @@ bool tetraFocus_offer(struct tetraFocus *f, uint16_t callId,
                       uint8_t usageMarker, bool alarm, long long now);
 
 /**
+ * Speech of the call that has the focus, heard where the call is not told
+ * (the carrier followed): the call is not silent, no other takes over.
+ *
+ * @param f: focus.
+ * @param now: current time, ms.
+ */
+void tetraFocus_hold(struct tetraFocus *f, long long now);
+
+/**
  * A call ended: free the focus if it had it.
  *
  * @param f: focus.

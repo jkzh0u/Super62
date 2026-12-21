@@ -339,21 +339,52 @@ static bool onTraffic(const struct tetra_traffic *t)
     tetraActivity_note(&activity, TETRA_ACTIVITY_TALK, t->call_id, 0, false,
                        now);
 
-    /* On a followed call's carrier, all traffic is that call's */
-    if (status.followHz == 0
-        && !tetraFocus_offer(&focus, t->call_id, t->usage_marker, false, now))
+    /* On a followed call's carrier, all traffic is that call's: it keeps
+       the focus while it talks, so another call's setup heard there does
+       not replace what is shown */
+    if (status.followHz != 0)
+        tetraFocus_hold(&focus, now);
+    else if (!tetraFocus_offer(&focus, t->call_id, t->usage_marker, false,
+                               now))
         return false;
 
+    /*
+     * Traffic of a call other than the one shown (or after its release),
+     * the setup of which was not heard here: the shown call's called party,
+     * talker and keys are not this call's. Its called party is taken from
+     * what was heard of it, else left unknown, not another talkgroup's name.
+     * On a followed carrier all traffic is the followed call's.
+     */
+    bool newCall = !status.call
+                || (status.followHz == 0 && t->call_id != 0
+                    && t->call_id != status.callId);
+
     /* A new transmission: after a pause, or another talker */
-    if (now - lastVoice >= VOICE_TIMEOUT_MS
+    if (newCall || now - lastVoice >= VOICE_TIMEOUT_MS
         || (t->talker_ssi != 0 && t->talker_ssi != status.talker))
         status.txStart = now;
+
+    if (newCall) {
+        uint16_t id = (t->call_id != 0) ? t->call_id : status.callId;
+        uint32_t dst;
+        bool group;
+
+        status.callDst = 0;
+        status.callGroup = false;
+        status.talker = 0;
+        status.lastTalker = 0;
+        status.callEncrypted = false;
+        status.callAlarm = false;
+        status.callId = id;
+        if (tetraActivity_openDst(&activity, id, &dst, &group)) {
+            status.callDst = dst;
+            status.callGroup = group;
+        }
+    }
 
     if (t->talker_ssi != 0)
         status.talker = status.lastTalker = t->talker_ssi;
     status.callEncrypted |= t->encrypted;
-    if (!status.call)
-        status.callId = t->call_id;
     status.call = true;
     lastCall = lastVoice = now;
 

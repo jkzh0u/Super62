@@ -53,6 +53,12 @@ bool tetraFocus_offer(struct tetraFocus *f, uint16_t callId,
     return false;
 }
 
+void tetraFocus_hold(struct tetraFocus *f, long long now)
+{
+    if (f->active)
+        f->last = now;
+}
+
 void tetraFocus_release(struct tetraFocus *f, uint16_t callId)
 {
     if (f->active && callId != 0 && callId == f->callId)
