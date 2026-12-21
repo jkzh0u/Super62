@@ -153,6 +153,37 @@ void chedits_note(uint16_t index, const channel_t *base, const channel_t *ch)
     pthread_mutex_unlock(&mutex);
 }
 
+bool chedits_peek(uint16_t index, uint32_t rxHz, uint8_t *bandwidth,
+                  uint8_t *rxTone, uint8_t *txTone, uint8_t *toneFlags)
+{
+    bool found = false;
+
+    pthread_mutex_lock(&mutex);
+    const struct edit *e = find(index, rxHz);
+    if (e != NULL) {
+        *bandwidth = e->bandwidth & 1;
+        *rxTone = (uint8_t)((e->flags & F_RX_TONE ? 0x80 : 0) | e->rxTone);
+        *txTone = (uint8_t)((e->flags & F_TX_TONE ? 0x80 : 0) | e->txTone);
+        *toneFlags = (uint8_t)((e->flags & F_RX_DCS ? 0x01 : 0)
+                             | (e->flags & F_TX_DCS ? 0x02 : 0)
+                             | (e->flags & F_RX_DCS_INV ? 0x04 : 0)
+                             | (e->flags & F_TX_DCS_INV ? 0x08 : 0));
+        found = true;
+    }
+    pthread_mutex_unlock(&mutex);
+    return found;
+}
+
+void chedits_clearList(void)
+{
+    pthread_mutex_lock(&mutex);
+    for (int i = 0; i < CHEDITS_MAX; i++)
+        memset(&record.edits[i], 0, sizeof(record.edits[i]));
+    dirty = true;
+    changedAt = getTick();
+    pthread_mutex_unlock(&mutex);
+}
+
 void chedits_noteSaved(uint16_t slot, const channel_t *ch)
 {
 #ifdef CONFIG_MEMCH
@@ -223,6 +254,22 @@ void chedits_note(uint16_t index, const channel_t *base, const channel_t *ch)
     (void)index;
     (void)base;
     (void)ch;
+}
+
+bool chedits_peek(uint16_t index, uint32_t rxHz, uint8_t *bandwidth,
+                  uint8_t *rxTone, uint8_t *txTone, uint8_t *toneFlags)
+{
+    (void)index;
+    (void)rxHz;
+    (void)bandwidth;
+    (void)rxTone;
+    (void)txTone;
+    (void)toneFlags;
+    return false;
+}
+
+void chedits_clearList(void)
+{
 }
 
 void chedits_noteSaved(uint16_t slot, const channel_t *ch)

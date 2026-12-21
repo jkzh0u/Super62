@@ -10,6 +10,9 @@
 #include "core/cps.h"
 #include "core/fast_copy.h"
 #include "core/fast_copy_sweep.h"
+#ifdef CONFIG_DMR_RX
+#include "core/fast_copy_cc.h"
+#endif
 #ifdef CONFIG_CHLIST
 #include "core/chlist.h"
 #endif
@@ -117,6 +120,82 @@ static void sweepStart(long long now)
           (unsigned long)hi, (unsigned long)sweep.start);
 }
 
+#ifdef CONFIG_DMR_RX
+/* The colour code read once the frequency is found: the rtx thread votes,
+ * the UI reads the packed result (fcCc_pack()) with its frequency */
+static volatile uint32_t readHz; /* Set by the UI, 0 for none */
+static struct fcCc ccReader;
+static uint32_t ccHz;            /* The frequency the votes are of */
+static bool ccFlip;
+static volatile uint32_t ccWord, ccWordHz;
+
+void fastCopy_readAt(uint32_t hz)
+{
+    readHz = hz;
+}
+
+static void ccPublish(void)
+{
+    struct fcCcResult r;
+    fcCc_result(&ccReader, &r);
+    uint32_t w = fcCc_pack(&r);
+    if (w == ccWord)
+        return;
+    ccWord = w;
+    FCLOG("fastcopy: CC %u, %u votes, %u for others%s%s", (unsigned)r.cc,
+          (unsigned)r.votes, (unsigned)r.others,
+          r.flipped ? ", polarity flipped" : "",
+          r.confirmed ? ", confirmed" : "");
+}
+
+void fastCopy_dmrBurst(uint32_t hz, const struct dmrBurst *b)
+{
+    if (hz == 0 || hz != readHz)
+        return;
+    if (hz != ccHz) {
+        ccWordHz = 0;
+        ccWord = 0;
+        fcCc_reset(&ccReader);
+        ccHz = hz;
+        ccFlip = false;
+        ccWordHz = hz;
+    }
+    fcCc_burst(&ccReader, b);
+    struct fcCcResult r;
+    fcCc_result(&ccReader, &r);
+    if (r.confirmed && r.flipped)
+        ccFlip = true;
+    ccPublish();
+}
+
+bool fastCopy_dmrFlip(void)
+{
+    if (!ccFlip)
+        return false;
+    ccFlip = false;
+    fcCc_flipped(&ccReader);
+    ccPublish();
+    return true;
+}
+
+bool fastCopy_dmrCc(uint32_t hz, struct fcCcResult *out)
+{
+    uint32_t h = ccWordHz;
+    uint32_t w = ccWord;
+    if (hz == 0 || h != hz || ccWordHz != h) {
+        memset(out, 0, sizeof(*out));
+        return false;
+    }
+    fcCc_unpack(w, out);
+    return true;
+}
+#else
+void fastCopy_readAt(uint32_t hz)
+{
+    (void)hz;
+}
+#endif
+
 static uint32_t absDiff(uint32_t a, uint32_t b)
 {
     return (a > b) ? a - b : b - a;
@@ -200,6 +279,7 @@ bool fastCopy_run(long long now)
                 for (;;) {
                     long long t0 = getTick();
                     unsigned rounds = 0;
+                    fcSweep_beginCall(&sweep, t0);
                     do {
                         for (int k = 0; k < sweep.n; k++)
                             fcSweep_read(&sweep, k,
@@ -243,8 +323,17 @@ bool fastCopy_run(long long now)
                     enum fcSweepPhase was = sweep.phase;
                     done = fcSweep_endCall(&sweep, now);
                     if (was != FCSWEEP_FINE && sweep.phase == FCSWEEP_FINE)
-                        FCLOG("fastcopy: strongest %d dBm at %lu Hz",
-                              (int)sweep.best, (unsigned long)sweep.bestHz);
+                        FCLOG("fastcopy: closer look at %lu Hz (strongest "
+                              "%d dBm at %lu Hz, floor %d)",
+                              (unsigned long)(sweep.fineLo
+                                              + FCSWEEP_FINE_SPAN_HZ),
+                              (int)sweep.best, (unsigned long)sweep.bestHz,
+                              (int)sweep.floor);
+                    if (was == FCSWEEP_FINE && sweep.phase != FCSWEEP_FINE)
+                        FCLOG("fastcopy: closer look peak %d dBm%s",
+                              (int)sweep.finePeak,
+                              (sweep.phase == FCSWEEP_DONE) ? ", taken" :
+                                                              ", going on");
                     if (done || (getTick() - c0 + FCSWEEP_GROUP_MS
                                  > FAST_COPY_SWEEP_CALL_MS))
                         break;
@@ -252,11 +341,14 @@ bool fastCopy_run(long long now)
                 /* Once a second: where it is, the strongest heard */
                 if (now - lastLog >= 1000) {
                     lastLog = now;
-                    FCLOG("fastcopy: %s at %lu Hz, best %d dBm at %lu Hz",
+                    FCLOG("fastcopy: %s at %lu Hz, best %d dBm at %lu Hz, "
+                          "floor %d, pass %u, %u steps a group, looked at %u",
                           (sweep.phase == FCSWEEP_FINE) ? "fine" :
                           (sweep.phase == FCSWEEP_LIST) ? "known" : "coarse",
                           (unsigned long)sweep.hz[0], (int)sweep.best,
-                          (unsigned long)sweep.bestHz);
+                          (unsigned long)sweep.bestHz, (int)sweep.floor,
+                          (unsigned)sweep.passes, (unsigned)sweep.groupN,
+                          (unsigned)sweep.nProbed);
                 }
                 result.timedOut = sweep.passes > 0;
                 if (sweep.n > 0)

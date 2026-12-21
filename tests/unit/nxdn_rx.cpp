@@ -135,6 +135,32 @@ double rrcPulse(double t)
          / (M_PI * t * (1.0 - (4.0 * a * t) * (4.0 * a * t)));
 }
 
+/*
+ * A transmitter's pulse (NXDN TS 1-A 3.4): the root raised cosine times
+ * the sinc of a held symbol, i.e. the root raised cosine averaged over one
+ * symbol. Tabled every 1/480 symbol over +-5.5 symbols, interpolated
+ */
+double txPulse(double t)
+{
+    static const int res = 480, half = 11 * res / 2;
+    static std::vector<double> table;
+    if (table.empty()) {
+        table.resize(2 * half + 1);
+        for (int i = 0; i <= 2 * half; i++) {
+            double u = (double)(i - half) / res, s = 0;
+            for (int k = 0; k < 64; k++)
+                s += rrcPulse(u - 0.5 + (k + 0.5) / 64);
+            table[i] = s / 64;
+        }
+    }
+    double x = t * res + half;
+    if (x < 0 || x >= 2 * half)
+        return 0;
+    int i = (int)x;
+    double f = x - i;
+    return table[i] * (1 - f) + table[i + 1] * f;
+}
+
 /* Discriminator output at 48 kHz: lead samples first, 2400 symbols/s off
  * by ppm, outer symbols at +-outer */
 std::vector<int16_t> modulate(const std::vector<uint8_t> &bits, int lead,
@@ -160,7 +186,7 @@ std::vector<int16_t> modulate(const std::vector<uint8_t> &bits, int lead,
             for (long k = k0 - 5; k <= k0 + 5; k++) {
                 if (k < 0 || k >= (long)sym.size())
                     continue;
-                v += sym[k] * rrcPulse(t - (double)k);
+                v += sym[k] * txPulse(t - (double)k);
             }
         }
         v = v * outer / 3.0 * (invert ? -1 : 1) + dc + noise * gauss(rng);

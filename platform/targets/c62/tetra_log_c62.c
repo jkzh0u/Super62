@@ -18,6 +18,9 @@
 #ifdef C62_PCLINK
 #include "pclink_c62.h"
 #endif
+#ifdef CONFIG_LOG_STORE
+#include "drivers/NVM/log_store_c62.h"
+#endif
 
 #ifndef C62_TETRA_LOG_HISTORY
 #define C62_TETRA_LOG_HISTORY (256 * 1024)
@@ -116,6 +119,9 @@ void c62_tetraLogInit(void)
                     "TETRA log, %u kB kept, side key + 0 "
                     "sends them",
                     (unsigned)(sizeof(history) / 1024));
+#ifdef CONFIG_LOG_STORE
+    logStore_init();
+#endif
 
     /*
      * Above the OpenRTX threads (pthreads, all at the lowest priority,

@@ -824,6 +824,7 @@ static bool statusPacket(long long now)
                 field("cc", "%u", dmr.colourCode);
             field("call", "%d", on);
             field("bs", "%d", dmr.sync == DMR_SYNC_BS);
+            field("t3", "%d", dmr.tier3);
             field("ts1", "%d", dmr.slot[1].active);
             field("ts2", "%d", dmr.slot[2].active);
             /* The call on the screen: still on, or just ended */

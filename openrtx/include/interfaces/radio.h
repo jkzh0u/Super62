@@ -77,6 +77,31 @@ void radio_enableRx();
  */
 void radio_enableTx();
 
+#ifdef CONFIG_DMR_TX_PULSED
+/**
+ * Key the power amplifier on or off while the transmitter stays on (the
+ * synthesizer locked), for pulsed DMR transmit. Does nothing unless the
+ * radio is transmitting. Called from the pulse thread (txpulse_c62.c).
+ *
+ * @param on: amplifier on, else off.
+ */
+void radio_txPa(bool on);
+
+#ifdef CONFIG_DMR_TX_RAMP
+/** The amplifier bias at full power (the BK4819's REG_36, bits 15:8) */
+#define RADIO_PA_BIAS_FULL 0xdf
+
+/**
+ * Set the amplifier's bias, for soft edges on pulsed DMR transmit
+ * (C62_DMR_TX_RAMP). Does nothing unless the radio is transmitting. The
+ * bias is back at RADIO_PA_BIAS_FULL when the radio stops transmitting.
+ *
+ * @param level: 0 to RADIO_PA_BIAS_FULL.
+ */
+void radio_txPaBias(uint8_t level);
+#endif
+#endif
+
 /**
  * Disable both the RX and TX stages, as long as transmission of CTC/DCS code
  * and digital squelch.

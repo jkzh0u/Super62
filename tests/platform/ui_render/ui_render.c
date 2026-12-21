@@ -40,6 +40,7 @@
 #include "interfaces/cps_io.h"
 #include "protocols/TETRA/TetraActivity.h"
 #include "protocols/TETRA/TetraCalls.h"
+#include "protocols/TETRA/TetraHunt.h"
 #include "protocols/TETRA/TetraIds.h"
 #include "protocols/TETRA/TetraStatus.h"
 #include "protocols/DMR/DmrStatus.h"
@@ -48,6 +49,7 @@
 #include "protocols/DV/DvStatus.h"
 #include "core/settings.h"
 #include "core/fast_copy.h"
+#include "core/fast_copy_cc.h"
 #include "core/spectrum.h"
 #include "core/bcast.h"
 #include "core/dtmf.h"
@@ -79,6 +81,9 @@ void _ui_drawMainVFOInput(ui_state_t *ui_state);
 void _ui_drawTetraRecent(ui_state_t *ui_state);
 void _ui_drawTetraRecentDetail(ui_state_t *ui_state);
 void _ui_drawTetraFieldTest(ui_state_t *ui_state);
+void _ui_drawTetraFinder(ui_state_t *ui_state);
+void _ui_drawTetraHunt(ui_state_t *ui_state);
+void _ui_drawTetraHistory(ui_state_t *ui_state);
 void _ui_drawFastCopy(ui_state_t *ui_state);
 void _ui_drawSpectrum(ui_state_t *ui_state);
 void _ui_drawBcast(ui_state_t *ui_state);
@@ -88,6 +93,7 @@ void _ui_drawTetraActivity(ui_state_t *ui_state);
 void _ui_drawTetraActivityDetail(ui_state_t *ui_state);
 void _ui_drawTetraMessage(ui_state_t *ui_state);
 void _ui_drawSettingsMemory(ui_state_t *ui_state);
+void _ui_drawChlist(ui_state_t *ui_state);
 void _ui_drawDmrRecent(ui_state_t *ui_state);
 
 /* Menus, ui_menu.c */
@@ -107,6 +113,7 @@ void _ui_drawSettingsTetra(ui_state_t *ui_state);
 void _ui_drawSettingsDmr(ui_state_t *ui_state);
 void _ui_drawSettingsReset2Defaults(ui_state_t *ui_state);
 void _ui_drawMenuInfo(ui_state_t *ui_state);
+void _ui_drawMenuProgram(ui_state_t *ui_state);
 void _ui_drawMenuAbout(ui_state_t *ui_state);
 bool _ui_drawMacroMenu(ui_state_t *ui_state);
 
@@ -175,6 +182,15 @@ void vp_announceText(const char *text, const enum vpQueueFlags flags)
 void tetra_getStatus(struct tetraStatus *out)
 {
     *out = tetra;
+}
+
+/* The finder's History shown on the next scenes */
+static struct tetraHuntHistory huntHistory;
+
+unsigned tetraStatus_history(struct tetraHuntSeen *out)
+{
+    memcpy(out, huntHistory.e, huntHistory.n * sizeof(huntHistory.e[0]));
+    return huntHistory.n;
 }
 
 int32_t tetra_afcHz(bool *working)
@@ -260,6 +276,16 @@ uint16_t memch_count(void)
 void fastCopy_get(struct fastCopyResult *out)
 {
     *out = fastCopy;
+}
+
+/* The DMR colour code votes of a fast copy reading (core/fast_copy_cc.h) */
+static struct fcCcResult fastCopyCc;
+
+bool fastCopy_dmrCc(uint32_t hz, struct fcCcResult *out)
+{
+    (void)hz;
+    *out = fastCopyCc;
+    return true;
 }
 
 /* TETRA messages: a few, as on the network */
@@ -821,6 +847,9 @@ enum screen {
     SCREEN_RECENT,
     SCREEN_DETAIL,
     SCREEN_FIELD_TEST,
+    SCREEN_FINDER,
+    SCREEN_HUNT,
+    SCREEN_HISTORY,
     SCREEN_FAST_COPY,
     SCREEN_SPECTRUM,
     SCREEN_BCAST,
@@ -913,6 +942,12 @@ static void draw(const char *name, enum screen screen)
         _ui_drawTetraRecentDetail(&ui);
     else if (screen == SCREEN_FIELD_TEST)
         _ui_drawTetraFieldTest(&ui);
+    else if (screen == SCREEN_FINDER)
+        _ui_drawTetraFinder(&ui);
+    else if (screen == SCREEN_HUNT)
+        _ui_drawTetraHunt(&ui);
+    else if (screen == SCREEN_HISTORY)
+        _ui_drawTetraHistory(&ui);
     else if (screen == SCREEN_FAST_COPY)
         _ui_drawFastCopy(&ui);
     else if (screen == SCREEN_SPECTRUM)
@@ -1090,8 +1125,118 @@ static void tetraScenes(unsigned mcc, unsigned mnc, uint32_t group,
     tetra.netsTime = now - 8000;
     tetra.nNeighbours = 0;
     tetra.nMeasured = 0;
-    scroll = 255;
-    draw("tetra-15c-field-test-nets", SCREEN_FIELD_TEST);
+    scroll = 4;
+    draw("tetra-15c-finder", SCREEN_FINDER);
+    scroll = 0;
+    draw("tetra-15c1-finder-nearby", SCREEN_FINDER);
+    scroll = 2;
+    draw("tetra-15c2-finder-history", SCREEN_FINDER);
+    scroll = 3;
+    draw("tetra-15c3-finder-span", SCREEN_FINDER);
+    tetra.searching = true;
+    tetra.huntAny = true;
+    tetra.huntPercent = 62;
+    scroll = 1;
+    draw("tetra-15d-finder-hunting", SCREEN_FINDER);
+    /* The hunt's own screen: each phase, then the endings */
+    tetra.huntAny = false;
+    tetra.hunt = (struct tetraStatusHunt){ 0 };
+    tetra.hunt.lo = 415000000;
+    tetra.hunt.hi = 425000000;
+    tetra.hunt.phase = TETRA_HUNT_SWEEP;
+    tetra.hunt.hz = 419375000;
+    tetra.huntPercent = 31;
+    draw("tetra-15e-hunt-sweep", SCREEN_HUNT);
+    tetra.hunt.phase = TETRA_HUNT_TRY;
+    tetra.hunt.tries = 6;
+    tetra.hunt.tryIndex = 1;
+    tetra.hunt.hz = 423387500;
+    tetra.huntPercent = 84;
+    draw("tetra-15f-hunt-trying", SCREEN_HUNT);
+    tetra.huntAny = true;
+    tetra.hunt.lo = 380000000;
+    tetra.hunt.hi = 470000000;
+    draw("tetra-15g-hunt-all-trying", SCREEN_HUNT);
+    tetra.searching = false;
+    tetra.huntPercent = TETRA_STATUS_NO_HUNT;
+    tetra.huntAny = false;
+    tetra.hunt.phase = TETRA_HUNT_IDLE;
+    tetra.hunt.result = TETRA_STATUS_HUNT_CELL;
+    tetra.hunt.resultHz = 423387500;
+    tetra.hunt.resultMcc = 302;
+    tetra.hunt.resultMnc = 2013;
+    tetra.nNets = 1;
+    tetra.net[0] = (struct tetraStatusNet){ 302, 2013, 422687500, -76, 28 };
+    draw("tetra-15h-hunt-found", SCREEN_HUNT);
+    tetra.huntAny = true;
+    tetra.hunt.result = TETRA_STATUS_HUNT_NETS;
+    tetra.hunt.resultNets = 3;
+    /* One network's cells (Toronto), then three networks */
+    tetra.nNets = 3;
+    tetra.net[0] = (struct tetraStatusNet){ 302, 2013, 423487500, -83, 30 };
+    tetra.net[1] = (struct tetraStatusNet){ 302, 2013, 422687500, -89, 28 };
+    tetra.net[2] = (struct tetraStatusNet){ 302, 2013, 422462500, -95, 27 };
+    scroll = 1;
+    draw("tetra-15i-hunt-cells", SCREEN_HUNT);
+    tetra.net[1] = (struct tetraStatusNet){ 204, 16, 391012500, -88, 4 };
+    tetra.net[2] = (struct tetraStatusNet){ 262, 9, 462012500, -94, 0 };
+    draw("tetra-15k-hunt-nets", SCREEN_HUNT);
+    scroll = 0;
+    tetra.huntAny = false;
+    tetra.hunt.result = TETRA_STATUS_HUNT_NOTHING;
+    tetra.hunt.resultHz = 420000000;
+    tetra.hunt.resultMcc = 0;
+    tetra.nNets = 0;
+    draw("tetra-15j-hunt-nothing", SCREEN_HUNT);
+    /* Stopped (red) with two cells found so far, then with none */
+    tetra.hunt.result = TETRA_STATUS_HUNT_STOPPED;
+    tetra.nNets = 2;
+    tetra.net[0] = (struct tetraStatusNet){ 302, 2013, 423487500, -83, 30 };
+    tetra.net[1] = (struct tetraStatusNet){ 302, 2013, 422687500, -89, 28 };
+    draw("tetra-15l-hunt-stopped", SCREEN_HUNT);
+    tetra.nNets = 0;
+    draw("tetra-15m-hunt-stopped-none", SCREEN_HUNT);
+    /* A long country name next to the result */
+    tetra.hunt.result = TETRA_STATUS_HUNT_CELL;
+    tetra.nNets = 1;
+    tetra.net[0] = (struct tetraStatusNet){ 204, 16, 391012500, -88, 4 };
+    draw("tetra-15n-hunt-found-long", SCREEN_HUNT);
+    tetra.nNets = 0;
+    /* The finder's History: empty, then newest first, then scrolled */
+    huntHistory.n = 0;
+    draw("tetra-15o-history-empty", SCREEN_HISTORY);
+    {
+        static const struct tetraHuntSeen h[] = {
+            { 0, 422687500, 302, 2013, 28, -89 },
+            { 0, 423487500, 302, 2013, 30, -83 },
+            { 0, 391012500, 204, 16, 4, -88 },
+            { 0, 462012500, 262, 9, 0, -94 },
+            { 0, 392512500, 999, 1, 7, -101 },
+        };
+        static const long long ago[] = { 2000, 40000, 720000, 10800000,
+                                         2 * 86400000LL };
+        for (unsigned i = sizeof(h) / sizeof(h[0]); i-- > 0;) {
+            struct tetraHuntSeen s = h[i];
+            s.when = now - ago[i];
+            tetraHunt_historyAdd(&huntHistory, &s);
+        }
+    }
+    scroll = 0;
+    draw("tetra-15p-history", SCREEN_HISTORY);
+    scroll = 4;
+    draw("tetra-15q-history-end", SCREEN_HISTORY);
+    tetra.searching = true;
+    tetra.huntPercent = 40;
+    scroll = 1;
+    draw("tetra-15r-history-hunting", SCREEN_HISTORY);
+    tetra.searching = false;
+    tetra.huntPercent = TETRA_STATUS_NO_HUNT;
+    huntHistory.n = 0;
+    tetra.hunt = (struct tetraStatusHunt){ 0 };
+    tetra.searching = true;
+    tetra.huntPercent = 62;
+    tetra.searching = false;
+    tetra.huntPercent = TETRA_STATUS_NO_HUNT;
     tetra.nNets = 0;
     scroll = 0;
     tetra.nNeighbours = 0;
@@ -2019,6 +2164,7 @@ static void selfTestRegs(ui_state_t *ui_state)
     _ui_drawSelfTest(ui_state);
 }
 
+#ifdef CONFIG_MEMCH_MENU
 /** Menu > Channel edit after saving to slot M3 */
 static void memorySaved(ui_state_t *ui_state)
 {
@@ -2075,6 +2221,7 @@ static void memoryFormTyping(ui_state_t *ui_state)
     strcpy(ui_state->mem_digits, "44600");
     _ui_drawSettingsMemory(ui_state);
 }
+#endif
 
 /** Settings > Memory, typing the name of M1 */
 /** TX tone picker, CTCSS list: 67.0 in use, 88.5 selected */
@@ -2117,6 +2264,7 @@ static void tonePickKinds(ui_state_t *ui_state)
     _ui_drawTonePick(ui_state);
 }
 
+#ifdef CONFIG_MEMCH_MENU
 static void memoryNaming(ui_state_t *ui_state)
 {
     ui_state->mem_naming = true;
@@ -2125,6 +2273,320 @@ static void memoryNaming(ui_state_t *ui_state)
     ui_state->last_keypress = 0;
     _ui_drawSettingsMemory(ui_state);
 }
+#endif
+
+
+#ifdef CHE_RENDER_IMAGE
+/*
+ * Menu > Channel list on a list built by scripts/chlist.py (a copy of
+ * tests/unit/chlist_keys_list.h: DMR, NXDN, TETRA and P25 channels, zones
+ * and keys). The platform's flash functions are not there.
+ */
+#include <stdlib.h>
+#include "core/chlist_edit.h"
+
+bool che_isEdited(void)
+{
+    return true;
+}
+
+int che_save(void)
+{
+    return 0;
+}
+
+int che_restore(void)
+{
+    return 0;
+}
+
+void che_restart(void)
+{
+}
+
+static void chlOpen(void)
+{
+    static uint8_t *image;
+
+    if (image == NULL) {
+        FILE *f = fopen(CHE_RENDER_IMAGE, "rb");
+        size_t n;
+
+        image = malloc(0x10000);
+        n = f ? fread(image, 1, 0x10000, f) : 0;
+        if (f)
+            fclose(f);
+        chlist_open(image, n);
+        che_open();
+    }
+}
+
+static void chlScene(ui_state_t *ui_state, uint8_t page, uint16_t sel)
+{
+    chlOpen();
+    ui_state->chl.page = page;
+    ui_state->chl.sel = sel;
+    _ui_drawChlist(ui_state);
+}
+
+/** A page of the channels of a mode, on its n-th channel */
+static void chlModeScene(ui_state_t *ui_state, uint8_t mode, uint16_t pos)
+{
+    int ch;
+
+    chlOpen();
+    ui_state->chl.mode = mode;
+    ui_state->chl.pos = pos;
+    ch = _ui_chlViewAt(CHL_LIST, mode, pos);
+    chlScene(ui_state, CHL_LIST, (uint16_t)(ch < 0 ? 0 : ch));
+}
+
+static void chlModes(ui_state_t *ui_state)
+{
+    ui_state->chl.top = 3;
+    chlScene(ui_state, CHL_MODES, 0);
+}
+
+/** The modes' last rows, the list's own actions */
+static void chlModesActions(ui_state_t *ui_state)
+{
+    ui_state->chl.top = 10;
+    ui_state->chl.armed = true;
+    chlScene(ui_state, CHL_MODES, 0);
+}
+
+static void chlList(ui_state_t *ui_state)
+{
+    chlModeScene(ui_state, OPMODE_NXDN, 1);
+}
+
+static void chlListDirty(ui_state_t *ui_state)
+{
+    chlOpen();
+    che_setName(1, "Fire Dispatch 2");
+    chlModeScene(ui_state, OPMODE_DMR, 1);
+}
+
+static void chlActions(ui_state_t *ui_state)
+{
+    ui_state->chl.action = CHA_DELETE;
+    ui_state->chl.armed = true;
+    chlScene(ui_state, CHL_ACTIONS, 3);
+}
+
+static void chlFormFm(ui_state_t *ui_state)
+{
+    chlOpen();
+    che_edit(0)->mode = OPMODE_FM;
+    che_edit(0)->rxTone = 0x80 | 12;
+    ui_state->chl.row = 4;
+    chlScene(ui_state, CHL_FORM, 0);
+}
+
+static void chlFormDmr(ui_state_t *ui_state)
+{
+    ui_state->chl.row = 4;
+    chlScene(ui_state, CHL_FORM, 1);
+}
+
+static void chlFormNxdn(ui_state_t *ui_state)
+{
+    ui_state->chl.row = 3;
+    chlScene(ui_state, CHL_FORM, 3);
+}
+
+static void chlFormP25Typing(ui_state_t *ui_state)
+{
+    ui_state->chl.row = 5;
+    ui_state->chl.typing = CF_TG;
+    strcpy(ui_state->chl.digits, "37270");
+    chlScene(ui_state, CHL_FORM, 8);
+}
+
+static void chlFormTetra(ui_state_t *ui_state)
+{
+    ui_state->chl.row = 3;
+    chlScene(ui_state, CHL_FORM, 7);
+}
+
+static void chlName(ui_state_t *ui_state)
+{
+    ui_state->chl.text = CT_NAME;
+    strcpy(ui_state->chl.buf, "GO Barrie");
+    ui_state->input_position = 8;
+    ui_state->last_keypress = 0;
+    chlScene(ui_state, CHL_TEXT, 3);
+}
+
+static void chlKeyText(ui_state_t *ui_state)
+{
+    ui_state->chl.text = CT_KEY;
+    strcpy(ui_state->chl.buf,
+           "0123456789abcdef0123456789abcdef0123456789abcdef01234");
+    chlScene(ui_state, CHL_TEXT, 8);
+}
+
+/** A channel in two zones, the Zones row selected */
+static void chlFormZones(ui_state_t *ui_state)
+{
+    chlOpen();
+    che_setZone(2, 1, true);
+    ui_state->chl.row = 9;
+    chlScene(ui_state, CHL_FORM, 2);
+}
+
+static void chlZoneTick(ui_state_t *ui_state)
+{
+    chlOpen();
+    che_zoneAdd("Toronto Transit");
+    che_setZone(2, 1, true);
+    ui_state->chl.tick = 1;
+    chlScene(ui_state, CHL_ZTICK, 2);
+}
+
+static void chlZones(ui_state_t *ui_state)
+{
+    chlOpen();
+    ui_state->chl.zone = 1;
+    chlScene(ui_state, CHL_ZONES, 0);
+}
+
+/** New zone and the list's actions */
+static void chlZonesActions(ui_state_t *ui_state)
+{
+    chlOpen();
+    ui_state->chl.zone = (uint16_t)(che_zoneCount() + 1);
+    chlScene(ui_state, CHL_ZONES, 0);
+}
+
+static void chlZoneActions(ui_state_t *ui_state)
+{
+    ui_state->chl.zone = 0;
+    chlScene(ui_state, CHL_ZONE_ACTIONS, 0);
+}
+
+/** The channels in GO, one of them to be taken out */
+static void chlZoneChannels(ui_state_t *ui_state)
+{
+    chlOpen();
+    ui_state->chl.zone = 0;
+    ui_state->chl.pos = 1;
+    ui_state->chl.armed = true;
+    ui_state->chl.status = "Green again: remove";
+    chlScene(ui_state, CHL_ZCHAN, (uint16_t)_ui_chlViewAt(CHL_ZCHAN, 0, 1));
+}
+
+/** The channels that can be put in GO */
+static void chlZoneAdd(ui_state_t *ui_state)
+{
+    chlOpen();
+    ui_state->chl.zone = 0;
+    ui_state->chl.pos = 2;
+    chlScene(ui_state, CHL_ZADD, (uint16_t)_ui_chlViewAt(CHL_ZADD, 0, 2));
+}
+
+/** The list's one contact (NXDN Yard) and some DMR ones, as added */
+static void chlContactsOpen(void)
+{
+    static bool done;
+
+    chlOpen();
+    if (!done) {
+        done = true;
+        che_contactInsert(91, "Worldwide");
+        che_contactInsert(3020, "Ontario");
+        che_contactInsert(31665, "Toronto Transit Commission");
+        che_contactInsert(9, "Local");
+        che_contactInsert(1234567, "Eric");
+    }
+}
+
+static void chlContactsScene(ui_state_t *ui_state, uint16_t sel)
+{
+    chlContactsOpen();
+    ui_state->chl.contact = sel;
+    chlScene(ui_state, CHL_CONTACTS, 0);
+}
+
+static void chlContacts(ui_state_t *ui_state)
+{
+    chlContactsScene(ui_state, 2);
+}
+
+/** New contact and the list's actions */
+static void chlContactsActions(ui_state_t *ui_state)
+{
+    chlContactsOpen();
+    chlContactsScene(ui_state, (uint16_t)(che_contactCount() + 1));
+}
+
+static void chlContactForm(ui_state_t *ui_state)
+{
+    chlContactsOpen();
+    ui_state->chl.row = CC_ID;
+    ui_state->chl.contact = 3;
+    chlScene(ui_state, CHL_CONTACT, 0);
+}
+
+static void chlContactTyping(ui_state_t *ui_state)
+{
+    chlContactsOpen();
+    ui_state->chl.row = CC_ID;
+    ui_state->chl.contact = 3;
+    ui_state->chl.typing = CC_ID + 1;
+    strcpy(ui_state->chl.digits, "3166");
+    chlScene(ui_state, CHL_CONTACT, 0);
+}
+
+static void chlContactDelete(ui_state_t *ui_state)
+{
+    chlContactsOpen();
+    ui_state->chl.row = CC_DELETE;
+    ui_state->chl.armed = true;
+    ui_state->chl.contact = 3;
+    chlScene(ui_state, CHL_CONTACT, 0);
+}
+
+/** The NXDN name: renamed, not deleted or given another ID */
+static void chlContactNxdn(ui_state_t *ui_state)
+{
+    chlContactsOpen();
+    ui_state->chl.row = 0;
+    ui_state->chl.contact = (uint16_t)che_contactFind(CHLIST_NXDN_NAME | 100);
+    chlScene(ui_state, CHL_CONTACT, 0);
+}
+
+static void chlContactName(ui_state_t *ui_state)
+{
+    chlContactsOpen();
+    ui_state->chl.text = CT_CONTACT;
+    strcpy(ui_state->chl.buf, "Toronto Transit Commission");
+    ui_state->chl.contact = 3;
+    ui_state->input_position = 8;
+    ui_state->last_keypress = 0;
+    chlScene(ui_state, CHL_TEXT, 0);
+}
+
+static void chlProgram(ui_state_t *ui_state)
+{
+    _ui_drawMenuProgram(ui_state);
+}
+
+static void chlExit(ui_state_t *ui_state)
+{
+    chlScene(ui_state, CHL_EXIT, 0);
+}
+
+static void chlSaving(ui_state_t *ui_state)
+{
+    chlScene(ui_state, CHL_SAVING, 0);
+}
+
+static void chlDone(ui_state_t *ui_state)
+{
+    chlScene(ui_state, CHL_DONE, 0);
+}
+#endif
 
 /**
  * Side key shortcuts: ui.c covers the screen in black (_ui_drawDarkOverlay)
@@ -2268,6 +2730,7 @@ static void menuScenes(void)
     last_state.channel = before;
     menu("menu-08-accessibility", _ui_drawSettingsAccessibility, 0);
     menu("menu-08b-tetra", _ui_drawSettingsTetra, 0);
+#ifdef CONFIG_MEMCH_MENU
     menu("menu-07e-memory", _ui_drawSettingsMemory, 0);
     menu("menu-07f-memory-save", memorySaved, 1);
     menu("menu-07f2-memory-actions", memoryActions, 0);
@@ -2275,6 +2738,39 @@ static void menuScenes(void)
     menu("menu-07f4-memory-form-dmr", memoryFormDmr, 0);
     menu("menu-07f5-memory-form-typing", memoryFormTyping, 0);
     menu("menu-07g-memory-name", memoryNaming, 0);
+#endif
+#ifdef CHE_RENDER_IMAGE
+    menu("menu-07m0-chlist-modes", chlModes, 0);
+    menu("menu-07m1-chlist-modes-actions", chlModesActions, 0);
+    menu("menu-07m-chlist", chlList, 0);
+    menu("menu-07m2-chlist-edited", chlListDirty, 0);
+    menu("menu-07m3-chlist-actions", chlActions, 0);
+    menu("menu-07m4-chlist-form-fm", chlFormFm, 0);
+    menu("menu-07m5-chlist-form-dmr", chlFormDmr, 0);
+    menu("menu-07m6-chlist-form-nxdn", chlFormNxdn, 0);
+    menu("menu-07m7-chlist-form-p25", chlFormP25Typing, 0);
+    menu("menu-07m8-chlist-form-tetra", chlFormTetra, 0);
+    menu("menu-07m9-chlist-name", chlName, 0);
+    menu("menu-07ma-chlist-key", chlKeyText, 0);
+    menu("menu-07mg-chlist-form-zones", chlFormZones, 0);
+    menu("menu-07mh-chlist-zone-tick", chlZoneTick, 0);
+    menu("menu-07mb-chlist-zones", chlZones, 0);
+    menu("menu-07mi-chlist-zones-actions", chlZonesActions, 0);
+    menu("menu-07mc-chlist-zone-actions", chlZoneActions, 0);
+    menu("menu-07mj-chlist-zone-channels", chlZoneChannels, 0);
+    menu("menu-07mk-chlist-zone-add", chlZoneAdd, 0);
+    menu("menu-07ml-program", chlProgram, 1);
+    menu("menu-07mm-chlist-contacts", chlContacts, 0);
+    menu("menu-07mn-chlist-contacts-actions", chlContactsActions, 0);
+    menu("menu-07mo-chlist-contact", chlContactForm, 0);
+    menu("menu-07mp-chlist-contact-typing", chlContactTyping, 0);
+    menu("menu-07mq-chlist-contact-delete", chlContactDelete, 0);
+    menu("menu-07mr-chlist-contact-nxdn", chlContactNxdn, 0);
+    menu("menu-07ms-chlist-contact-name", chlContactName, 0);
+    menu("menu-07md-chlist-exit", chlExit, 0);
+    menu("menu-07me-chlist-saving", chlSaving, 0);
+    menu("menu-07mf-chlist-done", chlDone, 0);
+#endif
     menu("menu-08c-dmr", _ui_drawSettingsDmr, 0);
     menu("menu-09-reset", _ui_drawSettingsReset2Defaults, 0);
     menu("menu-09m-activity", activityList, 0);
@@ -2392,7 +2888,12 @@ static void fastCopyReadScenes(void)
     fastCopyTryOf = 0;
     dmrCallEvent(DMR_CALL_START, 1, 3020, 3021234, true, false, false,
                  now - 1000);
+    /* Two votes for CC 1: not sure yet */
+    fastCopyCc = (struct fcCcResult){ true, false, 1, 2, 0, false };
+    draw("dmr-9c-fast-copy-cc-unsure", SCREEN_FAST_COPY);
+    fastCopyCc = (struct fcCcResult){ true, true, 1, 5, 0, false };
     draw("dmr-9b-fast-copy-read", SCREEN_FAST_COPY);
+    memset(&fastCopyCc, 0, sizeof(fastCopyCc));
     dmrCallEvent(DMR_CALL_END, 1, 3020, 3021234, true, false, false, now);
 
     fastCopyReadMode = OPMODE_NXDN;

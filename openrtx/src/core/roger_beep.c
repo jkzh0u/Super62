@@ -329,7 +329,7 @@ static void playLocal(size_t n, uint8_t quieter, bool (*stop)(void));
 void talkPermit_playLocal(uint8_t style)
 {
     size_t n = talkPermit_render(style, permitSound, TALK_PERMIT_MAX_SAMPLES);
-    playLocal(n, 0, NULL);
+    playLocal(n, 1, NULL);
 }
 
 void talkPermit_preview(uint8_t style, bool (*stop)(void))

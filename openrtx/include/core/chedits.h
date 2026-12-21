@@ -62,6 +62,26 @@ void chedits_note(uint16_t index, const channel_t *base, const channel_t *ch);
 void chedits_noteSaved(uint16_t slot, const channel_t *ch);
 
 /**
+ * What is kept of a list channel, in the channel list's own terms (width,
+ * tones), for the list editor to fold into the list (core/chlist_edit.h).
+ *
+ * @param index: the channel's place in the list.
+ * @param rxHz: its frequency.
+ * @param bandwidth: destination, enum bandwidth (0 12.5 kHz, 1 25 kHz).
+ * @param rxTone: destination, bit 7 on, bits 6-0 the CTCSS or DCS index.
+ * @param txTone: destination, as rxTone.
+ * @param toneFlags: destination, CHLIST_RX_DCS and the like.
+ * @return false if the channel has no edits.
+ */
+bool chedits_peek(uint16_t index, uint32_t rxHz, uint8_t *bandwidth,
+                  uint8_t *rxTone, uint8_t *txTone, uint8_t *toneFlags);
+
+/**
+ * Forget the edits of every list channel (they were folded into the list).
+ */
+void chedits_clearList(void);
+
+/**
  * Write what changed, once it has not changed for a few seconds (the state
  * thread, regularly).
  */

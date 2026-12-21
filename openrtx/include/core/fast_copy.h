@@ -19,8 +19,9 @@ extern "C" {
 #define FAST_COPY_DWELL_MS 130
 /** DMR search: groups read back to back in one rtx call, up to this long, ms.
  * The rtx thread sleeps and the others run between calls, about 100 ms:
- * one group a call left the search waiting more than reading */
-#define FAST_COPY_SWEEP_CALL_MS 210
+ * one group a call left the search waiting more than reading. Four groups
+ * of about 60 ms; the keys wait that long at most */
+#define FAST_COPY_SWEEP_CALL_MS 280
 
 /*
  * Fast copy (CONFIG_FAST_COPY): read the frequency, and the CTCSS tone or
@@ -135,6 +136,45 @@ void fastCopy_get(struct fastCopyResult *out);
  * and receives again normally once it returns false.
  */
 bool fastCopy_run(long long now);
+
+/*
+ * DMR, once the frequency is found: the colour code read from the bursts
+ * (core/fast_copy_cc.h), voted over several, only on the frequency the UI
+ * reads at.
+ */
+struct dmrBurst;
+struct fcCcResult;
+
+/**
+ * The UI reads the codes on hz (0: none): the bursts received there vote.
+ *
+ * @param hz: the frequency read, Hz.
+ */
+void fastCopy_readAt(uint32_t hz);
+
+/**
+ * For the DMR mode: each burst demodulated (rtx thread).
+ *
+ * @param hz: the frequency received, Hz.
+ * @param b: the burst.
+ */
+void fastCopy_dmrBurst(uint32_t hz, const struct dmrBurst *b);
+
+/**
+ * For the DMR mode, after the bursts of a block: true once when the colour
+ * code was confirmed with the polarity flipped. The mode then flips its
+ * receiver's (the votes follow).
+ */
+bool fastCopy_dmrFlip(void);
+
+/**
+ * The colour code read on hz so far (UI).
+ *
+ * @param hz: the frequency read, Hz.
+ * @param out: the votes; all false if none on hz.
+ * @return true if out is of hz.
+ */
+bool fastCopy_dmrCc(uint32_t hz, struct fcCcResult *out);
 
 #ifdef __cplusplus
 }

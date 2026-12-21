@@ -79,6 +79,8 @@ extern "C" {
 /* Instant replay of what was received, FM and TETRA (P2), 30 s in PSRAM */
 #define CONFIG_REPLAY
 #define CONFIG_REPLAY_SECTION ".psram_section"
+/* The channel list editor's model (core/chlist_edit.h) lives in PSRAM */
+#define CONFIG_CHLIST_EDIT_SECTION ".psram_section"
 /* DTMF from the keypad while transmitting in FM */
 #define CONFIG_DTMF
 /* Hardware self test (Menu > Self test, selftest_c62.c): a bench tool, only
@@ -141,6 +143,12 @@ extern "C" {
 
 /* Microphone audio input, set for C62_ADC_MIC_GAIN_D below */
 #define CONFIG_MIC_GAIN 13
+/*
+ * M17's microphone (audio_codec.c) taken at the codec's 48 kHz and averaged
+ * down to 8 kHz: asked for 8 kHz, the audio driver keeps every sixth sample
+ * unfiltered, and the sound above 4 kHz folds into the speech
+ */
+#define CONFIG_MIC_OVERSAMPLE 6
 
 /*
  * CSK6 codec gains in dB, analog (_A) and digital (_D). The TX DAC sets the

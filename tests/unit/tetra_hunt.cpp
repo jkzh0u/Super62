@@ -7,6 +7,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <cstdlib>
 #include <map>
+#include <string>
 #include <vector>
 #include "protocols/TETRA/TetraHunt.h"
 
@@ -28,6 +29,7 @@ struct Sim {
     long long tunedAt = 0;
     long long now = 0;
     std::vector<uint32_t> tunes;
+    std::vector<long long> tuneTimes;
     unsigned probes = 0;
     uint32_t lowest = 0xffffffff, highest = 0;
 
@@ -73,6 +75,7 @@ struct Sim {
                 now -= 29; // a probe takes ~1 ms of the 30
             } else if (s.action == TETRA_HUNT_TUNE) {
                 tunes.push_back(s.freq);
+                tuneTimes.push_back(now);
                 tuned = s.freq;
                 tunedAt = now;
             } else if (s.action == TETRA_HUNT_DONE) {
@@ -160,8 +163,125 @@ TEST_CASE("A strong carrier that does not lock is given up after the time")
     tetraHunt h;
     tetraHunt_start(&h, TETRA_HUNT_AROUND, 422500000, TETRA_HUNT_SPAN_5, 0, 0);
     sim.run(h);
-    REQUIRE(sim.tunes.size() == 2);
+    // No lock: a raster step below and above, then the next carrier
+    REQUIRE(sim.tunes.size() == 4);
+    REQUIRE(sim.tunes[1] == sim.tunes[0] - TETRA_HUNT_RASTER_HZ);
+    REQUIRE(sim.tunes[2] == sim.tunes[0] + TETRA_HUNT_RASTER_HZ);
+    REQUIRE(sim.tunes[3] == TORONTO);
     REQUIRE(tetraHunt_found(&h) == TORONTO);
+    // Given up at the lock times, not the whole try
+    long long gap = sim.tuneTimes[1] - sim.tuneTimes[0];
+    REQUIRE(gap >= TETRA_HUNT_LOCK_MS);
+    REQUIRE(gap < TETRA_HUNT_LOCK_MS + 200);
+    gap = sim.tuneTimes[2] - sim.tuneTimes[1];
+    REQUIRE(gap >= TETRA_HUNT_ALT_LOCK_MS);
+    REQUIRE(gap < TETRA_HUNT_ALT_LOCK_MS + 200);
+}
+
+TEST_CASE("Locked a raster step off: found on the main carrier it names")
+{
+    // It locks 6.25 kHz above the carrier (a weak lock that would not
+    // hold); its broadcast names the main carrier
+    Sim sim;
+    sim.carriers = { { TORONTO + TETRA_HUNT_RASTER_HZ, -80, true, 302, 1 } };
+    tetraHunt h;
+    tetraHunt_start(&h, TETRA_HUNT_AROUND, 423000000, TETRA_HUNT_SPAN_5, 0, 0);
+    h.phase = TETRA_HUNT_TRY;
+    h.nCand = 1;
+    h.cand[0].freq = TORONTO + TETRA_HUNT_RASTER_HZ;
+    h.cand[0].rssi = -80;
+    h.trying = 0;
+    h.alt = 0;
+    h.tunePending = true;
+    for (; sim.now < 60000; sim.now += 30) {
+        const Carrier *c = sim.locked();
+        if (c != nullptr)
+            tetraHunt_mainCarrier(&h, TORONTO, 28);
+        tetraHuntStep s = tetraHunt_tick(&h, sim.now, c != nullptr,
+                                         c != nullptr, 302, 1, -80);
+        if (s.action == TETRA_HUNT_TUNE) {
+            sim.tuned = s.freq;
+            sim.tunedAt = sim.now;
+        } else if (s.action == TETRA_HUNT_DONE)
+            break;
+    }
+    REQUIRE(tetraHunt_found(&h) == TORONTO);
+    REQUIRE(h.nNets == 1);
+    REQUIRE(h.net[0].freq == TORONTO);
+    REQUIRE(h.net[0].la == 28);
+}
+
+TEST_CASE("A peak taken a raster step off still locks, a step aside")
+{
+    Sim sim;
+    // The carrier locks only on its own frequency; the hunt's peak is
+    // 6.25 kHz above it: start the try there by hand
+    sim.carriers = { { TORONTO, -80, true, 302, 1 } };
+    tetraHunt h;
+    tetraHunt_start(&h, TETRA_HUNT_AROUND, 423000000, TETRA_HUNT_SPAN_5, 0, 0);
+    h.phase = TETRA_HUNT_TRY;
+    h.nCand = 1;
+    h.cand[0].freq = TORONTO + TETRA_HUNT_RASTER_HZ;
+    h.cand[0].rssi = -80;
+    h.trying = 0;
+    h.alt = 0;
+    h.tunePending = true;
+    sim.run(h);
+    REQUIRE(tetraHunt_found(&h) == TORONTO);
+    REQUIRE(sim.tunes.size() == 2);
+}
+
+TEST_CASE("A cell heard right after the tune counts")
+{
+    Sim sim;
+    sim.carriers = { { TORONTO, -80, true, 302, 1 } };
+    tetraHunt h;
+    tetraHunt_start(&h, TETRA_HUNT_AROUND, 423000000, TETRA_HUNT_SPAN_5, 0, 0);
+    // Lock and cell from the first tick after the settle time
+    long long tunedAt = -1;
+    for (long long now = 0; now < 600000; now += 30) {
+        bool on = tunedAt >= 0 && sim.tuned == TORONTO
+               && now - tunedAt >= TETRA_HUNT_SETTLE_MS;
+        tetraHuntStep s = tetraHunt_tick(&h, now, on, on, 302, 1,
+                                         sim.level(sim.tuned));
+        if (s.action == TETRA_HUNT_PROBE)
+            tetraHunt_probed(&h, s.freq, sim.level(s.freq));
+        else if (s.action == TETRA_HUNT_TUNE) {
+            sim.tuned = s.freq;
+            tunedAt = now;
+        } else if (s.action == TETRA_HUNT_DONE) {
+            REQUIRE(now - tunedAt < 1000);
+            break;
+        }
+    }
+    REQUIRE(tetraHunt_found(&h) == TORONTO);
+}
+
+TEST_CASE("The progress moves while a carrier is tried")
+{
+    Sim sim;
+    sim.carriers = { { 421987500, -60, false, 0, 0 } };
+    tetraHunt h;
+    tetraHunt_start(&h, TETRA_HUNT_AROUND, 422500000, TETRA_HUNT_SPAN_5, 0, 0);
+    uint8_t atTune = 0, later = 0;
+    long long tunedAt = -1;
+    for (long long now = 0; now < 600000; now += 30) {
+        tetraHuntStep s = tetraHunt_tick(&h, now, false, false, 0, 0,
+                                         sim.level(sim.tuned));
+        if (s.action == TETRA_HUNT_PROBE)
+            tetraHunt_probed(&h, s.freq, sim.level(s.freq));
+        else if (s.action == TETRA_HUNT_TUNE) {
+            sim.tuned = s.freq;
+            if (tunedAt < 0) {
+                tunedAt = now;
+                atTune = tetraHunt_percent(&h);
+            }
+        } else if (s.action == TETRA_HUNT_DONE)
+            break;
+        if (tunedAt >= 0 && now - tunedAt == 3000)
+            later = tetraHunt_percent(&h);
+    }
+    REQUIRE(later > atTune);
 }
 
 TEST_CASE("The network wanted: another network's cell is passed over")
@@ -254,6 +374,80 @@ TEST_CASE("The progress runs from 0 to 100")
     REQUIRE(!tetraHunt_active(&h));
 }
 
+TEST_CASE("The network locked to at the start is listed without a try")
+{
+    Sim sim;
+    sim.carriers = { { 462012500, -88, true, 262, 9 } };
+    tetraHunt h;
+    tetraHunt_start(&h, TETRA_HUNT_ANY, 0, 0, 0, 0);
+    tetraHunt_addNet(&h, 302, 2013, TORONTO, -83, 30);
+    sim.run(h);
+    REQUIRE(h.nNets == 2);
+    REQUIRE(h.net[0].mcc == 302);   // the stronger, listed first
+    REQUIRE(h.net[0].freq == TORONTO);
+    REQUIRE(h.net[1].mcc == 262);
+}
+
+TEST_CASE("Two cells of one network are listed apart, by location area")
+{
+    tetraHunt h;
+    tetraHunt_start(&h, TETRA_HUNT_ANY, 0, 0, 0, 0);
+    tetraHunt_addNet(&h, 302, 2013, 422687500, -89, 28);
+    tetraHunt_addNet(&h, 302, 2013, 423487500, -83, 30);
+    tetraHunt_addNet(&h, 302, 2013, 422687500, -80, 28); // stronger again
+    REQUIRE(h.nNets == 2);
+    REQUIRE(h.net[0].la == 28);
+    REQUIRE(h.net[0].rssi == -80);
+    REQUIRE(h.net[1].la == 30);
+}
+
+TEST_CASE("Peaks that did not lock are remembered, and passed over")
+{
+    // A strong carrier that never locks, and a weaker TETRA one
+    Sim sim;
+    sim.carriers = { { 421087500, -67, false, 0, 0 },
+                     { TORONTO, -88, true, 302, 1 } };
+    tetraHunt h;
+    tetraHunt_start(&h, TETRA_HUNT_ANY, 0, 0, 0, 0);
+    sim.run(h);
+    REQUIRE(h.nFailed >= 1);
+    bool dead = false;
+    for (unsigned i = 0; i < h.nFailed; i++)
+        dead = dead || (h.failed[i] > 421087500 - 20000
+                        && h.failed[i] < 421087500 + 20000);
+    REQUIRE(dead);
+
+    // The next hunt passes over it: never tuned there
+    uint32_t skip[TETRA_HUNT_MAX_CANDIDATES];
+    unsigned n = h.nFailed;
+    for (unsigned i = 0; i < n; i++)
+        skip[i] = h.failed[i];
+    Sim again;
+    again.carriers = sim.carriers;
+    tetraHunt h2;
+    tetraHunt_start(&h2, TETRA_HUNT_ANY, 0, 0, 0, 0);
+    tetraHunt_skip(&h2, skip, n);
+    again.run(h2);
+    for (uint32_t t : again.tunes) {
+        REQUIRE((t < 421087500 - 25000 || t > 421087500 + 25000));
+    }
+    REQUIRE(h2.nNets == 1);
+}
+
+TEST_CASE("All the bands keep more peaks than a hunt around a frequency")
+{
+    // 16 strong carriers that never lock, and TTC weaker than all of them
+    Sim sim;
+    for (unsigned i = 0; i < 16; i++)
+        sim.carriers.push_back({ 410012500u + i * 500000u, -70, false, 0, 0 });
+    sim.carriers.push_back({ TORONTO, -88, true, 302, 1 });
+    tetraHunt h;
+    tetraHunt_start(&h, TETRA_HUNT_ANY, 0, 0, 0, 0);
+    sim.run(h, 2000000);
+    REQUIRE(h.nNets == 1);
+    REQUIRE(h.net[0].mcc == 302);
+}
+
 TEST_CASE("Stopped, the hunt asks for nothing")
 {
     tetraHunt h;
@@ -262,4 +456,87 @@ TEST_CASE("Stopped, the hunt asks for nothing")
     REQUIRE(!tetraHunt_active(&h));
     tetraHuntStep s = tetraHunt_tick(&h, 0, false, false, 0, 0, -100);
     REQUIRE(s.action == TETRA_HUNT_NONE);
+}
+
+static tetraHuntSeen seenCell(uint16_t mcc, uint16_t mnc, uint16_t la,
+                              uint32_t freq, long long when)
+{
+    tetraHuntSeen s = {};
+    s.when = when;
+    s.freq = freq;
+    s.mcc = mcc;
+    s.mnc = mnc;
+    s.la = la;
+    s.rssi = -90;
+    return s;
+}
+
+TEST_CASE("Hunt history: newest first, a cell found again moves up")
+{
+    tetraHuntHistory h = {};
+    tetraHuntSeen a = seenCell(302, 2013, 28, 422687500u, 1000);
+    tetraHuntSeen b = seenCell(302, 2013, 30, 423487500u, 2000);
+    tetraHuntSeen c = seenCell(204, 16, 4, 391012500u, 3000);
+    tetraHunt_historyAdd(&h, &a);
+    tetraHunt_historyAdd(&h, &b);
+    tetraHunt_historyAdd(&h, &c);
+    REQUIRE(h.n == 3);
+    REQUIRE(h.e[0].mcc == 204);
+    REQUIRE(h.e[1].la == 30);
+    REQUIRE(h.e[2].la == 28);
+
+    /* LA 28 again, later and stronger: first, once */
+    tetraHuntSeen a2 = seenCell(302, 2013, 28, 422687500u, 4000);
+    a2.rssi = -80;
+    tetraHunt_historyAdd(&h, &a2);
+    REQUIRE(h.n == 3);
+    REQUIRE(h.e[0].la == 28);
+    REQUIRE(h.e[0].when == 4000);
+    REQUIRE(h.e[0].rssi == -80);
+    REQUIRE(h.e[1].mcc == 204);
+    REQUIRE(h.e[2].la == 30);
+
+    /* Same network and LA on another frequency: a cell of its own */
+    tetraHuntSeen a3 = seenCell(302, 2013, 28, 422462500u, 5000);
+    tetraHunt_historyAdd(&h, &a3);
+    REQUIRE(h.n == 4);
+    REQUIRE(h.e[0].freq == 422462500u);
+    REQUIRE(h.e[1].freq == 422687500u);
+}
+
+TEST_CASE("Hunt history: full, the oldest goes")
+{
+    tetraHuntHistory h = {};
+    for (unsigned i = 0; i < TETRA_HUNT_HISTORY + 3; i++) {
+        tetraHuntSeen s = seenCell(302, 1, (uint16_t)(i + 1),
+                                   410000000u + i * 25000u, i);
+        tetraHunt_historyAdd(&h, &s);
+    }
+    REQUIRE(h.n == TETRA_HUNT_HISTORY);
+    REQUIRE(h.e[0].la == TETRA_HUNT_HISTORY + 3);
+    REQUIRE(h.e[TETRA_HUNT_HISTORY - 1].la == 4);
+
+    /* The last one found again: no place lost, it goes first */
+    tetraHuntSeen s = seenCell(302, 1, 4, 410000000u + 3 * 25000u, 99);
+    tetraHunt_historyAdd(&h, &s);
+    REQUIRE(h.n == TETRA_HUNT_HISTORY);
+    REQUIRE(h.e[0].la == 4);
+    REQUIRE(h.e[TETRA_HUNT_HISTORY - 1].la == 5);
+}
+
+TEST_CASE("Country of a mobile country code")
+{
+    REQUIRE(std::string(tetraHunt_country(302)) == "Canada");
+    REQUIRE(std::string(tetraHunt_country(234)) == "UK");
+    REQUIRE(std::string(tetraHunt_country(235)) == "UK");
+    REQUIRE(std::string(tetraHunt_country(310)) == "USA");
+    REQUIRE(std::string(tetraHunt_country(316)) == "USA");
+    REQUIRE(std::string(tetraHunt_country(405)) == "India");
+    REQUIRE(std::string(tetraHunt_country(204)) == "Netherlands");
+    REQUIRE(std::string(tetraHunt_country(262)) == "Germany");
+    REQUIRE(std::string(tetraHunt_country(724)) == "Brazil");
+    REQUIRE(tetraHunt_country(317) == nullptr);
+    REQUIRE(tetraHunt_country(0) == nullptr);
+    REQUIRE(tetraHunt_country(999) == nullptr);
+    REQUIRE(tetraHunt_country(1023) == nullptr);
 }

@@ -53,6 +53,9 @@ enum keyringAlg {
     KEYRING_ALG_TEA1,           /**< key: 10 bytes, TETRA TEA1 80-bit */
     KEYRING_ALG_TEA2,           /**< key: 10 bytes, TETRA TEA2 80-bit */
     KEYRING_ALG_TEA3,           /**< key: 10 bytes, TETRA TEA3 80-bit */
+    KEYRING_ALG_AES256,         /**< key: 32 bytes, AES-256 (DMR/P25 TX) */
+    KEYRING_ALG_HYTERA_BP,      /**< key: 5, 16 or 32 bytes, DMR Hytera Basic
+                                     Privacy, 40, 128 or 256 bits */
 };
 
 struct keyringEntry {
@@ -119,7 +122,8 @@ const struct keyringEntry *keyring_find(uint8_t proto, uint8_t keyId,
  * One entry per line, `#` begins a comment, blank lines ignored:
  *   <proto> <algorithm> <id> <key>
  * where <proto> is dmr, nxdn, p25 or tetra; <algorithm> is scrambler, bp, ep,
- * tea1, tea2 or tea3; <id> is decimal; and <key> is the scrambler seed
+ * hbp (Hytera Basic Privacy, DMR, 10, 32 or 64 hex digits), aes256, tea1,
+ * tea2 or tea3; <id> is decimal; and <key> is the scrambler seed
  * (decimal or 0x hex, 1 to 32767), the Basic Privacy index (decimal, 1 to
  * 255), the Enhanced Privacy key (up to 10 hex digits), or the TETRA TEA key
  * (exactly 20 hex digits, 80 bits). On a parse error nothing is changed.

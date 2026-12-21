@@ -32,6 +32,9 @@ ZONE("GO")
 DMR_CHANNEL("GO Simplex", 462725000, "")                    /* 6 */
 ZONE()
 CPS_CHANNEL("TETRA Cell", 420000000, OPMODE_TETRA)          /* 7 */
+P25_CHANNEL("P25 Simplex", 462700000, TX, 37270, 11629)     /* 8 */
 
 /* A TETRA TEA key for every channel, 80 bits */
 KEY(TETRA, TEA1, 0, 00112233445566778899)
+/* A P25 AES-256 key for the P25 channel, 256 bits */
+KEY(P25, AES256, 5, 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef, "P25 Simplex")

@@ -56,7 +56,7 @@ TEST_CASE("Channel list keys: a channel's own, then every channel's",
 {
     std::vector<uint8_t> image = load();
     REQUIRE(chlist_open(image.data(), image.size()) == 0);
-    REQUIRE(chlist_keyCount() == 7);
+    REQUIRE(chlist_keyCount() == 8);
 
     // The GO pattern covers the control channel; GO1 Barrie's own key wins
     REQUIRE(scrambler(2, 1) == 777);
@@ -118,6 +118,32 @@ TEST_CASE("Channel list carries a TETRA TEA key", "[chlist][keyring]")
     REQUIRE(e->keyLen == 10);
     REQUIRE(std::memcmp(e->key, want, 10) == 0);
     keyring_clear();
+}
+
+TEST_CASE("Channel list carries a P25 AES-256 transmit key",
+          "[chlist][keyring]")
+{
+    std::vector<uint8_t> image = load();
+    REQUIRE(chlist_open(image.data(), image.size()) == 0);
+
+    static const uint8_t want[32] = {
+        0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef, 0x01, 0x23, 0x45,
+        0x67, 0x89, 0xab, 0xcd, 0xef, 0x01, 0x23, 0x45, 0x67, 0x89, 0xab,
+        0xcd, 0xef, 0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef
+    };
+    /* The P25 channel ("P25 Simplex") is the last one */
+    int ch = chlist_find("P25 Simplex", 32, 6 /* OPMODE_P25 */);
+    REQUIRE(ch >= 0);
+
+    uint8_t alg = 0, keyId = 0, key[32];
+    REQUIRE(chlist_channelKey((size_t)ch, KEYRING_PROTO_P25, &alg, &keyId, key));
+    REQUIRE(alg == KEYRING_ALG_AES256);
+    REQUIRE(keyId == 5);
+    REQUIRE(std::memcmp(key, want, 32) == 0);
+
+    /* A channel with no P25 key: none found */
+    REQUIRE_FALSE(
+        chlist_channelKey(0, KEYRING_PROTO_P25, &alg, &keyId, key));
 }
 
 TEST_CASE("Channel list keys come before the keyring's", "[chlist][keyring]")
@@ -204,7 +230,8 @@ TEST_CASE("A list made before 0.6.1 (KEYS v1) keeps its keys and zones",
     uint16_t kept = 0;
     for (uint16_t i = 0; i < n; i++) {
         const uint8_t *r = &image[keysAt + 16 + 40 * i];
-        if (r[2] == KEYRING_PROTO_TETRA)
+        /* TEA and AES keys did not exist in v1; drop them from the rebuild */
+        if (r[2] == KEYRING_PROTO_TETRA || r[3] == KEYRING_ALG_AES256)
             continue;
         body.insert(body.end(), r, r + 5);
         body.push_back(0);
@@ -238,7 +265,7 @@ TEST_CASE("Channel list zones: named in turn, a name again adds to it",
 {
     std::vector<uint8_t> image = load();
     REQUIRE(chlist_open(image.data(), image.size()) == 0);
-    REQUIRE(chlist_keyCount() == 7);
+    REQUIRE(chlist_keyCount() == 8);
     REQUIRE(chlist_zoneCount() == 2);
     REQUIRE(std::strcmp(chlist_zoneName(0), "GO") == 0);
     REQUIRE(std::strcmp(chlist_zoneName(1), "OnQ") == 0);

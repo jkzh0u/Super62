@@ -437,12 +437,15 @@ static void onEvent(void *user, const struct nxdnEvent *ev)
 #ifdef CONFIG_NXDN_TX
 /*
  * Transmission (C62_NXDN_TX): on PTT or VOX, a conventional group call to the
- * talkgroup, from the unit ID and on the RAN of Settings > NXDN: the header
- * twice, voice frames while keyed and until the speech said by then is
- * sent and the roger beep (whole superframes), then TX_REL; a talk permit
- * tone in the speaker first when keyed with PTT. The voice frames carry the
- * microphone's speech (DmrTxVoice.h), or silence without C62_DMR_VOICE or
- * while the encoder is behind; the headers give it 160 ms to get ahead.
+ * talkgroup, from the unit ID and on the RAN of Settings > NXDN: a 40 ms
+ * preamble, the header twice, voice frames while keyed and until the speech
+ * said by then is sent and the roger beep (whole superframes), then TX_REL
+ * and a 40 ms idle tail; a talk permit tone in the speaker first when keyed
+ * with PTT. The voice frames carry the microphone's speech (DmrTxVoice.h),
+ * or silence without C62_DMR_VOICE or while the encoder is behind; the
+ * preamble and headers give it 200 ms to get ahead (the first voice frame
+ * is built 200 ms after key-up, so a take is never short: simulated with
+ * the frame arrival jitter up to 120 ms and clock drift 0.3 %, no take late).
  * Not on a trunked control channel, nor while following. Staying within
  * your licence is up to you.
  */
@@ -468,6 +471,9 @@ static unsigned txSilent; /* Voice frames sent with silence */
 static bool txFinishing;  /* Let go: the rest of the speech going out */
 static bool txEnding;     /* TX_REL next */
 static bool txDone;       /* TX_REL built */
+static bool txPreamble;   /* Preamble sent */
+static bool txTail;       /* Idle period after TX_REL sent */
+static uint8_t txPad[NXDN_TX_PAD_BITS];
 static long long txFinishStart;
 static long long txStart;
 static pathId txPath = -1;
@@ -524,6 +530,8 @@ static bool txBegin(const rtxStatus_t *rtx)
     txFinishing = false;
     txEnding = false;
     txDone = false;
+    txPreamble = false;
+    txTail = false;
     txStart = getTick();
 
     memset(dmrTxBuffer, 0, sizeof(dmrTxBuffer));
@@ -611,18 +619,32 @@ static bool txNextFrame(const rtxStatus_t *rtx)
 }
 
 /**
- * Send the next half frame, one 40 ms period.
+ * Send the next 40 ms period: the preamble first (it also covers the
+ * transmitter coming up), then half frames, then idle symbols that bring
+ * the last symbols of TX_REL out of the filter.
  *
  * @return false once the call is over.
  */
 static bool txNext(const rtxStatus_t *rtx)
 {
-    if (txHalf == 0 && !txNextFrame(rtx))
-        return false;
-    nxdnMod_period(&txMod, &txFrame[192 * txHalf], txIdle);
+    const uint8_t *half;
+    if (!txPreamble) {
+        nxdnTx_preamble(txPad);
+        half = txPad;
+        txPreamble = true;
+    } else if (txHalf == 0 && !txNextFrame(rtx)) {
+        if (txTail)
+            return false;
+        nxdnTx_idle(txPad);
+        half = txPad;
+        txTail = true;
+    } else {
+        half = &txFrame[192 * txHalf];
+        txHalf ^= 1;
+    }
+    nxdnMod_period(&txMod, half, txIdle);
     outputStream_sync(txStream, true);
     txIdle = outputStream_getIdleBuffer(txStream);
-    txHalf ^= 1;
     return true;
 }
 #endif

@@ -22,7 +22,8 @@ openrtx/include/protocols/TETRA/TetraIds.h:
     DMR_ID(id, "Name")                             # a DMR contact
     DMR_CHANNEL("Name", frequency_hz, "key")       # "" for no key; then
                                                    # CC(n) for its colour
-                                                   # code, RX_ONLY to not
+                                                   # code, TS(n) its TX
+                                                   # timeslot, RX_ONLY to not
                                                    # transmit
     NXDN_CHANNEL("Name", frequency_hz)             # NXDN48, receive only;
                                                    # then TX to transmit, or
@@ -52,6 +53,8 @@ openrtx/include/protocols/TETRA/TetraIds.h:
                                                    # TEA1/TEA2/TEA3 take a
                                                    # TETRA key of 20 hex
                                                    # digits (80 bits)
+    KEY(DMR, HBP, 0, 0123456789, "Name")           # Hytera Basic Privacy,
+                                                   # 10, 32 or 64 hex digits
 
 with C comments. CPS_CHANNEL channels are receive only, 25 kHz, without
 tones. FM_CHANNEL is an FM channel with all its settings: tx_hz the
@@ -66,7 +69,9 @@ that transmits; with a key (1 to 10 hex digits, fewer taken as the low
 digits: "12345678" is 0012345678), its calls are encrypted and decrypted
 with Motorola's Enhanced Privacy (RC4, key ID 1); RX_ONLY after the key
 makes it receive only. CC(n), 0 to 15, after the key gives it a colour
-code: received only (and sent) on it, in place of Settings > DMR's. NXDN_CHANNEL is an NXDN48 channel, 12.5 kHz filter,
+code: received only (and sent) on it, in place of Settings > DMR's.
+TS(n), 1 or 2, sets the timeslot sent on it (Settings > DMR > TX timeslot,
+used with C62_DMR_TX_TDMA_DIRECT). NXDN_CHANNEL is an NXDN48 channel, 12.5 kHz filter,
 for N mode, receive only unless TX follows the frequency. CC after the
 frequency marks a trunked system's control channel, TRUNK one of its
 traffic channels (both receive only): N mode roams between the control
@@ -184,12 +189,15 @@ ZONE_VERSION = 1
 ZONE_HEADER_SIZE = 16
 MAX_ZONES = 64
 # enum keyringProto and enum keyringAlg (core/keyring.h)
-KEY_PROTOS = {"DMR": 0, "NXDN": 1, "TETRA": 3}
+KEY_PROTOS = {"DMR": 0, "NXDN": 1, "P25": 2, "TETRA": 3}
 KEY_PROTO_MODES = {"DMR": OPMODES["OPMODE_DMR"],
                    "NXDN": OPMODES["OPMODE_NXDN"],
+                   "P25": OPMODES["OPMODE_P25"],
                    "TETRA": OPMODES["OPMODE_TETRA"]}
+# algorithm: (code, protocol or protocols it belongs to)
 KEY_ALGS = {"SCRAMBLER": (1, "NXDN"), "BP": (2, "DMR"),
-            "TEA1": (4, "TETRA"), "TEA2": (5, "TETRA"), "TEA3": (6, "TETRA")}
+            "TEA1": (4, "TETRA"), "TEA2": (5, "TETRA"), "TEA3": (6, "TETRA"),
+            "AES256": (7, ("DMR", "P25")), "HBP": (8, "DMR")}
 FORMAT_RE = re.compile(r"%(%|[0-]*\d{0,2}u|.?)")
 
 
@@ -444,17 +452,25 @@ def parse(text):
                 raise ListError(f"line {line}: an NXDN talkgroup takes only "
                                 f"filters, TF(ID) or TF_EVERY")
             args = args[:-1]
-        # DMR channels: CC(n), the colour code, may come after the key
+        # DMR channels: CC(n), the colour code, and TS(n), the timeslot
+        # sent, may come after the key
         dmr_cc = None
+        dmr_ts = 0
         if name == "DMR_CHANNEL":
             rest = []
             for a in args[want:]:
                 m = re.fullmatch(r"CC\((.+)\)", a.strip())
+                t = re.fullmatch(r"TS\((.+)\)", a.strip())
                 if m:
                     dmr_cc = number(m.group(1), line)
                     if not 0 <= dmr_cc <= 15:
                         raise ListError(f"line {line}: colour code {dmr_cc}: "
                                         "0 to 15")
+                elif t:
+                    dmr_ts = number(t.group(1), line)
+                    if dmr_ts not in (1, 2):
+                        raise ListError(f"line {line}: timeslot {dmr_ts}: "
+                                        "1 or 2")
                 else:
                     rest.append(a)
             args = args[:want] + rest
@@ -569,11 +585,13 @@ def parse(text):
                     raise ListError(f"line {line}: key {key!r}: 1 to 10 hex "
                                     "digits")
                 keys.append((len(channels), int(key, 16).to_bytes(5, "big")))
-            # The colour code + 1 in rxTone, 0 for none (Settings > DMR's)
+            # The colour code + 1 in rxTone, the timeslot sent in txTone; 0
+            # for none (Settings > DMR's)
             channels.append((freq, freq, string(args[0], line),
                              OPMODES["OPMODE_DMR"], BW_12_5,
                              RX_ONLY if tx_word == "RX_ONLY" else 0,
-                             0 if dmr_cc is None else dmr_cc + 1, 0, 0, 0))
+                             0 if dmr_cc is None else dmr_cc + 1, dmr_ts,
+                             0, 0))
         elif name == "NXDN_CHANNEL":
             freq = number(args[1], line)
             if not 1 <= freq < 1 << 32:
@@ -701,9 +719,10 @@ def privacy_keys(items, channels):
             raise ListError(f"line {line}: KEY algorithm {alg!r}: "
                             + " or ".join(KEY_ALGS))
         alg_code, alg_proto = KEY_ALGS[alg]
-        if alg_proto != proto:
-            raise ListError(f"line {line}: {alg} is {alg_proto}'s, not "
-                            f"{proto}'s")
+        allowed = (alg_proto,) if isinstance(alg_proto, str) else alg_proto
+        if proto not in allowed:
+            raise ListError(f"line {line}: {alg} is {' or '.join(allowed)}'s, "
+                            f"not {proto}'s")
         key_id = number(args[2], line)
         if alg == "SCRAMBLER":
             value = number(args[3], line)
@@ -722,6 +741,26 @@ def privacy_keys(items, channels):
                 raise ListError(f"line {line}: Basic Privacy key {args[3]}: "
                                 "1 to 255")
             key, keylen = struct.pack("<B9x", value), 1
+        elif alg == "HBP":
+            if key_id != 0:
+                raise ListError(f"line {line}: Hytera Basic Privacy sends no "
+                                "key ID: use 0")
+            h = args[3].strip()
+            if len(h) not in (10, 32, 64) or any(
+                    c not in "0123456789abcdefABCDEF" for c in h):
+                raise ListError(f"line {line}: Hytera Basic Privacy key "
+                                f"{args[3]}: exactly 10, 32 or 64 hex digits "
+                                "(40, 128 or 256 bits)")
+            key, keylen = bytes.fromhex(h), len(h) // 2
+        elif alg == "AES256":
+            if not 0 <= key_id <= 255:
+                raise ListError(f"line {line}: key ID {args[2]}: 0 to 255")
+            h = args[3].strip()
+            if len(h) != 64 or any(c not in "0123456789abcdefABCDEF"
+                                   for c in h):
+                raise ListError(f"line {line}: AES-256 key {args[3]}: "
+                                "exactly 64 hex digits (256 bits)")
+            key, keylen = bytes.fromhex(h), 32
         else:
             if not 0 <= key_id <= 255:
                 raise ListError(f"line {line}: key ID {args[2]}: 0 to 255")
@@ -932,6 +971,8 @@ def show(data):
                 extra += " traffic"
             if mode == OPMODES["OPMODE_DMR"] and rxt:
                 extra += f" CC{rxt - 1}"
+            if mode == OPMODES["OPMODE_DMR"] and txt in (1, 2):
+                extra += f" TS{txt}"
             if mode == OPMODES["OPMODE_P25"] and (rxt or txt):
                 extra += f" TG {rxt | txt << 8} ID {tflags | ext << 8}"
             if mode == OPMODES["OPMODE_P25"]:
@@ -1042,7 +1083,8 @@ def show_keys(data, at, channel_names):
         aname = algs.get(alg)
         if aname == "BP":
             value = key[0]
-        elif aname and aname.startswith("TEA"):
+        elif aname and (aname.startswith("TEA")
+                        or aname in ("AES256", "HBP")):
             value = key[:klen].hex()
         else:
             value = struct.unpack_from("<H", key)[0]

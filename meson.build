@@ -468,6 +468,12 @@ tetra_roam_test = executable('tetra_roam_test',
                                         'tests/unit/tetra_roam.cpp'],
                              kwargs  : unit_test_opts)
 
+# Log kept in flash: sector ring logic, hardware independent
+logstore_test = executable('logstore_test',
+                           sources : ['openrtx/src/core/logstore.c',
+                                      'tests/unit/logstore.cpp'],
+                           kwargs  : unit_test_opts)
+
 tetra_hunt_test = executable('tetra_hunt_test',
                              sources : ['openrtx/src/protocols/TETRA/TetraHunt.c',
                                         'tests/unit/tetra_hunt.cpp'],
@@ -507,8 +513,22 @@ nxdn_rx_test = executable('nxdn_rx_test',
                                      'tests/unit/nxdn_rx.cpp'],
                           kwargs  : unit_test_opts)
 
+# DMR transmit speech hand-off: the buffer between the encoder and the bursts
+dmr_tx_speech_test = executable('dmr_tx_speech_test',
+                                sources : ['openrtx/src/protocols/DMR/DmrFec.c',
+                                           'openrtx/src/protocols/DMR/DmrTx.c',
+                                           'tests/unit/dmr_tx_speech.cpp'],
+                                kwargs  : unit_test_opts)
+
+# Pulsed DMR transmit: the keying times and the silent filler
+dmr_pulse_test = executable('dmr_pulse_test',
+                            sources : ['openrtx/src/protocols/DMR/DmrMod.c',
+                                       'openrtx/src/protocols/DMR/DmrPulse.c',
+                                       'tests/unit/dmr_pulse.cpp'],
+                            kwargs  : unit_test_opts)
+
 # P25 transmitter: the frames and the C4FM modulator, into the receiver
-p25_tx_test = executable('p25_tx_test',
+p25_tx_test =executable('p25_tx_test',
                          sources : ['openrtx/src/protocols/P25/P25Coding.c',
                                     'openrtx/src/protocols/P25/P25Demod.c',
                                     'openrtx/src/protocols/P25/P25Link.c',
@@ -531,6 +551,15 @@ p25_rx_test = executable('p25_rx_test',
                          kwargs  : unit_test_opts)
 
 # Descrambler cores and the shared keyring (privacy scrambling, not crypto)
+# NXDN transmitter against MMDVMHost's frames and the spec's receive filter
+nxdn_tx_test = executable('nxdn_tx_test',
+                          sources : ['openrtx/src/protocols/NXDN/NxdnCoding.c',
+                                     'openrtx/src/protocols/NXDN/NxdnTx.c',
+                                     'openrtx/src/protocols/DMR/DmrTx.c',
+                                     'openrtx/src/protocols/DMR/DmrFec.c',
+                                     'tests/unit/nxdn_tx.cpp'],
+                          kwargs  : unit_test_opts)
+
 nxdn_crypt_test = executable('nxdn_crypt_test',
                              sources : ['openrtx/src/protocols/NXDN/NxdnCrypt.c',
                                         'tests/unit/nxdn_crypt.cpp'],
@@ -540,6 +569,23 @@ dmr_bp_test = executable('dmr_bp_test',
                          sources : ['openrtx/src/protocols/DMR/DmrCrypt.c',
                                     'tests/unit/dmr_bp.cpp'],
                          kwargs  : unit_test_opts)
+
+dmr_hbp_test = executable('dmr_hbp_test',
+                          sources : ['openrtx/src/protocols/DMR/DmrCrypt.c',
+                                     'tests/unit/dmr_hbp.cpp'],
+                          kwargs  : unit_test_opts)
+
+aes_test = executable('aes_test',
+                      sources : ['openrtx/src/core/aes.c',
+                                 'tests/unit/aes.cpp'],
+                      kwargs  : unit_test_opts)
+
+crypt_tx_test = executable('crypt_tx_test',
+                           sources : ['openrtx/src/core/aes.c',
+                                      'openrtx/src/protocols/DMR/DmrCrypt.c',
+                                      'openrtx/src/protocols/P25/P25Crypt.c',
+                                      'tests/unit/crypt_tx.cpp'],
+                           kwargs  : unit_test_opts)
 
 # Privacy keys in a channel list image (KEY), built by scripts/chlist.py
 chlist_keys_image = custom_target('chlist_keys_image',
@@ -555,6 +601,51 @@ chlist_keys_test = executable('chlist_keys_test',
                                   'cpp_args' : linux_cpp_args + ['-DCONFIG_CHLIST',
                                       '-DCHLIST_IMAGE="' + chlist_keys_image.full_path() + '"']})
 
+# Hytera Basic Privacy keys in a channel list (KEY(DMR, HBP, ...))
+chlist_hbp_image = custom_target('chlist_hbp_image',
+                                 input   : 'tests/unit/chlist_hbp_list.h',
+                                 output  : 'chlist_hbp_list.bin',
+                                 command : [chlist_py, '@INPUT@', '-o', '@OUTPUT@'])
+chlist_hbp_test = executable('chlist_hbp_test',
+                             sources : ['openrtx/src/core/chlist.c',
+                                        'openrtx/src/core/keyring.c',
+                                        'tests/unit/chlist_hbp.cpp'],
+                             kwargs  : unit_test_opts + {
+                                 'c_args'   : chlist_c_args,
+                                 'cpp_args' : linux_cpp_args + ['-DCONFIG_CHLIST',
+                                     '-DCHLIST_IMAGE="' + chlist_hbp_image.full_path() + '"']})
+
+# The channel list editor (core/chlist_edit.h): lists built by
+# scripts/chlist.py come out of it again byte for byte
+che_images = {}
+foreach nm, src : {'example'   : 'scripts/c62/channels/example.h',
+                   'ttc'       : 'scripts/c62/channels/ttc_tetra.h',
+                   'gmrs'      : 'scripts/c62/channels/gmrs_example.h',
+                   'cps'       : cps_builtin_list,
+                   'ids'       : tetra_ids_list,
+                   'contacts_a': 'tests/unit/chlist_edit_contacts_a.h',
+                   'contacts_b': 'tests/unit/chlist_edit_contacts_b.h'}
+    che_images += {nm : custom_target('che_image_' + nm,
+                                      input   : src,
+                                      output  : 'che_' + nm + '.bin',
+                                      command : [chlist_py, '@INPUT@', '-o', '@OUTPUT@'])}
+endforeach
+chlist_edit_test = executable('chlist_edit_test',
+                              sources : ['openrtx/src/core/chlist.c',
+                                         'openrtx/src/core/chlist_edit.c',
+                                         'tests/unit/chlist_edit.cpp'],
+                              kwargs  : unit_test_opts + {
+                                  'c_args'   : chlist_c_args,
+                                  'cpp_args' : linux_cpp_args + ['-DCONFIG_CHLIST',
+                                      '-DCHE_EXAMPLE_IMAGE="' + che_images['example'].full_path() + '"',
+                                      '-DCHE_TTC_IMAGE="' + che_images['ttc'].full_path() + '"',
+                                      '-DCHE_GMRS_IMAGE="' + che_images['gmrs'].full_path() + '"',
+                                      '-DCHE_CPS_IMAGE="' + che_images['cps'].full_path() + '"',
+                                      '-DCHE_IDS_IMAGE="' + che_images['ids'].full_path() + '"',
+                                      '-DCHE_CONTACTS_A_IMAGE="' + che_images['contacts_a'].full_path() + '"',
+                                      '-DCHE_CONTACTS_B_IMAGE="' + che_images['contacts_b'].full_path() + '"',
+                                      '-DCHE_KEYS_IMAGE="' + chlist_keys_image.full_path() + '"']})
+
 keyring_test = executable('keyring_test',
                           sources : ['openrtx/src/core/keyring.c',
                                      'tests/unit/keyring.cpp'],
@@ -569,6 +660,19 @@ fast_copy_ids_test = executable('fast_copy_ids_test',
                                 kwargs  : unit_test_opts)
 
 # Fast copy of a DMR radio: the signal strength sweep
+fast_copy_cc_test = executable('fast_copy_cc_test',
+                               sources : ['openrtx/src/protocols/DMR/DmrFec.c',
+                                          'openrtx/src/protocols/DMR/DmrDemod.c',
+                                          'openrtx/src/protocols/DMR/DmrAlias.c',
+                                          'openrtx/src/protocols/DMR/DmrLink.c',
+                                          'openrtx/src/protocols/DMR/DmrStatus.c',
+                                          'openrtx/src/protocols/DMR/DmrTx.c',
+                                          'openrtx/src/protocols/DMR/DmrMod.c',
+                                          'openrtx/src/protocols/DMR/DmrCrypt.c',
+                                          'openrtx/src/core/aes.c',
+                                          'tests/unit/fast_copy_cc.cpp'],
+                               kwargs  : unit_test_opts)
+
 fast_copy_sweep_test = executable('fast_copy_sweep_test',
                                   sources : ['tests/unit/fast_copy_sweep.cpp'],
                                   kwargs  : unit_test_opts)
@@ -605,6 +709,16 @@ dv_tx_test = executable('dv_tx_test',
                                    'openrtx/src/protocols/DV/DvTx.c',
                                    'tests/unit/dv_tx.cpp'],
                         kwargs  : unit_test_opts)
+
+# D-STAR transmit against MMDVM, MMDVMHost, ircDDBGateway and JARL vectors
+dstar_ref_test = executable('dstar_ref_test',
+                            sources : ['openrtx/src/protocols/conv.c',
+                                       'openrtx/src/protocols/DSTAR/DstarRx.c',
+                                       'openrtx/src/protocols/P25/P25Coding.c',
+                                       'openrtx/src/protocols/YSF/YsfLink.c',
+                                       'openrtx/src/protocols/DV/DvTx.c',
+                                       'tests/unit/dstar_ref.cpp'],
+                            kwargs  : unit_test_opts)
 
 # Range scan and Dual-Watch
 scan_watch_test = executable('scan_watch_test',
@@ -664,6 +778,8 @@ test('CPS Builtin Image Test', cps_builtin_image_test,
 test('TETRA Calls Test',     tetra_calls_test)
 test('TETRA Activity Test',  tetra_activity_test)
 test('TETRA Roam Test',      tetra_roam_test)
+test('Log Store Test',       logstore_test)
+test('TETRA Hunt Test',      tetra_hunt_test)
 test('Startup Sound Test',   startup_sound_test)
 test('TETRA Log Test',       tetra_log_test)
 test('TETRA Focus Test',     tetra_focus_test)
@@ -671,18 +787,30 @@ test('DMR Receive Test',     dmr_rx_test)
 test('NXDN Receive Test',    nxdn_rx_test)
 test('P25 Receive Test',     p25_rx_test)
 test('P25 Transmit Test',    p25_tx_test)
+test('DMR Transmit Speech Test', dmr_tx_speech_test)
+test('DMR Pulsed Transmit Test', dmr_pulse_test)
 test('Fast Copy IDs Test',  fast_copy_ids_test)
 test('Fast Copy Sweep Test', fast_copy_sweep_test)
+test('Fast Copy CC Test',   fast_copy_cc_test)
 test('Scan Watch Test', scan_watch_test)
 test('DMR Talker Alias Test', dmr_alias_test)
 test('D-STAR Receiver Test', dstar_rx_test)
-test('TETRA Hunt Test',      tetra_hunt_test)
 test('YSF Receiver Test',    ysf_rx_test)
 test('D-STAR and YSF Transmit Test', dv_tx_test)
+test('D-STAR Reference Test', dstar_ref_test)
 test('NXDN Scrambler Test',  nxdn_crypt_test)
+test('NXDN Transmit Test',   nxdn_tx_test)
 test('DMR Basic Privacy Test', dmr_bp_test)
+test('DMR Hytera Basic Privacy Test', dmr_hbp_test)
 test('Keyring Test',         keyring_test)
 test('Channel List Keys Test', chlist_keys_test, depends : chlist_keys_image)
+test('Channel List Hytera BP Test', chlist_hbp_test, depends : chlist_hbp_image)
+test('Channel List Editor Test', chlist_edit_test,
+     depends : [che_images['example'], che_images['ttc'], che_images['gmrs'],
+                che_images['cps'], che_images['ids'], che_images['contacts_a'],
+                che_images['contacts_b'], chlist_keys_image])
+test('AES Test', aes_test)
+test('Crypt TX Test', crypt_tx_test)
 test('M17 Baseband Replay Test', m17_replay_test, timeout : 120) # ~40 s in CI with coverage
 
 # TETRA receive chain on a synthetic cell: libtetra's signal generator,

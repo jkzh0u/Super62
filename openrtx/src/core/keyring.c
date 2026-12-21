@@ -79,6 +79,15 @@ const struct keyringEntry *keyring_find(uint8_t proto, uint8_t keyId,
             case KEYRING_ALG_TEA3:
                 fromList.keyLen = KEYRING_TEA_BYTES;
                 break;
+            case KEYRING_ALG_AES256:
+                fromList.keyLen = 32;
+                break;
+            case KEYRING_ALG_HYTERA_BP:
+                /* 5, 16 or 32 bytes: as the list stored it */
+                fromList.keyLen = chlist_keyLen(ch, proto, keyId);
+                if (fromList.keyLen == 0)
+                    fromList.keyLen = 5;
+                break;
             default:
                 fromList.keyLen = KEYRING_EP_BYTES;
                 break;
@@ -200,6 +209,37 @@ static bool parseTeaKey(const struct token *t, uint8_t *key)
     return true;
 }
 
+/* An AES-256 key token (exactly 64 hex digits) into 32 bytes, MSB first. */
+static bool parseAesKey(const struct token *t, uint8_t *key)
+{
+    if (t->len != 64)
+        return false;
+    for (int i = 0; i < 32; i++) {
+        int hi = hexDigit(t->s[2 * i]);
+        int lo = hexDigit(t->s[2 * i + 1]);
+        if (hi < 0 || lo < 0)
+            return false;
+        key[i] = (uint8_t)((hi << 4) | lo);
+    }
+    return true;
+}
+
+/* A Hytera Basic Privacy key: exactly 10, 32 or 64 hex digits */
+static bool parseHbpKey(const struct token *t, uint8_t *key, uint8_t *keyLen)
+{
+    if (t->len != 10 && t->len != 32 && t->len != 64)
+        return false;
+    for (size_t i = 0; i < t->len / 2; i++) {
+        int hi = hexDigit(t->s[2 * i]);
+        int lo = hexDigit(t->s[2 * i + 1]);
+        if (hi < 0 || lo < 0)
+            return false;
+        key[i] = (uint8_t)((hi << 4) | lo);
+    }
+    *keyLen = (uint8_t)(t->len / 2);
+    return true;
+}
+
 /* Parse one non-comment line into *out. False on any malformed field. */
 static bool parseLine(const char *line, struct keyringEntry *out)
 {
@@ -258,13 +298,40 @@ static bool parseLine(const char *line, struct keyringEntry *out)
             return false;
         out->alg = (uint8_t)(KEYRING_ALG_TEA1 + (alg.s[3] - '1'));
         out->keyLen = KEYRING_TEA_BYTES;
+    } else if (tokenIs(&alg, "aes256")) {
+        if (!parseAesKey(&key, out->key))
+            return false;
+        out->alg = KEYRING_ALG_AES256;
+        out->keyLen = 32;
+    } else if (tokenIs(&alg, "hbp")) {
+        if (!parseHbpKey(&key, out->key, &out->keyLen))
+            return false;
+        out->alg = KEYRING_ALG_HYTERA_BP;
     } else {
         return false;
     }
-    /* TEA keys only for TETRA; the scramblers only for their own modes */
-    if ((out->proto == KEYRING_PROTO_TETRA)
-        != (out->alg >= KEYRING_ALG_TEA1))
-        return false;
+    /* Each algorithm only for the modes that use it */
+    switch (out->alg) {
+        case KEYRING_ALG_TEA1:
+        case KEYRING_ALG_TEA2:
+        case KEYRING_ALG_TEA3:
+            if (out->proto != KEYRING_PROTO_TETRA)
+                return false;
+            break;
+        case KEYRING_ALG_AES256:
+            if (out->proto != KEYRING_PROTO_DMR
+                && out->proto != KEYRING_PROTO_P25)
+                return false;
+            break;
+        case KEYRING_ALG_HYTERA_BP:
+            if (out->proto != KEYRING_PROTO_DMR)
+                return false;
+            break;
+        default:
+            if (out->proto == KEYRING_PROTO_TETRA)
+                return false;
+            break;
+    }
     return true;
 }
 

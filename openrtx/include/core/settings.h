@@ -66,8 +66,7 @@ enum p2Key
     P2_ZONES,       // The zones list, to pick one (memory mode)
     P2_KEEP_FREQ,   // Mode change keeps the VFO frequency: on or off
     P2_CHAN_VFO,    // Channel / VFO mode, in turn (red's short default)
-    P2_TETRA_HUNT,  // T mode: hunt for a cell around the frequency
-    P2_TETRA_NETS,  // T mode: hunt for any network, listing them
+    P2_TETRA_FINDER, // T mode: the TETRA finder (hunt nearby, all networks)
     P2_KEYS
 };
 /* enum p2Key is the action list of every programmable key (P1 and P2,
@@ -146,8 +145,10 @@ typedef struct
 #endif
 #ifdef CONFIG_DMR_RX
     /* Zero means show all, as for the TETRA fields */
-    uint8_t dmrSlotFilter    : 2,  // DMR timeslot shown: 0 both, 1 or 2
-            _dmrReserved     : 6;
+    uint8_t dmrSlotFilter    : 2,  // DMR timeslot received: 0 both, 1 or 2
+            dmrTxSlot        : 1,  // DMR timeslot sent: 0 TS1, 1 TS2 (with
+                                   // C62_DMR_TX_TDMA_DIRECT; was reserved)
+            _dmrReserved     : 5;
     uint8_t dmrColourCode;        // DMR colour code shown: 0 any, else CC + 1
 #endif
     uint8_t dimTimer;             // Dim the display after, display_timer_t;

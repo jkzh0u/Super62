@@ -19,6 +19,7 @@ static char taggedSrc[10];
 #include "rtx/OpMode_M17.hpp"
 #include "core/audio_codec.h"
 #include <errno.h>
+#include <cstring>
 #include "core/gps.h"
 #include "core/state.h"
 #include "core/utils.h"
@@ -28,6 +29,22 @@ static char taggedSrc[10];
 #endif
 #ifdef CONFIG_ROGER_BEEP
 #include "core/roger_beep.h"
+#endif
+#ifdef __ZEPHYR__
+#include <zephyr/kernel.h>
+
+/*
+ * The rtx thread's priority while in M17 mode, as the other digital modes
+ * (DMR_RX_PRIORITY, OpMode_DMR.cpp): above the Codec2 thread
+ * (audio_codec.c, above the UI) and the UI. All OpenRTX threads run at the
+ * lowest priority with no time slicing, so a screen redraw or a Codec2 frame
+ * held the receiver back for longer than its 20 ms half buffer (samples lost,
+ * lock lost) and the modulator for longer than its 40 ms half (the previous
+ * half sent again: a garbled frame on air).
+ */
+#define M17_RTX_PRIORITY (K_LOWEST_APPLICATION_THREAD_PRIO - 2)
+static int rtxPrio;
+static bool rtxPrioRaised;
 #endif
 
 /*
@@ -40,6 +57,9 @@ static char taggedSrc[10];
 static struct voxState vox;
 static bool voxMonitoring;
 #endif
+/* A Codec2 3200 frame of silence (what the encoder gives for zeros) */
+static const uint8_t M17_C2_SILENCE[8] = { 0x01, 0x00, 0x09, 0x43,
+                                           0x9c, 0xe4, 0x21, 0x08 };
 static bool txByPtt;
 static bool txFinishing;
 static unsigned txTail; /* Frames still to send once the tones are encoded */
@@ -99,6 +119,14 @@ void OpMode_M17::enable()
     extendedCall = false;
     startRx      = true;
     startTx      = false;
+#ifdef __ZEPHYR__
+    if (!rtxPrioRaised) {
+        rtxPrio = k_thread_priority_get(k_current_get());
+        if (rtxPrio > M17_RTX_PRIORITY)
+            k_thread_priority_set(k_current_get(), M17_RTX_PRIORITY);
+        rtxPrioRaised = true;
+    }
+#endif
 }
 
 void OpMode_M17::disable()
@@ -118,6 +146,12 @@ void OpMode_M17::disable()
         audio_setMicMonitor(false);
     voxMonitoring = false;
     vox.keyed = false;
+#endif
+#ifdef __ZEPHYR__
+    if (rtxPrioRaised) {
+        k_thread_priority_set(k_current_get(), rtxPrio);
+        rtxPrioRaised = false;
+    }
 #endif
 }
 
@@ -229,6 +263,16 @@ void OpMode_M17::rxState(rtxStatus_t *const status)
 
     bool newData = demodulator.update(invertRxPhase);
     bool lock    = demodulator.isLocked();
+
+    // No samples (path closed, stream failed): update() returned at once.
+    // Above the UI's priority, looping on it would hang the radio: wait,
+    // and open the baseband stream again.
+    if(demodulator.starved())
+    {
+        sleepFor(0, 10);
+        demodulator.stopBasebandSampling();
+        demodulator.startBasebandSampling();
+    }
 
     // Reset frame decoder when transitioning from unlocked to locked state.
     if((lock == true) && (locked == false))
@@ -432,9 +476,13 @@ void OpMode_M17::txState(rtxStatus_t *const status)
     payload_t dataFrame;
     bool      lastFrame = false;
 
-    // Wait until there are 16 bytes of compressed speech, then send them
-    codec_popFrame(dataFrame.data(),     true);
-    codec_popFrame(dataFrame.data() + 8, true);
+    // Wait until there are 16 bytes of compressed speech, then send them.
+    // No encoder (Codec2 could not start: out of memory, or it stopped):
+    // silence, not what the stack held
+    if(codec_popFrame(dataFrame.data(), true) < 0)
+        memcpy(dataFrame.data(), M17_C2_SILENCE, 8);
+    if(codec_popFrame(dataFrame.data() + 8, true) < 0)
+        memcpy(dataFrame.data() + 8, M17_C2_SILENCE, 8);
 
     // Let go (or VOX quiet): the roger beep goes out, then the call ends
     if(!txFinishing && !m17Keyed(status, false, true))

@@ -606,6 +606,20 @@ fail:
     }
 }
 
+/*
+ * Where the radio stream's last buffer boundary is at the DAC, for pulsed
+ * transmit (csk6codec_txBoundary). The worker notes the boundary while it
+ * fills a frame (output_sample); once the frame is queued, the time stamped
+ * is that of the boundary sample's end at the DAC, estimated from the FIFO's
+ * depth and the track's reported latency.
+ */
+static bool tx_bound_pending;
+static size_t tx_bound_index; /* Of the boundary's sample, in the frame */
+static size_t play_index;     /* Sample being made in play_frame() */
+static uint32_t tx_bound_cycles;
+static int32_t tx_bound_delay_us;
+static uint32_t tx_bound_count;
+
 /**
  * Next 48 kHz sample for an output channel. FM samples pass through
  * unchanged; application samples are repeated to reach 48 kHz. TX levels are
@@ -654,6 +668,10 @@ static int16_t output_sample(unsigned int channel)
             } else {
                 ep->position %= ep->ctx->bufSize;
                 notify_boundary(ep);
+                if (channel == SINK_RTX) {
+                    tx_bound_pending = true;
+                    tx_bound_index = play_index;
+                }
             }
         }
     }
@@ -731,7 +749,9 @@ static void play_frame(void)
             spk_boost_set = boost;
     }
     unsigned int shift = (boost > 1) ? 1 : 0;
+    tx_bound_pending = false;
     for (size_t n = 0; n < buffer.frameCount; n++) {
+        play_index = n;
         int32_t spk = (int32_t)output_sample(SINK_SPK) * (1 << shift);
         if (spk > INT16_MAX)
             spk = INT16_MAX;
@@ -754,6 +774,42 @@ static void play_frame(void)
     }
     /* Always publish a complete frame, padding the final tail with silence. */
     AudioTrack_releaseBuffer(&playback_track, &buffer);
+    if (tx_bound_pending) {
+        /*
+         * The boundary sample is the one at tx_bound_index; the next one
+         * (the next period's first) is played once the FIFO's samples ahead
+         * of it, then the track's latency, have gone by
+         */
+        ICStream_Producer_fetchRemote(pic);
+        size_t after = (pfifo->size - fifo_avail(pfifo))
+                     / (2 * sizeof(int16_t));
+        int32_t ahead = (int32_t)after
+                      - (int32_t)(buffer.frameCount - tx_bound_index - 1);
+        if (ahead < 0)
+            ahead = 0;
+        tx_bound_cycles = k_cycle_get_32();
+        tx_bound_delay_us = (int32_t)((int64_t)ahead * 1000000
+                                      / DSP_SAMPLE_RATE)
+                          + (int32_t)playback_track.mLatency * 1000;
+        tx_bound_count++;
+        tx_bound_pending = false;
+    }
+}
+
+bool csk6codec_txBoundary(uint32_t *cycles, int32_t *delayUs)
+{
+    bool ok;
+    k_mutex_lock(&audio_mutex, K_FOREVER);
+    ok = tx_bound_count != 0;
+    *cycles = tx_bound_cycles;
+    *delayUs = tx_bound_delay_us;
+    k_mutex_unlock(&audio_mutex);
+    return ok;
+}
+
+int32_t csk6codec_txLatencyUs(void)
+{
+    return (int32_t)playback_track.mLatency * 1000;
 }
 
 /**

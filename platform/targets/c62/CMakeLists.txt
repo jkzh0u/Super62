@@ -148,6 +148,48 @@ option(C62_DMR_VOICE "DMR speech, with mbelib-neo (see lib/mbelib-neo)" ON)
 #   power (OpMode_DMR.cpp), on any frequency: staying within your licence
 #   is up to you. Needs C62_DMR. On by default.
 option(C62_DMR_TX "DMR transmit test" ON)
+# C62_DMR_TX_TDMA_DIRECT: DMR transmit sends the TDMA direct mode syncs,
+#   timeslot 2 when Settings > DMR > Timeslot is TS2, else 1, for radios
+#   whose channel is set to dual capacity direct mode. Off (default): the
+#   mobile station sync, which has no timeslot: what radios on an ordinary
+#   simplex channel decode (an R7 on simplex did not decode the TDMA direct
+#   syncs). Needs C62_DMR_TX.
+option(C62_DMR_TX_TDMA_DIRECT "DMR transmit in timeslot 1 or 2" OFF)
+# C62_DMR_TX_PULSED: DMR transmit keyed as a DMR radio's own timeslot: the
+#   power amplifier (the BK4819's PA pins, REG_33) is switched on shortly
+#   before each 27.5 ms burst and off shortly after it, by a thread timed
+#   from the audio stream's buffer boundaries (platform/drivers/baseband/
+#   txpulse_c62.c), and the modulation is silent in between: the other
+#   timeslot stays free and the amplifier works half the time, as in a
+#   DMR radio. Off: the carrier stays on for the whole call (the
+#   modulator fills the rest of each 60 ms period). ON by default since
+#   2026-12-20 (an R7 decodes it, bursts seen on an SDR waterfall); OFF
+#   keeps the solid carrier. The log shows the switch times at the end of
+#   a call.
+#   Needs C62_DMR_TX; NXDN, P25, D-STAR, YSF and M17 are not changed.
+option(C62_DMR_TX_PULSED "DMR transmit keyed per timeslot" ON)
+# Pulsed transmit's timing, us: OFFSET moves both switches (+ later), for
+#   the delay of the path from the DAC to the antenna that the audio path
+#   does not report; GUARD is the lead before the first symbol and the lag
+#   after the last (the slot has 1250 us of guard each side).
+set(C62_DMR_TX_PULSE_OFFSET_US 0 CACHE STRING
+    "Pulsed DMR transmit: both switches later by this, us (can be negative)")
+set(C62_DMR_TX_PULSE_GUARD_US 1000 CACHE STRING
+    "Pulsed DMR transmit: on this long before the burst, off this long after")
+# C62_DMR_TX_RAMP: soft edges on pulsed DMR transmit (needs
+#   C62_DMR_TX_PULSED). ON by default since 2026-12-20: on an SDR waterfall
+#   1000 us in 10 steps showed no streaks beside the bursts, and an R7 still
+#   decoded it cleanly; 500 us in 4 steps was worse than none. The power amplifier's bias (the BK4819's REG_36,
+#   bits 15:8) is stepped along a raised cosine through the guard before the
+#   first symbol and after the last, instead of the amplifier going on and
+#   off in one step, which spreads sideways as thin streaks on a waterfall
+#   (platform/drivers/baseband/txpulse_c62.c). The log shows the steps at the
+#   end of a call.
+option(C62_DMR_TX_RAMP "Pulsed DMR transmit with soft edges" ON)
+set(C62_DMR_TX_RAMP_US 1000 CACHE STRING
+    "Soft edges: the ramp's length, us (up to the guard)")
+set(C62_DMR_TX_RAMP_STEPS 10 CACHE STRING
+    "Soft edges: bias levels in a ramp (up to 10)")
 # C62_NXDN: NXDN48 receive mode ("N" after D under key 5), conventional:
 #   who calls whom and the RAN (openrtx/include/protocols/NXDN/NxdnLink.h),
 #   and the speech with C62_DMR_VOICE (the same AMBE+2 decoder). On a
@@ -314,8 +356,10 @@ if(C62_TETRA)
     target_sources(app PRIVATE
       ${OPENRTX_ROOT}/openrtx/src/protocols/TETRA/TetraLog.c
       ${OPENRTX_ROOT}/openrtx/src/protocols/TETRA/TetraLogEvents.c
-      ${OPENRTX_ROOT}/platform/targets/c62/tetra_log_c62.c)
-    target_compile_definitions(app PRIVATE CONFIG_TETRA_LOG
+      ${OPENRTX_ROOT}/platform/targets/c62/tetra_log_c62.c
+      ${OPENRTX_ROOT}/platform/drivers/NVM/log_store_c62.c
+      ${OPENRTX_ROOT}/openrtx/src/core/logstore.c)
+    target_compile_definitions(app PRIVATE CONFIG_LOG_STORE CONFIG_TETRA_LOG
       C62_TETRA_LOG_HISTORY=${C62_TETRA_LOG_HISTORY})
     if(C62_PCLINK)
       target_sources(app PRIVATE
@@ -367,6 +411,9 @@ endif()
 target_compile_definitions(app PRIVATE CONFIG_MEMCH)
 
 # What is changed of a memory channel in the settings kept (core/chedits.h)
+# printf without floats: __wrap_printf() in platform.c (6.7 kB of flash)
+zephyr_ld_options(-Wl,--wrap=printf)
+
 target_sources(app PRIVATE ${OPENRTX_ROOT}/openrtx/src/core/chedits.c)
 target_compile_definitions(app PRIVATE CONFIG_CHEDITS)
 
@@ -461,6 +508,7 @@ if(C62_DMR)
     if(C62_P25 AND C62_P25_TX)
       target_sources(app PRIVATE
         ${OPENRTX_ROOT}/openrtx/src/protocols/P25/P25Mod.c
+        ${OPENRTX_ROOT}/openrtx/src/protocols/P25/P25Crypt.c
         ${OPENRTX_ROOT}/openrtx/src/protocols/P25/P25Tx.c)
       target_compile_definitions(app PRIVATE CONFIG_P25_TX
         C62_P25_TX_TG=${C62_P25_TX_TG} C62_P25_TX_SRC=${C62_P25_TX_SRC}
@@ -468,6 +516,24 @@ if(C62_DMR)
     endif()
     target_compile_definitions(app PRIVATE CONFIG_DMR_TX
       C62_DMR_TX_SRC=${C62_DMR_TX_SRC} C62_DMR_TX_TG=${C62_DMR_TX_TG})
+    if(C62_DMR_TX_TDMA_DIRECT)
+      target_compile_definitions(app PRIVATE C62_DMR_TX_TDMA_DIRECT=1)
+    else()
+      target_compile_definitions(app PRIVATE C62_DMR_TX_TDMA_DIRECT=0)
+    endif()
+    if(C62_DMR_TX_PULSED)
+      target_sources(app PRIVATE
+        ${OPENRTX_ROOT}/openrtx/src/protocols/DMR/DmrPulse.c
+        ${OPENRTX_ROOT}/platform/drivers/baseband/txpulse_c62.c)
+      target_compile_definitions(app PRIVATE CONFIG_DMR_TX_PULSED
+        C62_DMR_TX_PULSE_OFFSET_US=${C62_DMR_TX_PULSE_OFFSET_US}
+        C62_DMR_TX_PULSE_GUARD_US=${C62_DMR_TX_PULSE_GUARD_US})
+      if(C62_DMR_TX_RAMP)
+        target_compile_definitions(app PRIVATE CONFIG_DMR_TX_RAMP
+          C62_DMR_TX_RAMP_US=${C62_DMR_TX_RAMP_US}
+          C62_DMR_TX_RAMP_STEPS=${C62_DMR_TX_RAMP_STEPS})
+      endif()
+    endif()
   endif()
   if(C62_DMR_VOICE)
     # mbelib-neo's AMBE+2 decoder and the FFT it uses (lib/mbelib-neo/
@@ -567,8 +633,16 @@ endif()
 # Channels and TETRA names come from the channel list image in flash
 target_sources(app PRIVATE
   ${OPENRTX_ROOT}/openrtx/src/core/chlist.c
+  ${OPENRTX_ROOT}/openrtx/src/core/aes.c
   ${OPENRTX_ROOT}/platform/drivers/CPS/cps_io_builtin.c)
 target_compile_definitions(app PRIVATE CONFIG_CHLIST)
+
+# Front panel programming: the channel list edited on the radio, kept in
+# channel_edit_partition (core/chlist_edit.h)
+target_sources(app PRIVATE
+  ${OPENRTX_ROOT}/openrtx/src/core/chlist_edit.c
+  ${OPENRTX_ROOT}/platform/drivers/NVM/chlist_store_c62.c)
+target_compile_definitions(app PRIVATE CONFIG_CHLIST_EDIT)
 
 if(C62_CHANNELS)
   get_filename_component(C62_CHANNELS_FILE ${C62_CHANNELS} ABSOLUTE

@@ -167,6 +167,7 @@ static const struct item items[] = {
 #endif
 #ifdef CONFIG_DMR_TX
     { "dtxcc", NUMBER, 0, 16, 0 },
+    { "dtxts", NUMBER, 0, 1, 0 },
     { "dtxtg", NUMBER, 0, 16777215, 0 },
     { "dtxid", NUMBER, 0, 16777215, 0 },
 #endif
@@ -342,6 +343,8 @@ static uint32_t get(const settings_t *s, const struct item *it)
 #ifdef CONFIG_DMR_TX
     if (!strcmp(k, "dtxcc"))
         return s->dmrTxCc;
+    if (!strcmp(k, "dtxts"))
+        return s->dmrTxSlot;
     if (!strcmp(k, "dtxtg"))
         return s->dmrTxTg;
     if (!strcmp(k, "dtxid"))
@@ -530,6 +533,8 @@ static void set(settings_t *s, const struct item *it, uint32_t v)
 #ifdef CONFIG_DMR_TX
     else if (!strcmp(k, "dtxcc"))
         s->dmrTxCc = v;
+    else if (!strcmp(k, "dtxts"))
+        s->dmrTxSlot = (v != 0);
     else if (!strcmp(k, "dtxtg"))
         s->dmrTxTg = v;
     else if (!strcmp(k, "dtxid"))

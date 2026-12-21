@@ -361,6 +361,28 @@ bool chlist_key(size_t channel, uint8_t proto, uint8_t keyId, uint8_t *alg,
                 uint8_t key[32]);
 
 /**
+ * The length of the key chlist_key() finds for the same arguments.
+ *
+ * @return its bytes (Hytera Basic Privacy's 5, 16 or 32 differ), 0 if none.
+ */
+uint8_t chlist_keyLen(size_t channel, uint8_t proto, uint8_t keyId);
+
+/**
+ * A channel's transmit key for a protocol: the first key of this protocol on
+ * the channel (any algorithm or key ID), its own before one for every
+ * channel. For encrypting this radio's own transmissions.
+ *
+ * @param channel: the channel's index, or CHLIST_KEY_EVERY for the VFO.
+ * @param proto: enum keyringProto.
+ * @param alg: destination, enum keyringAlg.
+ * @param keyId: destination, the key ID to signal over the air.
+ * @param key: destination, 32 bytes.
+ * @return false if the channel has no key for this protocol.
+ */
+bool chlist_channelKey(size_t channel, uint8_t proto, uint8_t *alg,
+                       uint8_t *keyId, uint8_t key[32]);
+
+/**
  * The index of the channel of this name and mode.
  *
  * @param name: the channel's name, maybe a copy cut short to nameSize - 1
@@ -395,6 +417,52 @@ size_t chlist_zoneSize(size_t z);
 
 /** \brief The index of a zone's i-th channel in the list, -1 if none. */
 int chlist_zoneChannel(size_t z, size_t i);
+
+
+/*
+ * Raw access for the channel list editor (core/chlist_edit.h): what it
+ * carries over unchanged, or rewrites, when it saves a list.
+ */
+
+/**
+ * A raw extension of the open image, as stored.
+ *
+ * @param which: 0 the DMR contacts ("DMRC"), 1 the talkgroup filters
+ * ("TGFM").
+ * @param p: destination, start of the extension (header included).
+ * @param len: destination, its size.
+ * @return false if the image has none.
+ */
+bool chlist_extension(unsigned which, const uint8_t **p, size_t *len);
+
+/** @return the number of DMR privacy keys of the DMR extension (KEYS' own
+ * are chlist_keyCount()). */
+size_t chlist_dmrKeyCount(void);
+
+/**
+ * A DMR privacy key of the DMR extension by index.
+ *
+ * @param channel: destination, the channel it belongs to.
+ * @param keyId: destination, its key ID.
+ * @param key: destination, 5 bytes.
+ * @return false past the last one.
+ */
+bool chlist_dmrKeyAt(size_t i, uint16_t *channel, uint8_t *keyId,
+                     uint8_t key[5]);
+
+/**
+ * A privacy key (KEY) by index, in the order stored.
+ *
+ * @param channel: destination, the channel, CHLIST_KEY_EVERY for all.
+ * @param proto: destination, enum keyringProto.
+ * @param alg: destination, enum keyringAlg.
+ * @param keyId: destination, its key ID.
+ * @param keyLen: destination, bytes of key used.
+ * @param key: destination, 32 bytes (zero padded).
+ * @return false past the last one.
+ */
+bool chlist_keyAt(size_t i, uint16_t *channel, uint8_t *proto, uint8_t *alg,
+                  uint8_t *keyId, uint8_t *keyLen, uint8_t key[32]);
 
 #ifdef __cplusplus
 }

@@ -86,6 +86,37 @@ TEST_CASE("Keyring loads plain text, per protocol and algorithm", "[keyring]")
     REQUIRE(e->key[4] == 0x89);
 }
 
+TEST_CASE("Keyring loads a Hytera Basic Privacy key", "[keyring]")
+{
+    const char *cfg = "dmr hbp 0 0123456789\n"
+                      "dmr hbp 1 101112131415161718191a1b1c1d1e1f\n"
+                      "dmr hbp 2 "
+                      "a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf\n";
+    REQUIRE(keyring_loadText(cfg) == 3);
+
+    const struct keyringEntry *e = keyring_lookup(KEYRING_PROTO_DMR, 0);
+    REQUIRE(e != nullptr);
+    REQUIRE(e->alg == KEYRING_ALG_HYTERA_BP);
+    REQUIRE(e->keyLen == 5);
+    REQUIRE(e->key[0] == 0x01);
+    REQUIRE(e->key[4] == 0x89);
+
+    e = keyring_lookup(KEYRING_PROTO_DMR, 1);
+    REQUIRE(e != nullptr);
+    REQUIRE(e->keyLen == 16);
+    REQUIRE(e->key[15] == 0x1f);
+
+    e = keyring_lookup(KEYRING_PROTO_DMR, 2);
+    REQUIRE(e != nullptr);
+    REQUIRE(e->keyLen == 32);
+    REQUIRE(e->key[31] == 0xbf);
+
+    /* Not 10, 32 or 64 digits, not hex, or not DMR's: rejected */
+    REQUIRE(keyring_loadText("dmr hbp 0 01234567\n") == -1);
+    REQUIRE(keyring_loadText("dmr hbp 0 012345678z\n") == -1);
+    REQUIRE(keyring_loadText("nxdn hbp 0 0123456789\n") == -1);
+}
+
 TEST_CASE("Keyring loads a TETRA TEA key", "[keyring]")
 {
     const char *cfg = "tetra tea1 0 00112233445566778899\n"

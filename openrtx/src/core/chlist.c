@@ -637,6 +637,28 @@ size_t chlist_keyCount(void)
     return nKeys;
 }
 
+bool chlist_channelKey(size_t channel, uint8_t proto, uint8_t *alg,
+                       uint8_t *keyId, uint8_t key[32])
+{
+    /* Pass 0: the channel's own keys; pass 1: those for every channel */
+    for (int pass = 0; pass < 2; pass++) {
+        uint16_t want = (pass == 0) ? (uint16_t)channel : CHLIST_KEY_EVERY;
+        if (pass == 0 && channel >= CHLIST_KEY_EVERY)
+            continue;
+        for (unsigned i = 0; i < nKeys; i++) {
+            const uint8_t *r = keysImg + KEYS_HEADER_SIZE + i * keysRec;
+            if (rd16(r) == want && r[2] == proto) {
+                *alg = r[3];
+                *keyId = r[4];
+                memset(key, 0, KEYS_KEY_BYTES);
+                memcpy(key, r + 6, (keysRec == KEYS_SIZE) ? KEYS_KEY_BYTES : 5);
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 bool chlist_key(size_t channel, uint8_t proto, uint8_t keyId, uint8_t *alg,
                 uint8_t key[32])
 {
@@ -656,6 +678,72 @@ bool chlist_key(size_t channel, uint8_t proto, uint8_t keyId, uint8_t *alg,
         }
     }
     return false;
+}
+
+uint8_t chlist_keyLen(size_t channel, uint8_t proto, uint8_t keyId)
+{
+    for (int pass = 0; pass < 2; pass++) {
+        uint16_t want = (pass == 0) ? (uint16_t)channel : CHLIST_KEY_EVERY;
+        if (pass == 0 && channel >= CHLIST_KEY_EVERY)
+            continue;
+        for (unsigned i = 0; i < nKeys; i++) {
+            const uint8_t *r = keysImg + KEYS_HEADER_SIZE + i * keysRec;
+            if (rd16(r) == want && r[2] == proto && r[4] == keyId)
+                return (keysRec == KEYS_SIZE) ? r[5] : 5;
+        }
+    }
+    return 0;
+}
+
+bool chlist_extension(unsigned which, const uint8_t **p, size_t *len)
+{
+    const uint8_t *ext = (which == 0) ? dmrImg : (which == 1) ? tgfImg : NULL;
+
+    if (img == NULL || ext == NULL)
+        return false;
+    *p = ext;
+    *len = rd32(ext + 8);
+    return true;
+}
+
+size_t chlist_dmrKeyCount(void)
+{
+    return nDmrKeys;
+}
+
+bool chlist_dmrKeyAt(size_t i, uint16_t *channel, uint8_t *keyId,
+                     uint8_t key[5])
+{
+    if (i >= nDmrKeys)
+        return false;
+    const uint8_t *r = dmrImg + DMR_HEADER_SIZE + (uint32_t)nDmr * DMR_SIZE
+                     + i * DMR_KEY_SIZE;
+    *channel = rd16(r);
+    *keyId = r[2];
+    memcpy(key, r + 3, 5);
+    return true;
+}
+
+bool chlist_keyAt(size_t i, uint16_t *channel, uint8_t *proto, uint8_t *alg,
+                  uint8_t *keyId, uint8_t *keyLen, uint8_t key[32])
+{
+    if (i >= nKeys)
+        return false;
+    const uint8_t *r = keysImg + KEYS_HEADER_SIZE + i * keysRec;
+    *channel = rd16(r);
+    *proto = r[2];
+    *alg = r[3];
+    *keyId = r[4];
+    memset(key, 0, KEYS_KEY_BYTES);
+    if (keysRec == KEYS_SIZE) {
+        *keyLen = r[5];
+        memcpy(key, r + 6, KEYS_KEY_BYTES);
+    } else {
+        /* v1: 5 bytes of key, its length by the algorithm */
+        *keyLen = (r[3] == 1) ? 2 : (r[3] == 2) ? 1 : 5;
+        memcpy(key, r + 6, 5);
+    }
+    return true;
 }
 
 int chlist_find(const char *name, size_t nameSize, uint8_t mode)

@@ -262,13 +262,11 @@ static void onYsf(void *user, const struct ysfFrame *fr)
 #define TX_FINISH_MAX_MS 3000
 /* As M17's 2400 Hz is reached (OpMode_DMR.cpp), scaled */
 #define M17_RRC_GAIN 23000.0f
-/* D-STAR: GMSK at +-1200 Hz (modulation index 0.5) */
-#define DSTAR_DEV_HZ 1200.0f
 /* YSF: outer symbols at +-2700 Hz, inner at +-900 Hz (a modulation index
  * of about 1, more than P25's 1800 Hz); not measured on a Yaesu radio */
 #define YSF_OUTER_HZ 2700.0f
-/* D-STAR's ones at the negative deviation, as the receiver's tests send */
-#define DSTAR_ONE_NEGATIVE 1
+/* YSF: 200 ms of preamble before the header, MMDVM's TX delay */
+#define YSF_PREAMBLE_PERIODS 4
 #define DSTAR_PERIOD_BITS 192
 #define DSTAR_PERIOD_SAMPLES (DSTAR_PERIOD_BITS * GMSK_MOD_SPS)
 #define FIFO_BITS 2048
@@ -303,6 +301,7 @@ static struct dvTx tx;
 static enum txStage txStage;
 static unsigned txFrames;  /* Voice frames built */
 static unsigned txSilent;  /* Voice frames sent with silence */
+static unsigned txPreamble; /* YSF preamble periods built */
 static bool txFinishing;   /* Let go: the rest of the speech going out */
 static long long txFinishStart;
 static long long txStart;
@@ -356,8 +355,14 @@ static bool txBegin(const rtxStatus_t *rtx)
     memset(&tx, 0, sizeof(tx)); /* PSRAM: not zeroed at boot */
     bool voice;
     if (modeOn == OPMODE_DSTAR) {
-        float dev = perHz * DSTAR_DEV_HZ;
-        gmskMod_init(&tx.mod.gmsk, DSTAR_ONE_NEGATIVE ? -dev : dev);
+        /*
+         * Ones up, as the JARL standard (Ap1.5) and MMDVM have them: perHz
+         * is in DMR's terms (+3 up, known good on air). Until 2026-12-19
+         * the ones went down (inverted): the header's frame sync then reads
+         * as the end pattern's 15 bits to a radio that wants the right
+         * polarity. Our receiver takes both.
+         */
+        dstarMod_init(&tx.mod.gmsk, perHz);
         dstarTx_init(&tx.call.dstar, myCall(), "", "CQCQCQ", "", "",
                      "Super62");
         voice = dmrTxVoice_startDstar();
@@ -369,6 +374,7 @@ static bool txBegin(const rtxStatus_t *rtx)
     txStage = TX_HEADER;
     txFrames = 0;
     txSilent = 0;
+    txPreamble = 0;
     txFinishing = false;
     txStart = getTick();
 
@@ -444,7 +450,19 @@ static bool txBuild(void)
         case TX_HEADER:
             if (dstar)
                 tx.fill += dstarTx_header(&tx.call.dstar, at);
-            else {
+            else if (txPreamble < YSF_PREAMBLE_PERIODS) {
+                /*
+                 * Before the header, as MMDVM's modem: 0x77 (+3 -3 ...)
+                 * while the carrier and the receiver settle. Without it
+                 * the header frame came first and failed its data
+                 * channel's CRC in an SDR recording (dsd-neo).
+                 */
+                for (unsigned i = 0; i < 2 * YSF_MOD_SYMBOLS; i++)
+                    at[i] = (uint8_t)((0x77 >> (7 - (i % 8))) & 1);
+                tx.fill += 2 * YSF_MOD_SYMBOLS;
+                txPreamble++;
+                return true;
+            } else {
                 ysfTx_header(&tx.call.ysf, at);
                 tx.fill += YSF_TX_FRAME_BITS;
             }
@@ -475,6 +493,16 @@ static bool txBuild(void)
                 ysfTx_end(&tx.call.ysf, at);
                 tx.fill += YSF_TX_FRAME_BITS;
             }
+            /*
+             * A period more after the end, so that the end is all out
+             * before the carrier goes: an SDR recording showed no YSF
+             * terminator. D-STAR's ones and zeros, YSF's preamble.
+             */
+            at = &tx.fifo[tx.fill];
+            for (unsigned i = 0; i < 2 * YSF_MOD_SYMBOLS; i++)
+                at[i] = dstar ? (uint8_t)((tx.fill + i) & 1) :
+                                (uint8_t)((0x77 >> (7 - (i % 8))) & 1);
+            tx.fill += dstar ? DSTAR_PERIOD_BITS : 2 * YSF_MOD_SYMBOLS;
             txStage = TX_DONE;
             return true;
 

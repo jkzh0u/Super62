@@ -13,6 +13,7 @@
 #include "core/settings.h"
 #include "rtx/rtx.h"
 #ifdef CONFIG_DMR_RX
+#include "core/fast_copy_cc.h"
 #include "protocols/DMR/DmrStatus.h"
 #endif
 #ifdef CONFIG_NXDN_RX
@@ -35,8 +36,10 @@ extern "C" {
  */
 
 struct fastCopyIds {
-    bool codeKnown; /**< code is known */
+    bool codeKnown; /**< code is known (DMR: confirmed, kept on green) */
     uint16_t code;  /**< DMR colour code, NXDN RAN or P25 NAC */
+    bool codeHeard; /**< DMR: code has votes, not confirmed yet */
+    uint8_t codeVotes; /**< DMR: its votes */
     bool dstKnown;  /**< group and dst are known */
     bool group;     /**< dst is a talkgroup (else a unit called) */
     uint32_t dst;   /**< Talkgroup or unit called */
@@ -66,6 +69,23 @@ static inline void fastCopyIds_dmr(const struct dmrStatus *s, uint32_t hz,
         out->dst = s->heard.dst;
         out->src = s->heard.src;
     }
+}
+
+/**
+ * DMR: the colour code from fast copy's votes (core/fast_copy_cc.h), in
+ * place of the status' (the last burst decoded, however badly): known only
+ * once confirmed.
+ *
+ * @param out: what fastCopyIds_dmr() read.
+ * @param r: fastCopy_dmrCc()'s result for the same frequency.
+ */
+static inline void fastCopyIds_dmrVotes(struct fastCopyIds *out,
+                                        const struct fcCcResult *r)
+{
+    out->codeKnown = r->confirmed;
+    out->codeHeard = r->heard;
+    out->code = r->cc;
+    out->codeVotes = r->votes;
 }
 #endif
 

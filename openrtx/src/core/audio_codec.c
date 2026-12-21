@@ -32,6 +32,16 @@
 #endif
 #endif
 
+#ifdef __ZEPHYR__
+#include <zephyr/kernel.h>
+/*
+ * The Codec2 thread's priority: above the UI and the other OpenRTX threads
+ * (the lowest priority, no time slicing), as DMR's speech threads
+ * (DMR_SPEECH_PRIORITY): a screen redraw held a frame back past its 20 ms
+ */
+#define CODEC2_PRIORITY (K_LOWEST_APPLICATION_THREAD_PRIO - 1)
+#endif
+
 #define BUF_SIZE 4
 #define CODEC2_FRAME_SAMPLES 160 /* Samples per codec2 3200-mode frame */
 #define DMA_BUF_SAMPLES (CODEC2_FRAME_SAMPLES * 2) /* Double-buffered DMA */
@@ -250,8 +260,15 @@ static struct CODEC2 *createCodec(void)
     for (int i = 0; i < got; i++)
         free(probe[i]);
     if (got < CODEC2_PROBE_BLOCKS) {
+        /* newlib's integer-only printf: the full one, with floats, was in
+         * the firmware for this line only (6.7 kB, 2026-12-20) */
+#ifdef __NEWLIB__
+        iprintf("codec2: not enough memory to start (%d kB free)\n",
+                got * CODEC2_PROBE_BLOCK / 1024);
+#else
         printf("codec2: not enough memory to start (%d kB free)\n",
                got * CODEC2_PROBE_BLOCK / 1024);
+#endif
         return NULL;
     }
     return codec2_create(CODEC2_MODE_3200);
@@ -274,12 +291,23 @@ static void *encodeFunc(void *arg)
     struct dcBlock dcBlock;
     struct decimatorState decimator;
 
+#ifdef __ZEPHYR__
+    // Above the UI, below the rtx thread in M17 mode (OpMode_M17.cpp)
+    k_thread_priority_set(k_current_get(), CODEC2_PRIORITY);
+#endif
+#ifdef CONFIG_CODEC2_STACK_SECTION
+    // In that section, as the stack: the heap is kept for codec2_create()
+    static stream_sample_t micBuf[DMA_BUF_SAMPLES * CONFIG_MIC_OVERSAMPLE]
+        __attribute__((section(CONFIG_CODEC2_STACK_SECTION), aligned(4)));
+    stream_sample_t *adcBuf = micBuf;
+#else
     // Allocate on the heap, as the stack isn't big enough for oversampling
     // above 2 or so.
     stream_sample_t *adcBuf = malloc(DMA_BUF_SAMPLES * CONFIG_MIC_OVERSAMPLE
                                      * sizeof(stream_sample_t));
     if (adcBuf == NULL)
         goto exit;
+#endif
 
     iStream = audioStream_start(iPath, adcBuf,
                                 DMA_BUF_SAMPLES * CONFIG_MIC_OVERSAMPLE,
@@ -319,7 +347,15 @@ static void *encodeFunc(void *arg)
 #endif
 
             sample = dsp_dcBlockFilter(&dcBlock, sample);
-            audio.data[outIdx++] = sample * CONFIG_MIC_GAIN;
+            // Clipped: wrapped round in 16 bits, every peak of speech above
+            // full scale / CONFIG_MIC_GAIN (13 on the C62) turned into a
+            // loud crack of the opposite sign
+            int32_t gained = (int32_t)sample * CONFIG_MIC_GAIN;
+            if (gained > INT16_MAX)
+                gained = INT16_MAX;
+            else if (gained < INT16_MIN)
+                gained = INT16_MIN;
+            audio.data[outIdx++] = (int16_t)gained;
         }
 
         // CODEC2 encodes 160 speech samples (20 ms), into 8 bytes: here we
@@ -355,7 +391,9 @@ static void *encodeFunc(void *arg)
     codec2_destroy(codec2);
 
 exit:
+#ifndef CONFIG_CODEC2_STACK_SECTION
     free(adcBuf);
+#endif
 
     // In case thread terminates due to invalid path or stream error, detach it
     // to ensure that its memory gets freed by the OS.
@@ -373,6 +411,10 @@ static void *decodeFunc(void *arg)
     int16_t audioBuf[DMA_BUF_SAMPLES];
     struct CODEC2 *codec2;
 
+#ifdef __ZEPHYR__
+    // Above the UI, below the rtx thread in M17 mode (OpMode_M17.cpp)
+    k_thread_priority_set(k_current_get(), CODEC2_PRIORITY);
+#endif
     // Open output stream
     memset(audioBuf, 0x00, DMA_BUF_SAMPLES * sizeof(stream_sample_t));
     oStream = audioStream_start(oPath, audioBuf, DMA_BUF_SAMPLES, 8000,

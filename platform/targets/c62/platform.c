@@ -17,10 +17,16 @@
 #include <zephyr/kernel.h>
 #include <zephyr/storage/flash_map.h>
 #include "core/chlist.h"
+#ifdef CONFIG_CHLIST_EDIT
+#include "drivers/NVM/chlist_store_c62.h"
+#endif
 #include <interfaces/audio.h>
 #include "drivers/audio/csk6_codec.h"
 #include "drivers/SPI/spi_zephyr.h"
 #include "controller.h"
+#ifdef CONFIG_LOG_STORE
+#include "drivers/NVM/log_store_c62.h"
+#endif
 #include "dsp.h"
 #ifdef C62_PCLINK_CMD
 #include "pclink_c62.h"
@@ -106,7 +112,28 @@ static void channelListInit(void)
     const void *image =
         (const void *)(DT_REG_ADDR(DT_NODELABEL(flash0))
                        + FIXED_PARTITION_OFFSET(channel_list_partition));
-    int ret = chlist_open(image, FIXED_PARTITION_SIZE(channel_list_partition));
+    size_t size = FIXED_PARTITION_SIZE(channel_list_partition);
+#ifdef CONFIG_CHLIST_EDIT
+    /* The list edited on the radio, if it was made from this flashed one */
+    const void *edited;
+    size_t editedSize;
+    bool useEdited = (chlistStore_find(&edited, &editedSize) == 0);
+    if (useEdited) {
+        image = edited;
+        size = editedSize;
+    }
+#endif
+    int ret = chlist_open(image, size);
+
+#ifdef CONFIG_CHLIST_EDIT
+    if (ret != 0 && useEdited) {
+        /* Cannot happen (its CRC was checked): the flashed list then */
+        chlistStore_rejected();
+        image = (const void *)(DT_REG_ADDR(DT_NODELABEL(flash0))
+                               + FIXED_PARTITION_OFFSET(channel_list_partition));
+        ret = chlist_open(image, FIXED_PARTITION_SIZE(channel_list_partition));
+    }
+#endif
 
     if (ret == 0)
         printk("Channel list: %u channels, %u TETRA names\n",
@@ -181,6 +208,10 @@ void platform_init_csk6()
 
 void platform_terminate()
 {
+#ifdef CONFIG_LOG_STORE
+    /* The log's last words, while the supply may still hold */
+    logStore_flush();
+#endif
     /*
      * C62 does not have a proper power on/off mechanism and the MCU is
      * always powered. Thus, for turn off, perform a system reset.
@@ -338,4 +369,24 @@ void platform_beepStop()
 const hwInfo_t *platform_getHwInfo()
 {
     return &hwInfo;
+}
+
+/*
+ * printf without floats (CMakeLists.txt links with --wrap=printf): the
+ * vendor flash driver's messages are integers, and newlib's full printf
+ * was in the firmware only for them (6.7 kB, 2026-12-20). A %f given to
+ * printf on the C62 prints nothing: use snprintf for floats.
+ */
+#include <stdarg.h>
+#include <stdio.h>
+
+int __wrap_printf(const char *fmt, ...);
+
+int __wrap_printf(const char *fmt, ...)
+{
+    va_list ap;
+    va_start(ap, fmt);
+    int n = viprintf(fmt, ap);
+    va_end(ap);
+    return n;
 }

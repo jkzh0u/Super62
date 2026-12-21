@@ -1219,6 +1219,114 @@ TEST_CASE("DMR transmitter: a call the receiver decodes", "[dmr][tx]")
     REQUIRE(voice == 18);
 }
 
+/** Our transmitter's call in a timeslot (0: MS sync), as audio samples */
+static std::vector<int16_t> txCallSamples(uint8_t slot, bool pulsed)
+{
+    struct dmrTxCall call = { true, 37270, 37271 };
+    call.slot = slot;
+    struct dmrMod mod;
+    dmrMod_init(&mod, 6000.0f);
+    dmrMod_setPulsed(&mod, pulsed);
+
+    std::vector<int16_t> samples;
+    int16_t period[DMR_MOD_PERIOD_SAMPLES];
+    uint8_t b[DMR_BURST_BITS], speech[216];
+    dmrTx_silence(speech);
+    auto add = [&] {
+        dmrMod_period(&mod, b, period);
+        samples.insert(samples.end(), period, period + DMR_MOD_PERIOD_SAMPLES);
+    };
+    for (int i = 0; i < 3; i++) {
+        dmrTx_lcBurst(b, 1, DMR_DT_VOICE_LC_HEADER, &call);
+        add();
+    }
+    for (int f = 0; f < 3; f++) {
+        for (unsigned n = 0; n < 6; n++) {
+            dmrTx_voiceBurst(b, 1, n, &call, speech);
+            add();
+        }
+    }
+    for (int i = 0; i < 2; i++) {
+        dmrTx_lcBurst(b, 1, DMR_DT_TERMINATOR_LC, &call);
+        add();
+    }
+    memset(b, 0, sizeof(b));
+    for (int i = 0; i < 4; i++)
+        add();
+    return samples;
+}
+
+static uint64_t burstSync(const uint8_t *bits)
+{
+    uint64_t v = 0;
+    for (int i = 0; i < 48; i++)
+        v = (v << 1) | (bits[108 + i] & 1);
+    return v;
+}
+
+TEST_CASE("DMR transmitter: the sync carries the timeslot", "[dmr][tx]")
+{
+    struct dmrTxCall call = { true, 37270, 37271 };
+    uint8_t b[DMR_BURST_BITS], speech[216];
+    dmrTx_silence(speech);
+    const uint64_t voice[3] = { 0x7F7D5DD57DFDull, 0x5D577F7757FFull,
+                                0x7DFFD5F55D5Full };
+    const uint64_t data[3] = { 0xD5D7F77FD757ull, 0xF7FDD5DDFD55ull,
+                               0xD7557F5FF7F5ull };
+    for (uint8_t slot = 0; slot < 3; slot++) {
+        call.slot = slot;
+        dmrTx_voiceBurst(b, 1, 0, &call, speech);
+        REQUIRE(burstSync(b) == voice[slot]);
+        dmrTx_lcBurst(b, 1, DMR_DT_VOICE_LC_HEADER, &call);
+        REQUIRE(burstSync(b) == data[slot]);
+        dmrTx_lcBurst(b, 1, DMR_DT_TERMINATOR_LC, &call);
+        REQUIRE(burstSync(b) == data[slot]);
+        dmrTx_piBurst(b, 1, DMR_CRYPT_ALG_RC4, 1, 5, 37270, slot);
+        REQUIRE(burstSync(b) == data[slot]);
+    }
+    /* The setting: Both sends TS1 */
+#if C62_DMR_TX_TDMA_DIRECT
+    REQUIRE(dmrTx_slot(0) == 1);
+    REQUIRE(dmrTx_slot(1) == 1);
+    REQUIRE(dmrTx_slot(2) == 2);
+#else
+    REQUIRE(dmrTx_slot(2) == 0);
+#endif
+}
+
+TEST_CASE("DMR transmitter: a direct mode call in timeslot 1 or 2",
+          "[dmr][tx]")
+{
+    for (bool pulsed : { false, true }) {
+        for (uint8_t slot : { 1, 2 }) {
+            Rx rx;
+            rx.run(txCallSamples(slot, pulsed));
+            dmrCall e = rx.ended();
+            REQUIRE(e.ids);
+            REQUIRE(e.slot == slot);
+            REQUIRE(e.dst == 37270);
+            REQUIRE(e.src == 37271);
+            REQUIRE(e.colourCode == 1);
+
+            /* The receive filter: the other slot is not wanted */
+            dmrStatus_setFilter(slot, 0);
+            REQUIRE(dmrStatus_wanted(&e));
+            dmrStatus_setFilter(3 - slot, 0);
+            REQUIRE_FALSE(dmrStatus_wanted(&e));
+            dmrStatus_setFilter(DMR_SLOTS_BOTH, 0);
+            REQUIRE(dmrStatus_wanted(&e));
+
+            int voice = 0;
+            for (const auto &ev : rx.events)
+                if (ev.type == DMR_EV_VOICE) {
+                    REQUIRE(ev.u.voice.slot == slot);
+                    voice++;
+                }
+            REQUIRE(voice == 18);
+        }
+    }
+}
+
 TEST_CASE("DMR transmitter: an encrypted call is flagged as one",
           "[dmr][tx]")
 {
@@ -1327,6 +1435,43 @@ TEST_CASE("DMR transmitter: an encrypted call is flagged as one",
     REQUIRE(e3.embsPi == 0);
     REQUIRE(e3.embLc);
     REQUIRE(e3.embFid == 0x10);
+
+    /* Hytera Basic Privacy: as Motorola's, with Hytera's FID (0x68) in the
+     * link control, which is what marks the call for the receiver */
+    struct dmrTxCall hy = { true, 37270, 37271, true, true, 0, true };
+    std::vector<int16_t> s4;
+    for (int i = 0; i < 3; i++) {
+        dmrTx_lcBurst(lb, 1, DMR_DT_VOICE_LC_HEADER, &hy);
+        dmrMod_period(&mod, lb, period);
+        s4.insert(s4.end(), period, period + DMR_MOD_PERIOD_SAMPLES);
+    }
+    for (int f = 0; f < 3; f++)
+        for (unsigned n = 0; n < 6; n++) {
+            dmrTx_voiceBurst(b, 1, n, &hy, speech);
+            dmrMod_period(&mod, b, period);
+            s4.insert(s4.end(), period, period + DMR_MOD_PERIOD_SAMPLES);
+        }
+    dmrTx_lcBurst(lb, 1, DMR_DT_TERMINATOR_LC, &hy);
+    dmrMod_period(&mod, lb, period);
+    s4.insert(s4.end(), period, period + DMR_MOD_PERIOD_SAMPLES);
+    for (int i = 0; i < 4; i++) {
+        dmrMod_period(&mod, none.data(), period);
+        s4.insert(s4.end(), period, period + DMR_MOD_PERIOD_SAMPLES);
+    }
+    Rx rx4;
+    rx4.run(s4);
+    dmrCall e4 = rx4.ended();
+    REQUIRE(e4.encrypted);
+    REQUIRE(e4.fid == 0x68);
+    REQUIRE(e4.options == DMR_OPT_PRIVACY);
+    REQUIRE(e4.embsPi == 0);
+    REQUIRE(e4.embFid == 0x68);
+    for (const auto &ev : rx4.events)
+        if (ev.type == DMR_EV_VOICE) {
+            REQUIRE(ev.u.voice.fid == 0x68);
+            REQUIRE(ev.u.voice.encrypted);
+            REQUIRE_FALSE(ev.u.voice.miKnown);
+        }
 }
 
 TEST_CASE("DMR Enhanced Privacy: RC4, the MI and the key", "[dmr][crypt]")
@@ -1380,7 +1525,7 @@ TEST_CASE("DMR Enhanced Privacy: the receiver follows the MI",
         dmrTx_lcBurst(b, 1, DMR_DT_VOICE_LC_HEADER, &call);
         bursts.emplace_back(b, b + DMR_BURST_BITS);
     }
-    dmrTx_piBurst(b, 1, DMR_CRYPT_ALG_RC4, 1, mi0, 37270);
+    dmrTx_piBurst(b, 1, DMR_CRYPT_ALG_RC4, 1, mi0, 37270, 0);
     bursts.emplace_back(b, b + DMR_BURST_BITS);
     for (int sf = 0; sf < 3; sf++) {
         for (unsigned n = 0; n < 6; n++) {
@@ -1429,4 +1574,59 @@ TEST_CASE("DMR Enhanced Privacy: the receiver follows the MI",
             mi = dmrCrypt_nextMi(mi);
     }
     REQUIRE(voice == 18);
+}
+
+TEST_CASE("DMR status: a Tier III control channel's broadcasts show a trunked system",
+          "[dmr][status]")
+{
+    dmrStatus_reset(446000000);
+    dmrEvent lock{};
+    lock.type = DMR_EV_LOCK;
+    lock.u.lock.locked = true;
+    lock.u.lock.sync = DMR_SYNC_BS;
+    dmrStatus_onEvent(&lock, 100);
+    dmrStatus st;
+    dmr_getStatus(&st);
+    CHECK_FALSE(st.tier3); /* A base station alone: Tier II */
+
+    dmrEvent d{};
+    d.type = DMR_EV_DATA;
+    d.u.data.slot = 1;
+    d.u.data.colourCode = 1;
+    d.u.data.dataType = DMR_DT_CSBK;
+    d.u.data.crcOk = true;
+
+    /* A manufacturer's CSBK, a bad CRC, another opcode: not Tier III */
+    d.u.data.csbko = 0x19;
+    d.u.data.fid = 0x10;
+    dmrStatus_onEvent(&d, 200);
+    d.u.data.fid = 0;
+    d.u.data.crcOk = false;
+    dmrStatus_onEvent(&d, 300);
+    d.u.data.crcOk = true;
+    d.u.data.csbko = 0x38;
+    dmrStatus_onEvent(&d, 400);
+    dmr_getStatus(&st);
+    CHECK_FALSE(st.tier3);
+
+    /* C_ALOHA, then C_BCAST, standard */
+    d.u.data.csbko = 0x19;
+    dmrStatus_onEvent(&d, 500);
+    dmr_getStatus(&st);
+    CHECK(st.tier3);
+
+    /* A mobile sync is not Tier III; a new frequency clears it */
+    lock.u.lock.sync = DMR_SYNC_MS;
+    dmrStatus_onEvent(&lock, 600);
+    dmr_getStatus(&st);
+    CHECK_FALSE(st.tier3);
+    lock.u.lock.sync = DMR_SYNC_BS;
+    dmrStatus_onEvent(&lock, 700);
+    d.u.data.csbko = 0x28;
+    dmrStatus_onEvent(&d, 800);
+    dmr_getStatus(&st);
+    CHECK(st.tier3);
+    dmrStatus_reset(446000000);
+    dmr_getStatus(&st);
+    CHECK_FALSE(st.tier3);
 }

@@ -288,13 +288,32 @@
 		 * list partition
 		 */
 		/*
-		 * Saved calls: 896 kB. It takes the OEM factory_res1 area after it
+		 * Saved calls: 704 kB (896 kB before the channel edit and log
+		 * partitions below took its end). It takes the OEM factory_res1 area after it
 		 * (384 kB, which OpenRTX does not use); the backup made before
 		 * flashing has it, and factory_cal below stays where it is.
 		 */
 		call_store_partition: partition@2d0000 {
 			label = "call_store";
-			reg = <0x2d0000 0xe0000>;
+			reg = <0x2d0000 0xb0000>;
+		};
+
+		/* Channel list edited on the radio (front panel programming):
+		 * two banks of 64 kB, written in turn. Was the end of the call
+		 * store (704 kB left to it): calls saved there are dropped,
+		 * whatever is left there is not a valid bank.
+		 */
+		channel_edit_partition: partition@380000 {
+			label = "channel_edit";
+			reg = <0x380000 0x20000>;
+		};
+
+		/* Log kept over a power off: 64 kB of 4 kB sectors, written in
+		 * turn. Also was the end of the call store.
+		 */
+		log_store_partition: partition@3a0000 {
+			label = "log_store";
+			reg = <0x3a0000 0x10000>;
 		};
 
 		/* OEM settings and calibration journal, unique to each radio.

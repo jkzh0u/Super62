@@ -469,8 +469,47 @@ void radio_enableTx()
     radioStatus = TX;
 }
 
+#ifdef CONFIG_DMR_TX_PULSED
+void radio_txPa(bool on)
+{
+    /* Never keys a transmitter that was not keyed (a switch after the end) */
+    if (radioStatus != TX)
+        return;
+
+    /*
+     * The PA's enable pins on the BK4819's GPIOs (REG_33), as radio_enableTx()
+     * sets them: the synthesizer and the BK4819's own TX stage stay up.
+     * The pin is read and written back (two bus transactions)
+     */
+    uint8_t pin = config->txFrequency < 174000000 ? GPIO_VHF_TX_PA
+                                                  : GPIO_UHF_TX_PA;
+    if (on)
+        gpioDev_set(&c62_bk4819_gpio, pin);
+    else
+        gpioDev_clear(&c62_bk4819_gpio, pin);
+}
+
+#ifdef CONFIG_DMR_TX_RAMP
+/* REG_36 as bk4819 init sets it, the bias in bits 15:8 */
+#define PA_REG36_LOW 0xbf
+
+void radio_txPaBias(uint8_t level)
+{
+    if (radioStatus != TX)
+        return;
+    BK4819_writeReg(&c62_bk4819, BK4819_REG_36,
+                    (uint16_t)((level << 8) | PA_REG36_LOW));
+}
+#endif
+#endif
+
 void radio_disableRtx()
 {
+#ifdef CONFIG_DMR_TX_RAMP
+    /* The bias a ramp left low back to full, for any other transmit */
+    BK4819_writeReg(&c62_bk4819, BK4819_REG_36,
+                    (uint16_t)((RADIO_PA_BIAS_FULL << 8) | PA_REG36_LOW));
+#endif
     bk4819_disable_ctdcss(&c62_bk4819);
 
     gpioDev_clear(&c62_bk4819_gpio, GPIO_VHF_RX_LNA);
@@ -786,7 +825,7 @@ void radio_setTxTone(uint16_t hz)
                     (uint16_t)(((uint32_t)hz * 1048576u + 50000u) / 100000u));
     BK4819_writeReg(&c62_bk4819, BK4819_REG_70,
                     BK4819_REG_70_MASK_ENABLE_TONE1
-                        | (66u << BK4819_REG_70_SHIFT_TONE1_TUNING_GAIN));
+                        | (17u << BK4819_REG_70_SHIFT_TONE1_TUNING_GAIN));
 }
 
 #ifdef CONFIG_DTMF

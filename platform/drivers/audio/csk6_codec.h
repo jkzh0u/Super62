@@ -34,6 +34,21 @@ uint8_t audio_speakerBoost(void);
  */
 int csk6codec_init(void);
 
+/**
+ * Where the last buffer boundary of the radio's output stream is at the
+ * DAC (an estimate: the DSP FIFO's depth, then the track's reported
+ * latency): that is the start of the next half of the buffer. Pulsed
+ * transmit keys the amplifier from it (txpulse_c62.c).
+ *
+ * @param cycles: k_cycle_get_32() when the worker queued the boundary.
+ * @param delayUs: from then to the boundary at the DAC, us.
+ * @return false if no boundary has gone by yet.
+ */
+bool csk6codec_txBoundary(uint32_t *cycles, int32_t *delayUs);
+
+/** @return the playback track's reported latency, us (for the log). */
+int32_t csk6codec_txLatencyUs(void);
+
 /** Cancel streams, join the worker and release DSP audio resources. */
 void csk6codec_terminate(void);
 
