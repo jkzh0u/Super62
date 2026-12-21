@@ -168,7 +168,7 @@ extern void _ui_drawMenuBackup(ui_state_t* ui_state);
 extern void _ui_drawMenuRestore(ui_state_t* ui_state);
 extern void _ui_drawMenuInfo(ui_state_t* ui_state);
 extern void _ui_drawMenuAbout(ui_state_t* ui_state);
-#ifdef CONFIG_VOX
+#if defined(CONFIG_VOX) && defined(CONFIG_MIC_TEST)
 extern void _ui_drawMicTest(ui_state_t* ui_state);
 extern void _ui_micTestReset(void);
 #endif
@@ -217,7 +217,7 @@ const char *menu_items[] =
 #ifdef CONFIG_TETRA
     "TETRA test",
 #endif
-#ifdef CONFIG_VOX
+#if defined(CONFIG_VOX) && defined(CONFIG_MIC_TEST)
     "Mic test",
 #endif
     "Info",
@@ -1283,6 +1283,49 @@ static void _ui_dmrApplySettings(void);
 #endif
 #endif
 
+/*
+ * A channel's colour code, timeslot, RAN and talkgroups replace Settings'
+ * for as long as it is on. The VFO's own are kept when the first one is
+ * applied and come back in VFO mode (_ui_vfoCodesRestore): a memory
+ * channel's colour code no longer filters the VFO
+ */
+static struct {
+    bool saved;
+#ifdef CONFIG_DMR_RX
+    uint8_t dmrColourCode, dmrTxCc, dmrSlotFilter, dmrTxSlot;
+    uint32_t dmrTxTg;
+#endif
+#ifdef CONFIG_NXDN_RX
+    uint8_t nxdnRan, nxdnTxRan;
+    uint16_t nxdnTxTg;
+#endif
+#ifdef CONFIG_P25_RX
+    uint16_t p25TxTg;
+#endif
+} vfoCodes;
+
+static void __attribute__((unused)) _ui_vfoCodesSave(void)
+{
+    if (vfoCodes.saved)
+        return;
+    vfoCodes.saved = true;
+#ifdef CONFIG_DMR_RX
+    vfoCodes.dmrColourCode = state.settings.dmrColourCode;
+    vfoCodes.dmrTxCc = state.settings.dmrTxCc;
+    vfoCodes.dmrSlotFilter = state.settings.dmrSlotFilter;
+    vfoCodes.dmrTxSlot = state.settings.dmrTxSlot;
+    vfoCodes.dmrTxTg = state.settings.dmrTxTg;
+#endif
+#ifdef CONFIG_NXDN_RX
+    vfoCodes.nxdnRan = state.settings.nxdnRan;
+    vfoCodes.nxdnTxRan = state.settings.nxdnTxRan;
+    vfoCodes.nxdnTxTg = state.settings.nxdnTxTg;
+#endif
+#ifdef CONFIG_P25_RX
+    vfoCodes.p25TxTg = state.settings.p25TxTg;
+#endif
+}
+
 static int _ui_fsm_loadChannel(int16_t channel_index, bool *sync_rtx)
 {
     channel_t channel;
@@ -1320,7 +1363,10 @@ static int _ui_fsm_loadChannel(int16_t channel_index, bool *sync_rtx)
             int slot = memch_nth((uint16_t)(channel_index
                                             - chlist_channelCount()));
             if(slot >= 0)
+            {
+                _ui_vfoCodesSave();
                 _ui_memApplyCodes((uint16_t)slot, channel.mode);
+            }
         }
 #endif
 #if defined(CONFIG_CHLIST) && defined(CONFIG_DMR_RX)
@@ -1333,12 +1379,18 @@ static int _ui_fsm_loadChannel(int16_t channel_index, bool *sync_rtx)
             struct chlistChannel lc;
             if(chlist_channel((size_t)channel_index, &lc))
             {
-                if((lc.rxTone >= 1) && (lc.rxTone <= 16))
+                uint8_t cc = CHLIST_DMR_CC(lc.rxTone);
+                uint8_t rs = CHLIST_DMR_RS(lc.rxTone);
+                _ui_vfoCodesSave();
+                if((cc >= 1) && (cc <= 16))
                 {
-                    state.settings.dmrColourCode = lc.rxTone;
-                    state.settings.dmrTxCc = lc.rxTone;
-                    _ui_dmrApplySettings();
+                    state.settings.dmrColourCode = cc;
+                    state.settings.dmrTxCc = cc;
                 }
+                /* The slot heard: 1, 2 or both (0 in the setting) */
+                if(rs != 0)
+                    state.settings.dmrSlotFilter = (rs == 3) ? 0 : rs;
+                _ui_dmrApplySettings();
                 if((lc.txTone == 1) || (lc.txTone == 2))
                     state.settings.dmrTxSlot = (lc.txTone == 2);
             }
@@ -1950,7 +2002,37 @@ static void _ui_nxdnApplySettings(void)
     nxdnStatus_setFilter(state.settings.nxdnRan, state.settings.nxdnHideEnc,
                          !state.settings.nxdnNoFollow);
 }
+#endif /* CONFIG_NXDN_RX */
 
+/**
+ * Back in VFO mode: the colour codes, timeslots, RANs and talkgroups the
+ * VFO had before a channel's replaced them. Once, when the VFO shows.
+ */
+static void _ui_vfoCodesRestore(void)
+{
+    if (!vfoCodes.saved || state.ui_screen != MAIN_VFO)
+        return;
+    vfoCodes.saved = false;
+#ifdef CONFIG_DMR_RX
+    state.settings.dmrColourCode = vfoCodes.dmrColourCode;
+    state.settings.dmrTxCc = vfoCodes.dmrTxCc;
+    state.settings.dmrSlotFilter = vfoCodes.dmrSlotFilter;
+    state.settings.dmrTxSlot = vfoCodes.dmrTxSlot;
+    state.settings.dmrTxTg = vfoCodes.dmrTxTg;
+    _ui_dmrApplySettings();
+#endif
+#ifdef CONFIG_NXDN_RX
+    state.settings.nxdnRan = vfoCodes.nxdnRan;
+    state.settings.nxdnTxRan = vfoCodes.nxdnTxRan;
+    state.settings.nxdnTxTg = vfoCodes.nxdnTxTg;
+    _ui_nxdnApplySettings();
+#endif
+#ifdef CONFIG_P25_RX
+    state.settings.p25TxTg = vfoCodes.p25TxTg;
+#endif
+}
+
+#ifdef CONFIG_NXDN_RX
 /**
  * Change an NXDN setting.
  *
@@ -6172,7 +6254,14 @@ static void _ui_chlFormStep(uint8_t row, int step)
             break;
         }
         case CF_CC:
-            c->rxTone = (uint8_t)((c->rxTone + 17 + step) % 17);
+            /* The colour code's bits only: the slot received is above them */
+            c->rxTone = (uint8_t)((c->rxTone & ~0x1f)
+                      | ((CHLIST_DMR_CC(c->rxTone) + 17 + step) % 17));
+            break;
+        case CF_RS:
+            /* Settings, TS1, TS2, both */
+            c->rxTone = (uint8_t)((c->rxTone & 0x1f)
+                      | (((CHLIST_DMR_RS(c->rxTone) + 4 + step) % 4) << 5));
             break;
         case CF_TS:
             /* Settings, TS1, TS2 */
@@ -6235,7 +6324,8 @@ static void _ui_chlTypedApply(void)
         case CF_CC:
             /* 0 ... 15; the list holds it as the number + 1 (0: Settings) */
             v = strtoul(d, NULL, 10);
-            c->rxTone = (uint8_t)((v > 15) ? 16 : v + 1);
+            c->rxTone = (uint8_t)((c->rxTone & ~0x1f)
+                      | ((v > 15) ? 16 : v + 1));
             break;
         case CF_RX:
         case CF_TX: {
@@ -8164,7 +8254,7 @@ static void _ui_menuDown(uint8_t menu_entries)
 }
 
 /* Last selection on each screen, for going back to the item left from */
-#ifdef CONFIG_VOX
+#if defined(CONFIG_VOX) && defined(CONFIG_MIC_TEST)
 /* Mic test: the microphone is kept captured while its page is shown */
 static bool micTestOn;
 #endif
@@ -9176,7 +9266,7 @@ void ui_updateFSM(bool *sync_rtx)
 {
     // A sound setting's preview, after the menu was drawn
     _ui_radioPreviewTick();
-#ifdef CONFIG_VOX
+#if defined(CONFIG_VOX) && defined(CONFIG_MIC_TEST)
     // Left the mic test, by any key or by PTT: capture stops
     if(micTestOn && (state.ui_screen != MIC_TEST))
     {
@@ -9190,6 +9280,7 @@ void ui_updateFSM(bool *sync_rtx)
 #endif
 #ifdef CONFIG_TETRA
     _ui_tetraVfoFilter();
+    _ui_vfoCodesRestore();
 #endif
 
 #if !defined(PLATFORM_TTWRPLUS)
@@ -9965,7 +10056,7 @@ void ui_updateFSM(bool *sync_rtx)
                     break;
                 _ui_tetraHistoryKey(msg);
                 break;
-#ifdef CONFIG_VOX
+#if defined(CONFIG_VOX) && defined(CONFIG_MIC_TEST)
             // Mic test: Enter clears the peak, red leaves
             case MIC_TEST:
                 if(msg.long_press)
@@ -10068,7 +10159,7 @@ void ui_updateFSM(bool *sync_rtx)
                             state.ui_screen = TETRA_FIELD_TEST;
                             break;
 #endif
-#ifdef CONFIG_VOX
+#if defined(CONFIG_VOX) && defined(CONFIG_MIC_TEST)
                         case M_MIC_TEST:
                             // The level is measured only while the
                             // microphone is captured
@@ -11540,7 +11631,7 @@ bool ui_updateGUI()
         case MENU_ABOUT:
             _ui_drawMenuAbout(&ui_state);
             break;
-#ifdef CONFIG_VOX
+#if defined(CONFIG_VOX) && defined(CONFIG_MIC_TEST)
         case MIC_TEST:
             _ui_drawMicTest(&ui_state);
             break;

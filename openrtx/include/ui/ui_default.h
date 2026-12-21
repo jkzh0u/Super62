@@ -60,7 +60,7 @@ enum uiScreen
     MENU_BACKUP,
     MENU_RESTORE,
     MENU_PROGRAM,     /* Menu > Programming: channels, zones, contacts */
-#ifdef CONFIG_VOX
+#if defined(CONFIG_VOX) && defined(CONFIG_MIC_TEST)
     MIC_TEST,         /* Menu > Mic test: the microphone level */
 #endif
     MENU_INFO,
@@ -174,7 +174,7 @@ enum menuItems
 #ifdef CONFIG_TETRA
     M_FIELD_TEST,
 #endif
-#ifdef CONFIG_VOX
+#if defined(CONFIG_VOX) && defined(CONFIG_MIC_TEST)
     M_MIC_TEST,
 #endif
     M_INFO,
@@ -504,6 +504,7 @@ enum chlistRows
     CF_KEY,
     CF_RX_ONLY,
     CF_ZONES,       // Opens the zones to tick
+    CF_RS,          // DMR timeslot received
     CF_NUM
 };
 

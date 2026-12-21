@@ -2061,6 +2061,7 @@ uint8_t _ui_chlFormRows(size_t channel, uint8_t *out)
             break;
         case OPMODE_DMR:
             out[n++] = CF_CC;
+            out[n++] = CF_RS;
             if (tx)
                 out[n++] = CF_TS;
             break;
@@ -2531,6 +2532,9 @@ static void _ui_chlFormName(char *buf, size_t max_len, uint16_t i)
         case CF_TS:
             s = "TX timeslot";
             break;
+        case CF_RS:
+            s = "RX timeslot";
+            break;
         case CF_NAC:
             s = "NAC";
             break;
@@ -2621,10 +2625,27 @@ static void _ui_chlFormValue(char *buf, size_t max_len, uint16_t i)
                              c->toneFlags & CHLIST_TX_DCS_INV);
             break;
         case CF_CC:
-            if (c->rxTone == 0)
+            if (CHLIST_DMR_CC(c->rxTone) == 0)
                 sniprintf(buf, max_len, "Settings");
             else
-                sniprintf(buf, max_len, "%u", c->rxTone - 1);
+                sniprintf(buf, max_len, "%u", CHLIST_DMR_CC(c->rxTone) - 1);
+            break;
+        case CF_RS:
+            /* RS(n) in the list, in rxTone's bits 5-6 */
+            switch (CHLIST_DMR_RS(c->rxTone)) {
+                case 1:
+                    sniprintf(buf, max_len, "TS1");
+                    break;
+                case 2:
+                    sniprintf(buf, max_len, "TS2");
+                    break;
+                case 3:
+                    sniprintf(buf, max_len, "Both");
+                    break;
+                default:
+                    sniprintf(buf, max_len, "Settings");
+                    break;
+            }
             break;
         case CF_TS:
             /* TS(n) in the list, in txTone: 0 Settings > DMR's */
@@ -3704,7 +3725,7 @@ void _ui_drawMenuInfo(ui_state_t* ui_state)
                            _ui_getInfoValueName);
 }
 
-#ifdef CONFIG_VOX
+#if defined(CONFIG_VOX) && defined(CONFIG_MIC_TEST)
 #ifndef CONFIG_MIC_GAIN
 #define CONFIG_MIC_GAIN 1
 #endif

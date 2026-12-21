@@ -131,9 +131,13 @@ struct chlistChannel {
 };
 
 /*
- * DMR channels: the colour code (CC(n) in the list) + 1 in rxTone, 0 for
- * none: Settings > DMR's colour codes then stay as they are.
+ * DMR channels: the colour code (CC(n) in the list) + 1 in rxTone's bits
+ * 0-4, 0 for none: Settings > DMR's colour codes then stay as they are. The
+ * timeslot received (RS(n)) in bits 5-6: 0 Settings > DMR's, 1 TS1, 2 TS2,
+ * 3 both. The timeslot sent (TS(n)) is txTone.
  */
+#define CHLIST_DMR_CC(rxTone) ((rxTone) & 0x1f)
+#define CHLIST_DMR_RS(rxTone) (((rxTone) >> 5) & 3)
 /*
  * A P25 channel that transmits (P25_CHANNEL(..., TX, tg, id)) may have its
  * own talkgroup, in rxTone (low byte) and txTone (high byte), and radio ID,

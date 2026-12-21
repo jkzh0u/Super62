@@ -87,6 +87,12 @@ option(C62_SELFTEST "Menu > Self test (bench)" OFF)
 if(C62_SELFTEST)
   target_compile_definitions(app PRIVATE C62_SELFTEST)
 endif()
+# C62_MIC_TEST: Menu > Mic test (the microphone level, for checking the
+#   input gain on the bench); off in releases. Needs VOX (the mic monitor).
+option(C62_MIC_TEST "Menu > Mic test (bench)" OFF)
+if(C62_MIC_TEST)
+  target_compile_definitions(app PRIVATE C62_MIC_TEST)
+endif()
 
 option(C62_RX_EXTRA "Receive 660-1000 MHz too (test)" OFF)
 if(C62_RX_EXTRA)

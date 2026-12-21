@@ -114,7 +114,9 @@ void _ui_drawSettingsDmr(ui_state_t *ui_state);
 void _ui_drawSettingsReset2Defaults(ui_state_t *ui_state);
 void _ui_drawMenuInfo(ui_state_t *ui_state);
 void _ui_drawMenuProgram(ui_state_t *ui_state);
+#ifdef CONFIG_MIC_TEST
 void _ui_drawMicTest(ui_state_t *ui_state);
+#endif
 void _ui_drawMenuAbout(ui_state_t *ui_state);
 bool _ui_drawMacroMenu(ui_state_t *ui_state);
 
@@ -2571,6 +2573,7 @@ static void chlContactName(ui_state_t *ui_state)
     chlScene(ui_state, CHL_TEXT, 0);
 }
 
+#ifdef CONFIG_MIC_TEST
 extern void _ui_micTestReset(void);
 
 static void micQuiet(ui_state_t *ui_state)
@@ -2593,6 +2596,7 @@ static void micLoud(ui_state_t *ui_state)
     micLevelStub = 90;
     _ui_drawMicTest(ui_state);
 }
+#endif
 
 static void chlProgram(ui_state_t *ui_state)
 {
@@ -2787,9 +2791,11 @@ static void menuScenes(void)
     menu("menu-07mj-chlist-zone-channels", chlZoneChannels, 0);
     menu("menu-07mk-chlist-zone-add", chlZoneAdd, 0);
     menu("menu-07ml-program", chlProgram, 1);
+#ifdef CONFIG_MIC_TEST
     menu("menu-14a-mic-quiet", micQuiet, 0);
     menu("menu-14b-mic-good", micGood, 0);
     menu("menu-14c-mic-loud", micLoud, 0);
+#endif
     menu("menu-07mm-chlist-contacts", chlContacts, 0);
     menu("menu-07mn-chlist-contacts-actions", chlContactsActions, 0);
     menu("menu-07mo-chlist-contact", chlContactForm, 0);

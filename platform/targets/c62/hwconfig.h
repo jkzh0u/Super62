@@ -88,6 +88,11 @@ extern "C" {
 #ifdef C62_SELFTEST
 #define CONFIG_SELFTEST
 #endif
+/* Menu > Mic test (the microphone level): a bench tool, only in builds with
+ * C62_MIC_TEST on */
+#ifdef C62_MIC_TEST
+#define CONFIG_MIC_TEST
+#endif
 /* TETRA calls saved on the radio (Menu > Saved calls, CONFIG_TETRA_CALLREC
  * set by the build with the speech decoder): recorded in PSRAM */
 #define CONFIG_TETRA_CALLREC_SECTION ".psram_section"
