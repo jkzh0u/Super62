@@ -145,8 +145,9 @@ extern "C" {
 #define CONFIG_MIC_GAIN 13
 /*
  * M17's microphone (audio_codec.c) taken at the codec's 48 kHz and averaged
- * down to 8 kHz: asked for 8 kHz, the audio driver keeps every sixth sample
- * unfiltered, and the sound above 4 kHz folds into the speech
+ * down to 8 kHz by a low-pass FIR: asked for 8 kHz, the audio driver keeps
+ * every sixth sample unfiltered, and the sound above 4 kHz folds into the
+ * speech
  */
 #define CONFIG_MIC_OVERSAMPLE 6
 

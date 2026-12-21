@@ -289,7 +289,15 @@ static void *encodeFunc(void *arg)
     pathId iPath = *((pathId *)arg);
     struct CODEC2 *codec2;
     struct dcBlock dcBlock;
-    struct decimatorState decimator;
+#if CONFIG_MIC_OVERSAMPLE > 1
+#ifdef CONFIG_CODEC2_STACK_SECTION
+    // Not on the stack (16 kB, codec2 uses most of it): 1.5 kB of filter
+    static struct firDecimatorState decimator
+        __attribute__((section(CONFIG_CODEC2_STACK_SECTION), aligned(4)));
+#else
+    struct firDecimatorState decimator;
+#endif
+#endif
 
 #ifdef __ZEPHYR__
     // Above the UI, below the rtx thread in M17 mode (OpMode_M17.cpp)
@@ -317,7 +325,9 @@ static void *encodeFunc(void *arg)
         goto exit;
 
     dsp_resetState(dcBlock);
-    dsp_resetState(decimator);
+#if CONFIG_MIC_OVERSAMPLE > 1
+    dsp_firDecimatorInit(&decimator, CONFIG_MIC_OVERSAMPLE);
+#endif
     codec2 = createCodec();
     if (codec2 == NULL) {
         audioStream_terminate(iStream);
@@ -336,26 +346,23 @@ static void *encodeFunc(void *arg)
         // Each inputStream_getData call returns exactly
         // CODEC2_FRAME_SAMPLES * CONFIG_MIC_OVERSAMPLE raw samples
         // (one half of the double-buffered DMA transfer).  Decimate
-        // by averaging each group of CONFIG_MIC_OVERSAMPLE samples.
+        // through a low-pass FIR: nothing above 4 kHz may fold into the
+        // speech.
         size_t outIdx = 0;
         for (size_t i = 0; i < audio.len; i++) {
             int16_t sample = audio.data[i];
 
 #if CONFIG_MIC_OVERSAMPLE > 1
-            if (!dsp_decimator(&decimator, &sample, CONFIG_MIC_OVERSAMPLE))
+            if (!dsp_firDecimator(&decimator, &sample))
                 continue;
 #endif
 
             sample = dsp_dcBlockFilter(&dcBlock, sample);
-            // Clipped: wrapped round in 16 bits, every peak of speech above
-            // full scale / CONFIG_MIC_GAIN (13 on the C62) turned into a
-            // loud crack of the opposite sign
-            int32_t gained = (int32_t)sample * CONFIG_MIC_GAIN;
-            if (gained > INT16_MAX)
-                gained = INT16_MAX;
-            else if (gained < INT16_MIN)
-                gained = INT16_MIN;
-            audio.data[outIdx++] = (int16_t)gained;
+            // Wrapped round in 16 bits (every peak above full scale /
+            // CONFIG_MIC_GAIN, 13 on the C62, a loud crack of the opposite
+            // sign), then cut flat: now the peaks are rounded off
+            audio.data[outIdx++] =
+                dsp_softClip((int32_t)sample * CONFIG_MIC_GAIN);
         }
 
         // CODEC2 encodes 160 speech samples (20 ms), into 8 bytes: here we

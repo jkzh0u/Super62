@@ -3704,6 +3704,112 @@ void _ui_drawMenuInfo(ui_state_t* ui_state)
                            _ui_getInfoValueName);
 }
 
+#ifdef CONFIG_VOX
+#ifndef CONFIG_MIC_GAIN
+#define CONFIG_MIC_GAIN 1
+#endif
+
+static const color_t micMuted = { 150, 150, 150, 255 };
+static const color_t micPass = { 60, 230, 90, 255 };
+static const color_t micFail = { 240, 60, 50, 255 };
+static const color_t micMark = { 255, 191, 0, 255 };
+
+static uint8_t micTestPeak;      /* The highest level since the reset */
+static uint32_t micTestPeakAt;   /* When it was reached, ms */
+
+/** Clear the held peak */
+void _ui_micTestReset(void)
+{
+    micTestPeak = 0;
+    micTestPeakAt = 0;
+}
+
+/**
+ * Menu > Mic test: the microphone level as it is captured, a held peak, and
+ * the point where M17's gain (CONFIG_MIC_GAIN) runs out of 16 bits: speech
+ * louder than that is clipped.
+ */
+void _ui_drawMicTest(ui_state_t* ui_state)
+{
+    (void)ui_state;
+    const uint16_t pad = layout.horizontal_pad;
+    const uint16_t barW = CONFIG_SCREEN_WIDTH - 2 * pad;
+    const uint16_t barY = 40;
+    const uint16_t barH = 16;
+    uint8_t level = platform_getMicLevel();       /* Peak / 128, 0 to 255 */
+    uint32_t now = getTick();
+
+    /* The held peak drops back to the level after 3 s without a higher one */
+    if(level >= micTestPeak || (now - micTestPeakAt) > 3000)
+    {
+        micTestPeak = level;
+        micTestPeakAt = now;
+    }
+
+    const unsigned clip = 255u / CONFIG_MIC_GAIN;  /* M17's full scale */
+    bool tooLoud = micTestPeak >= clip && clip < 250;
+
+    gfx_clearScreen();
+    gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
+              color_white, "Mic test");
+
+    /* The bar: green up to the clip point, red above, the held peak a tick */
+    gfx_drawRect((point_t){ pad, barY }, barW, barH, micMuted, false);
+    uint16_t fill = (uint16_t)((uint32_t)level * (barW - 2) / 255);
+    uint16_t clipX = (uint16_t)((uint32_t)clip * (barW - 2) / 255);
+    uint16_t okW = (fill < clipX) ? fill : clipX;
+    if(okW > 0)
+        gfx_drawRect((point_t){ (uint16_t)(pad + 1), (uint16_t)(barY + 1) },
+                     okW, barH - 2, micPass, true);
+    if(fill > clipX)
+        gfx_drawRect((point_t){ (uint16_t)(pad + 1 + clipX),
+                                (uint16_t)(barY + 1) },
+                     (uint16_t)(fill - clipX), barH - 2, micFail, true);
+    if(clip < 250)
+        gfx_drawRect((point_t){ (uint16_t)(pad + 1 + clipX),
+                                (uint16_t)(barY - 3) },
+                     1, barH + 6, micMark, true);
+    uint16_t peakX = (uint16_t)((uint32_t)micTestPeak * (barW - 2) / 255);
+    gfx_drawRect((point_t){ (uint16_t)(pad + 1 + peakX), (uint16_t)(barY - 3) },
+                 2, 3, color_white, true);
+
+    /* The numbers: percent of full scale */
+    gfx_print((point_t){ pad, 72 }, FONT_SIZE_8PT, TEXT_ALIGN_LEFT,
+              color_white, "Level %u%%", (unsigned)level * 100u / 255u);
+    gfx_print((point_t){ pad, 72 }, /* Right aligned: x is the margin */
+              FONT_SIZE_8PT, TEXT_ALIGN_RIGHT, tooLoud ? micFail : color_white,
+              "Peak %u%%", (unsigned)micTestPeak * 100u / 255u);
+
+    /* The verdict on the peak: too quiet, good or clipped */
+    const char *verdict = "Speak into the microphone";
+    color_t vc = micMuted;
+    if(micTestPeak >= clip && clip < 250)
+    {
+        verdict = "Loud for M17";
+        vc = micFail;
+    }
+    else if(micTestPeak >= 6)
+    {
+        verdict = "Good";
+        vc = micPass;
+    }
+    else if(micTestPeak > 0)
+    {
+        verdict = "Too quiet";
+        vc = micMark;
+    }
+    gfx_print((point_t){ (uint16_t)(CONFIG_SCREEN_WIDTH / 2), 90 },
+              FONT_SIZE_8PT, TEXT_ALIGN_CENTER, vc, "%s", verdict);
+
+    if(clip < 250)
+        gfx_print((point_t){ (uint16_t)(CONFIG_SCREEN_WIDTH / 2), 104 },
+                  FONT_SIZE_6PT, TEXT_ALIGN_CENTER, micMuted,
+                  "M17 limits above %u%%", clip * 100u / 255u);
+
+    _ui_drawFooter("Clear peak", "Back");
+}
+#endif
+
 void _ui_drawMenuAbout(ui_state_t* ui_state)
 {
     gfx_clearScreen();

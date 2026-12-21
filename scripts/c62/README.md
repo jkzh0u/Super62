@@ -196,6 +196,12 @@ In N and P mode, on the main screen:
 | Long **\*** | Fast copy (section 10) |
 | **0** | The call history (section 10) |
 
+**Menu** > **Mic test** shows the microphone level while you talk: a bar,
+the held peak (**Enter** clears it) and a verdict (too quiet, good, loud).
+The orange tick is where M17's gain runs out (about 7%): above it M17 is
+rounded off by a soft limiter. DMR, D-STAR, YSF, NXDN and P25 have their own
+level control.
+
 **Menu** > **TETRA test** shows what the receiver knows, like the service
 screen of a TETRA radio. **Up** / **Down** to scroll, **Enter** to search
 for the best signal (as long **0**), **ESC** to go back:

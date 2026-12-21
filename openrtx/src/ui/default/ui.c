@@ -168,6 +168,10 @@ extern void _ui_drawMenuBackup(ui_state_t* ui_state);
 extern void _ui_drawMenuRestore(ui_state_t* ui_state);
 extern void _ui_drawMenuInfo(ui_state_t* ui_state);
 extern void _ui_drawMenuAbout(ui_state_t* ui_state);
+#ifdef CONFIG_VOX
+extern void _ui_drawMicTest(ui_state_t* ui_state);
+extern void _ui_micTestReset(void);
+#endif
 #ifdef CONFIG_RTC
 extern void _ui_drawSettingsTimeDate();
 extern void _ui_drawSettingsTimeDateSet(ui_state_t* ui_state);
@@ -212,6 +216,9 @@ const char *menu_items[] =
 #endif
 #ifdef CONFIG_TETRA
     "TETRA test",
+#endif
+#ifdef CONFIG_VOX
+    "Mic test",
 #endif
     "Info",
     "About"
@@ -8157,6 +8164,10 @@ static void _ui_menuDown(uint8_t menu_entries)
 }
 
 /* Last selection on each screen, for going back to the item left from */
+#ifdef CONFIG_VOX
+/* Mic test: the microphone is kept captured while its page is shown */
+static bool micTestOn;
+#endif
 static uint8_t menuSelOfScreen[SETTINGS_KEYMAP + 1];
 /* The same for each settings group (they share SETTINGS_RADIO) */
 static uint8_t menuSelOfGroup[RG_COUNT];
@@ -9165,6 +9176,14 @@ void ui_updateFSM(bool *sync_rtx)
 {
     // A sound setting's preview, after the menu was drawn
     _ui_radioPreviewTick();
+#ifdef CONFIG_VOX
+    // Left the mic test, by any key or by PTT: capture stops
+    if(micTestOn && (state.ui_screen != MIC_TEST))
+    {
+        audio_setMicMonitor(false);
+        micTestOn = false;
+    }
+#endif
 #ifdef CONFIG_CHLIST_EDIT
     // The channel list being written, once its page is on the screen
     _ui_chlTick();
@@ -9946,6 +9965,17 @@ void ui_updateFSM(bool *sync_rtx)
                     break;
                 _ui_tetraHistoryKey(msg);
                 break;
+#ifdef CONFIG_VOX
+            // Mic test: Enter clears the peak, red leaves
+            case MIC_TEST:
+                if(msg.long_press)
+                    break;
+                if(msg.keys & KEY_ENTER)
+                    _ui_micTestReset();
+                else if(msg.keys & KEY_ESC)
+                    _ui_menuBack(MENU_TOP);
+                break;
+#endif
             // TETRA field test: scrolls; Enter searches for the best signal
             case TETRA_FIELD_TEST:
                 if(msg.long_press)
@@ -10036,6 +10066,16 @@ void ui_updateFSM(bool *sync_rtx)
 #ifdef CONFIG_TETRA
                         case M_FIELD_TEST:
                             state.ui_screen = TETRA_FIELD_TEST;
+                            break;
+#endif
+#ifdef CONFIG_VOX
+                        case M_MIC_TEST:
+                            // The level is measured only while the
+                            // microphone is captured
+                            _ui_micTestReset();
+                            micTestOn = true;
+                            audio_setMicMonitor(true);
+                            state.ui_screen = MIC_TEST;
                             break;
 #endif
                         case M_ABOUT:
@@ -11500,6 +11540,11 @@ bool ui_updateGUI()
         case MENU_ABOUT:
             _ui_drawMenuAbout(&ui_state);
             break;
+#ifdef CONFIG_VOX
+        case MIC_TEST:
+            _ui_drawMicTest(&ui_state);
+            break;
+#endif
 #ifdef CONFIG_RTC
         // Time&Date settings screen
         case SETTINGS_TIMEDATE:

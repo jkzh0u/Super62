@@ -60,6 +60,9 @@ enum uiScreen
     MENU_BACKUP,
     MENU_RESTORE,
     MENU_PROGRAM,     /* Menu > Programming: channels, zones, contacts */
+#ifdef CONFIG_VOX
+    MIC_TEST,         /* Menu > Mic test: the microphone level */
+#endif
     MENU_INFO,
     MENU_ABOUT,
     SETTINGS_TIMEDATE,
@@ -170,6 +173,9 @@ enum menuItems
 #endif
 #ifdef CONFIG_TETRA
     M_FIELD_TEST,
+#endif
+#ifdef CONFIG_VOX
+    M_MIC_TEST,
 #endif
     M_INFO,
     M_ABOUT
