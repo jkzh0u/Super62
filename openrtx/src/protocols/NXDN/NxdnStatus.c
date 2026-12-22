@@ -5,6 +5,7 @@
  */
 
 #include <pthread.h>
+#include <stdio.h>
 #include <string.h>
 #include "protocols/NXDN/NxdnStatus.h"
 
@@ -160,6 +161,23 @@ void nxdnStatus_setTrunk(bool control, uint32_t tunedHz, uint32_t followHz,
     status.followHz = followHz;
     status.location = location;
     pthread_mutex_unlock(&statusMutex);
+}
+
+bool nxdnStatus_locationText(char *buf, size_t len, uint32_t location)
+{
+    if (len == 0)
+        return false;
+    buf[0] = '\0';
+    if ((location & 0xFFFFFF) == 0)
+        return false;
+    unsigned cat = (location >> 22) & 3;
+    unsigned sys = (location >> 12) & 0x3FF;
+    unsigned site = location & 0xFFF;
+    if (cat != 0)
+        snprintf(buf, len, "Cat %u  Sys %u  Site %u", cat, sys, site);
+    else
+        snprintf(buf, len, "Sys %u  Site %u", sys, site);
+    return true;
 }
 
 void nxdnStatus_setSearching(bool searching)

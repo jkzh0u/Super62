@@ -9,6 +9,7 @@
 #include <cmath>
 #include <cstring>
 #include <random>
+#include <string>
 #include <vector>
 #include <utility>
 #include <initializer_list>
@@ -1211,4 +1212,31 @@ TEST_CASE("NXDN receiver keeps the polarity of a decoded frame", "[nxdn][link]")
     /* The same call upside down is not taken */
     rx.run(modulate(callBits(c, 2, nullptr), 3000, 0, 3000, 0, 150, true));
     REQUIRE(rx.count(NXDN_CALL_START) == 1);
+}
+
+TEST_CASE("NXDN Location ID text: system and site code, category if set",
+          "[nxdn][status]")
+{
+    char t[40];
+
+    /* Not heard: nothing */
+    REQUIRE_FALSE(nxdnStatus_locationText(t, sizeof(t), 0));
+    REQUIRE(t[0] == '\0');
+
+    /* 0x0102CA: category 0, system code 16, site code 714 */
+    REQUIRE(nxdnStatus_locationText(t, sizeof(t), 0x0102CA));
+    REQUIRE(std::string(t) == "Sys 16  Site 714");
+
+    /* Largest system and site code */
+    REQUIRE(nxdnStatus_locationText(t, sizeof(t), 0x3FFFFF));
+    REQUIRE(std::string(t) == "Sys 1023  Site 4095");
+
+    /* Category 2 */
+    REQUIRE(nxdnStatus_locationText(t, sizeof(t), (2u << 22) | (5u << 12) | 7));
+    REQUIRE(std::string(t) == "Cat 2  Sys 5  Site 7");
+
+    /* Cut short, not overrun */
+    char small[8];
+    REQUIRE(nxdnStatus_locationText(small, sizeof(small), 0x0102CA));
+    REQUIRE(std::strlen(small) == 7);
 }

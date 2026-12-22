@@ -8,6 +8,7 @@
 #define OPENRTX_NXDN_STATUS_H
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 #include "protocols/NXDN/NxdnLink.h"
 
@@ -110,6 +111,18 @@ uint32_t nxdnStatus_stops(void);
  */
 void nxdnStatus_setTrunk(bool control, uint32_t tunedHz, uint32_t followHz,
                          uint32_t location);
+
+/**
+ * Split a Location ID (NXDN TS 1-D: category 2 bits, system code 10 bits,
+ * site code 12 bits) into text for the screen: "Sys 16  Site 714", with
+ * "Cat 1  " first if the category is not 0.
+ *
+ * @param buf: the text; empty if the location is 0 (not heard).
+ * @param len: size of buf.
+ * @param location: the 24-bit Location ID.
+ * @return true if there is text.
+ */
+bool nxdnStatus_locationText(char *buf, size_t len, uint32_t location);
 
 /**
  * Set whether roaming is measuring or trying control channels (a search),
