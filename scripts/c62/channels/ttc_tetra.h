@@ -6,8 +6,8 @@
 
 /*
  * Toronto Transit Commission TETRA network (MCC 302, MNC 2013): the
- * carriers RadioReference marks as control channels, three per site.
- * Source: https://www.radioreference.com/db/sid/9380 (updated 8 Sep 2026).
+ * carriers RadioReference marks as control channels, one to three per site.
+ * Source: https://www.radioreference.com/db/sid/9380 (updated 21 Dec 2026).
  *
  * Then the 13 underground zones of the subway, each a stretch of line
  * between two stations with its own control channel, from
@@ -59,18 +59,38 @@ CPS_CHANNEL("Hillcrest 3", 423687500, OPMODE_TETRA)
 CPS_CHANNEL("Wilson 1", 413187500, OPMODE_TETRA)
 CPS_CHANNEL("Wilson 2", 423362500, OPMODE_TETRA)
 CPS_CHANNEL("Wilson 3", 423462500, OPMODE_TETRA)
-/* Site 34; 412.0375 is listed for site 35 as well */
-CPS_CHANNEL("McBrien 1", 412037500, OPMODE_TETRA)
+/* Site 34 */
+CPS_CHANNEL("McBrien 1", 423262500, OPMODE_TETRA)
 CPS_CHANNEL("McBrien 2", 423537500, OPMODE_TETRA)
 CPS_CHANNEL("McBrien 3", 423662500, OPMODE_TETRA)
 /* Site 35 */
 CPS_CHANNEL("Arrow 1", 412037500, OPMODE_TETRA)
-CPS_CHANNEL("Arrow 2", 423312500, OPMODE_TETRA)
-CPS_CHANNEL("Arrow 3", 423737500, OPMODE_TETRA)
 /* Site 36 */
 CPS_CHANNEL("Birchmount 1", 423337500, OPMODE_TETRA)
 CPS_CHANNEL("Birchmount 2", 423437500, OPMODE_TETRA)
 CPS_CHANNEL("Birchmount 3", 423637500, OPMODE_TETRA)
+/* Site 39: Line 5 Eglinton Crosstown */
+CPS_CHANNEL("L5 Cross 1", 422325000, OPMODE_TETRA)
+CPS_CHANNEL("L5 Cross 2", 422425000, OPMODE_TETRA)
+/* Site 41 */
+CPS_CHANNEL("McNicoll 1", 422800000, OPMODE_TETRA)
+CPS_CHANNEL("McNicoll 2", 423125000, OPMODE_TETRA)
+/* Site 42 */
+CPS_CHANNEL("Leslie 1", 412062500, OPMODE_TETRA)
+CPS_CHANNEL("Leslie 2", 423012500, OPMODE_TETRA)
+CPS_CHANNEL("Leslie 3", 423237500, OPMODE_TETRA)
+/* Site 43 */
+CPS_CHANNEL("Kennedy 1", 423312500, OPMODE_TETRA)
+CPS_CHANNEL("Kennedy 2", 423737500, OPMODE_TETRA)
+/* Site 44: Line 5 Eglinton MSF */
+CPS_CHANNEL("L5 MSF 1", 423487500, OPMODE_TETRA)
+CPS_CHANNEL("L5 MSF 2", 423762500, OPMODE_TETRA)
+/* Site 45: Line 6 Finch West MSF */
+CPS_CHANNEL("L6 MSF 1", 423312500, OPMODE_TETRA)
+CPS_CHANNEL("L6 MSF 2", 423737500, OPMODE_TETRA)
+/* Site 46: Line 6 Humber College */
+CPS_CHANNEL("Humber 1", 423337500, OPMODE_TETRA)
+CPS_CHANNEL("Humber 2", 423637500, OPMODE_TETRA)
 /* Zone 1: Kipling to Old Mill */
 CPS_CHANNEL("Z1 Kipling", 422325000, OPMODE_TETRA)
 /* Zone 2: Old Mill to Ossington */
@@ -145,7 +165,6 @@ TETRA_ID(101011, "Transit Control", TF(RIDING) | TF(CONTROL) | TF_PRIORITY(5))
 TETRA_ID(101117, "Janitor", TF(MAINT))
 TETRA_ID(102716, "Transit Enforce1", TF(SECURITY))
 TETRA_ID(102740, "SpecialConstable", TF(SECURITY))
-TETRA_ID(102742, "Events", TF(CONTROL))
 TETRA_ID(120106, "PRESTO Techs", TF(MAINT))
 /* Surface: streetcar, bus, Wheel-Trans */
 TETRA_ID(101012, "Wheel Trans", TF(SURFACE) | TF(BUS))
@@ -160,22 +179,31 @@ TETRA_ID(102724, "Roncy", TF(SURFACE) | TF(STREETCAR))
 TETRA_ID(101148, "Route Mgmt", TF(SURFACE))
 TETRA_ID(102734, "Bus Operations", TF(SURFACE) | TF(BUS))
 TETRA_ID(131071, "Control/Bus PA", TF(SURFACE) | TF(BUS))
-TETRA_ID(131074, "Control/Bus PA", TF(SURFACE) | TF(BUS))
+TETRA_ID(131074, "VISION Fallback", TF(SURFACE) | TF(BUS))
 TETRA_ID(101155, "Birchmount", TF(SURFACE) | TF(BUS))
 TETRA_ID(101158, "Wilson", TF(SURFACE) | TF(BUS))
 TETRA_ID(101159, "Mt. Dennis", TF(SURFACE) | TF(BUS))
 TETRA_ID(101161, "Eglinton", TF(SURFACE) | TF(BUS))
 TETRA_ID(101162, "Malvern", TF(SURFACE) | TF(BUS))
+TETRA_ID(101166, "Queensway", TF(SURFACE) | TF(BUS))
 TETRA_ID(101167, "McNicoll", TF(SURFACE) | TF(BUS))
 TETRA_ID(102719, "Incidents 1 Sub", TF(RIDING) | TF(CONTROL) | TF(SUBWAY))
 TETRA_ID(102720, "Incidents 2 Oth", TF(CONTROL) | TF(SURFACE))
 TETRA_ID(102721, "Incidents 3 Shut", TF(CONTROL) | TF(SURFACE) | TF(BUS))
+TETRA_ID(102737, "Events 4", TF(CONTROL))
+TETRA_ID(102738, "Events 5", TF(CONTROL))
+TETRA_ID(102739, "Events 6", TF(CONTROL))
+TETRA_ID(102741, "Events 8", TF(CONTROL))
+TETRA_ID(102742, "Events 9", TF(CONTROL))
+TETRA_ID(102743, "Events 10", TF(CONTROL))
 TETRA_ID(102725, "Fire Prevention", TF(MAINT))
 /* Rapid transit: lines 1, 2 and 4 are subway, 5 and 6 light rail */
 TETRA_ID(100010, "Line1 Line Calls", TF(RIDING) | TF(SUBWAY) | TF(LINE1))
 TETRA_ID(100019, "Line 1 PA Calls", TF(SUBWAY) | TF(LINE1))
 TETRA_ID(102723, "Line 1 YUS Tower", TF(SUBWAY) | TF(LINE1))
 TETRA_ID(100020, "Line2 Line Calls", TF(RIDING) | TF(SUBWAY) | TF(LINE2))
+TETRA_ID(100021, "Line 2 Broadcast", TF(SUBWAY) | TF(LINE2))
+TETRA_ID(100022, "Line 2 Broadcast", TF(SUBWAY) | TF(LINE2))
 TETRA_ID(100029, "Line 2 PA Calls", TF(SUBWAY) | TF(LINE2))
 TETRA_ID(102732, "Line 2 B-D Tower", TF(SUBWAY) | TF(LINE2))
 TETRA_ID(102733, "Line2Kipling Twr", TF(SUBWAY) | TF(LINE2))
@@ -183,9 +211,20 @@ TETRA_ID(106001, "PSA Bloor Stn", TF(SUBWAY) | TF(LINE1) | TF(LINE2))
 TETRA_ID(100040, "Line 4 Sheppard", TF(RIDING) | TF(SUBWAY) | TF(LINE4))
 TETRA_ID(100050, "Line 5 Calls", TF(RIDING) | TF(SUBWAY) | TF(LINE5))
 TETRA_ID(115000, "Line5 EglintonCT", TF(RIDING) | TF(SUBWAY) | TF(LINE5))
+TETRA_ID(115001, "Line 5 Eglinton", TF(SUBWAY) | TF(LINE5))
+TETRA_ID(115002, "Line 5 Eglinton", TF(SUBWAY) | TF(LINE5))
+TETRA_ID(115003, "Line 5 Eglinton", TF(SUBWAY) | TF(LINE5))
+TETRA_ID(115004, "Line 5 Eglinton", TF(SUBWAY) | TF(LINE5))
+TETRA_ID(115005, "Line 5 Eglinton", TF(SUBWAY) | TF(LINE5))
+TETRA_ID(115006, "Line 5 Eglinton", TF(SUBWAY) | TF(LINE5))
+TETRA_ID(115007, "Line 5 Eglinton", TF(SUBWAY) | TF(LINE5))
+TETRA_ID(100001, "Line 5 EM&SF", TF(SUBWAY) | TF(LINE5))
+TETRA_ID(100059, "Line 5 PA", TF(SUBWAY) | TF(LINE5))
 TETRA_ID(100060, "Line 6 F W", TF(RIDING) | TF(SUBWAY) | TF(LINE6))
 TETRA_ID(102747, "Line 6 F W Tower", TF(SUBWAY) | TF(LINE6))
 TETRA_ID(116000, "Line 6 F W", TF(RIDING) | TF(SUBWAY) | TF(LINE6))
+TETRA_ID(116002, "Line 6 F W", TF(SUBWAY) | TF(LINE6))
+TETRA_ID(116005, "Line 6 F W", TF(SUBWAY) | TF(LINE6))
 TETRA_ID(100002, "Wilson Yard", TF(SUBWAY) | TF(LINE1))
 TETRA_ID(100003, "Greenwood", TF(SUBWAY) | TF(LINE2))
 TETRA_ID(100004, "Davisville Yard", TF(SUBWAY) | TF(LINE1))
