@@ -5,6 +5,7 @@
  */
 
 #include "protocols/TETRA/TetraHunt.h"
+#include <stdio.h>
 #include <string.h>
 
 /* The TETRA bands the C62 receives, Hz (the 800 MHz ones it does not) */
@@ -594,4 +595,38 @@ const char *tetraHunt_countryShort(uint16_t mcc)
             return countryAbbr[i].abbr;
     }
     return name;
+}
+
+void tetraHunt_cellText(uint16_t mcc, uint16_t mnc, uint16_t la, uint8_t hide,
+                        char *buf, size_t len)
+{
+    const char *country = tetraHunt_countryShort(mcc);
+    size_t n = 0;
+
+    if (buf == NULL || len == 0)
+        return;
+    buf[0] = '\0';
+
+    /* Nothing left to show: the location area anyway */
+    if ((hide & TETRA_CELL_HIDE_ALL) == TETRA_CELL_HIDE_ALL)
+        hide &= (uint8_t)~TETRA_CELL_HIDE_LA;
+
+    bool showCountry = !(hide & TETRA_CELL_HIDE_COUNTRY) && country != NULL;
+
+    if (showCountry) {
+        int w = snprintf(buf + n, len - n, "%s", country);
+        if (w > 0)
+            n += ((size_t)w < len - n) ? (size_t)w : len - n - 1;
+    }
+    if (!(hide & TETRA_CELL_HIDE_NET)) {
+        int w;
+        if (showCountry)
+            w = snprintf(buf + n, len - n, "%s%u", n ? " " : "", mnc);
+        else
+            w = snprintf(buf + n, len - n, "%s%u-%u", n ? " " : "", mcc, mnc);
+        if (w > 0)
+            n += ((size_t)w < len - n) ? (size_t)w : len - n - 1;
+    }
+    if (!(hide & TETRA_CELL_HIDE_LA))
+        snprintf(buf + n, len - n, "%sLA %u", n ? " " : "", la);
 }

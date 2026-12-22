@@ -5,7 +5,9 @@
  */
 
 #include <catch2/catch_test_macros.hpp>
+#include <algorithm>
 #include <cstdlib>
+#include <cstring>
 #include <map>
 #include <string>
 #include <vector>
@@ -539,6 +541,43 @@ TEST_CASE("Country of a mobile country code")
     REQUIRE(tetraHunt_country(0) == nullptr);
     REQUIRE(tetraHunt_country(999) == nullptr);
     REQUIRE(tetraHunt_country(1023) == nullptr);
+}
+
+TEST_CASE("Cell text: country, network and location area, each hideable")
+{
+    char buf[48];
+    auto text = [&](uint16_t mcc, uint16_t mnc, uint16_t la, uint8_t hide) {
+        tetraHunt_cellText(mcc, mnc, la, hide, buf, sizeof(buf));
+        return std::string(buf);
+    };
+
+    REQUIRE(text(302, 2013, 30, 0) == "Canada 2013 LA 30");
+    REQUIRE(text(302, 2013, 30, TETRA_CELL_HIDE_COUNTRY) == "302-2013 LA 30");
+    REQUIRE(text(302, 2013, 30, TETRA_CELL_HIDE_NET) == "Canada LA 30");
+    REQUIRE(text(302, 2013, 30, TETRA_CELL_HIDE_LA) == "Canada 2013");
+    REQUIRE(text(302, 2013, 30, TETRA_CELL_HIDE_COUNTRY | TETRA_CELL_HIDE_NET)
+            == "LA 30");
+    REQUIRE(text(302, 2013, 30, TETRA_CELL_HIDE_COUNTRY | TETRA_CELL_HIDE_LA)
+            == "302-2013");
+    REQUIRE(text(302, 2013, 30, TETRA_CELL_HIDE_NET | TETRA_CELL_HIDE_LA)
+            == "Canada");
+    REQUIRE(text(999, 5, 3, 0) == "999-5 LA 3");
+    REQUIRE(text(999, 5, 3, TETRA_CELL_HIDE_NET) == "LA 3");
+    REQUIRE(text(999, 5, 3, TETRA_CELL_HIDE_LA) == "999-5");
+
+    /* All hidden would leave nothing: the location area stays */
+    REQUIRE(text(302, 2013, 30, TETRA_CELL_HIDE_ALL) == "LA 30");
+
+    /* A buffer too small: cut, but always terminated */
+    for (size_t len = 1; len < 18; len++) {
+        char small[24];
+        memset(small, 'x', sizeof(small));
+        tetraHunt_cellText(302, 2013, 30, 0, small, len);
+        REQUIRE(strlen(small) == std::min<size_t>(len - 1, 17));
+        REQUIRE(std::string("Canada 2013 LA 30").compare(0, strlen(small),
+                                                         small) == 0);
+    }
+    tetraHunt_cellText(302, 2013, 30, 0, nullptr, 0);
 }
 
 TEST_CASE("Country of a mobile country code, short for a small space")

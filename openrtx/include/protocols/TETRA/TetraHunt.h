@@ -8,6 +8,7 @@
 #define OPENRTX_TETRA_HUNT_H
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #ifdef __cplusplus
@@ -315,6 +316,29 @@ const char *tetraHunt_country(uint16_t mcc);
  * @return the name or its short form, or NULL if not in the table.
  */
 const char *tetraHunt_countryShort(uint16_t mcc);
+
+/* Bits of the hide byte of tetraHunt_cellText() (settings tetraCellHide) */
+#define TETRA_CELL_HIDE_COUNTRY 0x01
+#define TETRA_CELL_HIDE_NET     0x02
+#define TETRA_CELL_HIDE_LA      0x04
+#define TETRA_CELL_HIDE_ALL     0x07
+
+/**
+ * The text of a cell for the cell line: country, network, location area,
+ * each left out when its hide bit is set. "Canada 2013 LA 30"; the network
+ * is the network code alone after a country shown, else "mcc-mnc"
+ * ("302-2013 LA 30", "999-5 LA 3" for an unknown country). When all three
+ * are hidden the location area is shown anyway. Always NUL terminated.
+ *
+ * @param mcc: the mobile country code.
+ * @param mnc: the mobile network code.
+ * @param la: the location area.
+ * @param hide: TETRA_CELL_HIDE_* bits.
+ * @param buf: where to write the text.
+ * @param len: size of buf.
+ */
+void tetraHunt_cellText(uint16_t mcc, uint16_t mnc, uint16_t la, uint8_t hide,
+                        char *buf, size_t len);
 
 #ifdef __cplusplus
 }
