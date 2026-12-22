@@ -726,7 +726,7 @@ first.
 | Auto find | Hunts by itself for a cell on unknown frequencies when none was found for 15 s (Hunt above) | Only the keys hunt |
 | Find span | How far the hunt reaches either side of the frequency: +-5, +-2 or +-10 MHz | |
 | Cell country | The cell line of a cell without a name in the channel list starts with the country, `Canada 2013 LA 30` | The country is left out: `302-2013 LA 30` |
-| Cell network | The network code is shown, `Canada 2013 LA 30` | The network code is left out: `Canada LA 30` |
+| Cell network | A three-way choice. Auto: the network code is shown, `Canada 2013 LA 30` (with the country turned off the whole code, `302-2013 LA 30`). MNC only: the network code alone as the main text, the country left out, `2013 LA 30` (turn Cell LA off for just `2013`). Off: the network code is left out, `Canada LA 30`. **Up** / **Down** step through them | Auto (at first) |
 | Cell LA | The location area is shown, `Canada 2013 LA 30` | The location area is left out: `Canada 2013`. With all three off, the location area is shown anyway |
 
 Follow calls and Cell tracking only do something in a firmware built with
@@ -908,7 +908,7 @@ Menu > Settings is grouped:
 |---|---|
 | General | Callsign, Boot message (a line under the splash, up to 16 characters), Step, Mode change, Low battery (a beep and a note at that charge, 0 off), the modes on/off |
 | Display | Brightness, contrast, timers, Keypad light (Auto: dims with the screen; Full; Off) |
-| Sound | Speaker boost, Boot sound, Key beep, Talk permit, Roger beep, Voice, Phonetic |
+| Sound | Speaker boost, Boot sound, Key beep, Talk permit, Roger beep, Scrambler, Voice squelch, Voice, Phonetic |
 | Custom Keys | Key map (what each key does on the main screen), P1 short, P1 long, P2 short, P2 long, Macro latch, Auto lock (seconds without a key before the keys lock, 0 off) |
 | Transmit | Transmit (On, or Off: no transmitting in any mode), Offset (opens a list of the standard repeater shifts: none, 100 kHz for 10 m, 600 kHz for 2 m, 1.6 MHz for 1.25 m, 1.7 MHz for 6 m, 5 MHz for 70 cm in the US, 7.6 MHz for 70 cm in Europe, or your own typed in; Direction picks + or -), Direction, Talk permit, Roger beep, VOX, VOX delay, TX timeout |
 | Scan | Resume, Modes, Scan from / to / step, Dual-Watch, Watch freq |
@@ -1329,10 +1329,12 @@ direction:
 | Roger beep | Tones sent when you let go of PTT, so others know you have finished: Off (at first), Classic (two rising tones), Single, Double, Chirp (three quick rising tones), Bloop (falling), Morse K (dah dit dah, "over"), Sweep (a rising whistle) or Moto MDC (the "brrrp" of a Motorola data burst). Saved |
 | VOX | Transmit while you talk, without PTT: Off (at first), or 1 (needs a loud voice) to 10 (most sensitive). Saved. See VOX below |
 | VOX delay | How long VOX keeps transmitting after you stop talking: 0.5, 1 (at first), 1.5, 2 or 3 s. Saved |
+| Scrambler | FM voice scrambler: Off (at first) or code 1 to 10 (a list). Scrambles what you transmit and descrambles what you receive, in FM only (not AM, not in the other modes). Both radios need the same code. Saved. See Scrambler and voice squelch below. On Sound |
+| Voice squelch | Off (at first) or On: in FM, a signal that opens the squelch is heard only while it sounds like speech. Saved. On Sound |
 | Scan resume | What scan does after stopping on a signal: Carrier (at first: goes on 2 s after the signal ends), Time (goes on after 5 s, signal or not) or Stop (the scan ends there). Saved |
 | Scan | This mode (at first) or All modes: a memory scan goes through the FM, M17, DMR and NXDN channels. In a zone the scan always goes through all the zone's channels, any mode but TETRA and trunked ones, and says "Scan" and the zone at the start |
 | Scan from / Scan to | Range scan: the VFO scan goes between these two frequencies instead of the whole band (Band start / Band end at first). See Range scan below. Saved |
-| Scan step | The step of the VFO scan: VFO step (at first, the step you tune with) or 1 to 100 kHz. Saved |
+| Scan step | The step of the VFO scan: VFO step (at first, the step you tune with) or 1 to 100 kHz (3.125 kHz, the NXDN raster, included). Saved |
 | Dual-Watch | Off (at first) or On: in FM, listen to a second frequency (Watch freq) as well as the one in use. See Dual-Watch below. Saved |
 | Watch freq | The frequency Dual-Watch looks at (Not set at first). Saved |
 | M17 / TETRA / DMR / NXDN / P25 / D-STAR / YSF mode | On (at first) or Off: a mode turned off is passed over by a long **5**, by scan with All modes and by the saved calls' * and #; turned off while in use, the radio moves to the next mode on. FM is always on |
@@ -1558,6 +1560,35 @@ up on your voice, try a lower or higher one. The MIC bar shows the
 microphone level while transmitting.
 
 Transmitting needs a licence for the band and frequency you use.
+
+### Scrambler and voice squelch
+
+Two FM settings under **Settings** > **Radio** > **Sound**, both off at
+first. Neither does anything in AM or in the other modes.
+
+**Scrambler** turns on the BK4819's voice inverter: the audio spectrum is
+mirrored around one of 10 frequencies (code 1: 2560 Hz, to code 10: 3446
+Hz), in the microphone audio you transmit and in the audio you receive, so
+the call is unintelligible to a radio without it. Pick the same code on both
+radios. It is **not secure**: a radio with the same kind of inverter hears
+the call at once, and the code is only one of 10. A call to a radio without
+it sounds like a distorted whistle. Transmitting a scrambled call is subject
+to your licence: many amateur bands do not allow obscuring the meaning of a
+transmission, and using it is your responsibility, as is transmitting
+itself. The roger beep and DTMF tones are sent while it is on and are
+scrambled too.
+
+**Voice squelch** (VSC, as on some Icom receivers) adds to the normal
+squelch: when the signal is strong enough to open it, the audio is still
+silent unless it sounds like speech, so carriers, data bursts, steady tones
+and noise are not heard. It judges 20 ms blocks of the received audio: a few
+of the last 160 ms must have a level, the level must move quickly from block
+to block (syllables, pauses), and the zero crossing rate must be that of a
+voice. The speaker stays on 0.4 s after speech, so words are not cut, and
+the first 0.1 to 0.2 s of a call is lost while it decides. The thresholds
+are a first guess made with synthetic audio: a very quiet voice may not open
+it, and Off always gives back the normal squelch. The red/green LED and the
+signal bar still follow the normal squelch.
 
 ### Instant replay and call history
 
@@ -1962,6 +1993,12 @@ channels (they are one system, not conversations), so a scan in N mode
 goes through the conventional channels only, such as Metrolinx GO's, and
 stops on the one with a call. With no channel marked, every N channel of
 the list counts as a traffic channel, as before.
+
+On a control channel the screen names the system under the frequency,
+once the site's Location ID is heard: `Sys 16  Site 714` (the system code
+and the site code, with `Cat 1` first if the category is not 0). Only
+Type-C systems send it; a Type-D (IDAS) or conventional channel shows
+nothing there.
 
 **Menu** > **Settings** > **NXDN**:
 

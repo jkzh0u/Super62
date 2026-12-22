@@ -228,11 +228,44 @@ enum {
     GPIO_ALC_TX_LED
 };
 
+#ifdef CONFIG_FM_SCRAMBLER
+/* The voice scrambler code asked for, and the one in the chip (0 off) */
+static uint8_t scrWant, scrSet;
+
+/**
+ * The chip's voice scrambler to what is asked, in FM only (not AM, not any
+ * other mode).
+ *
+ * @param force: write it even if the chip should have it already (a tone
+ *               generator use overwrites REG_71).
+ */
+static void applyScrambler(bool force)
+{
+    bool fm = (radioMode == OPMODE_FM) && (config == NULL || !config->am);
+    uint8_t want = fm ? scrWant : 0;
+    if (want == scrSet && !(force && want != 0))
+        return;
+    bk4819_set_scrambler(&c62_bk4819, want);
+    scrSet = want;
+}
+
+void radio_setScrambler(uint8_t code)
+{
+    scrWant = code;
+    /* Applied by the next receive or transmit; at once if one is going */
+    if (radioStatus != OFF)
+        applyScrambler(false);
+}
+#endif
+
 void radio_init(const rtxStatus_t *rtxState)
 {
     config = rtxState;
     radioStatus = OFF;
     radioMode = OPMODE_FM;
+#ifdef CONFIG_FM_SCRAMBLER
+    scrSet = 0; /* The chip starts with it off (reset) */
+#endif
 
     BK4819_SetAF(&c62_bk4819, 0);
 
@@ -288,6 +321,9 @@ void radio_setOpmode(const enum opmode mode)
     }
 
     radioMode = mode;
+#ifdef CONFIG_FM_SCRAMBLER
+    applyScrambler(false);
+#endif
 }
 
 /**
@@ -392,6 +428,9 @@ void radio_enableRx()
             setTone(config->rxTone, false);
     }
 
+#ifdef CONFIG_FM_SCRAMBLER
+    applyScrambler(true);
+#endif
     bk4819_rx_on(&c62_bk4819);
     radioStatus = RX;
 }
@@ -465,6 +504,9 @@ void radio_enableTx()
         power_percent = 60; // limit to 60% duty cycle for safety
     set_tx_power(power_percent);
 
+#ifdef CONFIG_FM_SCRAMBLER
+    applyScrambler(true);
+#endif
     bk4819_tx_on(&c62_bk4819);
     radioStatus = TX;
 }
@@ -816,6 +858,10 @@ void radio_setTxTone(uint16_t hz)
 
     if (hz == 0) {
         BK4819_writeReg(&c62_bk4819, BK4819_REG_70, 0);
+#ifdef CONFIG_FM_SCRAMBLER
+        /* The tone had REG_71: the scrambler's frequency back */
+        applyScrambler(true);
+#endif
         return;
     }
 
@@ -838,6 +884,9 @@ void radio_setTxDtmf(uint16_t low, uint16_t high)
         BK4819_writeReg(&c62_bk4819, BK4819_REG_70, 0);
         /* Microphone back on */
         BK4819_writeReg(&c62_bk4819, BK4819_REG_50, 0x3B20);
+#ifdef CONFIG_FM_SCRAMBLER
+        applyScrambler(true);
+#endif
         return;
     }
 

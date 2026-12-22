@@ -234,6 +234,18 @@ rssi_t radio_spectrumRssi(uint32_t hz);
 void radio_spectrumStop();
 #endif
 
+#ifdef CONFIG_FM_SCRAMBLER
+/**
+ * The voice scrambler (frequency inversion) of FM, transmitting and
+ * receiving: applied by the next radio_enableRx() / radio_enableTx(), and at
+ * once while receiving or transmitting. Off in every other mode and in AM.
+ *
+ * @param code: 0 off, else the scrambler code, 1 to FM_SCRAMBLER_CODES
+ *              (core/fm_privacy.h).
+ */
+void radio_setScrambler(uint8_t code);
+#endif
+
 #ifdef CONFIG_ROGER_BEEP
 /**
  * While transmitting, add a tone to the transmitted audio, for roger beeps

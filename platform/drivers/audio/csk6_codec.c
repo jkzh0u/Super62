@@ -24,6 +24,9 @@
 #ifdef CONFIG_REPLAY
 #include "core/replay.h"
 #endif
+#ifdef CONFIG_FM_VSC
+#include "core/vsc.h"
+#endif
 #ifdef C62_BASEBAND_DUMP
 #include "baseband_dump_c62.h"
 #endif
@@ -507,12 +510,58 @@ void csk6codec_setRxRecord(bool on)
 }
 #endif
 
+#ifdef CONFIG_FM_VSC
+/* Voice squelch (core/vsc.h): the received FM audio averaged to 8 kHz is
+ * judged; the speaker gets silence (the same number of samples) until it
+ * sounds like speech */
+#define VSC_DECIMATE (DSP_SAMPLE_RATE / VSC_RATE)
+static volatile bool vsc_on;
+static bool vsc_active;
+static struct vsc vsc_state;
+static int32_t vsc_sum;
+static unsigned int vsc_phase;
+
+void csk6codec_setVsc(bool on)
+{
+    vsc_on = on;
+}
+
+static int16_t vsc_gate(int16_t sample)
+{
+    if (!vsc_on) {
+        vsc_active = false;
+        return sample;
+    }
+    if (!vsc_active) {
+        /* Starts closed */
+        vsc_init(&vsc_state);
+        vsc_sum = 0;
+        vsc_phase = 0;
+        vsc_active = true;
+    }
+    vsc_sum += sample;
+    if (++vsc_phase == VSC_DECIMATE) {
+        int16_t mean = (int16_t)(vsc_sum / (int32_t)VSC_DECIMATE);
+        vsc_feed(&vsc_state, &mean, 1);
+        vsc_sum = 0;
+        vsc_phase = 0;
+    }
+    return vsc_isOpen(&vsc_state) ? sample : 0;
+}
+#endif
+
 /** Hand a captured sample to the FM outputs taking it from its source */
 static void fm_push(unsigned int source, int16_t sample)
 {
 #ifdef CONFIG_REPLAY
     if (rec_on && source == SOURCE_RTX && output_source[SINK_SPK] == SOURCE_RTX)
         rec_sample(sample);
+#endif
+#ifdef CONFIG_FM_VSC
+    if (source == SOURCE_RTX && output_source[SINK_SPK] == SOURCE_RTX)
+        sample = vsc_gate(sample);
+    else if (source == SOURCE_RTX)
+        vsc_active = false;
 #endif
     for (unsigned int sink = 0; sink < 2; sink++) {
         if (output_source[sink] != (int)source)
@@ -964,6 +1013,11 @@ void csk6codec_setRoute(enum AudioSource source, enum AudioSink sink,
             }
         } else if (sink != SINK_MCU) {
             output_source[sink] = enabled ? (int)source : NO_SOURCE;
+#ifdef CONFIG_FM_VSC
+            /* A new call to the speaker: the voice squelch starts closed */
+            if (sink == SINK_SPK)
+                vsc_active = false;
+#endif
             queue_reset(&outputs[sink].fm_queue);
             if (!enabled)
                 detach(&outputs[sink].endpoint);

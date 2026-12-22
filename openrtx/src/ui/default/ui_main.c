@@ -447,12 +447,15 @@ static void _ui_tetraLaText(uint16_t mcc, uint16_t mnc, uint16_t laNum,
 }
 
 /** The network: its country (short when long) and network code, else the
- * two codes: "Canada 2013", "302-2013" */
+ * two codes: "Canada 2013", "302-2013"; the network code alone when the
+ * cell line is set to that ("2013") */
 static void _ui_tetraNetText(uint16_t mcc, uint16_t mnc, char *buf, size_t len)
 {
     const char *country = tetraHunt_countryShort(mcc);
 
-    if (country != NULL)
+    if (last_state.settings.tetraCellHide & TETRA_CELL_NET_MNC)
+        snprintf(buf, len, "%u", mnc);
+    else if (country != NULL)
         snprintf(buf, len, "%s %u", country, mnc);
     else
         snprintf(buf, len, "%u-%u", mcc, mnc);

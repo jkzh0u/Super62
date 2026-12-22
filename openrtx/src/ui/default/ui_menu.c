@@ -11,6 +11,7 @@
 #include "core/utils.h"
 #include "ui/ui_default.h"
 #include "core/roger_beep.h"
+#include "core/fm_privacy.h"
 #include "core/vox.h"
 #ifdef CONFIG_STARTUP_SOUND
 #include "core/startup_sound.h"
@@ -510,12 +511,22 @@ static const char *const p2Names[P2_KEYS] = { "Replay", "Monitor", "Reverse",
 /** A step of the frequency, in kHz */
 static void _ui_stepName(char *buf, uint8_t max_len, uint32_t st)
 {
-    if (st % 1000 == 0)
-        sniprintf(buf, max_len, "%lu kHz", (unsigned long)(st / 1000));
-    else
-        sniprintf(buf, max_len, "%lu.%02lu kHz", (unsigned long)(st / 1000),
-                  (unsigned long)(st % 1000 / 10));
+    char k[12];
+
+    freq_stepKhz(k, sizeof(k), st);
+    sniprintf(buf, max_len, "%s kHz", k);
 }
+
+#ifdef CONFIG_FM_SCRAMBLER
+/** A voice scrambler code: off, or its number and inversion frequency */
+static void _ui_scramblerName(char *buf, uint8_t max_len, uint8_t code)
+{
+    if (code == 0 || code > FM_SCRAMBLER_CODES)
+        sniprintf(buf, max_len, "Off");
+    else
+        sniprintf(buf, max_len, "%u: %u Hz", code, fmScrambler_hz(code));
+}
+#endif
 
 /** A transmit timeout: off, or seconds then minutes */
 static void _ui_txTimeoutName(char *buf, uint8_t max_len, uint8_t n)
@@ -565,6 +576,11 @@ static void _ui_radioChoiceName(uint8_t item, uint8_t choice, char *buf,
         case R_P1_LONG:
 #endif
             sniprintf(buf, max_len, "%s", p2Names[choice % P2_KEYS]);
+            return;
+#endif
+#ifdef CONFIG_FM_SCRAMBLER
+        case R_FM_SCRAMBLER:
+            _ui_scramblerName(buf, max_len, choice);
             return;
 #endif
         case R_TX_TIMEOUT:
@@ -739,6 +755,17 @@ int _ui_getRadioValueName(char *buf, uint8_t max_len, uint8_t index)
             else
                 sniprintf(buf, max_len, "%u s", last_state.settings.autoLock);
             return 0;
+#ifdef CONFIG_FM_SCRAMBLER
+        case R_FM_SCRAMBLER:
+            _ui_scramblerName(buf, max_len, last_state.settings.fmScrambler);
+            return 0;
+#endif
+#ifdef CONFIG_FM_VSC
+        case R_FM_VSC:
+            sniprintf(buf, max_len, "%s",
+                      last_state.settings.fmVsc ? "On" : "Off");
+            return 0;
+#endif
         case R_TX_TIMEOUT:
             _ui_txTimeoutName(buf, max_len, last_state.settings.txTimeout);
             return 0;
@@ -794,14 +821,7 @@ int _ui_getRadioValueName(char *buf, uint8_t max_len, uint8_t index)
             if ((n == 0) || (n > n_freq_steps)) {
                 sniprintf(buf, max_len, "VFO step");
             } else {
-                uint32_t st = freq_steps[n - 1];
-                if (st % 1000 == 0)
-                    sniprintf(buf, max_len, "%lu kHz",
-                              (unsigned long)(st / 1000));
-                else
-                    sniprintf(buf, max_len, "%lu.%02lu kHz",
-                              (unsigned long)(st / 1000),
-                              (unsigned long)(st % 1000 / 10));
+                _ui_stepName(buf, max_len, freq_steps[n - 1]);
             }
             return 0;
         }
@@ -3044,11 +3064,18 @@ int _ui_getTetraValueName(char *buf, uint8_t max_len, uint8_t index)
             sniprintf(buf, max_len, "%s", spans[v < 3 ? v : 0]);
             return 0;
         }
+        case T_CELL_NET: {
+            uint8_t h = last_state.settings.tetraCellHide;
+            sniprintf(buf, max_len, "%s",
+                      (h & TETRA_CELL_HIDE_NET) ? currentLanguage->off
+                      : (h & TETRA_CELL_NET_MNC) ? "MNC only" : "Auto");
+            return 0;
+        }
         case T_CELL_COUNTRY:
-        case T_CELL_NET:
+            on = !(last_state.settings.tetraCellHide & TETRA_CELL_HIDE_COUNTRY);
+            break;
         case T_CELL_LA:
-            on = !(last_state.settings.tetraCellHide
-                   & (1u << (index - T_CELL_COUNTRY)));
+            on = !(last_state.settings.tetraCellHide & TETRA_CELL_HIDE_LA);
             break;
         default:
             on = !last_state.settings.tetraFilterReset;

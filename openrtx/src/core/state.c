@@ -21,6 +21,7 @@
 #ifdef CONFIG_NVM_SAVE_ON_CHANGE
 #include "core/crc.h"
 #endif
+#include "core/fm_privacy.h"
 #ifdef CONFIG_VOX
 #include "core/vox.h"
 #endif
@@ -29,10 +30,24 @@ state_t state;
 pthread_mutex_t state_mutex;
 static long long int lastUpdate = 0;
 
-// Commonly used frequency steps, expressed in Hz
+// Commonly used frequency steps, expressed in Hz. Settings.scanRangeStep
+// stores an index into this table: new steps go at the end (3.125 kHz, the
+// NXDN raster).
 const uint32_t freq_steps[] = { 1000,  5000,  6250,  7500,  10000, 12500,
-                                15000, 20000, 25000, 50000, 100000 };
+                                15000, 20000, 25000, 50000, 100000, 3125 };
 const size_t n_freq_steps = sizeof(freq_steps) / sizeof(freq_steps[0]);
+
+void freq_stepKhz(char *buf, size_t len, uint32_t st)
+{
+    if (st % 1000 == 0)
+        snprintf(buf, len, "%lu", (unsigned long)(st / 1000));
+    else if (st % 10 == 0)
+        snprintf(buf, len, "%lu.%02lu", (unsigned long)(st / 1000),
+                 (unsigned long)(st % 1000 / 10));
+    else
+        snprintf(buf, len, "%lu.%03lu", (unsigned long)(st / 1000),
+                 (unsigned long)(st % 1000));
+}
 
 /*
  * Settings loaded from flash are brought back into range: a field written
@@ -71,6 +86,9 @@ static void state_sanitiseSettings(void)
         s->nxdnTxRan = 0;
     if (s->spkBoost > 2)
         s->spkBoost = 0;
+    if (s->fmScrambler > FM_SCRAMBLER_CODES)
+        s->fmScrambler = 0;
+    s->fmVsc = (s->fmVsc != 0);
     if (s->p1Key >= P1_KEYS)
         s->p1Key = P1_TORCH;
     if (s->p2Key >= P2_KEYS)

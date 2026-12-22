@@ -83,6 +83,10 @@ extern "C" {
 #define CONFIG_CHLIST_EDIT_SECTION ".psram_section"
 /* DTMF from the keypad while transmitting in FM */
 #define CONFIG_DTMF
+/* FM voice scrambler (BK4819 frequency inversion) and voice squelch (VSC):
+ * Settings > Radio > Transmit / Sound, both off until chosen */
+#define CONFIG_FM_SCRAMBLER
+#define CONFIG_FM_VSC
 /* Hardware self test (Menu > Self test, selftest_c62.c): a bench tool, only
  * in builds with C62_SELFTEST on */
 #ifdef C62_SELFTEST

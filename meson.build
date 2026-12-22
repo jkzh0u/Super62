@@ -584,6 +584,11 @@ aes_test = executable('aes_test',
                                  'tests/unit/aes.cpp'],
                       kwargs  : unit_test_opts)
 
+vsc_test = executable('vsc_test',
+                      sources : ['openrtx/src/core/vsc.c',
+                                 'tests/unit/vsc.cpp'],
+                      kwargs  : unit_test_opts)
+
 crypt_tx_test = executable('crypt_tx_test',
                            sources : ['openrtx/src/core/aes.c',
                                       'openrtx/src/protocols/DMR/DmrCrypt.c',
@@ -830,6 +835,7 @@ test('Channel List Editor Test', chlist_edit_test,
                 che_images['contacts_b'], chlist_keys_image])
 test('AES Test', aes_test)
 test('Crypt TX Test', crypt_tx_test)
+test('Voice Squelch Test', vsc_test)
 test('M17 Baseband Replay Test', m17_replay_test, timeout : 120) # ~40 s in CI with coverage
 
 # TETRA receive chain on a synthetic cell: libtetra's signal generator,

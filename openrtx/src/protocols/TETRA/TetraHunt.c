@@ -611,7 +611,9 @@ void tetraHunt_cellText(uint16_t mcc, uint16_t mnc, uint16_t la, uint8_t hide,
     if ((hide & TETRA_CELL_HIDE_ALL) == TETRA_CELL_HIDE_ALL)
         hide &= (uint8_t)~TETRA_CELL_HIDE_LA;
 
-    bool showCountry = !(hide & TETRA_CELL_HIDE_COUNTRY) && country != NULL;
+    bool mncOnly = (hide & TETRA_CELL_NET_MNC) && !(hide & TETRA_CELL_HIDE_NET);
+    bool showCountry = !(hide & TETRA_CELL_HIDE_COUNTRY) && country != NULL
+                    && !mncOnly;
 
     if (showCountry) {
         int w = snprintf(buf + n, len - n, "%s", country);
@@ -620,7 +622,7 @@ void tetraHunt_cellText(uint16_t mcc, uint16_t mnc, uint16_t la, uint8_t hide,
     }
     if (!(hide & TETRA_CELL_HIDE_NET)) {
         int w;
-        if (showCountry)
+        if (showCountry || mncOnly)
             w = snprintf(buf + n, len - n, "%s%u", n ? " " : "", mnc);
         else
             w = snprintf(buf + n, len - n, "%s%u-%u", n ? " " : "", mcc, mnc);

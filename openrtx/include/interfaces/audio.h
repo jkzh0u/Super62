@@ -190,6 +190,14 @@ void audio_setMicMonitor(bool on);
  */
 void audio_setRxRecord(bool on);
 
+/**
+ * On platforms with CONFIG_FM_VSC: voice squelch. While on, the received FM
+ * audio is silent unless it sounds like speech; off restores all of it.
+ *
+ * @param on: true to gate the received audio.
+ */
+void audio_setVsc(bool on);
+
 #ifdef __cplusplus
 }
 #endif

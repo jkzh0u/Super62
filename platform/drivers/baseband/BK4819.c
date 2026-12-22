@@ -149,7 +149,7 @@ void bk4819_int_disable(const struct BK4819 *dev, bk4819_int_t interrupt)
 
 void bk4819_set_freq(const struct BK4819 *dev, uint32_t freq)
 {
-    freq = freq / 10; /* Convert to 10 Hz units */
+    freq = (freq + 5) / 10; /* To 10 Hz units, nearest (3.125 kHz steps) */
     BK4819_writeReg(dev, BK4819_REG_39, (freq >> 16) & 0xFFFF);
     BK4819_writeReg(dev, BK4819_REG_38, freq & 0xFFFF);
     bk4819_rx_on(dev);
@@ -315,6 +315,22 @@ uint32_t bk4819_get_scan_freq(const struct BK4819 *dev)
     return ((BK4819_readReg(dev, BK4819_REG_0D) << 16)
             | BK4819_readReg(dev, BK4819_REG_0E))
          / 10;
+}
+
+void bk4819_set_scrambler(const struct BK4819 *dev, uint8_t code)
+{
+    uint16_t reg31 = BK4819_readReg(dev, BK4819_REG_31);
+
+    if (code == 0) {
+        BK4819_writeReg(dev, BK4819_REG_31, reg31 & ~BIT(1));
+        return;
+    }
+
+    /* As the Quansheng UV-K5 firmwares' BK4819_EnableScramble(): the
+     * frequency first, then the enable bit. REG_71 is the frequency of the
+     * first tone generator too (BeepStart, setTxTone): a tone overwrites it */
+    BK4819_writeReg(dev, BK4819_REG_71, 0x68DC + (uint16_t)(code - 1) * 1032);
+    BK4819_writeReg(dev, BK4819_REG_31, reg31 | BIT(1));
 }
 
 void BK4819_SetAF(const struct BK4819 *dev, uint8_t AF)

@@ -718,13 +718,12 @@ static void _ui_mdIdleSmall(point_t pos, bool memory, const char *freq)
         return;
     }
     uint32_t step = freq_steps[last_state.step_index];
-    if (step % 1000 == 0)
-        snprintf(text, sizeof(text), "Step %luk",
-                 (unsigned long)(step / 1000));
-    else
-        snprintf(text, sizeof(text), "Step %lu.%02luk",
-                 (unsigned long)(step / 1000),
-                 (unsigned long)(step % 1000 / 10));
+    {
+        char k[12];
+
+        freq_stepKhz(k, sizeof(k), step);
+        snprintf(text, sizeof(text), "Step %sk", k);
+    }
     _ui_mdSmallLine(pos, mdMuted, text);
 }
 
@@ -1082,13 +1081,12 @@ void _ui_drawFmMain(ui_state_t *ui_state, bool memory)
             snprintf(text, sizeof(text), "%s %s", tx ? "RX" : "TX", other);
         } else {
             uint32_t step = freq_steps[last_state.step_index];
-            if (step % 1000 == 0)
-                snprintf(text, sizeof(text), "Step %luk",
-                         (unsigned long)(step / 1000));
-            else
-                snprintf(text, sizeof(text), "Step %lu.%02luk",
-                         (unsigned long)(step / 1000),
-                         (unsigned long)(step % 1000 / 10));
+            {
+                char k[12];
+
+                freq_stepKhz(k, sizeof(k), step);
+                snprintf(text, sizeof(text), "Step %sk", k);
+            }
         }
     }
     /* What the radio is doing, in place of the line below the station */
@@ -1245,13 +1243,12 @@ void _ui_drawM17Main(ui_state_t *ui_state, bool memory)
         } else {
             _ui_mdBigFreq(big, tx ? ch->tx_frequency : ch->rx_frequency, color);
             uint32_t step = freq_steps[last_state.step_index];
-            if (step % 1000 == 0)
-                snprintf(text, sizeof(text), "VFO  step %luk",
-                         (unsigned long)(step / 1000));
-            else
-                snprintf(text, sizeof(text), "VFO  step %lu.%02luk",
-                         (unsigned long)(step / 1000),
-                         (unsigned long)(step % 1000 / 10));
+            {
+                char k[12];
+
+                freq_stepKhz(k, sizeof(k), step);
+                snprintf(text, sizeof(text), "VFO  step %sk", k);
+            }
         }
         if (tx) {
             snprintf(text, sizeof(text), "TX to %s", dst);
@@ -2843,6 +2840,24 @@ static void _ui_drawNxdnTx(bool memory, long long since)
 }
 #endif
 
+/**
+ * Under the small line, left: the system and site code of the Location ID a
+ * trunked control channel sends ("Sys 16  Site 714", "Cat 1" first if the
+ * category is not 0). Nothing until it is heard.
+ *
+ * @return true if drawn.
+ */
+static bool _ui_nxdnSite(point_t small, const struct nxdnStatus *ns)
+{
+    char loc[40];
+    if (!ns->control
+        || !nxdnStatus_locationText(loc, sizeof(loc), ns->location))
+        return false;
+    gfx_print((point_t){ layout.horizontal_pad, (uint16_t)(small.y + 13) },
+              FONT_SIZE_6PT, TEXT_ALIGN_LEFT, mdPlace, "%s", loc);
+    return true;
+}
+
 void _ui_drawNxdnMain(ui_state_t *ui_state, bool memory)
 {
     (void)ui_state;
@@ -3046,9 +3061,13 @@ void _ui_drawNxdnMain(ui_state_t *ui_state, bool memory)
     } else if (memory && ns.control && hz != last_state.channel.rx_frequency) {
         snprintf(text, sizeof(text), "Roamed  %s", freq);
         _ui_mdSmallLine(small, mdMuted, text);
+        _ui_nxdnSite(small, &ns);
     } else {
         _ui_mdIdleSmall(small, memory, freq);
-        _ui_mdDetail(small, memory);
+        /* A control channel heard: its system and site, instead of the
+         * "RX only" the channel would say */
+        if (!_ui_nxdnSite(small, &ns))
+            _ui_mdDetail(small, memory);
     }
 
     _ui_drawNxdnMeter(&ns);

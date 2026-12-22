@@ -311,6 +311,12 @@ enum settingsRadioItems
     R_VOX,
     R_VOX_DELAY,
 #endif
+#ifdef CONFIG_FM_SCRAMBLER
+    R_FM_SCRAMBLER, // FM voice scrambler code (settings.fmScrambler)
+#endif
+#ifdef CONFIG_FM_VSC
+    R_FM_VSC,       // FM voice squelch (settings.fmVsc)
+#endif
 #ifdef CONFIG_SCAN
     R_SCAN_RESUME,
     R_SCAN_MODES,

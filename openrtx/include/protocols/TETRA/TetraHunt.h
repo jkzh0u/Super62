@@ -322,18 +322,23 @@ const char *tetraHunt_countryShort(uint16_t mcc);
 #define TETRA_CELL_HIDE_NET     0x02
 #define TETRA_CELL_HIDE_LA      0x04
 #define TETRA_CELL_HIDE_ALL     0x07
+/* Not a hide bit: the network is its code alone ("2013"), the country left
+ * out, however the other bits stand. Ignored when the network is hidden. */
+#define TETRA_CELL_NET_MNC      0x08
 
 /**
  * The text of a cell for the cell line: country, network, location area,
  * each left out when its hide bit is set. "Canada 2013 LA 30"; the network
  * is the network code alone after a country shown, else "mcc-mnc"
- * ("302-2013 LA 30", "999-5 LA 3" for an unknown country). When all three
- * are hidden the location area is shown anyway. Always NUL terminated.
+ * ("302-2013 LA 30", "999-5 LA 3" for an unknown country). With
+ * TETRA_CELL_NET_MNC the network is the network code alone and the country
+ * is left out: "2013 LA 30". When all three are hidden the location area is
+ * shown anyway. Always NUL terminated.
  *
  * @param mcc: the mobile country code.
  * @param mnc: the mobile network code.
  * @param la: the location area.
- * @param hide: TETRA_CELL_HIDE_* bits.
+ * @param hide: TETRA_CELL_HIDE_* bits, and TETRA_CELL_NET_MNC.
  * @param buf: where to write the text.
  * @param len: size of buf.
  */

@@ -169,6 +169,12 @@ void OpMode_FM::disable()
     #ifdef CONFIG_BCAST_FM
     bcast_halt();
     #endif
+    #ifdef CONFIG_FM_VSC
+    audio_setVsc(false);
+    #endif
+    #ifdef CONFIG_FM_SCRAMBLER
+    radio_setScrambler(0);
+    #endif
     radio_disableRtx();
     rfSqlOpen = false;
     sqlOpen   = false;
@@ -236,6 +242,17 @@ void OpMode_FM::update(rtxStatus_t *const status, const bool newCfg)
     #if defined(PLATFORM_TTWRPLUS)
     // Set output volume by changing the HR_C6000 DAC gain
     _setVolume();
+    #endif
+
+    #ifdef CONFIG_FM_SCRAMBLER
+    // The voice scrambler's code, for receiving and transmitting
+    radio_setScrambler(state.settings.fmScrambler);
+    #endif
+    #ifdef CONFIG_FM_VSC
+    // Voice squelch: the audio of an open squelch is heard only while it
+    // sounds like speech. Off (or not receiving FM): all of it as before
+    audio_setVsc((state.settings.fmVsc != 0) && (status->opStatus == RX)
+                 && (status->am == 0));
     #endif
 
     // RX logic

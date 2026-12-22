@@ -73,6 +73,16 @@ typedef struct {
 extern const uint32_t freq_steps[];
 extern const size_t n_freq_steps;
 
+/**
+ * A frequency step in kHz as text, without the unit: "12.5", "6.25", "5",
+ * "3.125".
+ *
+ * @param buf: where to write the text.
+ * @param len: size of buf.
+ * @param st: the step, Hz.
+ */
+void freq_stepKhz(char *buf, size_t len, uint32_t st);
+
 enum TunerMode {
     VFO = 0,
     CH,

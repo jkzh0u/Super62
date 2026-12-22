@@ -552,6 +552,17 @@ TEST_CASE("Cell text: country, network and location area, each hideable")
     };
 
     REQUIRE(text(302, 2013, 30, 0) == "Canada 2013 LA 30");
+
+    /* The network as its code alone: no country, known or not */
+    REQUIRE(text(302, 2013, 30, TETRA_CELL_NET_MNC) == "2013 LA 30");
+    REQUIRE(text(302, 2013, 30, TETRA_CELL_NET_MNC | TETRA_CELL_HIDE_LA)
+            == "2013");
+    REQUIRE(text(999, 5, 3, TETRA_CELL_NET_MNC) == "5 LA 3");
+    REQUIRE(text(302, 2013, 30, TETRA_CELL_NET_MNC | TETRA_CELL_HIDE_COUNTRY)
+            == "2013 LA 30");
+    /* Hidden network wins over MNC only */
+    REQUIRE(text(302, 2013, 30, TETRA_CELL_NET_MNC | TETRA_CELL_HIDE_NET)
+            == "Canada LA 30");
     REQUIRE(text(302, 2013, 30, TETRA_CELL_HIDE_COUNTRY) == "302-2013 LA 30");
     REQUIRE(text(302, 2013, 30, TETRA_CELL_HIDE_NET) == "Canada LA 30");
     REQUIRE(text(302, 2013, 30, TETRA_CELL_HIDE_LA) == "Canada 2013");

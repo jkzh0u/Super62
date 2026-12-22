@@ -231,6 +231,16 @@ struct BK4819Priv {
     const struct gpioDev name = { .api = &gpioBK4819_ops,                 \
                                   .priv = &name##_priv };
 
+/**
+ * The voice scrambler (frequency inversion) of the audio path, for transmit
+ * and receive alike: REG_31 bit 1 enables it, REG_71 holds the inversion
+ * frequency (shared with the first tone generator).
+ *
+ * @param dev: pointer to device data.
+ * @param code: 0 off, else 1 to 10: REG_71 = 0x68DC + (code - 1) * 1032.
+ */
+void bk4819_set_scrambler(const struct BK4819 *dev, uint8_t code);
+
 uint16_t BK4819_readReg(const struct BK4819 *dev, uint8_t reg);
 void BK4819_writeReg(const struct BK4819 *dev, bk4819_reg_t reg, uint16_t data);
 

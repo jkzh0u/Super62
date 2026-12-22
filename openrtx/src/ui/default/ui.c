@@ -67,6 +67,7 @@
 #include "core/voicePromptUtils.h"
 #include "core/beeps.h"
 #include "core/roger_beep.h"
+#include "core/fm_privacy.h"
 #ifdef CONFIG_STARTUP_SOUND
 #include "core/startup_sound.h"
 #endif
@@ -305,6 +306,12 @@ const char *settings_radio_items[] =
 #ifdef CONFIG_VOX
     "VOX",
     "VOX delay",
+#endif
+#ifdef CONFIG_FM_SCRAMBLER
+    "Scrambler",
+#endif
+#ifdef CONFIG_FM_VSC
+    "Voice squelch",
 #endif
 #ifdef CONFIG_SCAN
     "Scan resume",
@@ -685,6 +692,12 @@ static const uint8_t rgSound[] = {
     R_KEY_BEEP,
 #ifdef CONFIG_ROGER_BEEP
     R_TALK_PERMIT, R_ROGER_BEEP,
+#endif
+#ifdef CONFIG_FM_SCRAMBLER
+    R_FM_SCRAMBLER,
+#endif
+#ifdef CONFIG_FM_VSC
+    R_FM_VSC,
 #endif
     R_VOICE, R_PHONETIC,
 };
@@ -1799,11 +1812,28 @@ static void _ui_changeTetraSetting(uint8_t item, bool on)
             else if (!on && state.settings.tetraHuntSpan > 0)
                 state.settings.tetraHuntSpan--;
             break;
+        case T_CELL_NET: {
+            // Auto, MNC only, Off: up the next, down the one before
+            uint8_t h = state.settings.tetraCellHide;
+            uint8_t v = (h & TETRA_CELL_HIDE_NET) ? 2
+                      : (h & TETRA_CELL_NET_MNC) ? 1 : 0;
+            if (on && v < 2)
+                v++;
+            else if (!on && v > 0)
+                v--;
+            h &= (uint8_t)~(TETRA_CELL_HIDE_NET | TETRA_CELL_NET_MNC);
+            if (v == 2)
+                h |= TETRA_CELL_HIDE_NET;
+            else if (v == 1)
+                h |= TETRA_CELL_NET_MNC;
+            state.settings.tetraCellHide = h;
+            break;
+        }
         case T_CELL_COUNTRY:
-        case T_CELL_NET:
         case T_CELL_LA: {
             // On shows the part: its hide bit clear
-            uint8_t bit = (uint8_t)(1u << (item - T_CELL_COUNTRY));
+            uint8_t bit = (item == T_CELL_LA) ? TETRA_CELL_HIDE_LA
+                                              : TETRA_CELL_HIDE_COUNTRY;
             if (on)
                 state.settings.tetraCellHide &= (uint8_t)~bit;
             else
@@ -2916,6 +2946,18 @@ static void _ui_changeRadioSetting(uint8_t item, int step)
                           % ROGER_BEEP_STYLES);
             break;
 #endif
+#ifdef CONFIG_FM_SCRAMBLER
+        case R_FM_SCRAMBLER:
+            state.settings.fmScrambler =
+                (uint8_t)((state.settings.fmScrambler + FM_SCRAMBLER_CODES + 1
+                           + step) % (FM_SCRAMBLER_CODES + 1));
+            break;
+#endif
+#ifdef CONFIG_FM_VSC
+        case R_FM_VSC:
+            state.settings.fmVsc = !state.settings.fmVsc;
+            break;
+#endif
 #ifdef CONFIG_VOX
         case R_VOX:
             state.settings.voxLevel =
@@ -3004,6 +3046,10 @@ uint8_t _ui_radioChoices(uint8_t item)
 #endif
             return P2_KEYS;
 #endif
+#ifdef CONFIG_FM_SCRAMBLER
+        case R_FM_SCRAMBLER:
+            return FM_SCRAMBLER_CODES + 1;
+#endif
         case R_TX_TIMEOUT:
             return n_tx_timeouts + 1;
         case R_OFFSET:
@@ -3048,6 +3094,10 @@ uint8_t _ui_radioChoiceNow(uint8_t item)
         case R_P1_LONG:
             return settings_keyLong(state.settings.p1Long);
 #endif
+#endif
+#ifdef CONFIG_FM_SCRAMBLER
+        case R_FM_SCRAMBLER:
+            return state.settings.fmScrambler;
 #endif
         case R_TX_TIMEOUT:
             return state.settings.txTimeout;
@@ -3114,6 +3164,11 @@ static void _ui_radioChoiceSet(uint8_t item, uint8_t choice)
             state.settings.p1Long = (uint8_t)(choice + 1);
             break;
 #endif
+#endif
+#ifdef CONFIG_FM_SCRAMBLER
+        case R_FM_SCRAMBLER:
+            state.settings.fmScrambler = choice;
+            break;
 #endif
         case R_TX_TIMEOUT:
             state.settings.txTimeout = choice;
@@ -5248,14 +5303,9 @@ static void _ui_keyDo(uint8_t act, bool *sync_rtx)
         {
             static char note[20];
             state.step_index = (uint8_t)((state.step_index + 1) % n_freq_steps);
-            freq_t st = freq_steps[state.step_index];
-            if (st % 1000 == 0)
-                snprintf(note, sizeof(note), "Step %lu kHz",
-                         (unsigned long)(st / 1000));
-            else
-                snprintf(note, sizeof(note), "Step %lu.%02lu kHz",
-                         (unsigned long)(st / 1000),
-                         (unsigned long)(st % 1000 / 10));
+            char k[12];
+            freq_stepKhz(k, sizeof(k), freq_steps[state.step_index]);
+            snprintf(note, sizeof(note), "Step %s kHz", k);
             _ui_keyNote(note);
             break;
         }

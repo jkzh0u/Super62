@@ -428,6 +428,7 @@ target_sources(app PRIVATE ${OPENRTX_ROOT}/openrtx/src/core/fast_copy.c)
 target_sources(app PRIVATE ${OPENRTX_ROOT}/openrtx/src/core/spectrum.c)
 target_sources(app PRIVATE ${OPENRTX_ROOT}/openrtx/src/core/bcast.c)
 target_sources(app PRIVATE ${OPENRTX_ROOT}/openrtx/src/core/replay.c)
+target_sources(app PRIVATE ${OPENRTX_ROOT}/openrtx/src/core/vsc.c)
 target_sources(app PRIVATE ${OPENRTX_ROOT}/openrtx/src/core/dtmf.c)
 target_sources(app PRIVATE ${OPENRTX_ROOT}/openrtx/src/core/startup_sound.c)
 

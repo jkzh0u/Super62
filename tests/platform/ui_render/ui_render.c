@@ -139,8 +139,20 @@ static int scale = 4;
 state_t state;
 bool macro_latched;
 const uint32_t freq_steps[] = { 1000,  5000,  6250,  7500,  10000, 12500,
-                                15000, 20000, 25000, 50000, 100000 };
+                                15000, 20000, 25000, 50000, 100000, 3125 };
 const size_t n_freq_steps = sizeof(freq_steps) / sizeof(freq_steps[0]);
+
+void freq_stepKhz(char *buf, size_t len, uint32_t st)
+{
+    if (st % 1000 == 0)
+        snprintf(buf, len, "%lu", (unsigned long)(st / 1000));
+    else if (st % 10 == 0)
+        snprintf(buf, len, "%lu.%02lu", (unsigned long)(st / 1000),
+                 (unsigned long)(st % 1000 / 10));
+    else
+        snprintf(buf, len, "%lu.%03lu", (unsigned long)(st / 1000),
+                 (unsigned long)(st % 1000));
+}
 
 unsigned int getHeapSize()
 {
@@ -1323,6 +1335,11 @@ static void tetraScenes(unsigned mcc, unsigned mnc, uint32_t group,
     scene("tetra-7f-canada-no-net", false);
     last_state.settings.tetraCellHide = 0x01;
     scene("tetra-7g-canada-no-country", false);
+    /* The network as its code alone, with and without the location area */
+    last_state.settings.tetraCellHide = 0x08;
+    scene("tetra-7h-canada-mnc-only", false);
+    last_state.settings.tetraCellHide = 0x0c;
+    scene("tetra-7i-canada-mnc-only-no-la", false);
     last_state.settings.tetraCellHide = 0;
     tetra.mcc = mcc;
     tetra.mnc = mnc;
@@ -1743,6 +1760,10 @@ static void nxdnScenes(void)
     nxdnStatus_setSearching(false);
     nxdnStatus_setTrunk(true, 422425000, 0, 0x0102CA);
     scene("nxdn-6c-roamed", true);
+    nxdnStatus_setTrunk(true, 422200000, 0, 0);
+    scene("nxdn-6d-no-location", true);
+    nxdnStatus_setTrunk(true, 422200000, 0, (1u << 22) | (301u << 12) | 4095);
+    scene("nxdn-6e-category", true);
     nxdnStatus_setTrunk(true, 422200000, 0, 0x0102CA);
 
     nxdnStatus_setTrunk(false, 422237500, 422237500, 0x0102CA);
@@ -2750,7 +2771,7 @@ static void menuScenes(void)
     /* Range scan from 462.5500 to 462.7250, Dual-Watch on 146.5200 */
     last_state.settings.scanRangeLo = 462550000;
     last_state.settings.scanRangeHi = 462725000;
-    last_state.settings.scanRangeStep = 8;
+    last_state.settings.scanRangeStep = 12; /* 3.125 kHz, the last step */
     last_state.settings.dwEnabled = 1;
     last_state.settings.dwFreq = 146520000;
     menu("menu-05c-radio-scan", _ui_drawSettingsRadio, R_SCAN_LO - 2);
@@ -2813,6 +2834,9 @@ static void menuScenes(void)
     /* The last rows: the list scrolls; the cell line parts, one hidden */
     last_state.settings.tetraCellHide = 0x02;
     menu("menu-08c-tetra-cell-rows", _ui_drawSettingsTetra, 12);
+    last_state.settings.tetraCellHide = 0;
+    last_state.settings.tetraCellHide = 0x08;
+    menu("menu-08d-tetra-cell-mnc", _ui_drawSettingsTetra, 12);
     last_state.settings.tetraCellHide = 0;
 #ifdef CONFIG_MEMCH_MENU
     menu("menu-07e-memory", _ui_drawSettingsMemory, 0);

@@ -84,6 +84,14 @@ uint8_t csk6codec_getMicLevel(void);
 void csk6codec_setRxRecord(bool on);
 
 /**
+ * Voice squelch (CONFIG_FM_VSC): while on, the received FM audio reaches the
+ * speaker only while it sounds like speech (core/vsc.h). Off: all of it.
+ *
+ * @param on: true to gate the audio.
+ */
+void csk6codec_setVsc(bool on);
+
+/**
  * @return rounds of the codec worker so far, about one a millisecond while
  * it runs (self test).
  */

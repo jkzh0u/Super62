@@ -167,6 +167,13 @@ void audio_setRxRecord(bool on)
 }
 #endif
 
+#ifdef CONFIG_FM_VSC
+void audio_setVsc(bool on)
+{
+    csk6codec_setVsc(on);
+}
+#endif
+
 void audio_setMicMonitor(bool on)
 {
     k_mutex_lock(&board_mutex, K_FOREVER);

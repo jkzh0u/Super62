@@ -34,6 +34,9 @@
 #ifdef CONFIG_TETRA_CALLREC
 #include "protocols/TETRA/TetraCallRec.h"
 #endif
+#ifdef CONFIG_FM_SCRAMBLER
+#include "core/fm_privacy.h"
+#endif
 #include "pclink_c62.h"
 
 enum kind {
@@ -93,6 +96,12 @@ static const struct item items[] = {
 #ifdef CONFIG_VOX
     { "vox", NUMBER, 0, VOX_LEVELS, 0 },
     { "voxd", NUMBER, 0, VOX_DELAYS - 1, 0 },
+#endif
+#ifdef CONFIG_FM_SCRAMBLER
+    { "scr", NUMBER, 0, FM_SCRAMBLER_CODES, 0 },
+#endif
+#ifdef CONFIG_FM_VSC
+    { "vsc", ON, 0, 1, 0 },
 #endif
 #ifdef CONFIG_SCAN
     { "scanr", NUMBER, 0, 2, 0 },
@@ -158,7 +167,7 @@ static const struct item items[] = {
 #endif
     { "tfrq", ON, 0, 1, 0 },
     { "tcc", ON, 0, 1, 0 },
-    { "tcn", ON, 0, 1, 0 },
+    { "tcn", NUMBER, 0, 2, 0 }, /* 0 auto, 1 MNC only, 2 off */
     { "tcl", ON, 0, 1, 0 },
 #endif
 /* DMR */
@@ -304,6 +313,14 @@ static uint32_t get(const settings_t *s, const struct item *it)
     if (!strcmp(k, "voxd"))
         return s->voxDelay;
 #endif
+#ifdef CONFIG_FM_SCRAMBLER
+    if (!strcmp(k, "scr"))
+        return s->fmScrambler;
+#endif
+#ifdef CONFIG_FM_VSC
+    if (!strcmp(k, "vsc"))
+        return s->fmVsc;
+#endif
 #ifdef CONFIG_DTMF
     if (!strcmp(k, "hash"))
         return s->txHash1750;
@@ -340,7 +357,7 @@ static uint32_t get(const settings_t *s, const struct item *it)
     if (!strcmp(k, "tcc"))
         return !(s->tetraCellHide & 0x01);
     if (!strcmp(k, "tcn"))
-        return !(s->tetraCellHide & 0x02);
+        return (s->tetraCellHide & 0x02) ? 2 : (s->tetraCellHide & 0x08) ? 1 : 0;
     if (!strcmp(k, "tcl"))
         return !(s->tetraCellHide & 0x04);
 #endif
@@ -500,6 +517,14 @@ static void set(settings_t *s, const struct item *it, uint32_t v)
     else if (!strcmp(k, "voxd"))
         s->voxDelay = v;
 #endif
+#ifdef CONFIG_FM_SCRAMBLER
+    else if (!strcmp(k, "scr"))
+        s->fmScrambler = v;
+#endif
+#ifdef CONFIG_FM_VSC
+    else if (!strcmp(k, "vsc"))
+        s->fmVsc = v;
+#endif
 #ifdef CONFIG_DTMF
     else if (!strcmp(k, "hash"))
         s->txHash1750 = v;
@@ -536,7 +561,8 @@ static void set(settings_t *s, const struct item *it, uint32_t v)
     else if (!strcmp(k, "tcc"))
         s->tetraCellHide = v ? (s->tetraCellHide & ~0x01) : (s->tetraCellHide | 0x01);
     else if (!strcmp(k, "tcn"))
-        s->tetraCellHide = v ? (s->tetraCellHide & ~0x02) : (s->tetraCellHide | 0x02);
+        s->tetraCellHide = (uint8_t)((s->tetraCellHide & ~0x0a)
+                                     | (v == 2 ? 0x02 : v == 1 ? 0x08 : 0));
     else if (!strcmp(k, "tcl"))
         s->tetraCellHide = v ? (s->tetraCellHide & ~0x04) : (s->tetraCellHide | 0x04);
 #endif

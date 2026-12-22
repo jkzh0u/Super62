@@ -246,7 +246,13 @@ typedef struct
     uint8_t  tetraHuntSpan;       // T mode hunt: 0 +-5 MHz, 1 +-2, 2 +-10
     uint8_t  tetraCellHide;       // T mode cell line, HIDE bits (0: all
                                   // shown): bit0 country, bit1 network,
-                                  // bit2 location area
+                                  // bit2 location area; bit3: the network
+                                  // as its code alone ("2013"), no country
+    /* FM only, zero (off) as before they were added */
+    uint8_t  fmScrambler;         // Voice scrambler (frequency inversion):
+                                  // 0 off, 1 to FM_SCRAMBLER_CODES a code
+    uint8_t  fmVsc;               // Voice squelch: 1 the audio is heard only
+                                  // while it sounds like speech
 }
 __attribute__((packed)) settings_t;
 
