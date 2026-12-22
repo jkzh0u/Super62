@@ -66,9 +66,10 @@ python3 "$ROOT/scripts/chlist.py" "$ROOT/tests/unit/chlist_keys_list.h" \
 set -- -std=gnu17 -O1 -w -o "$BUILD/ui_render" \
     -DPLATFORM_LINUX -DFONT_UBUNTU_REGULAR -D_GNU_SOURCE \
     -Dsniprintf=snprintf -Dvsniprintf=vsnprintf \
-    -DGIT_VERSION="\"$(git -C "$ROOT" describe --always --dirty 2>/dev/null || echo unknown)\"" \
+    -DGIT_VERSION="\"$(git -C "$ROOT" describe --tags --always --dirty 2>/dev/null || echo unknown)\"" \
     -I"$ROOT/tests/platform/ui_render" -I"$BUILD" \
     -I"$ROOT/openrtx/include" -I"$ROOT/lib/QRCode/include" \
+    -I"$ROOT/platform/targets/c62" \
     "$ROOT/tests/platform/ui_render/ui_render.c" \
     -DCHE_RENDER_IMAGE="\"$BUILD/che_render.bin\"" \
     "$ROOT/openrtx/src/core/chlist.c" \

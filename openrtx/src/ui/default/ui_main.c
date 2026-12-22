@@ -436,21 +436,30 @@ static void _ui_tetraSsiName(char *buf, size_t len, uint32_t ssi, bool group)
  * (without a trailing carrier number), else the location area. In VFO mode
  * no channel names: the frequency typed in is not a channel.
  */
-/** The location area, led by the network's country when its code (MCC)
- * names one: with several networks an LA number alone says little */
-static void _ui_tetraLaText(uint16_t mcc, uint16_t laNum, char *buf,
-                            size_t len)
+/** The location area, led by the network (its country, when the code names
+ * one, and its network code): with several networks an LA number alone says
+ * little. "Canada 2013 LA 30", else "235-78 LA 1" */
+static void _ui_tetraLaText(uint16_t mcc, uint16_t mnc, uint16_t laNum,
+                            char *buf, size_t len)
+{
+    tetraHunt_cellText(mcc, mnc, laNum, last_state.settings.tetraCellHide,
+                       buf, len);
+}
+
+/** The network: its country (short when long) and network code, else the
+ * two codes: "Canada 2013", "302-2013" */
+static void _ui_tetraNetText(uint16_t mcc, uint16_t mnc, char *buf, size_t len)
 {
     const char *country = tetraHunt_countryShort(mcc);
 
     if (country != NULL)
-        snprintf(buf, len, "%s LA %u", country, laNum);
+        snprintf(buf, len, "%s %u", country, mnc);
     else
-        snprintf(buf, len, "LA %u", laNum);
+        snprintf(buf, len, "%u-%u", mcc, mnc);
 }
 
-static void _ui_tetraCellName(uint16_t mcc, uint16_t laNum, uint32_t dlFreq,
-                              char *buf, size_t len)
+static void _ui_tetraCellName(uint16_t mcc, uint16_t mnc, uint16_t laNum,
+                              uint32_t dlFreq, char *buf, size_t len)
 {
     const char *la = tetraIds_laName(laNum);
 
@@ -459,7 +468,7 @@ static void _ui_tetraCellName(uint16_t mcc, uint16_t laNum, uint32_t dlFreq,
         return;
     }
     if (last_state.settings.memChannel == 0) {
-        _ui_tetraLaText(mcc, laNum, buf, len);
+        _ui_tetraLaText(mcc, mnc, laNum, buf, len);
         return;
     }
 
@@ -479,7 +488,7 @@ static void _ui_tetraCellName(uint16_t mcc, uint16_t laNum, uint32_t dlFreq,
         return;
     }
 
-    _ui_tetraLaText(mcc, laNum, buf, len);
+    _ui_tetraLaText(mcc, mnc, laNum, buf, len);
 }
 
 /**
@@ -523,9 +532,9 @@ static void _ui_tetraLocation(const struct tetraStatus *ts, char *buf,
     if (ts->dmo)
         _ui_formatDmo(buf, len, ts);
     else if (ts->sysinfo)
-        _ui_tetraCellName(ts->mcc, ts->la, ts->dlFreq, buf, len);
+        _ui_tetraCellName(ts->mcc, ts->mnc, ts->la, ts->dlFreq, buf, len);
     else
-        snprintf(buf, len, "%u-%u", ts->mcc, ts->mnc);
+        _ui_tetraNetText(ts->mcc, ts->mnc, buf, len);
 }
 
 /**
@@ -782,8 +791,9 @@ static void _ui_drawTetraIdle(const struct tetraStatus *ts, bool memory)
     }
 
     if (!ts->sysinfo) {
-        snprintf(text, sizeof(text), "%u-%u CC %u", ts->mcc, ts->mnc,
-                 ts->colourCode);
+        char net[24];
+        _ui_tetraNetText(ts->mcc, ts->mnc, net, sizeof(net));
+        snprintf(text, sizeof(text), "%s CC %u", net, ts->colourCode);
         _ui_tetraBigLine(big, FONT_SIZE_16PT, TETRA_BIG_PREFIX, tetraMuted,
                          text, tetraStation);
 #ifndef CONFIG_UI_STATUS_BAR
@@ -801,7 +811,7 @@ static void _ui_drawTetraIdle(const struct tetraStatus *ts, bool memory)
     if (moved) {
         _ui_tetraBigLine(big, FONT_SIZE_16PT, NULL, tetraVoice, where, tetraVoice);
         char prev[CPS_STR_SIZE];
-        _ui_tetraCellName(ts->mcc, ts->prevLa, ts->prevDlFreq, prev,
+        _ui_tetraCellName(ts->mcc, ts->mnc, ts->prevLa, ts->prevDlFreq, prev,
                           sizeof(prev));
         if (ts->prevDlFreq != 0)
             _ui_scrollFit(text, sizeof(text), layout.line4_font, width,
@@ -1042,7 +1052,7 @@ static void _ui_drawTetraInfo(bool memory)
             char seg[4][16];
             uint8_t k = 0;
             if (n == 0)
-                snprintf(seg[k++], 16, "%u-%u", ts.mcc, ts.mnc);
+                _ui_tetraNetText(ts.mcc, ts.mnc, seg[k++], 16);
             snprintf(seg[k++], 16, "CC %u", ts.colourCode);
             if (ts.load > 0 && ts.load < 4)
                 snprintf(seg[k++], 16, "%s", load[ts.load]);

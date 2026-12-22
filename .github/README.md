@@ -734,6 +734,9 @@ first.
 | Show freq | The bottom line starts with the frequency in memory mode too | The frequency in VFO mode only, the network in memory mode (at first) |
 | Auto find | Hunts by itself for a cell on unknown frequencies when none was found for 15 s (Hunt above) | Only the keys hunt |
 | Find span | How far the hunt reaches either side of the frequency: +-5, +-2 or +-10 MHz | |
+| Cell country | The cell line of a cell without a name in the channel list starts with the country, `Canada 2013 LA 30` | The country is left out: `302-2013 LA 30` |
+| Cell network | The network code is shown, `Canada 2013 LA 30` | The network code is left out: `Canada LA 30` |
+| Cell LA | The location area is shown, `Canada 2013 LA 30` | The location area is left out: `Canada 2013`. With all three off, the location area is shown anyway |
 
 Follow calls and Cell tracking only do something in a firmware built with
 them, which is the default (`C62_TETRA_FOLLOW`, `C62_TETRA_ROAM`).
@@ -916,7 +919,7 @@ Menu > Settings is grouped:
 | Display | Brightness, contrast, timers, Keypad light (Auto: dims with the screen; Full; Off) |
 | Sound | Speaker boost, Boot sound, Key beep, Talk permit, Roger beep, Voice, Phonetic |
 | Custom Keys | Key map (what each key does on the main screen), P1 short, P1 long, P2 short, P2 long, Macro latch, Auto lock (seconds without a key before the keys lock, 0 off) |
-| Transmit | Transmit (On, or Off: no transmitting in any mode), Offset, Direction, Talk permit, Roger beep, VOX, VOX delay, TX timeout |
+| Transmit | Transmit (On, or Off: no transmitting in any mode), Offset (opens a list of the standard repeater shifts: none, 100 kHz for 10 m, 600 kHz for 2 m, 1.6 MHz for 1.25 m, 1.7 MHz for 6 m, 5 MHz for 70 cm in the US, 7.6 MHz for 70 cm in Europe, or your own typed in; Direction picks + or -), Direction, Talk permit, Roger beep, VOX, VOX delay, TX timeout |
 | Scan | Resume, Modes, Scan from / to / step, Dual-Watch, Watch freq |
 | The modes | TETRA, M17, FM, DMR, NXDN, P25 |
 | System | Time and date, GPS, Default settings |

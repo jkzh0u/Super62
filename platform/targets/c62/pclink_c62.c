@@ -781,6 +781,7 @@ static bool statusPacket(long long now)
             }
 #endif
             field("tfa", "%d", state.settings.tetraFreqAlways != 0);
+            field("tch", "%d", state.settings.tetraCellHide);
             if (tetra.sysinfo) {
                 field("la", "%u", tetra.la);
                 name("lan", tetraIds_laName(tetra.la));

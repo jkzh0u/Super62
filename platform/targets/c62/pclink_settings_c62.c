@@ -157,6 +157,9 @@ static const struct item items[] = {
     { "tafc", ON, 0, 1, 0 },
 #endif
     { "tfrq", ON, 0, 1, 0 },
+    { "tcc", ON, 0, 1, 0 },
+    { "tcn", ON, 0, 1, 0 },
+    { "tcl", ON, 0, 1, 0 },
 #endif
 /* DMR */
 #ifdef CONFIG_DMR_RX
@@ -334,6 +337,12 @@ static uint32_t get(const settings_t *s, const struct item *it)
 #endif
     if (!strcmp(k, "tfrq"))
         return s->tetraFreqAlways != 0;
+    if (!strcmp(k, "tcc"))
+        return !(s->tetraCellHide & 0x01);
+    if (!strcmp(k, "tcn"))
+        return !(s->tetraCellHide & 0x02);
+    if (!strcmp(k, "tcl"))
+        return !(s->tetraCellHide & 0x04);
 #endif
 #ifdef CONFIG_DMR_RX
     if (!strcmp(k, "slot"))
@@ -524,6 +533,12 @@ static void set(settings_t *s, const struct item *it, uint32_t v)
 #endif
     else if (!strcmp(k, "tfrq"))
         s->tetraFreqAlways = (v != 0);
+    else if (!strcmp(k, "tcc"))
+        s->tetraCellHide = v ? (s->tetraCellHide & ~0x01) : (s->tetraCellHide | 0x01);
+    else if (!strcmp(k, "tcn"))
+        s->tetraCellHide = v ? (s->tetraCellHide & ~0x02) : (s->tetraCellHide | 0x02);
+    else if (!strcmp(k, "tcl"))
+        s->tetraCellHide = v ? (s->tetraCellHide & ~0x04) : (s->tetraCellHide | 0x04);
 #endif
 #ifdef CONFIG_DMR_RX
     else if (!strcmp(k, "slot"))

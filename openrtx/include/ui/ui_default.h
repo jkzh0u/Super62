@@ -274,6 +274,9 @@ enum settingsTetraItems
     T_SHOW_FREQ,   // The frequency in memory mode too (tetraFreqAlways)
     T_HUNT,        // Hunt for a cell by itself: Auto / Off (tetraHuntOff)
     T_HUNT_SPAN,   // How far a hunt reaches (tetraHuntSpan)
+    T_CELL_COUNTRY, // Cell line: the country (tetraCellHide bit 0)
+    T_CELL_NET,     // Cell line: the network code (bit 1)
+    T_CELL_LA,      // Cell line: the location area (bit 2)
 };
 
 /* The TETRA finder's rows */

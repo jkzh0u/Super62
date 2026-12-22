@@ -494,6 +494,9 @@ extern uint8_t _ui_radioChoiceNow(uint8_t item);
 extern const char *_ui_radioGroupTitle(void);
 extern const uint16_t tx_timeouts[];
 extern const uint8_t n_tx_timeouts;
+extern const freq_t offset_presets[];
+extern const char *const offset_hints[];
+extern const uint8_t n_offset_presets;
 
 /* The programmable keys' actions (enum p2Key) */
 static const char *const p2Names[P2_KEYS] = { "Replay", "Monitor", "Reverse",
@@ -567,6 +570,27 @@ static void _ui_radioChoiceName(uint8_t item, uint8_t choice, char *buf,
         case R_TX_TIMEOUT:
             _ui_txTimeoutName(buf, max_len, choice);
             return;
+        case R_OFFSET:
+        {
+            if (choice >= n_offset_presets) {
+                sniprintf(buf, max_len, "Your own");
+                return;
+            }
+            freq_t hz = offset_presets[choice];
+            char v[12];
+            if (hz == 0)
+                sniprintf(v, sizeof(v), "None");
+            else if (hz % 1000000 == 0)
+                sniprintf(v, sizeof(v), "%lu MHz", (unsigned long)(hz / 1000000));
+            else if (hz >= 1000000)
+                sniprintf(v, sizeof(v), "%lu.%lu MHz",
+                          (unsigned long)(hz / 1000000),
+                          (unsigned long)(hz % 1000000 / 100000));
+            else
+                sniprintf(v, sizeof(v), "%lu kHz", (unsigned long)(hz / 1000));
+            sniprintf(buf, max_len, "%s  %s", v, offset_hints[choice]);
+            return;
+        }
 #ifdef CONFIG_SCAN
         case R_SCAN_STEP:
             if (choice == 0 || choice > n_freq_steps)
@@ -3020,6 +3044,12 @@ int _ui_getTetraValueName(char *buf, uint8_t max_len, uint8_t index)
             sniprintf(buf, max_len, "%s", spans[v < 3 ? v : 0]);
             return 0;
         }
+        case T_CELL_COUNTRY:
+        case T_CELL_NET:
+        case T_CELL_LA:
+            on = !(last_state.settings.tetraCellHide
+                   & (1u << (index - T_CELL_COUNTRY)));
+            break;
         default:
             on = !last_state.settings.tetraFilterReset;
             break;

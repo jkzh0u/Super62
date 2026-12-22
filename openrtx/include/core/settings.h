@@ -244,6 +244,9 @@ typedef struct
     uint8_t  tetraHuntOff;        // T mode: 1: no hunt for a cell by itself
                                   // when none is found (0: hunts)
     uint8_t  tetraHuntSpan;       // T mode hunt: 0 +-5 MHz, 1 +-2, 2 +-10
+    uint8_t  tetraCellHide;       // T mode cell line, HIDE bits (0: all
+                                  // shown): bit0 country, bit1 network,
+                                  // bit2 location area
 }
 __attribute__((packed)) settings_t;
 

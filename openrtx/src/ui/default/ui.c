@@ -460,6 +460,9 @@ const char *settings_tetra_items[] =
     "Show freq",
     "Auto find",
     "Find span",
+    "Cell country",
+    "Cell network",
+    "Cell LA",
 };
 #endif
 
@@ -1796,6 +1799,17 @@ static void _ui_changeTetraSetting(uint8_t item, bool on)
             else if (!on && state.settings.tetraHuntSpan > 0)
                 state.settings.tetraHuntSpan--;
             break;
+        case T_CELL_COUNTRY:
+        case T_CELL_NET:
+        case T_CELL_LA: {
+            // On shows the part: its hide bit clear
+            uint8_t bit = (uint8_t)(1u << (item - T_CELL_COUNTRY));
+            if (on)
+                state.settings.tetraCellHide &= (uint8_t)~bit;
+            else
+                state.settings.tetraCellHide |= bit;
+            break;
+        }
         default:
             return;
     }
@@ -2756,6 +2770,24 @@ static uint32_t _ui_stepWatchFreq(uint32_t f, int step)
 const uint16_t tx_timeouts[] = { 30, 60, 120, 180, 300 };
 const uint8_t n_tx_timeouts = sizeof(tx_timeouts) / sizeof(tx_timeouts[0]);
 
+/* The standard repeater shifts Offset offers as a list, with the band each
+ * belongs to; the sign is the Direction's. The list ends with a choice of
+ * your own, typed in. */
+const freq_t offset_presets[] = { 0, 100000, 600000, 1600000, 1700000,
+                                  5000000, 7600000 };
+const char *const offset_hints[] = { "simplex", "10 m", "2 m", "1.25 m",
+                                     "6 m US", "70 cm US", "70 cm EU" };
+const uint8_t n_offset_presets =
+    sizeof(offset_presets) / sizeof(offset_presets[0]);
+
+/** The distance between receive and transmit, the sign dropped */
+static freq_t _ui_offsetNow(void)
+{
+    freq_t rx = state.channel.rx_frequency;
+    freq_t tx = state.channel.tx_frequency;
+    return (tx > rx) ? (tx - rx) : (rx - tx);
+}
+
 /* Auto lock steps with Up / Down, seconds; any other number can be typed */
 static const uint8_t autoLocks[] = { 0, 10, 15, 30, 60, 120, 255 };
 
@@ -2974,6 +3006,8 @@ uint8_t _ui_radioChoices(uint8_t item)
 #endif
         case R_TX_TIMEOUT:
             return n_tx_timeouts + 1;
+        case R_OFFSET:
+            return n_offset_presets + 1;
 #ifdef CONFIG_SCAN
         case R_SCAN_STEP:
             return n_freq_steps + 1;
@@ -3017,6 +3051,15 @@ uint8_t _ui_radioChoiceNow(uint8_t item)
 #endif
         case R_TX_TIMEOUT:
             return state.settings.txTimeout;
+        case R_OFFSET:
+        {
+            // The standard shift set now, else the one of your own
+            freq_t now = _ui_offsetNow();
+            for (uint8_t i = 0; i < n_offset_presets; i++)
+                if (offset_presets[i] == now)
+                    return i;
+            return n_offset_presets;
+        }
 #ifdef CONFIG_SCAN
         case R_SCAN_STEP:
             return state.settings.scanRangeStep;
@@ -3025,6 +3068,8 @@ uint8_t _ui_radioChoiceNow(uint8_t item)
             return 0;
     }
 }
+
+static void _ui_keyNote(const char *text);
 
 /** Set a choice picked */
 static void _ui_radioChoiceSet(uint8_t item, uint8_t choice)
@@ -3073,6 +3118,27 @@ static void _ui_radioChoiceSet(uint8_t item, uint8_t choice)
         case R_TX_TIMEOUT:
             state.settings.txTimeout = choice;
             break;
+        case R_OFFSET:
+        {
+            // A standard shift, on the side Direction has it (the last
+            // choice is typed in by the caller)
+            if (choice >= n_offset_presets)
+                break;
+            freq_t rx = state.channel.rx_frequency;
+            freq_t off = offset_presets[choice];
+            bool below = state.channel.tx_frequency < rx;
+            if (below && off > rx)
+                break;
+            freq_t tx = below ? (rx - off) : (rx + off);
+            if (!_ui_freq_check_limits(tx)) {
+                _ui_keyNote("Out of range");
+                break;
+            }
+            state.channel.tx_frequency = tx;
+            vp_queueStringTableEntry(&currentLanguage->offset);
+            vp_queueFrequency(off);
+            break;
+        }
 #ifdef CONFIG_SCAN
         case R_SCAN_STEP:
             state.settings.scanRangeStep = choice;
@@ -10751,6 +10817,13 @@ void ui_updateFSM(bool *sync_rtx)
                     {
                         _ui_radioChoiceSet(item, ui_state.picker_sel);
                         ui_state.picker = false;
+                        // Offset's last choice: a shift of your own, typed
+                        if (item == R_OFFSET
+                            && ui_state.picker_sel >= n_offset_presets)
+                        {
+                            ui_state.edit_mode = true;
+                            ui_state.new_offset = 0;
+                        }
                     }
                     else if (msg.keys & KEY_ESC)
                         ui_state.picker = false;

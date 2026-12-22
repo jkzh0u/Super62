@@ -72,6 +72,13 @@ state_t last_state;
 /* _ui_calculateLayout(), copied from ui.c by scripts/c62/ui_render.sh */
 #include "ui_layout.inc"
 
+/* The start screen the radio draws: the sprite file wins over the badge, as
+ * in ui_drawSplashScreen() of ui.c */
+#if __has_include("splash_image.h")
+#include "splash_image.h"
+#define LOCAL_SPLASH
+#endif
+
 /* The menu entries, copied from ui.c by scripts/c62/ui_render.sh */
 #include "ui_items.inc"
 
@@ -973,7 +980,11 @@ static void draw(const char *name, enum screen screen)
         ui.new_rx_frequency = inputHz;
         _ui_drawMainVFOInput(&ui);
     } else if (screen == SCREEN_SPLASH) {
+#ifdef LOCAL_SPLASH
+        _ui_drawSplashImage();
+#else
         _ui_drawSplash();
+#endif
     } else if (screen == SCREEN_NONE) {
         /* Drawn by the caller */
     } else if (screen == SCREEN_BCAST) {
@@ -1298,6 +1309,24 @@ static void tetraScenes(unsigned mcc, unsigned mnc, uint32_t group,
     tetraCalls_note(&tetra.recent, group, 100253, true, true, false,
                     now - 95000);
     scene("tetra-7-last-heard", false);
+    /* The cell's system info not heard yet: the network, by country */
+    tetra.sysinfo = false;
+    scene("tetra-7c-no-sysinfo", false);
+    tetra.mcc = 302;
+    tetra.mnc = 2013;
+    tetra.colourCode = 28;
+    scene("tetra-7d-no-sysinfo-canada", false);
+    tetra.sysinfo = true;
+    scene("tetra-7e-canada", false);
+    /* The cell line without the network code, then without the country */
+    last_state.settings.tetraCellHide = 0x02;
+    scene("tetra-7f-canada-no-net", false);
+    last_state.settings.tetraCellHide = 0x01;
+    scene("tetra-7g-canada-no-country", false);
+    last_state.settings.tetraCellHide = 0;
+    tetra.mcc = mcc;
+    tetra.mnc = mnc;
+    tetra.colourCode = 0;
     /* A name too long for the line: it scrolls, the age held on the right */
     tetraCalls_note(&tetra.recent, 101011, 0, true, true, false, now - 32000);
     scene("tetra-7b-last-heard-long", false);
@@ -2638,18 +2667,36 @@ void _ui_drawKeyMap(ui_state_t *ui_state);
 /* As ui.c's, for the choices drawn here */
 uint8_t _ui_radioChoiceNow(uint8_t item)
 {
-    (void)item;
-    return 0;
+    /* Offset: 5 MHz, the fifth standard shift */
+    return (item == R_OFFSET) ? 5 : 0;
 }
+
+/* As ui.c's: the standard shifts and the choice of your own */
+const freq_t offset_presets[] = { 0, 100000, 600000, 1600000, 1700000,
+                                  5000000, 7600000 };
+const char *const offset_hints[] = { "simplex", "10 m", "2 m", "1.25 m",
+                                     "6 m US", "70 cm US", "70 cm EU" };
+const uint8_t n_offset_presets = 7;
 
 uint8_t _ui_radioChoices(uint8_t item)
 {
-    (void)item;
-    return 6;
+    return (item == R_OFFSET) ? (uint8_t)(n_offset_presets + 1) : 6;
 }
 
 const uint16_t tx_timeouts[] = { 30, 60, 120, 180, 300 };
 const uint8_t n_tx_timeouts = 5;
+
+/* Transmit > Offset's list open, 7.6 MHz under the cursor */
+static void pickerOffset(ui_state_t *ui)
+{
+    uint8_t row = 0;
+    while (row < 30 && _ui_radioItemAt(SETTINGS_RADIO, row) != R_OFFSET)
+        row++;
+    ui->menu_selected = row;
+    ui->picker = true;
+    ui->picker_sel = 6;
+    _ui_drawSettingsRadio(ui);
+}
 
 /* Sound > Boot sound's picker open, Arpeggio under the cursor */
 #ifdef CONFIG_STARTUP_SOUND
@@ -2728,6 +2775,8 @@ static void menuScenes(void)
 #ifdef CONFIG_STARTUP_SOUND
         menu("menu-08p-boot-sound-picker", pickerBootSound, 1);
 #endif
+        _ui_radioGroup = RG_TRANSMIT;
+        menu("menu-08o-offset-picker", pickerOffset, 1);
         _ui_radioGroup = RG_KEYS;
         menu("menu-08k-key-map", _ui_drawKeyMap, 0);
         _ui_radioGroup = RG_GENERAL;
@@ -2761,6 +2810,10 @@ static void menuScenes(void)
     last_state.channel = before;
     menu("menu-08-accessibility", _ui_drawSettingsAccessibility, 0);
     menu("menu-08b-tetra", _ui_drawSettingsTetra, 0);
+    /* The last rows: the list scrolls; the cell line parts, one hidden */
+    last_state.settings.tetraCellHide = 0x02;
+    menu("menu-08c-tetra-cell-rows", _ui_drawSettingsTetra, 12);
+    last_state.settings.tetraCellHide = 0;
 #ifdef CONFIG_MEMCH_MENU
     menu("menu-07e-memory", _ui_drawSettingsMemory, 0);
     menu("menu-07f-memory-save", memorySaved, 1);
