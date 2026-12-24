@@ -6768,6 +6768,9 @@ static void _ui_memoryKeys(kbd_msg_t msg, bool *sync_rtx)
  */
 extern void _ui_drawChlist(ui_state_t *ui_state);
 extern int _ui_chlKeyProto(uint8_t mode);
+extern uint8_t _ui_chlKindList(uint8_t *out);
+extern bool _ui_chlKindAdds(uint8_t kind);
+extern uint8_t _ui_chlContactFields(size_t contact, uint8_t *out);
 
 static const uint8_t chlModes[] = {
     OPMODE_FM, OPMODE_DMR, OPMODE_NXDN, OPMODE_P25, OPMODE_TETRA,
@@ -6800,7 +6803,7 @@ static void _ui_chlOpen(uint8_t what)
 {
     state.ui_screen = SETTINGS_CHLIST;
     ui_state.chl.page = (what == PG_ZONES) ? CHL_ZONES
-                      : (what == PG_CONTACTS) ? CHL_CONTACTS : CHL_MODES;
+                      : (what == PG_CONTACTS) ? CHL_KINDS : CHL_MODES;
     ui_state.chl.back = ui_state.chl.page;
     ui_state.chl.edit = false;
     ui_state.chl.armed = false;
@@ -6809,6 +6812,8 @@ static void _ui_chlOpen(uint8_t what)
     ui_state.chl.top = 0;
     ui_state.chl.zone = 0;
     ui_state.chl.contact = 0;
+    ui_state.chl.cpos = 0;
+    ui_state.chl.ctop = 0;
     ui_state.chl.pos = 0;
     ui_state.chl.sel = 0;
     if (che_open() != 0) {
@@ -7424,19 +7429,16 @@ static void _ui_chlAdd(void)
     ui_state.chl.edit = false;
 }
 
-/** The rows of a contact's form: DMR ones can be deleted, others not */
-static uint8_t _ui_chlContactRows(void)
-{
-    uint32_t key;
-
-    if (!che_contact(ui_state.chl.contact, &key, NULL))
-        return 0;
-    return che_contactIsDmr(key) ? CC_NUM : CC_DELETE;
-}
-
 /** Back to the list of contacts, on the one edited */
 static void _ui_chlContactLeave(void)
 {
+    int kind = che_contactKind(ui_state.chl.contact);
+
+    // Still there: its type may have changed, and its place with its ID
+    if (kind >= 0) {
+        ui_state.chl.ckind = (uint8_t)kind;
+        ui_state.chl.cpos = (uint16_t)che_contactKindPos(ui_state.chl.contact);
+    }
     ui_state.chl.page = CHL_CONTACTS;
     ui_state.chl.armed = false;
     ui_state.chl.typing = 0;
@@ -7462,17 +7464,17 @@ static void _ui_chlContactIdApply(void)
 /** A contact's form: up and down choose a row, green changes it */
 static void _ui_chlContactKeys(kbd_msg_t msg)
 {
-    uint8_t n = _ui_chlContactRows();
-    uint32_t key = 0;
+    uint8_t fields[CC_NUM] = { 0 };
+    uint8_t n = _ui_chlContactFields(ui_state.chl.contact, fields);
 
     if (n == 0) {
         _ui_chlContactLeave();
         return;
     }
-    che_contact(ui_state.chl.contact, &key, NULL);
     if (ui_state.chl.row >= n)
         ui_state.chl.row = (uint8_t)(n - 1);
-    uint8_t row = ui_state.chl.row;
+    uint8_t row = fields[ui_state.chl.row];
+    int kind = che_contactKind(ui_state.chl.contact);
 
     // An ID being typed
     if (ui_state.chl.typing != 0) {
@@ -7495,7 +7497,7 @@ static void _ui_chlContactKeys(kbd_msg_t msg)
     if (msg.long_press)
         return;
 
-    bool idRow = (row == CC_ID) && che_contactIsDmr(key);
+    bool idRow = (row == CC_ID) && _ui_chlKindAdds((uint8_t)kind);
     ui_state.chl.status = NULL;
     if (row != CC_DELETE)
         ui_state.chl.armed = false;
@@ -7524,30 +7526,43 @@ static void _ui_chlContactKeys(kbd_msg_t msg)
                     ui_state.chl.digits[0] = '\0';
                 }
                 break;
+            case CC_TYPE:
+                che_tetraSetIssi(ui_state.chl.contact, kind != CHE_CT_ISSI);
+                break;
             default:
                 if (!ui_state.chl.armed) {
                     ui_state.chl.armed = true;
                 } else {
+                    // To the list, on the one after it or New contact
+                    int pos = che_contactKindPos(ui_state.chl.contact);
                     che_contactDelete(ui_state.chl.contact);
                     _ui_chlContactLeave();
+                    ui_state.chl.ckind = (uint8_t)kind;
+                    ui_state.chl.cpos = (uint16_t)pos;
                     ui_state.chl.status = "Deleted";
-                    if (ui_state.chl.contact > che_contactCount())
-                        ui_state.chl.contact = (uint16_t)che_contactCount();
                 }
                 break;
         }
     }
 }
 
-/** A new DMR contact, "New" with the lowest ID not listed, to be edited */
+/** A new contact of the kind shown, "New" with the lowest ID not listed, to
+ * be edited */
 static void _ui_chlContactAdd(void)
 {
+    uint8_t kind = ui_state.chl.ckind;
     uint32_t id = 1;
     int i;
 
-    while (che_contactFind(id) >= 0)
-        id++;
-    i = che_contactInsert(id, "New");
+    if (kind == CHE_CT_DMR) {
+        while (che_contactFind(id) >= 0)
+            id++;
+        i = che_contactInsert(id, "New");
+    } else {
+        while (che_tetraHas(id))
+            id++;
+        i = che_tetraInsert(id, kind == CHE_CT_ISSI, "New");
+    }
     if (i < 0) {
         ui_state.chl.status = (i == -1) ? "List is full"
                                         : "Out of room for names";
@@ -7600,6 +7615,8 @@ static void _ui_chlTopAction(uint8_t action)
             ui_state.chl.sel = 0;
             ui_state.chl.zone = 0;
             ui_state.chl.contact = 0;
+            ui_state.chl.cpos = 0;
+            ui_state.chl.ctop = 0;
             ui_state.chl.top = 0;
             ui_state.chl.status = "Edits discarded";
             break;
@@ -7774,40 +7791,64 @@ static void _ui_chlKeys(kbd_msg_t msg)
             }
             return;
         }
-        case CHL_CONTACTS: {
-            uint16_t cc = (uint16_t)che_contactCount();
-            uint16_t rows = (uint16_t)(cc + 1 + CHT_NUM);
+        case CHL_KINDS: {
+            uint8_t kinds[CHE_CT_NUM];
+            uint8_t nk = _ui_chlKindList(kinds);
+            uint8_t rows = (uint8_t)(nk + CHT_NUM);
             ui_state.chl.status = NULL;
-            if (ui_state.chl.contact >= rows)
-                ui_state.chl.contact = 0;
-            if (up && ui_state.chl.contact > 0) {
-                ui_state.chl.contact--;
+            if (ui_state.chl.ctop >= rows)
+                ui_state.chl.ctop = 0;
+            if (up && ui_state.chl.ctop > 0) {
+                ui_state.chl.ctop--;
                 ui_state.chl.armed = false;
-            } else if (down && ui_state.chl.contact + 1 < rows) {
-                ui_state.chl.contact++;
-                ui_state.chl.armed = false;
-            } else if (msg.keys & (KEY_STAR | KEY_HASH)) {
-                // Ten at a time
-                long p = (long)ui_state.chl.contact
-                       + ((msg.keys & KEY_HASH) ? 10 : -10);
-                if (p < 0)
-                    p = 0;
-                if (p >= (long)rows)
-                    p = (long)rows - 1;
-                ui_state.chl.contact = (uint16_t)p;
+            } else if (down && ui_state.chl.ctop + 1 < rows) {
+                ui_state.chl.ctop++;
                 ui_state.chl.armed = false;
             } else if (msg.keys & KEY_ESC) {
                 _ui_chlLeave();
             } else if (msg.keys & KEY_ENTER) {
-                if (ui_state.chl.contact > cc) {
-                    _ui_chlTopAction(ui_state.chl.contact - cc - 1);
-                } else if (ui_state.chl.contact == cc) {
-                    _ui_chlContactAdd();
+                if (ui_state.chl.ctop < nk) {
+                    ui_state.chl.ckind = kinds[ui_state.chl.ctop];
+                    ui_state.chl.page = CHL_CONTACTS;
+                    ui_state.chl.cpos = 0;
                 } else {
+                    _ui_chlTopAction(ui_state.chl.ctop - nk);
+                }
+            }
+            return;
+        }
+        case CHL_CONTACTS: {
+            uint8_t kind = ui_state.chl.ckind;
+            uint16_t cc = (uint16_t)che_contactKindCount(kind);
+            uint16_t rows = (uint16_t)(cc + (_ui_chlKindAdds(kind) ? 1 : 0));
+            ui_state.chl.status = NULL;
+            if (ui_state.chl.cpos >= rows)
+                ui_state.chl.cpos = 0;
+            if (up && ui_state.chl.cpos > 0) {
+                ui_state.chl.cpos--;
+            } else if (down && ui_state.chl.cpos + 1 < rows) {
+                ui_state.chl.cpos++;
+            } else if (msg.keys & (KEY_STAR | KEY_HASH)) {
+                // Ten at a time
+                long p = (long)ui_state.chl.cpos
+                       + ((msg.keys & KEY_HASH) ? 10 : -10);
+                if (p >= (long)rows)
+                    p = (long)rows - 1;
+                if (p < 0)
+                    p = 0;
+                ui_state.chl.cpos = (uint16_t)p;
+            } else if (msg.keys & KEY_ESC) {
+                ui_state.chl.page = CHL_KINDS;
+            } else if (msg.keys & KEY_ENTER) {
+                int c = che_contactKindAt(kind, ui_state.chl.cpos);
+                if (c >= 0) {
+                    ui_state.chl.contact = (uint16_t)c;
                     ui_state.chl.page = CHL_CONTACT;
                     ui_state.chl.row = 0;
                     ui_state.chl.typing = 0;
                     ui_state.chl.armed = false;
+                } else if (_ui_chlKindAdds(kind)) {
+                    _ui_chlContactAdd();
                 }
             }
             return;

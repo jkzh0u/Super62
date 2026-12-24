@@ -2851,13 +2851,17 @@ static void chlContactsOpen(void)
         che_contactInsert(31665, "Toronto Transit Commission");
         che_contactInsert(9, "Local");
         che_contactInsert(1234567, "Eric");
+        che_tetraInsert(101012, false, "Wheel Trans");
+        che_tetraInsert(101011, false, "Transit Control");
+        che_tetraInsert(5398, true, "Dispatch");
     }
 }
 
 static void chlContactsScene(ui_state_t *ui_state, uint16_t sel)
 {
     chlContactsOpen();
-    ui_state->chl.contact = sel;
+    ui_state->chl.ckind = CHE_CT_DMR;
+    ui_state->chl.cpos = sel;
     chlScene(ui_state, CHL_CONTACTS, 0);
 }
 
@@ -2866,11 +2870,35 @@ static void chlContacts(ui_state_t *ui_state)
     chlContactsScene(ui_state, 2);
 }
 
-/** New contact and the list's actions */
-static void chlContactsActions(ui_state_t *ui_state)
+/** New contact */
+static void chlContactsNew(ui_state_t *ui_state)
 {
     chlContactsOpen();
-    chlContactsScene(ui_state, (uint16_t)(che_contactCount() + 1));
+    chlContactsScene(ui_state, (uint16_t)che_contactKindCount(CHE_CT_DMR));
+}
+
+/** The kinds, then the list's actions */
+static void chlContactKinds(ui_state_t *ui_state)
+{
+    chlContactsOpen();
+    ui_state->chl.ctop = 1;
+    chlScene(ui_state, CHL_KINDS, 0);
+}
+
+static void chlContactsGssi(ui_state_t *ui_state)
+{
+    chlContactsOpen();
+    ui_state->chl.ckind = CHE_CT_GSSI;
+    ui_state->chl.cpos = 0;
+    chlScene(ui_state, CHL_CONTACTS, 0);
+}
+
+static void chlContactIssi(ui_state_t *ui_state)
+{
+    chlContactsOpen();
+    ui_state->chl.row = 2;
+    ui_state->chl.contact = (uint16_t)che_contactKindAt(CHE_CT_ISSI, 0);
+    chlScene(ui_state, CHL_CONTACT, 0);
 }
 
 static void chlContactForm(ui_state_t *ui_state)
@@ -2894,7 +2922,7 @@ static void chlContactTyping(ui_state_t *ui_state)
 static void chlContactDelete(ui_state_t *ui_state)
 {
     chlContactsOpen();
-    ui_state->chl.row = CC_DELETE;
+    ui_state->chl.row = 2;
     ui_state->chl.armed = true;
     ui_state->chl.contact = 3;
     chlScene(ui_state, CHL_CONTACT, 0);
@@ -3177,7 +3205,10 @@ static void menuScenes(void)
     menu("menu-14c-mic-loud", micLoud, 0);
 #endif
     menu("menu-07mm-chlist-contacts", chlContacts, 0);
-    menu("menu-07mn-chlist-contacts-actions", chlContactsActions, 0);
+    menu("menu-07mn-chlist-contacts-new", chlContactsNew, 0);
+    menu("menu-07mt-chlist-contact-kinds", chlContactKinds, 0);
+    menu("menu-07mu-chlist-contacts-gssi", chlContactsGssi, 0);
+    menu("menu-07mv-chlist-contact-issi", chlContactIssi, 0);
     menu("menu-07mo-chlist-contact", chlContactForm, 0);
     menu("menu-07mp-chlist-contact-typing", chlContactTyping, 0);
     menu("menu-07mq-chlist-contact-delete", chlContactDelete, 0);

@@ -447,7 +447,7 @@ uint8_t _ui_memFormRows(const channel_t *ch, uint8_t *out);
 /*
  * Menu > Programming (front panel programming): its items, and the pages of
  * the editors. Channels starts at CHL_MODES, Zones at CHL_ZONES, Contacts at
- * CHL_CONTACTS.
+ * CHL_KINDS.
  */
 enum programItems
 {
@@ -470,7 +470,9 @@ enum chlistPages
     CHL_ZONE_ACTIONS,
     CHL_ZCHAN,      // The channels in a zone, to take out
     CHL_ZADD,       // The channels not in it, to put in
-    CHL_CONTACTS,   // The contacts, New contact, then the list's own actions
+    CHL_KINDS,      // The kinds of contacts (enum cheContactKind) with their
+                    // count, then the list's own actions
+    CHL_CONTACTS,   // The contacts of a kind, then New contact
     CHL_CONTACT,    // A contact's fields
     CHL_EXIT,       // Back from an edited list: save, discard or go on
     CHL_SAVING,     // The list is being written
@@ -546,7 +548,8 @@ enum chlistContactRows
 {
     CC_NAME = 0,
     CC_ID,
-    CC_DELETE,      // After a second green; DMR contacts only
+    CC_TYPE,        // TETRA: talkgroup (GSSI) or radio (ISSI)
+    CC_DELETE,      // After a second green; not NXDN and P25 ones
     CC_NUM
 };
 
@@ -818,7 +821,10 @@ typedef struct ui_state_t
         uint16_t top;
         uint16_t tick;
         uint16_t zone;
-        uint16_t contact;
+        uint16_t contact; // its index in the editor (core/chlist_edit.h)
+        uint16_t cpos;    // the row selected in the list of its kind
+        uint8_t ctop;     // the row selected in the kinds
+        uint8_t ckind;
         int8_t result;
         const char *status;
         char buf[68];

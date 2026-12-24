@@ -1424,13 +1424,18 @@ then New zone. **Green** on a zone offers Rename, Channels (**green**
 twice takes one out), Add channels and Delete (**green** twice; its
 channels stay, in no zone).
 
-**Programming** > **Contacts** lists the names of DMR IDs and talkgroups
-(and the NXDN and P25 names, with an `N` or `P` before the ID), then New
-contact. **Green** on a contact opens its form: Name, ID (type the digits
-straight away, 1 to 16777215) and Delete (**green** twice, DMR contacts
-only). New contact adds a DMR contact named New with the lowest free ID.
-NXDN and P25 names can be renamed but not deleted or given another ID. The
-radio holds up to 1024 contacts and 31 characters per typed name.
+**Programming** > **Contacts** lists the kinds of names: DMR, TETRA GSSI
+(talkgroups), TETRA ISSI (radios), NXDN and P25. **Green** on a kind lists
+its names, then New contact. **Green** on a contact opens its form: Name, ID
+(type the digits straight away, 1 to 16777215), Type for a TETRA one
+(**green** changes it between GSSI and ISSI) and Delete (**green** twice).
+New contact adds one named New with the lowest free ID. NXDN and P25 names
+can be renamed but not added, deleted or given another ID. A new TETRA
+talkgroup is in no talkgroup filter; one already listed keeps its filters,
+alarm and priority. The radio holds up to 1024 DMR, NXDN and P25 contacts,
+768 TETRA ones, and 31 characters per typed name. In a list file, TETRA
+names are talkgroups unless they are marked as radios:
+`TETRA_ID(5398, "Dispatch", TF_ISSI)`.
 
 All three end with Save list, Discard edits and Restore flashed list
 (**green** twice). Save writes the edited list to flash and restarts the
@@ -1439,7 +1444,7 @@ is kept apart from the flashed one, in two copies written in turn, so a
 save cut short by a power loss leaves the one before. Flashing a different
 `channels.bin` makes the radio use that one again and drops the edits
 (the same file again keeps them); Restore flashed list drops them too.
-TETRA names, talkgroup filters and ranges, and the NXDN and P25 talkgroup
+TETRA talkgroup filters and ranges, and the NXDN and P25 talkgroup
 filters, are kept as they are and cannot be edited on the radio. Width and tones
 changed on Settings > FM are folded into the list at the next save.
 

@@ -2661,7 +2661,9 @@ static void _ui_chlExitName(char *buf, size_t max_len, uint16_t i)
 /** A contact's ID: "3020" for a DMR one, "N 100" NXDN, "P 500" P25 */
 static void _ui_chlContactId(char *buf, size_t max_len, uint32_t key)
 {
-    if (key & CHLIST_NXDN_NAME)
+    if ((key & CHE_KEY_TETRA) == CHE_KEY_TETRA && !(key & 0xfc000000))
+        sniprintf(buf, max_len, "%lu", (unsigned long)(key & 0xffffff));
+    else if (key & CHLIST_NXDN_NAME)
         sniprintf(buf, max_len, "N %lu", (unsigned long)(key & 0xffff));
     else if (key & CHLIST_P25_NAME)
         sniprintf(buf, max_len, "P %lu", (unsigned long)(key & 0xffff));
@@ -2669,47 +2671,131 @@ static void _ui_chlContactId(char *buf, size_t max_len, uint32_t key)
         sniprintf(buf, max_len, "%lu", (unsigned long)key);
 }
 
-/** The contacts, name and ID, then New contact, the list's actions */
+/** The kinds of contacts to show: those in the list, and those that can be
+ * added for the modes built in. @return how many */
+uint8_t _ui_chlKindList(uint8_t *out)
+{
+    uint8_t n = 0;
+
+    for (uint8_t k = 0; k < CHE_CT_NUM; k++) {
+        bool show = che_contactKindCount(k) > 0;
+#ifdef CONFIG_DMR_RX
+        show = show || (k == CHE_CT_DMR);
+#endif
+#ifdef CONFIG_TETRA
+        show = show || (k == CHE_CT_GSSI) || (k == CHE_CT_ISSI);
+#endif
+        if (show)
+            out[n++] = k;
+    }
+    return n;
+}
+
+static const char *_ui_chlKindName(uint8_t kind)
+{
+    static const char *const names[CHE_CT_NUM] = {
+        "DMR", "TETRA GSSI", "TETRA ISSI", "NXDN", "P25"
+    };
+
+    return (kind < CHE_CT_NUM) ? names[kind] : "";
+}
+
+/** @return true if contacts of a kind can be added on the radio */
+bool _ui_chlKindAdds(uint8_t kind)
+{
+    return (kind == CHE_CT_DMR) || (kind == CHE_CT_GSSI)
+        || (kind == CHE_CT_ISSI);
+}
+
+/** The fields of a contact's form (enum chlistContactRows). @return how
+ * many, 0 without a contact */
+uint8_t _ui_chlContactFields(size_t contact, uint8_t *out)
+{
+    int kind = che_contactKind(contact);
+    uint8_t n = 0;
+
+    if (kind < 0)
+        return 0;
+    out[n++] = CC_NAME;
+    out[n++] = CC_ID;
+    if (kind == CHE_CT_GSSI || kind == CHE_CT_ISSI)
+        out[n++] = CC_TYPE;
+    if (_ui_chlKindAdds((uint8_t)kind))
+        out[n++] = CC_DELETE;
+    return n;
+}
+
+/** The kinds, then the list's actions */
+static void _ui_chlKindRowName(char *buf, size_t max_len, uint16_t i)
+{
+    uint8_t kinds[CHE_CT_NUM];
+    uint8_t n = _ui_chlKindList(kinds);
+
+    if (i < n)
+        sniprintf(buf, max_len, "%s", _ui_chlKindName(kinds[i]));
+    else
+        _ui_chlTopName(buf, max_len, (uint16_t)(i - n));
+}
+
+static void _ui_chlKindRowValue(char *buf, size_t max_len, uint16_t i)
+{
+    uint8_t kinds[CHE_CT_NUM];
+
+    buf[0] = '\0';
+    if (i < _ui_chlKindList(kinds))
+        sniprintf(buf, max_len, "%u",
+                  (unsigned)che_contactKindCount(kinds[i]));
+}
+
+/** The contacts of a kind, name and ID, then New contact */
 static void _ui_chlContactName(char *buf, size_t max_len, uint16_t i)
 {
-    size_t n = che_contactCount();
+    int c = che_contactKindAt(chlUi->chl.ckind, i);
     const char *name;
 
-    if (i < n && che_contact(i, NULL, &name))
+    if (c >= 0 && che_contact((size_t)c, NULL, &name))
         sniprintf(buf, max_len, "%s", name[0] ? name : "-");
-    else if (i == n)
-        sniprintf(buf, max_len, "New contact");
     else
-        _ui_chlTopName(buf, max_len, (uint16_t)(i - n - 1));
+        sniprintf(buf, max_len, "New contact");
 }
 
 static void _ui_chlContactValue(char *buf, size_t max_len, uint16_t i)
 {
     uint32_t key;
 
+    int c = che_contactKindAt(chlUi->chl.ckind, i);
+
     buf[0] = '\0';
-    if (che_contact(i, &key, NULL))
+    if (c >= 0 && che_contact((size_t)c, &key, NULL))
         _ui_chlContactId(buf, max_len, key);
 }
 
 static void _ui_chlContactRowName(char *buf, size_t max_len, uint16_t i)
 {
-    static const char *const names[CC_NUM] = { "Name", "ID", "Delete" };
+    static const char *const names[CC_NUM] = { "Name", "ID", "Type",
+                                               "Delete" };
+    uint8_t fields[CC_NUM];
 
-    if (i == CC_DELETE && chlUi->chl.armed)
+    buf[0] = '\0';
+    if (i >= _ui_chlContactFields(chlUi->chl.contact, fields))
+        return;
+    if (fields[i] == CC_DELETE && chlUi->chl.armed)
         sniprintf(buf, max_len, "Green again: delete");
-    else if (i < CC_NUM)
-        sniprintf(buf, max_len, "%s", names[i]);
+    else
+        sniprintf(buf, max_len, "%s", names[fields[i]]);
 }
 
 static void _ui_chlContactRowValue(char *buf, size_t max_len, uint16_t i)
 {
     uint32_t key;
     const char *name;
+    uint8_t fields[CC_NUM];
 
     buf[0] = '\0';
-    if (!che_contact(chlUi->chl.contact, &key, &name))
+    if (i >= _ui_chlContactFields(chlUi->chl.contact, fields)
+        || !che_contact(chlUi->chl.contact, &key, &name))
         return;
+    i = fields[i];
     if (i == CC_NAME) {
         /* The label stays: a long name is cut to leave room for it */
         if (strlen(name) > 17)
@@ -2721,6 +2807,10 @@ static void _ui_chlContactRowValue(char *buf, size_t max_len, uint16_t i)
             sniprintf(buf, max_len, "%s_", chlUi->chl.digits);
         else
             _ui_chlContactId(buf, max_len, key);
+    } else if (i == CC_TYPE) {
+        sniprintf(buf, max_len, "%s",
+                  (che_contactKind(chlUi->chl.contact) == CHE_CT_ISSI)
+                      ? "Radio (ISSI)" : "Group (GSSI)");
     }
 }
 
@@ -3066,22 +3156,31 @@ void _ui_drawChlist(ui_state_t *ui_state)
                         (uint16_t)(che_zoneCount() + 1 + CHT_NUM), false,
                         _ui_chlZoneName, _ui_chlZoneValue);
             break;
-        case CHL_CONTACTS:
+        case CHL_KINDS: {
+            uint8_t kinds[CHE_CT_NUM];
+            uint8_t n = _ui_chlKindList(kinds);
             _ui_chlStatusTitle(ui_state, che_dirty() ? "Edit contacts *"
                                                      : "Edit contacts");
-            _ui_chlRows(ui_state->chl.contact,
-                        (uint16_t)(che_contactCount() + 1 + CHT_NUM), false,
-                        _ui_chlContactName, _ui_chlContactValue);
+            _ui_chlRows(ui_state->chl.ctop, (uint16_t)(n + CHT_NUM), false,
+                        _ui_chlKindRowName, _ui_chlKindRowValue);
             break;
+        }
+        case CHL_CONTACTS: {
+            uint8_t kind = ui_state->chl.ckind;
+            size_t n = che_contactKindCount(kind);
+            _ui_chlStatusTitle(ui_state, _ui_chlKindName(kind));
+            _ui_chlRows(ui_state->chl.cpos,
+                        (uint16_t)(n + (_ui_chlKindAdds(kind) ? 1 : 0)),
+                        false, _ui_chlContactName, _ui_chlContactValue);
+            break;
+        }
         case CHL_CONTACT: {
-            uint32_t key = 0;
-            uint16_t rows = CC_NUM;
+            uint8_t fields[CC_NUM];
+            uint16_t rows = _ui_chlContactFields(ui_state->chl.contact,
+                                                 fields);
             uint16_t sel = ui_state->chl.row;
 
-            if (che_contact(ui_state->chl.contact, &key, NULL)
-                && !che_contactIsDmr(key))
-                rows = CC_DELETE;
-            if (sel >= rows)
+            if (rows > 0 && sel >= rows)
                 sel = (uint16_t)(rows - 1);
             if (ui_state->chl.status == NULL && ui_state->chl.typing != 0)
                 gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
@@ -3488,6 +3587,12 @@ static const uint8_t channelModes[] = { OPMODE_FM, OPMODE_DMR, OPMODE_M17,
 #ifdef CONFIG_P25_RX
                                         OPMODE_P25,
 #endif
+#ifdef CONFIG_DSTAR
+                                        OPMODE_DSTAR,
+#endif
+#ifdef CONFIG_YSF
+                                        OPMODE_YSF,
+#endif
 #ifdef CONFIG_DPMR
                                         OPMODE_DPMR,
 #endif
@@ -3498,6 +3603,12 @@ static const char *channelModeNames[] = { "Analog", "DMR", "M17", "TETRA",
 #endif
 #ifdef CONFIG_P25_RX
                                           "P25",
+#endif
+#ifdef CONFIG_DSTAR
+                                          "D-STAR",
+#endif
+#ifdef CONFIG_YSF
+                                          "YSF",
 #endif
 #ifdef CONFIG_DPMR
                                           "dPMR",
