@@ -10,7 +10,6 @@
 #if defined(CONFIG_TETRA_CALLREC) && defined(CONFIG_TETRA_SPEECH)
 
 #include <pthread.h>
-#include <stdlib.h>
 #include <string.h>
 #include <openacelp.h>
 #include "codec2.h"
@@ -52,6 +51,8 @@ static uint8_t
     frames[2][CALLREC_MAX_FRAMES * CALLSTORE_FRAME_BYTES] CALLREC_MEMORY;
 
 static uint64_t playerStack[PLAYER_STACK / 8] CALLREC_MEMORY;
+/* Not from the heap: the TETRA speech needs what is left of it */
+static uint64_t writerStack[WRITER_STACK / 8] CALLREC_MEMORY;
 
 /* The other modes (under mutex) */
 static struct replayTag tagNow; /* Who is talking */
@@ -499,28 +500,6 @@ static void *writeCalls(void *arg)
     return NULL;
 }
 
-/** Start a thread with a stack of its own */
-static bool spawn(pthread_t *t, size_t size, void *(*fn)(void *))
-{
-    pthread_attr_t attr;
-
-    pthread_attr_init(&attr);
-#ifdef __ZEPHYR__
-    void *stack = malloc(size);
-    if (stack == NULL)
-        return false;
-    pthread_attr_setstack(&attr, stack, size);
-#else
-    pthread_attr_setstacksize(&attr, size);
-#endif
-    bool ok = pthread_create(t, &attr, fn, NULL) == 0;
-#ifdef __ZEPHYR__
-    if (!ok)
-        free(stack);
-#endif
-    return ok;
-}
-
 /** Start a thread on a stack given */
 static bool spawnOn(pthread_t *t, void *stack, size_t size, void *(*fn)(void *))
 {
@@ -540,7 +519,8 @@ void tetraCallRec_enable(uint8_t mode)
 {
     bool on = mode != CALLREC_OFF && mode < CALLREC_MODES;
     if (on && !writerUp)
-        writerUp = spawn(&writer, WRITER_STACK, writeCalls);
+        writerUp = spawnOn(&writer, writerStack, sizeof(writerStack),
+                           writeCalls);
     saveMode = on ? mode : CALLREC_OFF;
     enabled = on && writerUp;
 }
@@ -548,7 +528,8 @@ void tetraCallRec_enable(uint8_t mode)
 void callRec_saveModes(uint8_t modes)
 {
     if (modes != 0 && !writerUp)
-        writerUp = spawn(&writer, WRITER_STACK, writeCalls);
+        writerUp = spawnOn(&writer, writerStack, sizeof(writerStack),
+                           writeCalls);
     saveModes = writerUp ? modes : 0;
 }
 

@@ -55,6 +55,10 @@ static struct replayStatus status;
 
 static pthread_t thread;
 static volatile bool threadUp;
+#ifdef __ZEPHYR__
+/* Not from the heap: the TETRA speech needs what is left of it */
+static uint64_t playerStack[THREAD_STACK / 8] REPLAY_MEMORY;
+#endif
 static stream_sample_t buf[2 * HALF];
 
 /** Start of a transmission, 1 the last, in samples; false if not kept */
@@ -213,18 +217,11 @@ static void startThread(void)
         return;
     pthread_attr_init(&attr);
 #ifdef __ZEPHYR__
-    void *stack = malloc(THREAD_STACK);
-    if (stack == NULL)
-        return;
-    pthread_attr_setstack(&attr, stack, THREAD_STACK);
+    pthread_attr_setstack(&attr, playerStack, sizeof(playerStack));
 #else
     pthread_attr_setstacksize(&attr, THREAD_STACK);
 #endif
     threadUp = pthread_create(&thread, &attr, player, NULL) == 0;
-#ifdef __ZEPHYR__
-    if (!threadUp)
-        free(stack);
-#endif
 }
 
 void replay_play(void)

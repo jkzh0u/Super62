@@ -100,6 +100,7 @@ extern "C" {
 /* TETRA calls saved on the radio (Menu > Saved calls, CONFIG_TETRA_CALLREC
  * set by the build with the speech decoder): recorded in PSRAM */
 #define CONFIG_TETRA_CALLREC_SECTION ".psram_section"
+#define CONFIG_TETRA_SPEECH_SECTION ".psram_section"
 
 /*
  * The UI thread's stack and the calls list in PSRAM: the heap in RAM (about

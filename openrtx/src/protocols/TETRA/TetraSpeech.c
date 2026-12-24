@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+#include "hwconfig.h"
 #include "protocols/TETRA/TetraSpeech.h"
 
 #ifdef CONFIG_TETRA_SPEECH
@@ -23,6 +24,12 @@
 #include "protocols/TETRA/TetraCallRec.h"
 #include "protocols/TETRA/TetraIds.h"
 #include "protocols/TETRA/TetraStatus.h"
+#ifdef CONFIG_TETRA_LOG
+#include "protocols/TETRA/TetraLog.h"
+#endif
+#ifdef __ZEPHYR__
+#include <malloc.h>
+#endif
 
 #define QUEUE_FRAMES 16     /* 480 ms */
 #define PREBUFFER_FRAMES 5  /* 150 ms: frame 18 leaves a 113 ms gap */
@@ -61,6 +68,20 @@ static stream_sample_t pcm[2 * OA_FRAME_SAMPLES];
 
 static pthread_t thread;
 static pthread_attr_t attr;
+#ifdef __ZEPHYR__
+/*
+ * The playback thread's stack: from the heap (SRAM, faster), else this one.
+ * With the heap short, malloc() failed and the thread was not started: calls
+ * decoded and shown without a sound (0.8.4 beta).
+ */
+#ifdef CONFIG_TETRA_SPEECH_SECTION
+static uint64_t spareStack[THREAD_STACK / 8]
+    __attribute__((section(CONFIG_TETRA_SPEECH_SECTION)));
+#else
+static uint64_t spareStack[THREAD_STACK / 8];
+#endif
+static void *heapStack;
+#endif
 static volatile bool running;
 static volatile bool stopRequest;
 static volatile uint8_t alertFrames; /* Alert frames left to play */
@@ -253,17 +274,26 @@ void tetraSpeech_start(void)
 
     pthread_attr_init(&attr);
 #ifdef __ZEPHYR__
-    void *stack = malloc(THREAD_STACK);
-    if (stack == NULL)
-        return;
-    pthread_attr_setstack(&attr, stack, THREAD_STACK);
+    heapStack = malloc(THREAD_STACK);
+    pthread_attr_setstack(&attr, heapStack != NULL ? heapStack : spareStack,
+                          THREAD_STACK);
 #else
     pthread_attr_setstacksize(&attr, THREAD_STACK);
 #endif
     running = pthread_create(&thread, &attr, playback, NULL) == 0;
 #ifdef __ZEPHYR__
-    if (!running)
-        free(stack);
+#ifdef CONFIG_TETRA_LOG
+    /* From the rtx thread, as the rest of the log */
+    struct mallinfo mi = mallinfo();
+    tetraLog_printf(getTick(), "speech: %s, stack %s, heap %u used %u free",
+                    running ? "started" : "NOT STARTED",
+                    heapStack != NULL ? "in the heap" : "spare",
+                    (unsigned)mi.uordblks, (unsigned)mi.fordblks);
+#endif
+    if (!running) {
+        free(heapStack);
+        heapStack = NULL;
+    }
 #endif
 }
 
@@ -276,10 +306,8 @@ void tetraSpeech_stop(void)
     pthread_join(thread, NULL);
     running = false;
 #ifdef __ZEPHYR__
-    void *stack;
-    size_t size;
-    pthread_attr_getstack(&attr, &stack, &size);
-    free(stack);
+    free(heapStack);
+    heapStack = NULL;
 #endif
 }
 
