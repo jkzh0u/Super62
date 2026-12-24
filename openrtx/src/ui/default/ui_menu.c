@@ -25,6 +25,9 @@
 #ifdef CONFIG_NXDN_TX
 #include "protocols/NXDN/NxdnTx.h"
 #endif
+#ifdef CONFIG_DPMR_TX
+#include "protocols/DPMR/DpmrTx.h"
+#endif
 #ifdef CONFIG_P25_TX
 #include "protocols/P25/P25Tx.h"
 #endif
@@ -506,7 +509,8 @@ static const char *const p2Names[P2_KEYS] = { "Replay", "Monitor", "Reverse",
                                               "Nothing", "Torch", "TG hold",
                                               "DW A/B", "Step size",
                                               "Zones", "Keep freq",
-                                              "Chan/VFO", "TETRA finder" };
+                                              "Chan/VFO", "TETRA finder",
+                                              "Tone scan" };
 
 /** A step of the frequency, in kHz */
 static void _ui_stepName(char *buf, uint8_t max_len, uint32_t st)
@@ -1218,6 +1222,129 @@ void _ui_drawTonePick(ui_state_t *ui_state)
     }
 }
 
+#ifdef CONFIG_FAST_COPY
+/*
+ * Tone scan: the frequency and signal, then what it is doing or found, and
+ * once green asks for it, what to set.
+ */
+void _ui_drawToneScan(ui_state_t *ui_state)
+{
+    static const color_t muted = { 150, 150, 150, 255 };
+    static const color_t busy = { 255, 191, 0, 255 };
+    static const color_t good = { 60, 230, 90, 255 };
+    static const char *const sets[] = { "TX and RX", "TX only", "RX only" };
+    const struct toneScanResult *r = &ui_state->tone_scan_res;
+    const uint16_t pad = layout.horizontal_pad;
+    const uint16_t width = CONFIG_SCREEN_WIDTH - 2 * pad;
+    point_t p = { pad, (uint16_t)(layout.line1_pos.y + 2) };
+    point_t hint = { pad, (uint16_t)(CONFIG_SCREEN_HEIGHT - 3) };
+    char tone[24], more[32];
+
+    gfx_clearScreen();
+    gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
+              color_white, "Tone scan");
+
+    if (ui_state->tone_scan_why != NULL) {
+        gfx_print(p, FONT_SIZE_8PT, TEXT_ALIGN_LEFT, color_white, "%s",
+                  ui_state->tone_scan_why);
+        gfx_print(hint, FONT_SIZE_6PT, TEXT_ALIGN_LEFT, muted, "Red: back");
+        return;
+    }
+
+    /* What was found, in words */
+    more[0] = '\0';
+    if (r->phase == TONE_SCAN_CTCSS) {
+        uint16_t t = ctcss_tone[r->index % CTCSS_FREQ_NUM];
+        sniprintf(tone, sizeof(tone), "CTCSS %u.%u", t / 10, t % 10);
+        sniprintf(more, sizeof(more), "Measured %u.%u Hz", r->tone / 10,
+                  r->tone % 10);
+    } else if (r->phase == TONE_SCAN_DCS) {
+        uint16_t code = dcs_code[r->index % DCS_CODE_NUM];
+        int alias = toneScan_dcsAlias(code);
+        sniprintf(tone, sizeof(tone), "DCS %03o N", code);
+        if (alias >= 0)
+            sniprintf(more, sizeof(more), "Same as DCS %03o I",
+                      (unsigned)alias);
+    } else if (r->phase == TONE_SCAN_ODD) {
+        sniprintf(tone, sizeof(tone), "%u.%u Hz", r->tone / 10,
+                  r->tone % 10);
+    }
+
+    if (ui_state->tone_scan_choose) {
+        gfx_print(p, FONT_SIZE_8PT, TEXT_ALIGN_LEFT, good, "%s", tone);
+        point_t row = { layout.line1_pos.x,
+                        (uint16_t)(p.y + layout.menu_h + 4) };
+        for (uint8_t i = 0; i < 3; i++)
+            _ui_tonePickRow(&row, i == ui_state->tone_scan_sel, sets[i], "",
+                            muted);
+        gfx_print(hint, FONT_SIZE_6PT, TEXT_ALIGN_LEFT, muted,
+                  "Green: set it  Red: back");
+        return;
+    }
+
+    uint32_t hz = ui_state->tone_scan_hz;
+    gfx_print(p, FONT_SIZE_8PT, TEXT_ALIGN_LEFT, color_white, "%lu.%05lu",
+              (unsigned long)(hz / 1000000),
+              (unsigned long)(hz % 1000000 / 10));
+    if (r->phase != TONE_SCAN_NO_SIGNAL && r->rssi > -127)
+        gfx_print(p, FONT_SIZE_8PT, TEXT_ALIGN_RIGHT, muted, "%d dBm",
+                  (int)r->rssi);
+    p.y += 28;
+
+    const char *keys = "Red: stop";
+    switch (r->phase) {
+        case TONE_SCAN_WAITING:
+            gfx_print(p, FONT_SIZE_8PT, TEXT_ALIGN_LEFT, muted,
+                      "Waiting for a signal");
+            break;
+        case TONE_SCAN_LISTENING: {
+            gfx_print(p, FONT_SIZE_10PT, TEXT_ALIGN_LEFT, busy, "Listening");
+            p.y += 8;
+            gfx_drawRect(p, width, 7, muted, false);
+            uint16_t fill = (uint16_t)((width - 2) * r->percent / 100);
+            if (fill != 0) {
+                point_t f = { (uint16_t)(p.x + 1), (uint16_t)(p.y + 1) };
+                gfx_drawRect(f, fill, 5, busy, true);
+            }
+            break;
+        }
+        case TONE_SCAN_CTCSS:
+        case TONE_SCAN_DCS:
+            /* As large as fits on the line */
+            gfx_print(p,
+                      (gfx_getTextWidth(FONT_SIZE_16PT, tone) <= width) ?
+                          FONT_SIZE_16PT :
+                          FONT_SIZE_12PT,
+                      TEXT_ALIGN_LEFT, good, "%s", tone);
+            p.y += 18;
+            gfx_print(p, FONT_SIZE_6PT, TEXT_ALIGN_LEFT, muted, "%s", more);
+            keys = "Green: use it  Red: leave";
+            break;
+        case TONE_SCAN_ODD:
+            gfx_print(p, FONT_SIZE_16PT, TEXT_ALIGN_LEFT, busy, "%s", tone);
+            p.y += 18;
+            gfx_print(p, FONT_SIZE_6PT, TEXT_ALIGN_LEFT, muted,
+                      "Not a standard tone");
+            keys = "Green: again  Red: leave";
+            break;
+        case TONE_SCAN_NO_TONE:
+            gfx_print(p, FONT_SIZE_16PT, TEXT_ALIGN_LEFT, color_white,
+                      "No tone");
+            p.y += 18;
+            gfx_print(p, FONT_SIZE_6PT, TEXT_ALIGN_LEFT, muted,
+                      "Carrier squelch");
+            keys = "Green: again  Red: leave";
+            break;
+        default:
+            gfx_print(p, FONT_SIZE_10PT, TEXT_ALIGN_LEFT, color_white,
+                      "No signal heard");
+            keys = "Green: again  Red: leave";
+            break;
+    }
+    gfx_print(hint, FONT_SIZE_6PT, TEXT_ALIGN_LEFT, muted, "%s", keys);
+}
+#endif
+
 #ifdef CONFIG_SELFTEST
 /*
  * Self test (Menu > Self test): parts, live figures, keys and registers,
@@ -1513,6 +1640,12 @@ int _ui_getFMValueName(char* buf, uint8_t max_len, uint8_t index)
             break;
 #endif
 
+#ifdef CONFIG_FAST_COPY
+        case FM_TONE_SCAN:
+            sniprintf(buf, max_len, ">");
+            break;
+#endif
+
         case FM_TX_TONE:
         case FM_RX_TONE: {
             // Off unless tone mode sends (TX) or waits for (RX) a tone
@@ -1658,6 +1791,8 @@ static const char *_ui_memModeName(uint8_t mode)
             return "NXDN";
         case OPMODE_P25:
             return "P25";
+        case OPMODE_DPMR:
+            return "dPMR";
         default:
             return "?";
     }
@@ -1676,6 +1811,9 @@ uint8_t _ui_memFormRows(const channel_t *ch, uint8_t *out)
     uint8_t mode = ch->mode;
     bool tx = (mode == OPMODE_FM) || (mode == OPMODE_DMR)
            || (mode == OPMODE_NXDN) || (mode == OPMODE_M17);
+#ifdef CONFIG_DPMR_TX
+    tx = tx || (mode == OPMODE_DPMR);
+#endif
 
     out[n++] = MF_NAME;
     out[n++] = MF_MODE;
@@ -1690,13 +1828,21 @@ uint8_t _ui_memFormRows(const channel_t *ch, uint8_t *out)
         out[n++] = MF_RX_TONE;
         out[n++] = MF_TX_TONE;
     }
+    if (mode == OPMODE_NXDN)
+        out[n++] = MF_RATE;
     if ((mode == OPMODE_DMR) || (mode == OPMODE_NXDN)) {
         out[n++] = MF_RX_CODE;
         out[n++] = MF_TX_CODE;
         out[n++] = MF_TX_TG;
     }
-    if (mode == OPMODE_M17)
+    if ((mode == OPMODE_M17) || (mode == OPMODE_DPMR))
         out[n++] = MF_RX_CODE;
+#ifdef CONFIG_DPMR_TX
+    if (mode == OPMODE_DPMR) {
+        out[n++] = MF_TX_CODE;
+        out[n++] = MF_TX_TG;
+    }
+#endif
     if (tx)
         out[n++] = MF_RX_ONLY;
     out[n++] = MF_SAVE;
@@ -1793,13 +1939,19 @@ static int _ui_getMemFormName(char *buf, uint8_t max_len, uint8_t index)
         case MF_RX_CODE:
             name = (mode == OPMODE_DMR)  ? "Colour code"
                  : (mode == OPMODE_NXDN) ? "RAN"
+                 : (mode == OPMODE_DPMR) ? "Channel code"
                                          : "CAN";
             break;
         case MF_TX_CODE:
-            name = (mode == OPMODE_DMR) ? "TX colour code" : "TX RAN";
+            name = (mode == OPMODE_DMR)  ? "TX colour code"
+                 : (mode == OPMODE_DPMR) ? "TX code"
+                                         : "TX RAN";
             break;
         case MF_TX_TG:
-            name = "TX talkgroup";
+            name = (mode == OPMODE_DPMR) ? "Called ID" : "TX talkgroup";
+            break;
+        case MF_RATE:
+            name = "Rate";
             break;
         case MF_RX_ONLY:
             name = "RX only";
@@ -1876,22 +2028,37 @@ static int _ui_getMemFormValue(char *buf, uint8_t max_len, uint8_t index)
                 _ui_toneName(buf, max_len, ch->fm.txTone, ch->txDcs,
                              ch->txDcsInv);
             break;
-        case MF_RX_CODE:
-            if (c->rx == 0)
+        case MF_RX_CODE: {
+            uint8_t rx = (ch->mode == OPMODE_NXDN)
+                       ? (uint8_t)(c->rx & ~MEMCH_NXDN96) : c->rx;
+            if (rx == 0)
                 sniprintf(buf, max_len, "%s",
                           (ch->mode == OPMODE_M17) ? "Keep" : "Any");
             else
-                sniprintf(buf, max_len, "%u", c->rx - 1);
+                sniprintf(buf, max_len, "%u", rx - 1);
+            break;
+        }
+        case MF_RATE:
+            sniprintf(buf, max_len, "%s",
+                      (c->rx & MEMCH_NXDN96) ? "NXDN96" : "NXDN48");
             break;
         case MF_TX_CODE:
             if (c->tx == 0)
-                sniprintf(buf, max_len, "Default");
+                sniprintf(buf, max_len, "%s",
+                          (ch->mode == OPMODE_DPMR) ? "Auto" : "Default");
             else
                 sniprintf(buf, max_len, "%u", c->tx - 1);
             break;
         case MF_TX_TG:
             if (c->txTg == 0)
                 sniprintf(buf, max_len, "Default");
+#ifdef CONFIG_DPMR_TX
+            else if (ch->mode == OPMODE_DPMR) {
+                char id[DPMR_ID_TEXT];
+                dpmr_idText(c->txTg, id);
+                sniprintf(buf, max_len, "%s", id);
+            }
+#endif
             else
                 sniprintf(buf, max_len, "%lu", (unsigned long)c->txTg);
             break;
@@ -2007,6 +2174,8 @@ static const char *_ui_chlModeName(uint8_t mode)
             return "D-STAR";
         case OPMODE_YSF:
             return "YSF";
+        case OPMODE_DPMR:
+            return "dPMR";
         default:
             return "?";
     }
@@ -2071,6 +2240,8 @@ int _ui_chlKeyProto(uint8_t mode)
             return 2;
         case OPMODE_TETRA:
             return 3;
+        case OPMODE_DPMR:
+            return 4;
         default:
             return -1;
     }
@@ -2081,7 +2252,11 @@ static bool _ui_chlTransmits(uint8_t mode)
 {
     return (mode == OPMODE_FM) || (mode == OPMODE_DMR)
         || (mode == OPMODE_NXDN) || (mode == OPMODE_P25)
-        || (mode == OPMODE_DSTAR) || (mode == OPMODE_YSF);
+        || (mode == OPMODE_DSTAR) || (mode == OPMODE_YSF)
+#ifdef CONFIG_DPMR_TX
+        || (mode == OPMODE_DPMR)
+#endif
+        ;
 }
 
 uint8_t _ui_chlFormRows(size_t channel, uint8_t *out)
@@ -2110,12 +2285,18 @@ uint8_t _ui_chlFormRows(size_t channel, uint8_t *out)
                 out[n++] = CF_TS;
             break;
         case OPMODE_NXDN:
+            out[n++] = CF_RATE;
             out[n++] = CF_ROLE;
             break;
         case OPMODE_P25:
             out[n++] = CF_NAC;
             out[n++] = CF_TG;
             out[n++] = CF_ID;
+            break;
+        case OPMODE_DPMR:
+            out[n++] = CF_CC;
+            if (tx)
+                out[n++] = CF_TG;
             break;
         default:
             break;
@@ -2125,8 +2306,9 @@ uint8_t _ui_chlFormRows(size_t channel, uint8_t *out)
         struct cheKey k;
         out[n++] = CF_KEYTYPE;
         if (che_key(channel, (uint8_t)proto, &k)) {
-            /* Basic Privacy (both) and TEA send no key ID */
-            if (k.alg != 2 && k.alg != 8 && (k.alg < 4 || k.alg > 6))
+            /* Basic Privacy (both), TEA and dPMR send no key ID */
+            if (k.alg != 2 && k.alg != 8 && (k.alg < 4 || k.alg > 6)
+                && c->mode != OPMODE_DPMR)
                 out[n++] = CF_KEYID;
             out[n++] = CF_KEY;
         }
@@ -2168,6 +2350,10 @@ static bool _ui_chlModeBuilt(uint8_t mode)
         case OPMODE_YSF:
             return true;
 #endif
+#ifdef CONFIG_DPMR
+        case OPMODE_DPMR:
+            return true;
+#endif
 #ifdef CONFIG_M17
         case OPMODE_M17:
             return true;
@@ -2191,7 +2377,7 @@ uint8_t _ui_chlModeList(uint8_t *out)
 {
     static const uint8_t all[CHL_MODES_MAX] = {
         OPMODE_FM, OPMODE_DMR, OPMODE_TETRA, OPMODE_NXDN, OPMODE_P25,
-        OPMODE_DSTAR, OPMODE_YSF, OPMODE_M17
+        OPMODE_DSTAR, OPMODE_YSF, OPMODE_DPMR, OPMODE_M17
     };
     uint8_t n = 0;
 
@@ -2571,7 +2757,7 @@ static void _ui_chlFormName(char *buf, size_t max_len, uint16_t i)
             s = "TX tone";
             break;
         case CF_CC:
-            s = "Colour code";
+            s = (c->mode == OPMODE_DPMR) ? "Channel code" : "Colour code";
             break;
         case CF_TS:
             s = "TX timeslot";
@@ -2583,10 +2769,13 @@ static void _ui_chlFormName(char *buf, size_t max_len, uint16_t i)
             s = "NAC";
             break;
         case CF_TG:
-            s = "TX talkgroup";
+            s = (c->mode == OPMODE_DPMR) ? "Called ID" : "TX talkgroup";
             break;
         case CF_ID:
             s = "TX radio ID";
+            break;
+        case CF_RATE:
+            s = "Rate";
             break;
         case CF_ROLE:
             s = "Role";
@@ -2669,7 +2858,9 @@ static void _ui_chlFormValue(char *buf, size_t max_len, uint16_t i)
                              c->toneFlags & CHLIST_TX_DCS_INV);
             break;
         case CF_CC:
-            if (CHLIST_DMR_CC(c->rxTone) == 0)
+            if (c->mode == OPMODE_DPMR && c->rxTone != 0)
+                sniprintf(buf, max_len, "%u", (c->rxTone & 0x7f) - 1);
+            else if (CHLIST_DMR_CC(c->rxTone) == 0)
                 sniprintf(buf, max_len, "Settings");
             else
                 sniprintf(buf, max_len, "%u", CHLIST_DMR_CC(c->rxTone) - 1);
@@ -2705,6 +2896,15 @@ static void _ui_chlFormValue(char *buf, size_t max_len, uint16_t i)
                 sniprintf(buf, max_len, "%03X", che_nac(c));
             break;
         case CF_TG: {
+#ifdef CONFIG_DPMR_TX
+            if (c->mode == OPMODE_DPMR) {
+                uint32_t to = chlist_dpmrCalled(c->toneFlags, c->spare);
+                char id[DPMR_ID_TEXT] = "";
+                dpmr_idText(to, id);
+                sniprintf(buf, max_len, "%s", (to == 0) ? "Settings" : id);
+                break;
+            }
+#endif
             unsigned tg = c->rxTone | (c->txTone << 8);
             if (tg == 0)
                 sniprintf(buf, max_len, "Settings");
@@ -2720,6 +2920,10 @@ static void _ui_chlFormValue(char *buf, size_t max_len, uint16_t i)
                 sniprintf(buf, max_len, "%lu", id);
             break;
         }
+        case CF_RATE:
+            sniprintf(buf, max_len, "%s",
+                      (c->flags & CHLIST_NXDN96) ? "NXDN96" : "NXDN48");
+            break;
         case CF_ROLE:
             sniprintf(buf, max_len, "%s",
                       (c->flags & CHLIST_CONTROL) ? "Control"
@@ -2737,7 +2941,7 @@ static void _ui_chlFormValue(char *buf, size_t max_len, uint16_t i)
                 _ui_chlKeyText(buf, max_len, &k);
             break;
         case CF_RX_ONLY:
-            sniprintf(buf, max_len, "%s", (c->flags & CHLIST_RX_ONLY)
+            sniprintf(buf, max_len, "%s", chlist_rxOnly(c->mode, c->flags)
                                               ? "Yes" : "No");
             break;
         case CF_ZONES:
@@ -3284,6 +3488,9 @@ static const uint8_t channelModes[] = { OPMODE_FM, OPMODE_DMR, OPMODE_M17,
 #ifdef CONFIG_P25_RX
                                         OPMODE_P25,
 #endif
+#ifdef CONFIG_DPMR
+                                        OPMODE_DPMR,
+#endif
                                       };
 static const char *channelModeNames[] = { "Analog", "DMR", "M17", "TETRA",
 #ifdef CONFIG_NXDN_RX
@@ -3291,6 +3498,9 @@ static const char *channelModeNames[] = { "Analog", "DMR", "M17", "TETRA",
 #endif
 #ifdef CONFIG_P25_RX
                                           "P25",
+#endif
+#ifdef CONFIG_DPMR
+                                          "dPMR",
 #endif
                                         };
 #define CHANNEL_MODES (sizeof(channelModes) / sizeof(channelModes[0]))
@@ -4207,15 +4417,23 @@ static int _ui_getFinderEntryName(char *buf, uint8_t max_len, uint8_t index)
                                           ? "Finding cell"
                                           : "Find nearby cell");
             return 0;
+        case TF_RANGE:
+            sniprintf(buf, max_len, "%s", (hunting && ts->huntRange)
+                                          ? "Scanning range" : "Scan range");
+            return 0;
+        case TF_FROM:
+            sniprintf(buf, max_len, "  From");
+            return 0;
+        case TF_TO:
+            sniprintf(buf, max_len, "  To");
+            return 0;
         case TF_ALL:
-            sniprintf(buf, max_len, "%s", (hunting && ts->huntAny)
-                                          ? "Scanning" : "Scan all bands");
+            sniprintf(buf, max_len, "%s",
+                      (hunting && ts->huntAny && !ts->huntRange)
+                          ? "Scanning bands" : "Scan all bands");
             return 0;
         case TF_HISTORY:
             sniprintf(buf, max_len, "History");
-            return 0;
-        case TF_SPAN:
-            sniprintf(buf, max_len, "Find span");
             return 0;
         case TF_AUTO:
             sniprintf(buf, max_len, "Auto find");
@@ -4225,14 +4443,93 @@ static int _ui_getFinderEntryName(char *buf, uint8_t max_len, uint8_t index)
     }
 }
 
+/** "422.68750" */
+static void _ui_huntMhz(char *buf, size_t len, uint32_t hz)
+{
+    snprintf(buf, len, "%lu.%05lu", (unsigned long)(hz / 1000000),
+             (unsigned long)(hz % 1000000 / 10));
+}
+
+/** "412.0", "422.6875": MHz with the decimals it has, one at least */
+static void _ui_huntShortMhz(char *buf, size_t len, uint32_t hz)
+{
+    _ui_huntMhz(buf, len, hz);
+    size_t n = strlen(buf);
+    while (n > 2 && buf[n - 1] == '0' && buf[n - 2] != '.')
+        buf[--n] = '\0';
+}
+
+/** "45 s", "2.5 min" */
+static void _ui_huntTime(char *buf, size_t len, unsigned s)
+{
+    if (s < 100)
+        snprintf(buf, len, "%u s", s);
+    else
+        snprintf(buf, len, "%u.%u min", s / 60, s % 60 / 6);
+}
+
+/** What a hunt of a width takes: "6 s-2.3 min", "1.8-4.0 min" */
+static void _ui_huntTakes(char *buf, size_t len, uint32_t width)
+{
+    unsigned least, most;
+    char a[24], b[24];
+    tetraHunt_estimate(width, &least, &most);
+    _ui_huntTime(a, sizeof(a), least);
+    _ui_huntTime(b, sizeof(b), most);
+    /* The unit once, when it is the same */
+    char *unit = strchr(a, ' ');
+    if (unit != NULL && strstr(b, unit) != NULL)
+        *unit = '\0';
+    snprintf(buf, len, "%s-%s", a, b);
+}
+
+/**
+ * The finder's line for the range: what it hunts and how long that takes.
+ *
+ * @return false if it can't be hunted.
+ */
+static bool _ui_finderRange(char *buf, size_t len, bool limits)
+{
+    static const uint32_t spans[] = { TETRA_HUNT_SPAN_5, TETRA_HUNT_SPAN_2,
+                                      TETRA_HUNT_SPAN_10 };
+    uint8_t v = last_state.settings.tetraHuntSpan;
+    uint32_t span = spans[v < 3 ? v : 0];
+    uint32_t from = last_state.settings.tetraHuntLo;
+    uint32_t to = last_state.settings.tetraHuntHi;
+    uint32_t lo, hi;
+    char takes[28];
+
+    /* Not set: around the frequency T mode is on */
+    if (from == 0 && to == 0) {
+        snprintf(buf, len, "Any network, %s", _ui_finderSpan());
+        return true;
+    }
+    if (!tetraHunt_range(from, to, 0, span, &lo, &hi)) {
+        snprintf(buf, len, "Too narrow, min 0.1 MHz");
+        return false;
+    }
+    if (limits) {
+        char a[12], b[12];
+        _ui_huntShortMhz(a, sizeof(a), lo);
+        _ui_huntShortMhz(b, sizeof(b), hi);
+        snprintf(buf, len, "Scans %s-%s", a, b);
+        return true;
+    }
+    _ui_huntTakes(takes, sizeof(takes), hi - lo);
+    snprintf(buf, len, "Any network, %s", takes);
+    return true;
+}
+
 static int _ui_getFinderValueName(char *buf, uint8_t max_len, uint8_t index)
 {
     const struct tetraStatus *ts = &finderStatus;
     bool hunting = ts->searching && ts->huntPercent <= 100;
     switch (index) {
         case TF_NEARBY:
+        case TF_RANGE:
         case TF_ALL:
-            if (hunting && ts->huntAny == (index == TF_ALL))
+            if (hunting && ts->huntAny == (index != TF_NEARBY)
+                && ts->huntRange == (index == TF_RANGE))
                 sniprintf(buf, max_len, "%u%%", (unsigned)ts->huntPercent);
             else
                 buf[0] = '\0';
@@ -4246,9 +4543,16 @@ static int _ui_getFinderValueName(char *buf, uint8_t max_len, uint8_t index)
                 buf[0] = '\0';
             return 0;
         }
-        case TF_SPAN:
-            sniprintf(buf, max_len, "%s", _ui_finderSpan());
+        case TF_FROM:
+        case TF_TO: {
+            uint32_t hz = (index == TF_FROM) ? last_state.settings.tetraHuntLo
+                                             : last_state.settings.tetraHuntHi;
+            if (hz == 0)
+                sniprintf(buf, max_len, "Auto");
+            else
+                _ui_huntMhz(buf, max_len, hz);
             return 0;
+        }
         case TF_AUTO:
             sniprintf(buf, max_len, "%s",
                       last_state.settings.tetraHuntOff ? currentLanguage->off
@@ -4259,10 +4563,74 @@ static int _ui_getFinderValueName(char *buf, uint8_t max_len, uint8_t index)
     }
 }
 
+/* The finder's rows on screen: the line under them says what the one
+ * selected does */
+#define FINDER_ROWS_SHOWN 5
+
+/** The finder's rows, as _ui_drawMenuListValue() but for the frequencies
+ * (their last digits small, one being typed in an outline) and the last
+ * place, left for the line */
+static void _ui_drawFinderRows(const ui_state_t *ui_state, point_t *pos,
+                               uint16_t rowH)
+{
+    uint8_t sel = ui_state->menu_selected;
+    uint16_t first = _ui_listFirst(sel, FINDER_ROWS_SHOWN, TETRA_FINDER_ROWS);
+
+    for (uint8_t i = 0; i < FINDER_ROWS_SHOWN; i++) {
+        uint8_t row = (uint8_t)(first + i);
+        char name[MAX_ENTRY_LEN] = "", value[MAX_ENTRY_LEN] = "";
+        bool typing = (row == sel) && (ui_state->tf_typing == row)
+                   && (row != 0);
+        color_t color = color_white;
+
+        _ui_getFinderEntryName(name, sizeof(name), row);
+        _ui_getFinderValueName(value, sizeof(value), row);
+        if (row == sel) {
+            point_t box = { 0, (uint16_t)(pos->y - rowH + 3) };
+            if (!typing)
+                color = color_black;
+            gfx_drawRect(box, CONFIG_SCREEN_WIDTH, rowH, color_white, !typing);
+            if (!typing)
+                announceMenuItemIfNeeded(name, value, false);
+        }
+        if (typing) {
+            const char *d = ui_state->tf_digits;
+            if (strlen(d) > 3)
+                snprintf(value, sizeof(value), "%.3s.%s_", d, d + 3);
+            else
+                snprintf(value, sizeof(value), "%s_", d);
+        }
+        size_t n = strlen(value);
+        if (!typing && n >= 9 && value[n - 6] == '.') {
+            /* The two last digits a size smaller, as on the main screens */
+            fontSize_t tail = (fontSize_t)(layout.menu_font - 1);
+            uint16_t w = _ui_menuTextWidth(tail, value + n - 2);
+            gfx_print(*pos, tail, TEXT_ALIGN_RIGHT, color, "%s", value + n - 2);
+            value[n - 2] = '\0';
+            w += _ui_menuTextWidth(layout.menu_font, value) + 1;
+            point_t at = { (uint16_t)(CONFIG_SCREEN_WIDTH
+                                      - layout.horizontal_pad - w), pos->y };
+            gfx_print(at, layout.menu_font, TEXT_ALIGN_LEFT, color, "%s",
+                      value);
+            value[0] = '\0';
+        }
+        _ui_printNameValue(*pos, color, name, value);
+        pos->y += rowH;
+    }
+#ifdef CONFIG_UI_STATUS_BAR
+    if (ui_state->tf_typing != 0)
+        _ui_drawFooter("Set", "Cancel");
+    else
+        _ui_drawFooter("Select", "Back");
+#endif
+}
+
 void _ui_drawTetraFinder(ui_state_t* ui_state)
 {
     static const color_t muted = { 150, 150, 150, 255 };
-    char help[40];
+    static const color_t warn = { 255, 191, 0, 255 };
+    char help[48];
+    bool ok = true;
 
     tetra_getStatus(&finderStatus);
     if (ui_state->menu_selected >= TETRA_FINDER_ROWS)
@@ -4270,8 +4638,11 @@ void _ui_drawTetraFinder(ui_state_t* ui_state)
     gfx_clearScreen();
     gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
               color_white, "TETRA finder");
-    _ui_drawMenuListValue(ui_state, ui_state->menu_selected,
-                          _ui_getFinderEntryName, _ui_getFinderValueName);
+    point_t pos;
+    uint16_t rowH;
+    uint8_t fit;
+    _ui_listRows(&pos, &rowH, &fit);
+    _ui_drawFinderRows(ui_state, &pos, rowH);
 
     /* Under the rows: what the one selected does */
     switch (ui_state->menu_selected) {
@@ -4279,35 +4650,49 @@ void _ui_drawTetraFinder(ui_state_t* ui_state)
             snprintf(help, sizeof(help), "This network, %s",
                      _ui_finderSpan());
             break;
-        case TF_ALL:
-            snprintf(help, sizeof(help), "Any network, every band");
+        case TF_RANGE:
+            ok = _ui_finderRange(help, sizeof(help), false);
             break;
+        case TF_FROM:
+        case TF_TO:
+            if (ui_state->tf_typing != 0 || (last_state.settings.tetraHuntLo == 0
+                && last_state.settings.tetraHuntHi == 0))
+                snprintf(help, sizeof(help), "Type MHz, 0: Auto");
+            else
+                ok = _ui_finderRange(help, sizeof(help), true);
+            break;
+        case TF_ALL: {
+            char takes[28];
+            _ui_huntTakes(takes, sizeof(takes), TETRA_HUNT_BANDS_HZ);
+            snprintf(help, sizeof(help), "Any network, %s", takes);
+            break;
+        }
         case TF_HISTORY:
             snprintf(help, sizeof(help), "Cells found before");
-            break;
-        case TF_SPAN:
-            snprintf(help, sizeof(help), "How far Find nearby looks");
             break;
         default:
             snprintf(help, sizeof(help), "No cell 15 s: finds nearby");
             break;
     }
-    point_t pos;
-    uint16_t rowH;
-    uint8_t fit;
-    _ui_listRows(&pos, &rowH, &fit);
-    if (fit <= TETRA_FINDER_ROWS)
+    /* The hunts need T mode, which can be turned off (Settings > General) */
+    if (settings_modeOff(&last_state.settings, OPMODE_TETRA)
+        && (ui_state->menu_selected == TF_NEARBY
+            || ui_state->menu_selected == TF_RANGE
+            || ui_state->menu_selected == TF_ALL)) {
+        snprintf(help, sizeof(help), "TETRA mode is off");
+        ok = false;
+    }
+    /* Why a hunt did not start, or a limit was not taken */
+    if (ui_state->tf_status != NULL && ui_state->tf_typing == 0) {
+        snprintf(help, sizeof(help), "%s", ui_state->tf_status);
+        ok = false;
+    }
+    if (fit <= FINDER_ROWS_SHOWN)
         return;
     pos.x = layout.horizontal_pad;
-    pos.y = (uint16_t)(pos.y + TETRA_FINDER_ROWS * rowH - 2);
-    gfx_print(pos, FONT_SIZE_6PT, TEXT_ALIGN_LEFT, muted, "%s", help);
-}
-
-/** "422.68750" */
-static void _ui_huntMhz(char *buf, size_t len, uint32_t hz)
-{
-    snprintf(buf, len, "%lu.%05lu", (unsigned long)(hz / 1000000),
-             (unsigned long)(hz % 1000000 / 10));
+    pos.y -= 2;
+    gfx_print(pos, FONT_SIZE_6PT, TEXT_ALIGN_LEFT, ok ? muted : warn, "%s",
+              help);
 }
 
 /*
@@ -4333,7 +4718,8 @@ void _ui_drawTetraHunt(ui_state_t* ui_state)
 
     gfx_clearScreen();
     gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
-              color_white, ts.huntAny ? "Scan all bands" : "Find nearby cell");
+              color_white, ts.huntRange ? "Scan range"
+                         : ts.huntAny ? "Scan all bands" : "Find nearby cell");
 
     if (running) {
         const char *what = "Starting";
@@ -4361,12 +4747,8 @@ void _ui_drawTetraHunt(ui_state_t* ui_state)
         }
         p.y += 15;
         if (h->hi > h->lo) {
-            snprintf(mhz, sizeof(mhz), "%lu.%lu",
-                     (unsigned long)(h->lo / 1000000),
-                     (unsigned long)(h->lo % 1000000 / 100000));
-            snprintf(mhz2, sizeof(mhz2), "%lu.%lu",
-                     (unsigned long)(h->hi / 1000000),
-                     (unsigned long)(h->hi % 1000000 / 100000));
+            _ui_huntShortMhz(mhz, sizeof(mhz), h->lo);
+            _ui_huntShortMhz(mhz2, sizeof(mhz2), h->hi);
             gfx_print(p, FONT_SIZE_6PT, TEXT_ALIGN_LEFT, muted,
                       "%s-%s MHz", mhz, mhz2);
         }
@@ -4383,7 +4765,7 @@ void _ui_drawTetraHunt(ui_state_t* ui_state)
         if (ts.huntAny && ts.nNets != 0) {
             p.y += 17;
             gfx_print(p, FONT_SIZE_6PT, TEXT_ALIGN_LEFT, good,
-                      "%u network%s so far", (unsigned)ts.nNets,
+                      "%u cell%s so far", (unsigned)ts.nNets,
                       ts.nNets == 1 ? "" : "s");
         }
         gfx_print(hint, FONT_SIZE_6PT, TEXT_ALIGN_CENTER, muted,
@@ -4629,6 +5011,10 @@ static int _ui_getNxdnValueName(char *buf, uint8_t max_len, uint8_t index)
     if(index >= settings_nxdn_num) return -1;
     switch(index)
     {
+        case NXDN_RATE:
+            sniprintf(buf, max_len, "%s",
+                      last_state.nxdn96 ? "NXDN96" : "NXDN48");
+            break;
         case NXDN_RAN:
             if(last_state.settings.nxdnRan == 0)
                 sniprintf(buf, max_len, "Any");
@@ -4684,6 +5070,71 @@ void _ui_drawSettingsNxdn(ui_state_t* ui_state)
               color_white, "NXDN");
     _ui_drawMenuListValue(ui_state, ui_state->menu_selected,
                           _ui_getNxdnEntryName, _ui_getNxdnValueName);
+}
+#endif
+
+#ifdef CONFIG_DPMR
+extern const char *settings_dpmr_items[];
+
+static int _ui_getDpmrEntryName(char *buf, uint8_t max_len, uint8_t index)
+{
+    if(index >= settings_dpmr_num) return -1;
+    sniprintf(buf, max_len, "%s", settings_dpmr_items[index]);
+    return 0;
+}
+
+static int _ui_getDpmrValueName(char *buf, uint8_t max_len, uint8_t index)
+{
+    switch(index)
+    {
+        case DPMR_CODE:
+            if(last_state.settings.dpmrCode == 0)
+                sniprintf(buf, max_len, "Any");
+            else
+                sniprintf(buf, max_len, "%u", last_state.settings.dpmrCode - 1);
+            break;
+#ifdef CONFIG_DPMR_TX
+        case DPMR_TX_CODE: {
+            // Auto: the one the standard gives the frequency
+            uint8_t code = dpmrTx_code(last_state.settings.dpmrTxCode,
+                last_state.channel.tx_frequency,
+                dpmrTx_called(last_state.settings.dpmrTxTo));
+            sniprintf(buf, max_len, (last_state.settings.dpmrTxCode == 0) ?
+                          "Auto (%u)" : "%u", code);
+            break;
+        }
+        case DPMR_TX_TO:
+        case DPMR_TX_ID: {
+            char id[DPMR_ID_TEXT];
+            dpmr_idText((index == DPMR_TX_TO) ?
+                            dpmrTx_called(last_state.settings.dpmrTxTo) :
+                            dpmrTx_own(last_state.settings.dpmrTxId), id);
+            sniprintf(buf, max_len, "%s", id);
+            break;
+        }
+        case DPMR_POWER: {
+            uint32_t p = last_state.channel.power;
+            if (p % 1000 == 0)
+                sniprintf(buf, max_len, "%lu W", (unsigned long)(p / 1000));
+            else
+                sniprintf(buf, max_len, "%lu.%lu W", (unsigned long)(p / 1000),
+                          (unsigned long)(p % 1000 / 100));
+            break;
+        }
+#endif
+        default:
+            return -1;
+    }
+    return 0;
+}
+
+void _ui_drawSettingsDpmr(ui_state_t* ui_state)
+{
+    gfx_clearScreen();
+    gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
+              color_white, "dPMR");
+    _ui_drawMenuListValue(ui_state, ui_state->menu_selected,
+                          _ui_getDpmrEntryName, _ui_getDpmrValueName);
 }
 #endif
 
@@ -5048,6 +5499,9 @@ static bool _ui_drawMacroGrid(ui_state_t *ui_state)
 #ifdef CONFIG_NXDN_TX
     tx = tx || (ch->mode == OPMODE_NXDN);
 #endif
+#ifdef CONFIG_DPMR_TX
+    tx = tx || (ch->mode == OPMODE_DPMR);
+#endif
 #ifdef CONFIG_P25_TX
     tx = tx || (ch->mode == OPMODE_P25);
 #endif
@@ -5084,6 +5538,20 @@ static bool _ui_drawMacroGrid(ui_state_t *ui_state)
         else
             sniprintf(rxcc, sizeof(rxcc), "CC%u",
                       last_state.settings.dmrColourCode - 1);
+        val1 = rxcc;
+    }
+#endif
+#ifdef CONFIG_DPMR
+    // dPMR: the channel code received, as DMR's colour code
+    if(ch->mode == OPMODE_DPMR)
+    {
+        cc1  = true;
+        key1 = "rx cc";
+        if(last_state.settings.dpmrCode == 0)
+            sniprintf(rxcc, sizeof(rxcc), "Any");
+        else
+            sniprintf(rxcc, sizeof(rxcc), "CC%u",
+                      last_state.settings.dpmrCode - 1);
         val1 = rxcc;
     }
 #endif
@@ -5145,6 +5613,9 @@ static bool _ui_drawMacroGrid(ui_state_t *ui_state)
 #endif
 #ifdef CONFIG_YSF
         case OPMODE_YSF:   mode = "YSF";   break;
+#endif
+#ifdef CONFIG_DPMR
+        case OPMODE_DPMR:  mode = "dPMR";  break;
 #endif
         default: break;
     }
@@ -5317,6 +5788,11 @@ bool _ui_drawMacroMenu(ui_state_t* ui_state)
             gfx_print(pos_2, layout.top_font, TEXT_ALIGN_CENTER, color_white, "          P25");
             break;
 #endif
+#ifdef CONFIG_DPMR
+        case OPMODE_DPMR:
+            gfx_print(pos_2, layout.top_font, TEXT_ALIGN_CENTER, color_white, "         dPMR");
+            break;
+#endif
 #ifdef CONFIG_M17
         case OPMODE_M17:
             gfx_print(pos_2, layout.top_font, TEXT_ALIGN_CENTER, color_white, "          M17");
@@ -5439,6 +5915,8 @@ static uint8_t _ui_keyMap(struct keyMapLine *l)
         KM("#", "RX timeslot");
         KM("*", "CC filter");
         KM("Long *", "Fast copy");
+    } else if (mode == OPMODE_DPMR) {
+        KM("*", "CC filter");
     } else if (mode == OPMODE_NXDN || mode == OPMODE_P25) {
         KM("# / *", "TG filter");
         if (mode == OPMODE_NXDN)

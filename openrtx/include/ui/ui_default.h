@@ -17,6 +17,7 @@
 #include "core/ui.h"
 #ifdef CONFIG_SCAN
 #include "core/scan_watch.h"
+#include "core/tone_scan.h"
 #endif
 #ifdef CONFIG_MEMCH
 #include "core/memch.h"
@@ -97,11 +98,13 @@ enum uiScreen
     SETTINGS_NXDN,
     SETTINGS_REPEATER,
     SETTINGS_P25,
+    SETTINGS_DPMR,
     SETTINGS_KEYMAP,  /* Custom Keys > Key map: what each key does */
     TETRA_FINDER,     /* Hunt for cells and networks, and those found */
     TETRA_HUNT_VIEW,  /* A hunt: what it is doing, then how it ended */
     TETRA_HISTORY_VIEW, /* The cells the hunts found, newest first */
-    SETTINGS_CHLIST   /* Menu > Channel list: the list edited on the radio */
+    SETTINGS_CHLIST,  /* Menu > Channel list: the list edited on the radio */
+    TONE_SCAN         /* FM: the tone or code a station sends */
 };
 
 /*
@@ -165,6 +168,7 @@ enum menuItems
     M_BCAST,
 #endif
 #ifdef CONFIG_TETRA
+    M_FINDER,
     M_MESSAGES,
     M_ACTIVITY,
 #endif
@@ -212,6 +216,9 @@ enum settingsItems
 #endif
 #ifdef CONFIG_P25_RX
     S_P25,
+#endif
+#ifdef CONFIG_DPMR
+    S_DPMR,
 #endif
     S_ACCESSIBILITY,
     S_RESET2DEFAULTS,
@@ -273,7 +280,7 @@ enum settingsTetraItems
 #endif
     T_SHOW_FREQ,   // The frequency in memory mode too (tetraFreqAlways)
     T_HUNT,        // Hunt for a cell by itself: Auto / Off (tetraHuntOff)
-    T_HUNT_SPAN,   // How far a hunt reaches (tetraHuntSpan)
+    T_HUNT_SPAN,   // How far a hunt nearby reaches (tetraHuntSpan)
     T_CELL_COUNTRY, // Cell line: the country (tetraCellHide bit 0)
     T_CELL_NET,     // Cell line: the network code (bit 1)
     T_CELL_LA,      // Cell line: the location area (bit 2)
@@ -283,9 +290,11 @@ enum settingsTetraItems
 enum tetraFinderRows
 {
     TF_NEARBY = 0, // Find nearby cell: this network, around the frequency
+    TF_RANGE,      // Scan range: any network between the two limits below
+    TF_FROM,       // ... from (settings.tetraHuntLo)
+    TF_TO,         // ... to (settings.tetraHuntHi)
     TF_ALL,        // Scan all bands: every TETRA band, any network
     TF_HISTORY,    // The cells the hunts found (TETRA_HISTORY_VIEW)
-    TF_SPAN,       // How far the nearby hunt reaches
     TF_AUTO,       // Find nearby by itself when no cell is heard
     TETRA_FINDER_ROWS
 };
@@ -347,6 +356,9 @@ enum settingsRadioItems
 #endif
 #ifdef CONFIG_YSF
     R_MODE_YSF,
+#endif
+#ifdef CONFIG_DPMR
+    R_MODE_DPMR,
 #endif
     /* Added with the settings rework */
     R_BOOT_MSG,    // A line under the splash (settings.bootMsg)
@@ -410,11 +422,12 @@ enum memFormRows
     MF_POWER,
     MF_RX_TONE,
     MF_TX_TONE,
-    MF_RX_CODE,   // DMR colour code, NXDN RAN, M17 CAN
+    MF_RX_CODE,   // DMR colour code, NXDN RAN, M17 CAN, dPMR channel code
     MF_TX_CODE,   // The one sent: DMR, NXDN
     MF_TX_TG,     // Talkgroup called: DMR, NXDN
     MF_RX_ONLY,
     MF_SAVE,
+    MF_RATE,      // NXDN: NXDN48 or NXDN96
     MF_NUM
 };
 
@@ -502,10 +515,10 @@ enum chlistRows
     CF_WIDTH,
     CF_RX_TONE,
     CF_TX_TONE,
-    CF_CC,          // DMR colour code
+    CF_CC,          // DMR colour code, dPMR channel code
     CF_TS,          // DMR timeslot sent
     CF_NAC,         // P25 network access code
-    CF_TG,          // P25 talkgroup sent
+    CF_TG,          // P25 talkgroup sent, dPMR ID called
     CF_ID,          // P25 radio ID sent
     CF_ROLE,        // NXDN: normal, control channel, traffic channel
     CF_KEYTYPE,
@@ -514,6 +527,7 @@ enum chlistRows
     CF_RX_ONLY,
     CF_ZONES,       // Opens the zones to tick
     CF_RS,          // DMR timeslot received
+    CF_RATE,        // NXDN: NXDN48 or NXDN96
     CF_NUM
 };
 
@@ -552,7 +566,7 @@ uint8_t _ui_chlFormRows(size_t channel, uint8_t *out);
  * @param out: CHL_MODES_MAX entries, enum opmode.
  * @return how many.
  */
-#define CHL_MODES_MAX 8
+#define CHL_MODES_MAX 9
 uint8_t _ui_chlModeList(uint8_t *out);
 
 /** @return the channels of a mode. */
@@ -581,6 +595,9 @@ enum settingsFMItems
     FM_TONE_MODE,
     FM_TX_TONE,
     FM_RX_TONE,
+#ifdef CONFIG_FAST_COPY
+    FM_TONE_SCAN,
+#endif
 #ifdef CONFIG_DTMF
     FM_TX_HASH,
 #endif
@@ -592,7 +609,8 @@ enum settingsFMItems
 #ifdef CONFIG_NXDN_RX
 enum settingsNxdnItems
 {
-    NXDN_RAN = 0,
+    NXDN_RATE = 0,
+    NXDN_RAN,
     NXDN_FOLLOW,
     NXDN_ENCRYPTED,
 #ifdef CONFIG_NXDN_TX
@@ -603,6 +621,19 @@ enum settingsNxdnItems
 #endif
 #ifdef CONFIG_TETRA_CALLREC
     NXDN_SAVE_CALLS,
+#endif
+};
+#endif
+
+#ifdef CONFIG_DPMR
+enum settingsDpmrItems
+{
+    DPMR_CODE = 0, // Channel code received
+#ifdef CONFIG_DPMR_TX
+    DPMR_TX_CODE,
+    DPMR_TX_TO,
+    DPMR_TX_ID,
+    DPMR_POWER,
 #endif
 };
 #endif
@@ -794,6 +825,14 @@ typedef struct ui_state_t
         char digits[12];
     } chl;
 #endif
+#ifdef CONFIG_TETRA
+    // TETRA finder: a limit of the range being typed (TF_FROM or TF_TO,
+    // else 0), its digits, and why a hunt did not start or a limit was not
+    // taken
+    uint8_t tf_typing;
+    char tf_digits[9];
+    const char *tf_status;
+#endif
     // Tone picker: TX or RX tone, the kind selected (TP_KIND_...), whether
     // its list is open, the choice selected in it (_ui_tonePick...()),
     // digits typed to jump and when the last one was
@@ -803,6 +842,18 @@ typedef struct ui_state_t
     uint16_t tone_pick_pos;
     char tone_pick_digits[4];
     long long tone_pick_tick;
+#ifdef CONFIG_FAST_COPY
+    // Tone scan: running on the rtx thread, the screen it was opened from,
+    // where it listens and what it has found (kept once it is over), why it
+    // cannot run here (else NULL), and the choice of what to set
+    bool tone_scan_on;
+    uint8_t tone_scan_from;
+    freq_t tone_scan_hz;
+    struct toneScanResult tone_scan_res;
+    const char *tone_scan_why;
+    bool tone_scan_choose;
+    uint8_t tone_scan_sel;
+#endif
 #ifdef CONFIG_TETRA
     // Messages: the one selected or shown, 0 the newest
     uint8_t msg_sel;
@@ -1009,6 +1060,7 @@ uint8_t _ui_settingsItemAt(uint8_t row, uint8_t mode);
 extern const char *settings_dmr_items[];
 extern const uint8_t settings_dmr_num;
 extern const uint8_t settings_nxdn_num;
+extern const uint8_t settings_dpmr_num;
 extern const uint8_t settings_p25_num;
 #endif
 extern const char *backup_restore_items[];

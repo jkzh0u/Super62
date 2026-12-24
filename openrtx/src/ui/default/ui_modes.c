@@ -51,11 +51,18 @@ extern bool _ui_fastCopyTrying(uint8_t *n, uint8_t *of);
 #ifdef CONFIG_NXDN_TX
 #include "protocols/NXDN/NxdnTx.h"
 #endif
+#ifdef CONFIG_DPMR_TX
+#include "protocols/DPMR/DpmrTx.h"
+#endif
 #ifdef CONFIG_P25_TX
 #include "protocols/P25/P25Tx.h"
 #endif
 #if defined(CONFIG_DSTAR) || defined(CONFIG_YSF)
 #include "protocols/DV/DvStatus.h"
+#endif
+#ifdef CONFIG_DPMR
+#include "protocols/DPMR/DpmrStatus.h"
+#include "protocols/DPMR/DpmrCoding.h"
 #endif
 #ifdef CONFIG_P25_RX
 #include "protocols/P25/P25Status.h"
@@ -616,6 +623,23 @@ static void _ui_mdDetail(point_t small, bool memory)
         break;
     }
 #endif
+#ifdef CONFIG_DPMR
+    case OPMODE_DPMR:
+#ifdef CONFIG_DPMR_TX
+        if (!ch->rx_only) {
+            uint32_t to = dpmrTx_called(last_state.settings.dpmrTxTo);
+            char id[DPMR_ID_TEXT];
+            dpmr_idText(to, id);
+            snprintf(t, sizeof(t), "CC %u  %s %s",
+                     dpmrTx_code(last_state.settings.dpmrTxCode,
+                                 ch->tx_frequency, to),
+                     dpmr_idIsGroup(to) ? "TG" : "To", id);
+            break;
+        }
+#endif
+        snprintf(t, sizeof(t), "RX only");
+        break;
+#endif
     default:
         if (last_state.settings.callsign[0])
             snprintf(t, sizeof(t), "Call %.9s", last_state.settings.callsign);
@@ -643,6 +667,7 @@ static bool _ui_mdKeyed(int ch)
         return keyed;
     uint8_t proto = (mode == OPMODE_DMR)  ? KEYRING_PROTO_DMR :
                     (mode == OPMODE_NXDN) ? KEYRING_PROTO_NXDN :
+                    (mode == OPMODE_DPMR) ? KEYRING_PROTO_DPMR :
                                             KEYRING_PROTO_P25;
     if (mode == OPMODE_DMR) {
         uint8_t k[5], id;
@@ -655,6 +680,27 @@ static bool _ui_mdKeyed(int ch)
             keyed = true;
     }
     return keyed;
+}
+#endif
+
+#ifdef CONFIG_UI_STATUS_BAR
+/** The first line of an NXDN or dPMR transmission's card. Their keys are only
+ * for receiving, speech goes out in the clear: on a keyed channel it says so */
+static void _ui_mdClearTx(struct uiCallCard *card, bool memory)
+{
+    card->label = "TRANSMITTING";
+    card->labelColor = mdTx;
+#ifdef CONFIG_CHLIST
+    if (memory
+        && _ui_mdKeyed(chlist_find(last_state.channel.name,
+                                   sizeof(last_state.channel.name),
+                                   last_state.channel.mode))) {
+        card->label = "TX NOT SCRAMBLED";
+        card->labelColor = mdWarn;
+    }
+#else
+    (void)memory;
+#endif
 }
 #endif
 
@@ -2768,8 +2814,6 @@ static void _ui_drawNxdnTx(bool memory, long long since)
                  nxdnTx_ran(last_state.settings.nxdnTxRan));
         _ui_mdDuration(d, sizeof(d), getTick() - since);
         struct uiCallCard card = {
-            .label = "TRANSMITTING",
-            .labelColor = mdTx,
             .state = d,
             .stateColor = mdTx,
             .dst = dst,
@@ -2778,6 +2822,7 @@ static void _ui_drawNxdnTx(bool memory, long long since)
             .src = id,
             .place = place,
         };
+        _ui_mdClearTx(&card, memory);
         _ui_drawCallCard(&card);
         _ui_mdMeter("PWR", ch->power / 100, 50, mdTx, 0, "MIC", _ui_micBar(),
                     255, mdTx);
@@ -3451,25 +3496,292 @@ void _ui_drawP25Main(ui_state_t *ui_state, bool memory)
 }
 #endif /* CONFIG_P25_RX */
 
+#ifdef CONFIG_DPMR
+/** The dPMR meter: signal and decoding quality, as NXDN's */
+static void _ui_drawDpmrMeter(const struct dpmrStatus *ds)
+{
+    unsigned slevel = rssiToSlevel(last_state.rssi);
+    unsigned quality = 0;
+
+    if (ds->locked && ds->symbolError < 40)
+        quality = (ds->symbolError <= 12) ? 255 :
+                                            (40 - ds->symbolError) * 255 / 28;
+    _ui_mdMeter("SIG", slevel, 11, _ui_mdTraffic(slevel, 7, 4), 0, "DEC",
+                quality, 255, _ui_mdTraffic(quality, 170, 90));
+}
+
+/** Who a dPMR call is to: "TG 12345**" (its wild cards, or an All Call),
+ *  "To 1234567", or "Voice" */
+static void _ui_dpmrDst(char *buf, size_t len, const struct dpmrCall *c)
+{
+    char id[DPMR_ID_TEXT];
+
+    if (!c->calledKnown) {
+        snprintf(buf, len, "Voice");
+        return;
+    }
+    dpmr_idText(c->called, id);
+    snprintf(buf, len, "%s %s", dpmr_idIsGroup(c->called) ? "TG" : "To", id);
+}
+
+/** Who talks: "ID 1234567", or "unknown" */
+static void _ui_dpmrSrc(char *buf, size_t len, const struct dpmrCall *c)
+{
+    char id[DPMR_ID_TEXT];
+
+    if (!c->ownKnown) {
+        snprintf(buf, len, "unknown");
+        return;
+    }
+    dpmr_idText(c->own, id);
+    snprintf(buf, len, "ID %s", id);
+}
+
+#ifdef CONFIG_DPMR_TX
 /**
- * Recent DMR calls, newest first: who was called, the talking radio, the
- * timeslot and how long ago. Up and Down scroll.
+ * While transmitting, as NXDN's: who is called, as whom, on what, for how
+ * long; the power and the microphone below.
+ *
+ * @param memory: memory mode (the channel's name), else VFO.
+ * @param since: tick the transmission began.
+ */
+static void _ui_drawDpmrTx(bool memory, long long since)
+{
+    const channel_t *ch = &last_state.channel;
+    uint32_t to = dpmrTx_called(last_state.settings.dpmrTxTo);
+    unsigned code = dpmrTx_code(last_state.settings.dpmrTxCode,
+                                ch->tx_frequency, to);
+    char dst[24], id[DPMR_ID_TEXT], own[DPMR_ID_TEXT + 3];
+    char freq[16], place[40], d[24];
+
+    dpmr_idText(to, id);
+    snprintf(dst, sizeof(dst), "%s %s", dpmr_idIsGroup(to) ? "TG" : "To", id);
+    memcpy(own, "ID ", 3);
+    dpmr_idText(dpmrTx_own(last_state.settings.dpmrTxId), &own[3]);
+    _ui_mdFreq(freq, sizeof(freq), ch->tx_frequency);
+    _ui_mdDuration(d, sizeof(d), getTick() - since);
+
+#ifdef CONFIG_UI_STATUS_BAR
+    snprintf(place, sizeof(place), "%.16s  CC %u", memory ? ch->name : freq,
+             code);
+    struct uiCallCard card = {
+        .state = d,
+        .stateColor = mdTx,
+        .dst = dst,
+        .dstColor = mdTx,
+        .name = NULL,
+        .src = own,
+        .place = place,
+    };
+    _ui_mdClearTx(&card, memory);
+    _ui_drawCallCard(&card);
+#else
+    _ui_mdBigLine(layout.line1_pos, FONT_SIZE_12PT,
+                  gfx_getFontHeight(layout.line1_font) + 2, NULL, mdTx, dst,
+                  mdTx);
+    gfx_print(layout.line2_pos, layout.line2_font, TEXT_ALIGN_CENTER,
+              color_white, "from %s", own);
+    snprintf(place, sizeof(place), "%.12s  CC %u", memory ? ch->name : freq,
+             code);
+    gfx_print(layout.line3_pos, layout.line3_font, TEXT_ALIGN_CENTER, mdPlace,
+              "%s", place);
+    gfx_print(layout.line4_pos, layout.line4_font, TEXT_ALIGN_CENTER, mdTx,
+              "Transmitting %s", d);
+#endif
+    _ui_mdMeter("PWR", ch->power / 100, 50, mdTx, 0, "MIC", _ui_micBar(), 255,
+                mdTx);
+}
+#endif
+
+/**
+ * dPMR main screen, as NXDN's. During a call: who is called large, who
+ * talks, the channel code, and how long it has been talking or why it is
+ * not heard. Else: the last call heard, the channel or frequency large, and
+ * below it the frequency.
+ */
+void _ui_drawDpmrMain(ui_state_t *ui_state, bool memory)
+{
+    struct dpmrStatus ds;
+    long long now = getTick();
+    char text[40], freq[16];
+
+#ifdef CONFIG_DPMR_TX
+    static bool wasTx;
+    static long long txSince;
+    bool tx = (rtx_getCurrentStatus().opStatus == TX);
+    if (tx && !wasTx)
+        txSince = now;
+    wasTx = tx;
+    if (tx) {
+        _ui_drawDpmrTx(memory, txSince);
+        return;
+    }
+#endif
+
+    dpmr_getStatus(&ds);
+
+    const struct dpmrStatusCall *sc = dpmr_shownCall(&ds, now);
+    if (sc != NULL) {
+        const struct dpmrCall *c = &sc->call;
+        const char *silent = dpmr_silentText(sc);
+        char dst[24], src[24], place[24];
+
+        _ui_dpmrDst(dst, sizeof(dst), c);
+        _ui_dpmrSrc(src, sizeof(src), c);
+        if (c->codeKnown)
+            snprintf(place, sizeof(place), "CC %u%s", c->code,
+                     c->late ? "  late" : "");
+        else
+            snprintf(place, sizeof(place), "dPMR%s", c->late ? "  late" : "");
+        bool group = c->calledKnown && dpmr_idIsGroup(c->called);
+#ifdef CONFIG_UI_STATUS_BAR
+        char state[24];
+        _ui_framePill(UI_PILL_CALL);
+        struct uiCallCard card = {
+            .label = _ui_mdCardLabel(c->emergency, c->calledKnown, group),
+            .labelColor = c->emergency ? mdTx : group ? mdGroup : mdPrivate,
+            .dst = dst,
+            .dstColor = c->emergency ? mdTx : mdCalled,
+            .name = NULL,
+            .src = c->ownKnown ? src : NULL,
+            .place = place,
+        };
+        _ui_mdCardState(&card, state, sizeof(state), silent, sc->active,
+                        now - sc->start);
+        /* The lock is for a scrambled call, not data or another vocoder */
+        card.lock = card.lock && c->scrambled;
+        _ui_drawCallCard(&card);
+#else
+        point_t l1 = layout.line1_pos, l2 = layout.line2_pos;
+        point_t l3 = layout.line3_pos, l4 = layout.line4_pos;
+        color_t color = c->emergency ? mdTx : group ? mdGroup : mdCalled;
+        _ui_mdBigLine(l1, FONT_SIZE_12PT,
+                      gfx_getFontHeight(layout.line1_font) + 2, NULL, color,
+                      dst, color);
+        gfx_print(l2, layout.line2_font, TEXT_ALIGN_CENTER,
+                  c->ownKnown ? color_white : mdMuted, "%s", src);
+        gfx_print(l3, layout.line3_font, TEXT_ALIGN_CENTER, mdPlace, "%s",
+                  place);
+        if (silent != NULL) {
+            gfx_print(l4, layout.line4_font, TEXT_ALIGN_CENTER, mdWarn, "%s",
+                      silent);
+        } else if (sc->active) {
+            char d[24];
+            _ui_mdDuration(d, sizeof(d), now - sc->start);
+            gfx_print(l4, layout.line4_font, TEXT_ALIGN_CENTER, mdTalk,
+                      "Voice %s", d);
+        } else {
+            gfx_print(l4, layout.line4_font, TEXT_ALIGN_CENTER, mdMuted,
+                      "Ended");
+        }
+#endif
+        _ui_drawDpmrMeter(&ds);
+        return;
+    }
+
+    /* No call: line 1 the mode and the last call heard */
+    point_t big, small;
+    point_t l1 = layout.line1_pos;
+#if CONFIG_SCREEN_HEIGHT > 127
+    l1.y += 2;
+#endif
+    _ui_mdLines(&big, &small);
+
+    {
+        char filt[12] = "";
+        if (last_state.settings.dpmrCode != 0)
+            snprintf(filt, sizeof(filt), "CC %u",
+                     (last_state.settings.dpmrCode - 1) & 0x3f);
+        _ui_mdHeaderStd(memory, filt, &l1, &big, &small);
+    }
+    struct mdPiece p[3];
+    size_t n = 0;
+    if (ds.nRecent > 0) {
+        char age[16];
+        const struct dpmrCall *c = &ds.recent[0].call;
+        if (c->ownKnown)
+            _ui_dpmrSrc(p[n].text, sizeof(p[n].text), c);
+        else
+            snprintf(p[n].text, sizeof(p[n].text), "Voice");
+        p[n++].color = mdHeard;
+        _ui_mdAge(age, sizeof(age), now - ds.recent[0].last);
+        snprintf(p[n].text, sizeof(p[n].text), "%s ago", age);
+        p[n++].color = mdMuted;
+    } else {
+        snprintf(p[n].text, sizeof(p[n].text), "%s",
+                 ds.locked ? "Carrier" : "No calls yet");
+        p[n++].color = mdMuted;
+    }
+    n = _ui_mdFitHeard(p, n, true);
+    _ui_mdPieces(l1, FONT_SIZE_6PT, p, n);
+
+    uint32_t hz = last_state.channel.rx_frequency;
+    _ui_mdFreq(freq, sizeof(freq), hz);
+    if (memory)
+        _ui_mdBigLine(big, FONT_SIZE_16PT, 0, NULL, color_white,
+                      last_state.channel.name, color_white);
+    else
+        _ui_mdBigFreq(big, hz, color_white);
+
+    if (_ui_mdScanText(ui_state, memory, text, sizeof(text))) {
+        _ui_mdSmallLine(small, yellow_fab413, text);
+    } else {
+        _ui_mdIdleSmall(small, memory, freq);
+        _ui_mdDetail(small, memory);
+    }
+
+    _ui_drawDpmrMeter(&ds);
+}
+#endif /* CONFIG_DPMR */
+
+#ifdef CONFIG_DPMR
+/** A recent dPMR call's two lines, for the list below; both the code and why
+ *  it was silent do not fit */
+static color_t _ui_dpmrRecent(const struct dpmrStatusCall *r, char *dst,
+                              size_t dstLen, char *line, size_t lineLen)
+{
+    const char *silent = dpmr_silentText(r);
+    char src[DPMR_ID_TEXT] = "unknown", code[12] = "";
+
+    _ui_dpmrDst(dst, dstLen, &r->call);
+    if (r->call.ownKnown)
+        dpmr_idText(r->call.own, src);
+    if (r->call.codeKnown)
+        snprintf(code, sizeof(code), "CC %u", r->call.code);
+    snprintf(line, lineLen, "from %s  %s", src, silent ? silent : code);
+    return (silent != NULL) ? mdWarn : mdCalled;
+}
+#endif
+
+/**
+ * Recent DMR calls (in R mode dPMR's), newest first: who was called, the
+ * talking radio, the timeslot and how long ago. Up and Down scroll.
  */
 void _ui_drawDmrRecent(ui_state_t *ui_state)
 {
     struct dmrStatus ds;
     long long now = getTick();
+    const char *title = "DMR calls";
 
     dmr_getStatus(&ds);
+#ifdef CONFIG_DPMR
+    struct dpmrStatus ps;
+    const bool dpmr = (last_state.channel.mode == OPMODE_DPMR);
+    if (dpmr) {
+        dpmr_getStatus(&ps);
+        ds.nRecent = ps.nRecent;
+        title = "dPMR calls";
+    }
+#endif
     gfx_clearScreen();
 #ifdef CONFIG_UI_STATUS_BAR
     /* The status bar names the list, the footer what red does */
-    _ui_frameMode("DMR calls");
+    _ui_frameMode(title);
     _ui_frameKeys(NULL, "Back");
     const uint16_t bottom = UI_FOOTER_Y;
 #else
     gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER, color_white,
-              "DMR calls");
+              "%s", title);
     const uint16_t bottom = CONFIG_SCREEN_HEIGHT;
 #endif
 
@@ -3495,8 +3807,23 @@ void _ui_drawDmrRecent(ui_state_t *ui_state)
         /* The row's second line must end above the bottom */
         if (pos.y + 2 * hs + 5 > bottom)
             break;
+        char dst[24], age[16], line[56];
+#ifdef CONFIG_DPMR
+        if (dpmr) {
+            color_t color = _ui_dpmrRecent(&ps.recent[i], dst, sizeof(dst),
+                                           line, sizeof(line));
+            _ui_mdAge(age, sizeof(age), now - ps.recent[i].last);
+            gfx_print(pos, FONT_SIZE_8PT, TEXT_ALIGN_LEFT, color, "%s", dst);
+            gfx_print(pos, FONT_SIZE_6PT, TEXT_ALIGN_RIGHT, mdMuted, "%s",
+                      age);
+            point_t second = { pos.x, (uint16_t)(pos.y + hs + 3) };
+            gfx_print(second, FONT_SIZE_6PT, TEXT_ALIGN_LEFT, mdMuted, "%s",
+                      line);
+            pos.y += row;
+            continue;
+        }
+#endif
         const struct dmrStatusCall *r = &ds.recent[i];
-        char dst[24], age[16], line[40];
 
         _ui_mdCallDst(dst, sizeof(dst), &r->call);
         _ui_mdAge(age, sizeof(age), now - r->last);

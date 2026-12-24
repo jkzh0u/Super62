@@ -744,7 +744,8 @@ static void _ui_drawTetraIdle(const struct tetraStatus *ts, bool memory)
         _ui_tetraBigLine(big, FONT_SIZE_16PT, TETRA_BIG_PREFIX, tetraMuted,
                          "hunting", tetraWarn);
         snprintf(text, sizeof(text), "%s %u%%",
-                 ts->huntAny ? "all bands" : "nearby",
+                 ts->huntRange ? "range"
+                 : ts->huntAny ? "all bands" : "nearby",
                  (unsigned)ts->huntPercent);
 #ifdef CONFIG_UI_STATUS_BAR
         tetraLineCall = false;
@@ -892,10 +893,14 @@ static void _ui_drawTetraInfo(bool memory)
                  (unsigned long)(hz % 1000000 / 10));
 
         struct uiCallCard c = {
-            .label = ts.callAlarm ? "ALARM CALL" :
-                     group        ? "GROUP CALL" :
-                                    "PRIVATE CALL",
-            .labelColor = _ui_tetraColor(group ? tetraGroup : tetraHeard),
+            /* Joined mid-call, the called party not heard yet: neither a
+             * group nor a private call, not claimed to be one */
+            .label = ts.callAlarm      ? "ALARM CALL" :
+                     ts.callDst == 0   ? "CALL" :
+                     group             ? "GROUP CALL" :
+                                         "PRIVATE CALL",
+            .labelColor = _ui_tetraColor(ts.callDst == 0 ? tetraMuted :
+                                         group ? tetraGroup : tetraHeard),
             .dst = dst,
             .dstColor = _ui_tetraColor(tetraCalled),
             .name = name,
@@ -2761,8 +2766,9 @@ static void _ui_fieldTestFill(const struct tetraStatus *ts, rssi_t rssi,
     // Hunt for a cell (the TETRA finder lists what it found)
     if (ts->huntPercent <= 100 && ts->searching)
         _ui_fieldTestRow(tetraWarn, "%s %u%%",
-                         ts->huntAny ? "Scanning all bands"
-                                     : "Finding nearby cell",
+                         ts->huntRange ? "Scanning range"
+                         : ts->huntAny ? "Scanning all bands"
+                                       : "Finding nearby cell",
                          (unsigned)ts->huntPercent);
 
     // Network time
@@ -3140,7 +3146,7 @@ static const char *_ui_frameModeName(uint8_t mode)
 #endif
 #ifdef CONFIG_NXDN_RX
         case OPMODE_NXDN:
-            return "NXDN";
+            return last_state.nxdn96 ? "NXDN96" : "NXDN";
 #endif
 #ifdef CONFIG_P25_RX
         case OPMODE_P25:
@@ -3153,6 +3159,10 @@ static const char *_ui_frameModeName(uint8_t mode)
 #ifdef CONFIG_YSF
         case OPMODE_YSF:
             return "YSF";
+#endif
+#ifdef CONFIG_DPMR
+        case OPMODE_DPMR:
+            return "dPMR";
 #endif
         default:
             return "";
@@ -3399,6 +3409,13 @@ void _ui_drawStatusBar(ui_state_t *ui_state)
     point_t mp = { (uint16_t)(pw + 4), BAR_TEXT_Y };
     int room = (int)right - 4 - (int)mp.x;
     uint16_t wm = _ui_frameTextWidth(font, mode);
+#ifdef CONFIG_NXDN_RX
+    /* Next to a wide tag (NO TX), the battery at 100% */
+    if ((int)wm > room + 3 && strcmp(mode, "NXDN96") == 0) {
+        mode = "N96";
+        wm = _ui_frameTextWidth(font, mode);
+    }
+#endif
     uint16_t wn = _ui_frameTextWidth(font, frame.note);
     /* The mode (or the screen's title) next to the tag; the note after it
      * in what is left */
@@ -3526,6 +3543,7 @@ static const char *_ui_frameRedLabel(const ui_state_t *ui_state)
         case P2_ZONES:    return "Zones";
         case P2_KEEP_FREQ: return "Keep f";
         case P2_TETRA_FINDER: return "Finder";
+        case P2_TONE_SCAN: return "Tone";
         default:          break;
     }
 #endif
@@ -3543,6 +3561,9 @@ void _ui_frameDraw(ui_state_t *ui_state)
     else if (platform_getPttStatus()
              && (last_state.channel.rx_only || last_state.txDisable
                  || last_state.txTimedOut || last_state.settings.txOff
+#if defined(CONFIG_DPMR) && !defined(CONFIG_DPMR_TX)
+                 || last_state.channel.mode == OPMODE_DPMR /* TX not built */
+#endif
                  || !txBand_rated(last_state.channel.tx_frequency)
 #ifdef CONFIG_SCAN
                  || (last_state.watchHz != 0 && !last_state.watchTxOk)
@@ -4462,6 +4483,9 @@ extern void _ui_drawP25Main(ui_state_t *ui_state, bool memory);
 #if defined(CONFIG_DSTAR) || defined(CONFIG_YSF)
 extern void _ui_drawDvMain(ui_state_t *ui_state, bool memory);
 #endif
+#ifdef CONFIG_DPMR
+extern void _ui_drawDpmrMain(ui_state_t *ui_state, bool memory);
+#endif
 
 /**
  * Main screens drawn by ui_modes.c: FM, M17 and DMR.
@@ -4496,6 +4520,11 @@ static bool _ui_drawModeMain(ui_state_t *ui_state, bool memory)
         case OPMODE_DSTAR:
         case OPMODE_YSF:
             _ui_drawDvMain(ui_state, memory);
+            return true;
+        #endif
+        #ifdef CONFIG_DPMR
+        case OPMODE_DPMR:
+            _ui_drawDpmrMain(ui_state, memory);
             return true;
         #endif
         #if defined(CONFIG_UI_FM_SCREEN) && defined(CONFIG_M17)

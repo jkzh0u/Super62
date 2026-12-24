@@ -107,17 +107,24 @@
 #if defined(CONFIG_DSTAR) || defined(CONFIG_YSF)
 #include "protocols/DV/DvStatus.h"
 #endif
+#ifdef CONFIG_DPMR
+#include "protocols/DPMR/DpmrStatus.h"
+#endif
 #ifdef CONFIG_DMR_TX
 #include "protocols/DMR/DmrTx.h"
 #endif
 #ifdef CONFIG_NXDN_TX
 #include "protocols/NXDN/NxdnTx.h"
 #endif
+#ifdef CONFIG_DPMR_TX
+#include "protocols/DPMR/DpmrTx.h"
+#endif
 #ifdef CONFIG_P25_TX
 #include "protocols/P25/P25Tx.h"
 #endif
 #ifdef CONFIG_CHLIST
 #include "core/chlist.h"
+#include "core/keyring.h"
 #endif
 #ifdef CONFIG_CHEDITS
 #include "core/chedits.h"
@@ -209,6 +216,7 @@ const char *menu_items[] =
     "FM radio",
 #endif
 #ifdef CONFIG_TETRA
+    "TETRA finder",
     "Messages",
     "Activity",
 #endif
@@ -343,6 +351,9 @@ const char *settings_radio_items[] =
 #ifdef CONFIG_YSF
     "YSF mode",
 #endif
+#ifdef CONFIG_DPMR
+    "dPMR mode",
+#endif
     "Boot message",
     "Low battery",
 #ifdef CONFIG_STARTUP_SOUND
@@ -388,6 +399,9 @@ const char* settings_fm_items[] =
     "Tone mode",
     "TX tone",
     "RX tone",
+#ifdef CONFIG_FAST_COPY
+    "Tone scan",
+#endif
 #ifdef CONFIG_DTMF
     "# in TX",
 #endif
@@ -417,6 +431,7 @@ const char *settings_dmr_items[] =
 #ifdef CONFIG_NXDN_RX
 const char *settings_nxdn_items[] =
 {
+    "Rate",
     "RAN",
     "Follow calls",
     "Encrypted",
@@ -430,6 +445,20 @@ const char *settings_nxdn_items[] =
     "Save calls",
 #endif
 };
+#endif
+
+#ifdef CONFIG_DPMR
+const char *settings_dpmr_items[] =
+{
+    "Channel code",
+#ifdef CONFIG_DPMR_TX
+    "TX code",
+    "Called ID",
+    "Own ID",
+    "Power",
+#endif
+};
+const uint8_t settings_dpmr_num = sizeof(settings_dpmr_items) / sizeof(settings_dpmr_items[0]);
 #endif
 
 #ifdef CONFIG_P25_RX
@@ -597,6 +626,9 @@ static const uint8_t settingsModeItems[] = { S_FM,
 #ifdef CONFIG_P25_RX
                                              S_P25,
 #endif
+#ifdef CONFIG_DPMR
+                                             S_DPMR,
+#endif
                                            };
 static const uint8_t settingsModeOf[] = { OPMODE_FM,
 #ifdef CONFIG_M17
@@ -613,6 +645,9 @@ static const uint8_t settingsModeOf[] = { OPMODE_FM,
 #endif
 #ifdef CONFIG_P25_RX
                                           OPMODE_P25,
+#endif
+#ifdef CONFIG_DPMR
+                                          OPMODE_DPMR,
 #endif
                                         };
 static const uint8_t settingsOtherItems[] = {
@@ -680,6 +715,9 @@ static const uint8_t rgGeneral[] = {
 #endif
 #ifdef CONFIG_YSF
     R_MODE_YSF,
+#endif
+#ifdef CONFIG_DPMR
+    R_MODE_DPMR,
 #endif
 };
 static const uint8_t rgSound[] = {
@@ -787,6 +825,10 @@ uint8_t _ui_radioItemMode(uint8_t item)
 #ifdef CONFIG_YSF
         case R_MODE_YSF:
             return OPMODE_YSF;
+#endif
+#ifdef CONFIG_DPMR
+        case R_MODE_DPMR:
+            return OPMODE_DPMR;
 #endif
         default:
             return OPMODE_NONE;
@@ -1318,6 +1360,10 @@ static struct {
 #ifdef CONFIG_P25_RX
     uint16_t p25TxTg;
 #endif
+#ifdef CONFIG_DPMR
+    uint8_t dpmrCode, dpmrTxCode;
+    uint32_t dpmrTxTo;
+#endif
 } vfoCodes;
 
 static void __attribute__((unused)) _ui_vfoCodesSave(void)
@@ -1340,7 +1386,41 @@ static void __attribute__((unused)) _ui_vfoCodesSave(void)
 #ifdef CONFIG_P25_RX
     vfoCodes.p25TxTg = state.settings.p25TxTg;
 #endif
+#ifdef CONFIG_DPMR
+    vfoCodes.dpmrCode = state.settings.dpmrCode;
+    vfoCodes.dpmrTxCode = state.settings.dpmrTxCode;
+    vfoCodes.dpmrTxTo = state.settings.dpmrTxTo;
+#endif
 }
+
+#ifdef CONFIG_DPMR
+static void _ui_dpmrApplySettings(void)
+{
+    dpmrStatus_setCode(state.settings.dpmrCode);
+}
+
+/** * and side key + 1 in R mode: any channel code, or only the one of the
+ * call shown or last heard */
+static void _ui_dpmrToggleCode(void)
+{
+    struct dpmrStatus ds;
+
+    if(state.settings.dpmrCode != 0)
+    {
+        state.settings.dpmrCode = 0;
+    }
+    else
+    {
+        dpmr_getStatus(&ds);
+        const struct dpmrStatusCall *c = dpmr_shownCall(&ds, getTick());
+        if((c == NULL) && (ds.nRecent > 0))
+            c = &ds.recent[0];
+        if((c != NULL) && c->call.codeKnown)
+            state.settings.dpmrCode = (uint8_t)(c->call.code + 1);
+    }
+    _ui_dpmrApplySettings();
+}
+#endif
 
 static int _ui_fsm_loadChannel(int16_t channel_index, bool *sync_rtx)
 {
@@ -1373,6 +1453,17 @@ static int _ui_fsm_loadChannel(int16_t channel_index, bool *sync_rtx)
         // Copy channel read to state
         state.channel = channel;
         *sync_rtx = true;
+#if defined(CONFIG_NXDN_RX) && defined(CONFIG_CHLIST)
+        // An NXDN channel's rate: the list's here, a saved one's with its
+        // codes (_ui_memApplyCodes); the VFO's comes back in VFO mode
+        // (_ui_nxdnVfoRate)
+        if(channel.mode == OPMODE_NXDN)
+        {
+            struct chlistChannel nc;
+            state.nxdn96 = chlist_channel((size_t)channel_index, &nc)
+                        && ((nc.flags & CHLIST_NXDN96) != 0);
+        }
+#endif
 #if defined(CONFIG_MEMCH) && defined(CONFIG_CHLIST)
         if((size_t)channel_index >= chlist_channelCount())
         {
@@ -1409,6 +1500,33 @@ static int _ui_fsm_loadChannel(int16_t channel_index, bool *sync_rtx)
                 _ui_dmrApplySettings();
                 if((lc.txTone == 1) || (lc.txTone == 2))
                     state.settings.dmrTxSlot = (lc.txTone == 2);
+            }
+        }
+#endif
+#if defined(CONFIG_CHLIST) && defined(CONFIG_DPMR)
+        // A list dPMR channel with a channel code (CC(n), kept + 1 in
+        // rxTone): received and sent in place of Settings > dPMR's; with an
+        // ID to call: called in place of Settings > dPMR's
+        if((channel.mode == OPMODE_DPMR)
+           && ((size_t)channel_index < chlist_channelCount()))
+        {
+            struct chlistChannel lc;
+            if(chlist_channel((size_t)channel_index, &lc))
+            {
+                // Without one: the VFO's, not the last channel's
+                _ui_vfoCodesSave();
+                state.settings.dpmrCode = vfoCodes.dpmrCode;
+                state.settings.dpmrTxCode = vfoCodes.dpmrTxCode;
+                state.settings.dpmrTxTo = vfoCodes.dpmrTxTo;
+                if((lc.rxTone >= 1) && (lc.rxTone <= 64))
+                {
+                    state.settings.dpmrCode = lc.rxTone;
+                    state.settings.dpmrTxCode = lc.rxTone;
+                }
+                uint32_t to = chlist_dpmrCalled(lc.toneFlags, lc.spare);
+                if(to != 0)
+                    state.settings.dpmrTxTo = to;
+                _ui_dpmrApplySettings();
             }
         }
 #endif
@@ -1583,17 +1701,173 @@ static void _ui_tetraVfoFilter(void)
     }
 }
 
+static void _ui_menuBack(uint8_t prev_state);
+static void _ui_chEntryCancel(void);
+static void _ui_setMode(uint8_t next, bool *sync_rtx,
+                        enum vpQueueFlags queueFlags);
+
+#ifdef CONFIG_SCAN
+static void _ui_scanStop(void);
+#endif
+
+/* Opened from the menu: red goes back there, not to the main screen */
+static bool finderFromMenu;
+
+/** Open the TETRA finder, from the menu or by a programmable key */
+static void _ui_tetraFinderOpen(bool fromMenu)
+{
+    finderFromMenu = fromMenu;
+    ui_state.menu_selected = 0;
+    ui_state.tf_typing = 0;
+    ui_state.tf_status = NULL;
+    state.ui_screen = TETRA_FINDER;
+}
+
 /**
- * The TETRA finder (a programmable key): Up / Down pick a row, green does
- * it, red goes back.
- * - Find nearby cell, Scan all bands: start that hunt (one running is only
- *   shown), on the hunt's screen.
- * - History: the cells the hunts found.
- * - Span, Auto find: the next value (as Settings > TETRA).
+ * To T mode, for a hunt or a cell of the finder's lists: to its own place as
+ * a long 5 would go (memory stays memory), the screen shown kept. In a zone,
+ * which is locked, to the zone's first TETRA channel.
+ *
+ * @return NULL, or why it stays in its mode.
  */
-static void _ui_tetraFinderKey(kbd_msg_t msg)
+static const char *_ui_tetraEnter(bool *sync_rtx)
+{
+    if(state.channel.mode == OPMODE_TETRA)
+        return NULL;
+    if(!_ui_modeOn(OPMODE_TETRA))
+        return "TETRA mode is off";
+
+    uint8_t screen = state.ui_screen;
+    bool memory = (ui_state.last_main_state == MAIN_MEM);
+#ifdef CONFIG_CHLIST
+    int32_t inZone = -1;
+    if(memory && state.bank_enabled)
+    {
+        bankHdr_t bank = { 0 };
+        channel_t ch;
+        cps_readBankHeader(&bank, state.bank);
+        for(uint16_t j = 0; (j < bank.ch_count) && (inZone < 0); j++)
+        {
+            int32_t k = cps_readBankData(state.bank, j);
+            if((cps_readChannel(&ch, k) != -1) && (ch.mode == OPMODE_TETRA))
+                inZone = j;
+        }
+        if(inZone < 0)
+            return "No TETRA in this zone";
+    }
+#endif
+    _ui_chEntryCancel();
+#ifdef CONFIG_SCAN
+    _ui_scanStop();
+#endif
+    /* The mode's place depends on the main screen it is changed on */
+    state.ui_screen = memory ? MAIN_MEM : MAIN_VFO;
+#ifdef CONFIG_CHLIST
+    if(inZone >= 0)
+        _ui_fsm_loadChannel((int16_t)inZone, sync_rtx);
+    else
+#endif
+        _ui_setMode(OPMODE_TETRA, sync_rtx, vp_getVoiceLevelQueueFlags());
+    state.ui_screen = screen;
+    return NULL;
+}
+
+/**
+ * Start a hunt (enum tetraHuntMode), in T mode.
+ *
+ * @return false if it can't: tf_status says why.
+ */
+static bool _ui_tetraHuntStart(uint8_t mode, bool *sync_rtx)
+{
+    uint32_t from = state.settings.tetraHuntLo;
+    uint32_t to = state.settings.tetraHuntHi;
+    uint32_t lo, hi;
+
+    if(mode == TETRA_HUNT_RANGE && (from != 0 || to != 0)
+       && !tetraHunt_range(from, to, 0, tetraConfig_huntSpan(), &lo, &hi))
+    {
+        ui_state.tf_status = "Too narrow, min 0.1 MHz";
+        return false;
+    }
+    ui_state.tf_status = _ui_tetraEnter(sync_rtx);
+    if(ui_state.tf_status != NULL)
+        return false;
+    tetraStatus_requestHunt(mode, from, to);
+    return true;
+}
+
+#ifdef RX_WIDE_MAX_HZ
+_Static_assert(TETRA_HUNT_RX_MIN_HZ == RX_WIDE_MIN_HZ
+               && TETRA_HUNT_RX_MAX_HZ == RX_WIDE_MAX_HZ,
+               "The finder's range is what the receiver tunes");
+#endif
+
+/** Take the digits typed for a limit: MHz, three before the point; none or
+ * all zeros: not set */
+static void _ui_tetraRangeTyped(void)
+{
+    char d[10] = "000000000";
+    size_t n = strlen(ui_state.tf_digits);
+    memcpy(d, ui_state.tf_digits, (n > 9) ? 9 : n);
+    uint32_t hz = (uint32_t)strtoul(d, NULL, 10);
+
+    if(hz != 0 && (hz < TETRA_HUNT_RX_MIN_HZ || hz > TETRA_HUNT_RX_MAX_HZ))
+        ui_state.tf_status = "Only 18 to 600 MHz";
+    else if(ui_state.tf_typing == TF_FROM)
+        state.settings.tetraHuntLo = hz;
+    else
+        state.settings.tetraHuntHi = hz;
+    ui_state.tf_typing = 0;
+}
+
+/**
+ * The TETRA finder (Menu > TETRA finder, or a programmable key): Up / Down
+ * pick a row, green does it, red goes back.
+ * - Find nearby cell, Scan range, Scan all bands: start that hunt (one
+ *   running is only shown), on the hunt's screen; from another mode, in T
+ *   mode.
+ * - From, To: the range's limits, typed in MHz: digits (green not needed
+ *   first), then green keeps, red leaves it as it was, Up / Down erase.
+ * - History: the cells the hunts found.
+ * - Auto find: on or off (as Settings > TETRA).
+ */
+static void _ui_tetraFinderKey(kbd_msg_t msg, bool *sync_rtx)
 {
     struct tetraStatus ts;
+
+    if(ui_state.tf_typing != 0)
+    {
+        size_t len = strlen(ui_state.tf_digits);
+        if(msg.keys & KEY_ENTER)
+            _ui_tetraRangeTyped();
+        else if(msg.keys & KEY_ESC)
+            ui_state.tf_typing = 0;
+        else if(msg.keys & (KEY_UP | KEY_DOWN | KEY_LEFT | KEY_RIGHT))
+        {
+            if(len > 0)
+                ui_state.tf_digits[len - 1] = '\0';
+        }
+        else if(input_isNumberPressed(msg) && !msg.repeat
+                && (len < sizeof(ui_state.tf_digits) - 1))
+        {
+            ui_state.tf_digits[len] = (char)('0' + input_getPressedNumber(msg));
+            ui_state.tf_digits[len + 1] = '\0';
+        }
+        return;
+    }
+
+    uint8_t sel = ui_state.menu_selected;
+    bool limit = (sel == TF_FROM) || (sel == TF_TO);
+    if(msg.keys != 0)
+        ui_state.tf_status = NULL;
+    if(limit && input_isNumberPressed(msg))
+    {
+        ui_state.tf_typing = sel;
+        ui_state.tf_digits[0] = (char)('0' + input_getPressedNumber(msg));
+        ui_state.tf_digits[1] = '\0';
+        return;
+    }
+
     tetra_getStatus(&ts);
     uint8_t rows = TETRA_FINDER_ROWS;
     bool hunting = ts.searching && ts.huntPercent <= 100;
@@ -1613,18 +1887,23 @@ static void _ui_tetraFinderKey(kbd_msg_t msg)
         switch(ui_state.menu_selected)
         {
             case TF_NEARBY:
+            case TF_RANGE:
             case TF_ALL:
                 /* Starts it, and shows it; one running is only shown (it
                  * is stopped from there) */
-                if(!hunting)
-                    tetraStatus_requestHunt(ui_state.menu_selected == TF_ALL);
+                if(!hunting
+                   && !_ui_tetraHuntStart((sel == TF_ALL) ? TETRA_HUNT_ANY
+                                          : (sel == TF_RANGE)
+                                              ? TETRA_HUNT_RANGE
+                                              : TETRA_HUNT_AROUND, sync_rtx))
+                    break;
                 ui_state.menu_selected = 0;
                 state.ui_screen = TETRA_HUNT_VIEW;
                 break;
-            case TF_SPAN:
-                state.settings.tetraHuntSpan =
-                    (uint8_t)((state.settings.tetraHuntSpan + 1) % 3);
-                _ui_tetraApplySettings();
+            case TF_FROM:
+            case TF_TO:
+                ui_state.tf_typing = sel;
+                ui_state.tf_digits[0] = '\0';
                 break;
             case TF_AUTO:
                 state.settings.tetraHuntOff = !state.settings.tetraHuntOff;
@@ -1640,7 +1919,10 @@ static void _ui_tetraFinderKey(kbd_msg_t msg)
     }
     else if(msg.keys & KEY_ESC)
     {
-        state.ui_screen = ui_state.last_main_state;
+        if(finderFromMenu)
+            _ui_menuBack(MENU_TOP);
+        else
+            state.ui_screen = ui_state.last_main_state;
     }
 }
 
@@ -1648,7 +1930,7 @@ static void _ui_tetraFinderKey(kbd_msg_t msg)
  * The finder's History: Up / Down pick a cell, green tunes it (back to the
  * main screen; not while a hunt runs), red goes back to the finder.
  */
-static void _ui_tetraHistoryKey(kbd_msg_t msg)
+static void _ui_tetraHistoryKey(kbd_msg_t msg, bool *sync_rtx)
 {
     struct tetraHuntSeen seen[TETRA_HUNT_HISTORY];
     unsigned n = tetraStatus_history(seen);
@@ -1678,6 +1960,14 @@ static void _ui_tetraHistoryKey(kbd_msg_t msg)
     {
         if(ui_state.menu_selected < n && !hunting)
         {
+            /* From another mode: to T mode first */
+            ui_state.tf_status = _ui_tetraEnter(sync_rtx);
+            if(ui_state.tf_status != NULL)
+            {
+                ui_state.menu_selected = TF_HISTORY;
+                state.ui_screen = TETRA_FINDER;
+                return;
+            }
             tetraStatus_requestCell(seen[ui_state.menu_selected].freq);
             ui_state.menu_selected = 0;
             state.ui_screen = ui_state.last_main_state;
@@ -1691,7 +1981,7 @@ static void _ui_tetraHistoryKey(kbd_msg_t msg)
  * network found and green tunes it (back to the main screen), or the last
  * row hunts again; red goes back to the finder.
  */
-static void _ui_tetraHuntKey(kbd_msg_t msg)
+static void _ui_tetraHuntKey(kbd_msg_t msg, bool *sync_rtx)
 {
     struct tetraStatus ts;
     tetra_getStatus(&ts);
@@ -1711,7 +2001,12 @@ static void _ui_tetraHuntKey(kbd_msg_t msg)
     }
     if(msg.keys & KEY_ESC)
     {
-        ui_state.menu_selected = (ts.huntAny ? TF_ALL : TF_NEARBY);
+        /* Asked for and not begun yet: not wanted any more */
+        if(ts.hunt.result == TETRA_STATUS_HUNT_NONE)
+            tetraStatus_requestHuntStop();
+        ui_state.menu_selected = ts.huntRange ? TF_RANGE
+                               : ts.huntAny ? TF_ALL : TF_NEARBY;
+        ui_state.tf_status = NULL;
         state.ui_screen = TETRA_FINDER;
         return;
     }
@@ -1738,8 +2033,11 @@ static void _ui_tetraHuntKey(kbd_msg_t msg)
         }
         else
         {
+            uint8_t mode = ts.huntRange ? TETRA_HUNT_RANGE
+                         : ts.huntAny ? TETRA_HUNT_ANY : TETRA_HUNT_AROUND;
             ui_state.menu_selected = 0;
-            tetraStatus_requestHunt(ts.huntAny);
+            if(!_ui_tetraHuntStart(mode, sync_rtx))
+                state.ui_screen = TETRA_FINDER;
         }
     }
 }
@@ -1966,6 +2264,7 @@ extern void _ui_drawDmrRecent(ui_state_t *ui_state);
 extern void _ui_drawSettingsDmr(ui_state_t *ui_state);
 extern void _ui_drawSettingsNxdn(ui_state_t *ui_state);
 extern void _ui_drawSettingsP25(ui_state_t *ui_state);
+extern void _ui_drawSettingsDpmr(ui_state_t *ui_state);
 
 /**
  * Hand the DMR filters (Settings > DMR, # and *) to the receiver.
@@ -2074,9 +2373,64 @@ static void _ui_vfoCodesRestore(void)
 #ifdef CONFIG_P25_RX
     state.settings.p25TxTg = vfoCodes.p25TxTg;
 #endif
+#ifdef CONFIG_DPMR
+    state.settings.dpmrCode = vfoCodes.dpmrCode;
+    state.settings.dpmrTxCode = vfoCodes.dpmrTxCode;
+    state.settings.dpmrTxTo = vfoCodes.dpmrTxTo;
+    _ui_dpmrApplySettings();
+#endif
 }
 
+#ifdef CONFIG_DPMR
+/**
+ * Change a dPMR setting.
+ *
+ * @param item: enum settingsDpmrItems.
+ * @param step: +1 or -1.
+ */
+static void _ui_changeDpmrSetting(uint8_t item, int step)
+{
+    switch (item) {
+        case DPMR_CODE:
+            state.settings.dpmrCode =
+                (uint8_t)((state.settings.dpmrCode + 65 + step) % 65);
+            _ui_dpmrApplySettings();
+            break;
+#ifdef CONFIG_DPMR_TX
+        case DPMR_TX_CODE:
+            state.settings.dpmrTxCode =
+                (uint8_t)((state.settings.dpmrTxCode + 65 + step) % 65);
+            break;
+        case DPMR_TX_TO:
+            state.settings.dpmrTxTo =
+                dpmrTx_stepId(dpmrTx_called(state.settings.dpmrTxTo), step);
+            break;
+        case DPMR_TX_ID:
+            state.settings.dpmrTxId =
+                dpmrTx_stepId(dpmrTx_own(state.settings.dpmrTxId), step);
+            break;
+        case DPMR_POWER:
+            _ui_changeFmSetting(FM_POWER, step);
+            break;
+#endif
+        default:
+            break;
+    }
+}
+#endif
+
 #ifdef CONFIG_NXDN_RX
+/** In VFO mode, NXDN's rate is Settings > NXDN's; a channel has its own */
+static void _ui_nxdnVfoRate(bool *sync_rtx)
+{
+    bool nxdn96 = (state.settings.nxdnRate != 0);
+    if((state.ui_screen != MAIN_VFO) || (state.nxdn96 == nxdn96))
+        return;
+    state.nxdn96 = nxdn96;
+    if(state.channel.mode == OPMODE_NXDN)
+        *sync_rtx = true;
+}
+
 /**
  * Change an NXDN setting.
  *
@@ -2086,6 +2440,13 @@ static void _ui_vfoCodesRestore(void)
 static void _ui_changeNxdnSetting(uint8_t item, int step)
 {
     switch (item) {
+        case NXDN_RATE:
+            // On a memory channel, until it is chosen again (its own is
+            // changed in the channel's form); in VFO mode kept
+            state.nxdn96 = !state.nxdn96;
+            if(ui_state.last_main_state != MAIN_MEM)
+                state.settings.nxdnRate = state.nxdn96 ? 1 : 0;
+            return;
         case NXDN_RAN:
             state.settings.nxdnRan =
                 (uint8_t)((state.settings.nxdnRan + 65 + step) % 65);
@@ -2279,6 +2640,15 @@ static void _ui_historyOpen(void)
         }
     }
     ui_state.last_main_state = state.ui_screen;
+#ifdef CONFIG_DPMR
+    // dPMR calls are not saved: those heard since power on
+    if(state.channel.mode == OPMODE_DPMR)
+    {
+        ui_state.menu_selected = 0;
+        state.ui_screen = DMR_RECENT;
+        return;
+    }
+#endif
     _ui_historyShow(mode, state.ui_screen);
 }
 
@@ -2477,6 +2847,14 @@ static bool _ui_dmrKeys(kbd_msg_t msg)
             return true;
         }
 #endif
+#ifdef CONFIG_DPMR
+        if((state.channel.mode == OPMODE_DPMR)
+           && dpmrStatus_stopCall(getTick()))
+        {
+            dmrSpeech_drop();
+            return true;
+        }
+#endif
     }
 
 #ifdef CONFIG_NXDN_RX
@@ -2485,6 +2863,16 @@ static bool _ui_dmrKeys(kbd_msg_t msg)
        && (msg.keys & KEY_HASH))
     {
         _ui_nxdnStrongest();
+        return true;
+    }
+#endif
+
+#ifdef CONFIG_DPMR
+    /* *: the channel code heard only, or any again, as DMR's */
+    if((state.channel.mode == OPMODE_DPMR) && !msg.long_press
+       && (msg.keys & KEY_STAR))
+    {
+        _ui_dpmrToggleCode();
         return true;
     }
 #endif
@@ -2638,14 +3026,14 @@ static void _ui_tonePickOpen(bool tx)
     state.ui_screen = TONE_PICK;
 }
 
-/** The choice selected becomes the channel's TX or RX tone */
-static void _ui_tonePickApply(void)
+/** The channel's TX or RX tone: one of the tone picker's choices */
+static void _ui_toneSet(bool tx, uint16_t pos)
 {
     bool en, dcs, inv;
     uint8_t idx;
 
-    _ui_tonePickGet(ui_state.tone_pick_pos, &en, &idx, &dcs, &inv);
-    if(ui_state.tone_pick_tx)
+    _ui_tonePickGet(pos, &en, &idx, &dcs, &inv);
+    if(tx)
     {
         state.channel.fm.txToneEn = en;
         if(en)
@@ -2665,6 +3053,12 @@ static void _ui_tonePickApply(void)
             state.channel.rxDcsInv = inv;
         }
     }
+}
+
+/** The choice selected becomes the channel's TX or RX tone */
+static void _ui_tonePickApply(void)
+{
+    _ui_toneSet(ui_state.tone_pick_tx, ui_state.tone_pick_pos);
 }
 
 /** Open the list of a kind, on the choice in it if it has it */
@@ -3623,6 +4017,11 @@ static void _ui_fastCopyApply(bool *sync_rtx)
         state.channel.tx_frequency = hz;
         state.vfo_channel = state.channel;
         state.ui_screen = MAIN_VFO;
+#ifdef CONFIG_NXDN_RX
+        // NXDN: read at the rate in use, which the VFO takes
+        if(state.channel.mode == OPMODE_NXDN)
+            state.settings.nxdnRate = state.nxdn96 ? 1 : 0;
+#endif
         // DMR: a colour code not confirmed is not kept (a wrong one would
         // be worse than the one already set): say so
         if((state.channel.mode == OPMODE_DMR) && !ids.codeKnown)
@@ -3800,7 +4199,7 @@ static int32_t _ui_memoryChannelOfMode(int32_t from, int dir, uint8_t mode)
 }
 
 /* The highest radio mode with a place of its own */
-#define UI_MODE_MAX OPMODE_YSF
+#define UI_MODE_MAX OPMODE_DPMR
 
 /* Last memory channel used in each mode, -1 for none yet */
 static int16_t memoryIndexOfMode[UI_MODE_MAX + 1] = { [0 ... UI_MODE_MAX] =
@@ -4931,6 +5330,137 @@ static void _ui_keyNote(const char *text)
     keyNoteUntil = getTick() + 2000;
 }
 
+#ifdef CONFIG_FAST_COPY
+/*
+ * FM tone scan: the CTCSS tone or DCS code a station sends on the frequency
+ * in use, read by the rtx thread (core/tone_scan.h). The channel is not
+ * touched until a tone found is applied, and the receiver is given back as
+ * soon as there is a result.
+ */
+/* In ui_menu.c */
+extern void _ui_drawToneScan(ui_state_t *ui_state);
+
+/** @return why a tone scan cannot run now, NULL if it can. */
+static const char *_ui_toneScanWhyNot(void)
+{
+    if(state.channel.mode != OPMODE_FM)
+        return "Tone scan: FM only";
+    if(state.channel.am)
+        return "No tones in AM";
+#ifdef CONFIG_SCAN
+    /* Side B is a bare frequency, without tones to set */
+    if(state.dwOnB)
+        return "Dual-Watch: pick A";
+#endif
+    return NULL;
+}
+
+static void _ui_toneScanBegin(void)
+{
+    ui_state.tone_scan_choose = false;
+    ui_state.tone_scan_sel = 0;
+    ui_state.tone_scan_hz = state.channel.rx_frequency;
+    memset(&ui_state.tone_scan_res, 0, sizeof(ui_state.tone_scan_res));
+    ui_state.tone_scan_res.rssi = -127;
+    ui_state.tone_scan_why = _ui_toneScanWhyNot();
+    if(ui_state.tone_scan_why != NULL)
+        return;
+    fastCopy_startTone(ui_state.tone_scan_hz, state.settings.sqlLevel);
+    ui_state.tone_scan_on = true;
+}
+
+/** Open the tone scan from the screen shown */
+static void _ui_toneScanOpen(void)
+{
+#ifdef CONFIG_SCAN
+    /* A channel scan ends where it is */
+    if(ui_state.scan_on)
+        _ui_scanStop();
+#endif
+    ui_state.tone_scan_from = state.ui_screen;
+    _ui_toneScanBegin();
+    state.ui_screen = TONE_SCAN;
+}
+
+static void _ui_toneScanEnd(void)
+{
+    if(ui_state.tone_scan_on)
+        fastCopy_stop();
+    ui_state.tone_scan_on = false;
+}
+
+/**
+ * On each event, before anything else is done with it: the result taken
+ * over, and the scan stopped if its screen was left (PTT, a mode asked for)
+ * or the channel changed under it.
+ */
+static void _ui_toneScanTick(void)
+{
+    if(!ui_state.tone_scan_on)
+        return;
+    if((state.ui_screen != TONE_SCAN) || macro_menu
+       || (_ui_toneScanWhyNot() != NULL)
+       || (state.channel.rx_frequency != ui_state.tone_scan_hz))
+    {
+        _ui_toneScanEnd();
+        if(state.ui_screen == TONE_SCAN)
+            state.ui_screen = ui_state.tone_scan_from;
+        return;
+    }
+    fastCopy_getTone(&ui_state.tone_scan_res);
+    if(ui_state.tone_scan_res.phase >= TONE_SCAN_CTCSS)
+        _ui_toneScanEnd();
+}
+
+/**
+ * Keys of the tone scan: green on a tone found asks what to set, then sets
+ * it; with nothing found it scans again. Red one step back.
+ */
+static void _ui_toneScanKey(kbd_msg_t msg, bool *sync_rtx)
+{
+    const struct toneScanResult *r = &ui_state.tone_scan_res;
+    bool found = (r->phase == TONE_SCAN_CTCSS) || (r->phase == TONE_SCAN_DCS);
+
+    if((msg.keys == 0) || msg.long_press)
+        return;
+
+    if(ui_state.tone_scan_choose)
+    {
+        uint8_t sel = ui_state.tone_scan_sel;
+        if(msg.keys & (KEY_UP | KNOB_LEFT))
+            ui_state.tone_scan_sel = (sel + 2) % 3;
+        else if(msg.keys & (KEY_DOWN | KNOB_RIGHT))
+            ui_state.tone_scan_sel = (sel + 1) % 3;
+        else if(msg.keys & KEY_ESC)
+            ui_state.tone_scan_choose = false;
+        else if(msg.keys & KEY_ENTER)
+        {
+            uint16_t pos = _ui_tonePickPos(true, r->index,
+                                           r->phase == TONE_SCAN_DCS, false);
+            if(sel != 2)
+                _ui_toneSet(true, pos);
+            if(sel != 1)
+                _ui_toneSet(false, pos);
+            *sync_rtx = true;
+            state.ui_screen = ui_state.tone_scan_from;
+            _ui_keyNote((sel == 0) ? "TX and RX tone set" :
+                        (sel == 1) ? "TX tone set" : "RX tone set");
+        }
+        return;
+    }
+
+    if(msg.keys & KEY_ESC)
+    {
+        _ui_toneScanEnd();
+        state.ui_screen = ui_state.tone_scan_from;
+    }
+    else if((msg.keys & KEY_ENTER) && found)
+        ui_state.tone_scan_choose = true;
+    else if((msg.keys & KEY_ENTER) && !ui_state.tone_scan_on)
+        _ui_toneScanBegin();
+}
+#endif
+
 #ifdef CONFIG_SCAN
 /** Dual-Watch is on and can work here (FM, a watch frequency set) */
 static bool _ui_dwActive(void)
@@ -5285,14 +5815,22 @@ static void _ui_keyDo(uint8_t act, bool *sync_rtx)
             break;
 #ifdef CONFIG_TETRA
         case P2_TETRA_FINDER:
-            if (state.channel.mode != OPMODE_TETRA) {
-                _ui_keyNote("TETRA mode only");
+            ui_state.last_main_state = state.ui_screen;
+            _ui_tetraFinderOpen(false);
+            break;
+#endif
+#ifdef CONFIG_FAST_COPY
+        case P2_TONE_SCAN:
+        {
+            const char *why = _ui_toneScanWhyNot();
+            if (why != NULL) {
+                _ui_keyNote(why);
                 break;
             }
             ui_state.last_main_state = state.ui_screen;
-            ui_state.menu_selected = 0;
-            state.ui_screen = TETRA_FINDER;
+            _ui_toneScanOpen();
             break;
+        }
 #endif
         case P2_KEEP_FREQ:
             state.settings.vfoKeepFreq = !state.settings.vfoKeepFreq;
@@ -5670,6 +6208,9 @@ static const uint8_t memModes[] = {
 #ifdef CONFIG_YSF
     OPMODE_YSF,
 #endif
+#ifdef CONFIG_DPMR
+    OPMODE_DPMR,
+#endif
 };
 
 /** Open Menu > Channel edit, on the slot used last */
@@ -5733,7 +6274,8 @@ static void _ui_memCodesNow(uint8_t mode, struct memchCodes *c)
 #endif
 #ifdef CONFIG_NXDN_RX
         case OPMODE_NXDN:
-            c->rx = state.settings.nxdnRan;
+            c->rx = (uint8_t)(state.settings.nxdnRan
+                              | (state.nxdn96 ? MEMCH_NXDN96 : 0));
             c->tx = state.settings.nxdnTxRan;
             c->txTg = state.settings.nxdnTxTg;
             break;
@@ -5746,6 +6288,13 @@ static void _ui_memCodesNow(uint8_t mode, struct memchCodes *c)
 #ifdef CONFIG_M17
         case OPMODE_M17:
             c->rx = (uint8_t)(state.settings.m17_can + 1);
+            break;
+#endif
+#ifdef CONFIG_DPMR
+        case OPMODE_DPMR:
+            c->rx = state.settings.dpmrCode;
+            c->tx = state.settings.dpmrTxCode;
+            c->txTg = state.settings.dpmrTxTo;
             break;
 #endif
         default:
@@ -5773,6 +6322,8 @@ static void _ui_memApplyCodes(uint16_t slot, uint8_t mode)
 #endif
 #ifdef CONFIG_NXDN_RX
         case OPMODE_NXDN:
+            state.nxdn96 = (c.rx & MEMCH_NXDN96) != 0;
+            c.rx &= (uint8_t)~MEMCH_NXDN96;
             state.settings.nxdnRan = (c.rx <= 64) ? c.rx : 0;
             state.settings.nxdnTxRan = (c.tx <= 64) ? c.tx : 0;
             state.settings.nxdnTxTg = (uint16_t)c.txTg;
@@ -5788,6 +6339,14 @@ static void _ui_memApplyCodes(uint16_t slot, uint8_t mode)
         case OPMODE_M17:
             if (c.rx != 0)
                 state.settings.m17_can = (uint8_t)((c.rx - 1) & 0x0f);
+            break;
+#endif
+#ifdef CONFIG_DPMR
+        case OPMODE_DPMR:
+            state.settings.dpmrCode = (c.rx <= 64) ? c.rx : 0;
+            state.settings.dpmrTxCode = (c.tx <= 64) ? c.tx : 0;
+            state.settings.dpmrTxTo = c.txTg;
+            _ui_dpmrApplySettings();
             break;
 #endif
         default:
@@ -5822,6 +6381,9 @@ static bool _ui_memTransmits(uint8_t mode)
         || (mode == OPMODE_NXDN) || (mode == OPMODE_M17)
 #ifdef CONFIG_P25_TX
         || (mode == OPMODE_P25)
+#endif
+#ifdef CONFIG_DPMR_TX
+        || (mode == OPMODE_DPMR)
 #endif
         ;
 }
@@ -5917,11 +6479,18 @@ static void _ui_memFormStep(uint8_t row, int step)
         case MF_RX_CODE:
         case MF_TX_CODE: {
             // 0 (any or default), then the codes + 1
-            int count = (ch->mode == OPMODE_NXDN) ? 65 : 17;
+            int count = (ch->mode == OPMODE_NXDN || ch->mode == OPMODE_DPMR)
+                      ? 65 : 17;
             uint8_t *v = (row == MF_RX_CODE) ? &c->rx : &c->tx;
-            *v = (uint8_t)((*v + count + step) % count);
+            // NXDN96's mark is in the RAN received
+            uint8_t rate = (ch->mode == OPMODE_NXDN) && (row == MF_RX_CODE)
+                         ? (*v & MEMCH_NXDN96) : 0;
+            *v = (uint8_t)((((*v ^ rate) + count + step) % count) | rate);
             break;
         }
+        case MF_RATE:
+            c->rx ^= MEMCH_NXDN96;
+            break;
         case MF_RX_ONLY:
             ch->rx_only = !ch->rx_only;
             break;
@@ -5944,6 +6513,16 @@ static void _ui_memTypedApply(void)
 {
     channel_t *ch = &ui_state.mem_ch;
     if (ui_state.mem_typing == MF_TX_TG) {
+#ifdef CONFIG_DPMR_TX
+        if (ch->mode == OPMODE_DPMR) {
+            uint32_t to = dpmrTx_parseId(ui_state.mem_digits, true);
+            if (to != 0 || ui_state.mem_digits[0] == '\0')
+                ui_state.mem_codes.txTg = to;
+            else
+                ui_state.mem_status = "Not a dPMR ID";
+            return;
+        }
+#endif
         uint32_t tg = (uint32_t)strtoul(ui_state.mem_digits, NULL, 10);
         if (ch->mode == OPMODE_NXDN && tg > 65535)
             tg = 65535;
@@ -5988,7 +6567,9 @@ static void _ui_memFormKeys(kbd_msg_t msg)
     // A number being typed
     if (ui_state.mem_typing != 0) {
         size_t len = strlen(ui_state.mem_digits);
-        size_t max = (ui_state.mem_typing == MF_TX_TG) ? 8 : 9;
+        bool dpmrId = (ui_state.mem_typing == MF_TX_TG)
+                   && (ui_state.mem_ch.mode == OPMODE_DPMR);
+        size_t max = dpmrId ? 7 : (ui_state.mem_typing == MF_TX_TG) ? 8 : 9;
         if (msg.keys & KEY_ENTER) {
             _ui_memTypedApply();
             ui_state.mem_typing = 0;
@@ -5999,6 +6580,10 @@ static void _ui_memFormKeys(kbd_msg_t msg)
                 ui_state.mem_digits[len - 1] = '\0';
         } else if (input_isNumberPressed(msg) && (len < max)) {
             ui_state.mem_digits[len] = (char)('0' + input_getPressedNumber(msg));
+            ui_state.mem_digits[len + 1] = '\0';
+        } else if (dpmrId && (msg.keys & KEY_STAR) && (len < max)) {
+            // A talkgroup's wild card, or an All Call's
+            ui_state.mem_digits[len] = '*';
             ui_state.mem_digits[len + 1] = '\0';
         }
         return;
@@ -6035,6 +6620,10 @@ static void _ui_memFormKeys(kbd_msg_t msg)
         ui_state.mem_typing = row;
         ui_state.mem_digits[0] = (char)('0' + input_getPressedNumber(msg));
         ui_state.mem_digits[1] = '\0';
+    } else if ((row == MF_TX_TG) && (msg.keys & KEY_STAR)
+               && (ui_state.mem_ch.mode == OPMODE_DPMR)) {
+        ui_state.mem_typing = row;
+        strcpy(ui_state.mem_digits, "*");
     } else if (msg.keys & KEY_ENTER) {
         switch (row) {
             case MF_NAME:
@@ -6182,7 +6771,7 @@ extern int _ui_chlKeyProto(uint8_t mode);
 
 static const uint8_t chlModes[] = {
     OPMODE_FM, OPMODE_DMR, OPMODE_NXDN, OPMODE_P25, OPMODE_TETRA,
-    OPMODE_M17, OPMODE_DSTAR, OPMODE_YSF
+    OPMODE_M17, OPMODE_DSTAR, OPMODE_YSF, OPMODE_DPMR
 };
 
 /* Hex typing: 2 and 3 also give a-f when pressed again */
@@ -6198,7 +6787,11 @@ static bool _ui_chlTransmitsMode(uint8_t mode)
 {
     return (mode == OPMODE_FM) || (mode == OPMODE_DMR)
         || (mode == OPMODE_NXDN) || (mode == OPMODE_P25)
-        || (mode == OPMODE_DSTAR) || (mode == OPMODE_YSF);
+        || (mode == OPMODE_DSTAR) || (mode == OPMODE_YSF)
+#ifdef CONFIG_DPMR_TX
+        || (mode == OPMODE_DPMR)
+#endif
+        ;
 }
 
 /** Menu > Programming > Channels (the modes), Zones or Contacts (enum
@@ -6273,6 +6866,9 @@ static uint8_t _ui_chlAlgs(uint8_t mode, const uint8_t **list)
         case OPMODE_NXDN:
             *list = nxdn;
             return sizeof(nxdn);
+        case OPMODE_DPMR: /* The 15-bit scrambler, as NXDN's */
+            *list = nxdn;
+            return sizeof(nxdn);
         case OPMODE_P25:
             *list = p25;
             return sizeof(p25);
@@ -6296,7 +6892,9 @@ static void _ui_chlSetAlg(size_t ch, uint8_t proto, uint8_t alg)
     memset(&k, 0, sizeof(k));
     k.proto = proto;
     k.alg = alg;
-    k.keyId = (alg == 2 || alg == 8 || (alg >= 4 && alg <= 6)) ? 0 : 1;
+    /* Basic Privacy (both), TEA and dPMR's scrambler send no key ID */
+    k.keyId = (alg == 2 || alg == 8 || (alg >= 4 && alg <= 6)
+               || proto == KEYRING_PROTO_DPMR) ? 0 : 1;
     k.keyLen = (alg == 1) ? 2 : (alg == 2) ? 1 : (alg == 3 || alg == 8) ? 5
              : (alg == 7) ? 32 : 10;
     k.key[(alg == 3 || alg == 8) ? 4 : 0] = (alg <= 3 || alg == 8) ? 1 : 0;
@@ -6330,7 +6928,7 @@ static void _ui_chlFormStep(uint8_t row, int step)
             for (i = 0; i < n && chlModes[i] != c->mode; i++)
                 ;
             i = (i < n) ? i : 0;
-            for (uint8_t p = 0; p < 4; p++)
+            for (uint8_t p = 0; p < 5; p++)
                 che_clearKey(ch, p);
             _ui_chlModeDefaults(c, chlModes[(i + n + step) % n]);
             break;
@@ -6370,6 +6968,11 @@ static void _ui_chlFormStep(uint8_t row, int step)
             break;
         }
         case CF_CC:
+            if (c->mode == OPMODE_DPMR) {
+                /* Settings, then 0 to 63 */
+                c->rxTone = (uint8_t)((c->rxTone + 65 + step) % 65);
+                break;
+            }
             /* The colour code's bits only: the slot received is above them */
             c->rxTone = (uint8_t)((c->rxTone & ~0x1f)
                       | ((CHLIST_DMR_CC(c->rxTone) + 17 + step) % 17));
@@ -6383,15 +6986,23 @@ static void _ui_chlFormStep(uint8_t row, int step)
             /* Settings, TS1, TS2 */
             c->txTone = (uint8_t)(((c->txTone % 3) + 3 + step) % 3);
             break;
+        case CF_RATE: {
+            /* NXDN96 goes with the narrow filter, as NXDN_CHANNEL sets */
+            bool rxOnly = chlist_rxOnly(c->mode, c->flags);
+            c->flags = chlist_withRxOnly(c->mode, c->flags ^ CHLIST_NXDN96,
+                                         rxOnly);
+            if (c->flags & CHLIST_NXDN96)
+                c->bandwidth = 0;
+            break;
+        }
         case CF_ROLE: {
             int role = (c->flags & CHLIST_CONTROL) ? 1
                      : (c->flags & CHLIST_TRAFFIC) ? 2 : 0;
             role = (role + 3 + step) % 3;
             c->flags &= (uint8_t)~(CHLIST_CONTROL | CHLIST_TRAFFIC);
-            if (role == 1)
-                c->flags |= CHLIST_CONTROL | CHLIST_RX_ONLY;
-            else if (role == 2)
-                c->flags |= CHLIST_TRAFFIC | CHLIST_RX_ONLY;
+            if (role != 0)
+                c->flags = chlist_withRxOnly(c->mode, c->flags, true)
+                         | ((role == 1) ? CHLIST_CONTROL : CHLIST_TRAFFIC);
             break;
         }
         case CF_KEYTYPE: {
@@ -6410,7 +7021,8 @@ static void _ui_chlFormStep(uint8_t row, int step)
             break;
         }
         case CF_RX_ONLY:
-            c->flags ^= CHLIST_RX_ONLY;
+            c->flags = chlist_withRxOnly(c->mode, c->flags,
+                                         !chlist_rxOnly(c->mode, c->flags));
             break;
         default:
             break;
@@ -6440,6 +7052,11 @@ static void _ui_chlTypedApply(void)
         case CF_CC:
             /* 0 ... 15; the list holds it as the number + 1 (0: Settings) */
             v = strtoul(d, NULL, 10);
+            if (c->mode == OPMODE_DPMR) {
+                /* 0 ... 63 */
+                c->rxTone = (uint8_t)((v > 63) ? 64 : v + 1);
+                break;
+            }
             c->rxTone = (uint8_t)((c->rxTone & ~0x1f)
                       | ((v > 15) ? 16 : v + 1));
             break;
@@ -6464,6 +7081,19 @@ static void _ui_chlTypedApply(void)
             che_setNac(c, (v > 0x3ff) ? 0x3ff : (int)v);
             break;
         case CF_TG:
+#ifdef CONFIG_DPMR_TX
+            if (c->mode == OPMODE_DPMR) {
+                /* 0: Settings, as the other numbers */
+                v = dpmrTx_parseId(d, true);
+                if (v == 0 && strspn(d, "0") != strlen(d)) {
+                    ui_state.chl.status = "Not a dPMR ID";
+                    return;
+                }
+                c->toneFlags = (uint8_t)v;
+                c->spare = (uint16_t)(v >> 8);
+                break;
+            }
+#endif
             v = strtoul(d, NULL, 10);
             if (v > 65535)
                 v = 65535;
@@ -6653,7 +7283,9 @@ static void _ui_chlFormKeys(kbd_msg_t msg)
     if (ui_state.chl.typing != 0) {
         size_t len = strlen(ui_state.chl.digits);
         uint8_t t = ui_state.chl.typing;
-        size_t max = (t == CF_ID) ? 8 : (t == CF_TG) ? 5
+        const struct cheChannel *tc = che_get(ui_state.chl.sel);
+        bool dpmrId = (t == CF_TG) && (tc != NULL) && (tc->mode == OPMODE_DPMR);
+        size_t max = dpmrId ? 7 : (t == CF_ID) ? 8 : (t == CF_TG) ? 5
                    : (t == CF_NAC || t == CF_KEYID) ? 3
                    : (t == CF_CC) ? 2 : 9;
         if (msg.keys & KEY_ENTER) {
@@ -6666,6 +7298,10 @@ static void _ui_chlFormKeys(kbd_msg_t msg)
                 ui_state.chl.digits[len - 1] = '\0';
         } else if (input_isNumberPressed(msg) && (len < max)) {
             ui_state.chl.digits[len] = (char)('0' + input_getPressedNumber(msg));
+            ui_state.chl.digits[len + 1] = '\0';
+        } else if (dpmrId && (msg.keys & KEY_STAR) && (len < max)) {
+            /* A talkgroup's wild card, or an All Call's */
+            ui_state.chl.digits[len] = '*';
             ui_state.chl.digits[len + 1] = '\0';
         }
         return;
@@ -6701,6 +7337,10 @@ static void _ui_chlFormKeys(kbd_msg_t msg)
         ui_state.chl.typing = row;
         ui_state.chl.digits[0] = (char)('0' + input_getPressedNumber(msg));
         ui_state.chl.digits[1] = '\0';
+    } else if ((row == CF_TG) && (msg.keys & KEY_STAR)
+               && (che_get(ui_state.chl.sel)->mode == OPMODE_DPMR)) {
+        ui_state.chl.typing = row;
+        strcpy(ui_state.chl.digits, "*");
     } else if (row == CF_KEY && input_isNumberPressed(msg)) {
         /* The key (BP index, hex digits) typed from its row: this digit
          * is the first */
@@ -7698,6 +8338,9 @@ static const uint8_t uiModes[] = {
         #ifdef CONFIG_YSF
         OPMODE_YSF,
         #endif
+        #ifdef CONFIG_DPMR
+        OPMODE_DPMR,
+        #endif
 };
 #define UI_MODE_COUNT (sizeof(uiModes) / sizeof(uiModes[0]))
 
@@ -7720,8 +8363,8 @@ static void _ui_setMode(uint8_t next, bool *sync_rtx,
 }
 
 /**
- * Next radio mode: FM, M17, TETRA, DMR, NXDN, P25, D-STAR, YSF (the ones
- * built in). Side key + 5,
+ * Next radio mode: FM, M17, TETRA, DMR, NXDN, P25, D-STAR, YSF, dPMR (the
+ * ones built in). Side key + 5,
  * or a long 5 on the main screens.
  */
 #ifdef CONFIG_CHLIST
@@ -7821,6 +8464,9 @@ static void _ui_takeSettingsChange(bool *sync_rtx)
     if(!standby)
         display_setBacklightLevel(dimmed ? _ui_dimLevel()
                                          : state.settings.brightness);
+#ifdef CONFIG_TETRA
+    _ui_tetraApplySettings();
+#endif
 #ifdef CONFIG_DMR_RX
     _ui_dmrApplySettings();
 #endif
@@ -7829,6 +8475,9 @@ static void _ui_takeSettingsChange(bool *sync_rtx)
 #endif
 #ifdef CONFIG_P25_RX
     _ui_p25ApplySettings();
+#endif
+#ifdef CONFIG_DPMR
+    _ui_dpmrApplySettings();
 #endif
     *sync_rtx = true;
 }
@@ -8193,6 +8842,10 @@ static void _ui_fsm_menuMacro(kbd_msg_t msg, bool *sync_rtx)
                 _ui_dmrApplySettings();
             }
 #endif
+#ifdef CONFIG_DPMR
+            else if(state.channel.mode == OPMODE_DPMR)
+                _ui_dpmrToggleCode();
+#endif
             break;
         case 2:
             if (state.channel.mode == OPMODE_FM)
@@ -8386,7 +9039,8 @@ static bool _ui_remembersPlace(uint8_t screen)
         case MENU_TOP: case MENU_SETTINGS: case MENU_INFO: case MENU_PROGRAM:
         case SETTINGS_DISPLAY: case SETTINGS_RADIO: case SETTINGS_M17:
         case SETTINGS_FM: case SETTINGS_TETRA: case SETTINGS_DMR:
-        case SETTINGS_NXDN: case SETTINGS_P25: case SETTINGS_MEMORY:
+        case SETTINGS_NXDN: case SETTINGS_P25: case SETTINGS_DPMR:
+        case SETTINGS_MEMORY:
             return true;
         default:
             return false;
@@ -8628,6 +9282,9 @@ void ui_init()
 #endif
 #ifdef CONFIG_P25_RX
     _ui_p25ApplySettings();
+#endif
+#ifdef CONFIG_DPMR
+    _ui_dpmrApplySettings();
 #endif
 
     // Turned off on a memory channel: start on it again, the VFO kept
@@ -9018,6 +9675,31 @@ static bool _ui_menuNumberRange(uint32_t *min, uint32_t *max, bool *zero)
                     return false;
             }
 #endif
+#ifdef CONFIG_DPMR
+        case SETTINGS_DPMR:
+            switch (ui_state.menu_selected)
+            {
+                case DPMR_CODE:
+                    *max = 63;
+                    return true;
+#ifdef CONFIG_DPMR_TX
+                case DPMR_TX_CODE:
+                    *max = 63;
+                    return true;
+                case DPMR_TX_TO:
+                case DPMR_TX_ID:
+                    *min = 1;
+                    *max = 9999999;
+                    return true;
+                case DPMR_POWER:
+                    *min = 1;
+                    *max = 5;
+                    return true;
+#endif
+                default:
+                    return false;
+            }
+#endif
 #ifdef CONFIG_NXDN_RX
         case SETTINGS_NXDN:
             switch (ui_state.menu_selected)
@@ -9166,6 +9848,40 @@ static void _ui_menuNumberSet(uint32_t value, bool *sync_rtx)
                 case DMR_POWER:
                     state.channel.power = _ui_powerFromTyped(value);
                     break;
+                default:
+                    break;
+            }
+            *sync_rtx = true;
+            break;
+#endif
+#ifdef CONFIG_DPMR
+        case SETTINGS_DPMR:
+            switch (ui_state.menu_selected)
+            {
+                case DPMR_CODE:
+                    state.settings.dpmrCode = (uint8_t)(value + 1);
+                    _ui_dpmrApplySettings();
+                    break;
+#ifdef CONFIG_DPMR_TX
+                case DPMR_TX_CODE:
+                    state.settings.dpmrTxCode = (uint8_t)(value + 1);
+                    break;
+                case DPMR_TX_TO:
+                case DPMR_TX_ID: {
+                    // n000000 is no radio's: more digits follow
+                    uint32_t id = dpmrTx_fromNumber(value);
+                    if (id == 0)
+                        return;
+                    if (ui_state.menu_selected == DPMR_TX_TO)
+                        state.settings.dpmrTxTo = id;
+                    else
+                        state.settings.dpmrTxId = id;
+                    break;
+                }
+                case DPMR_POWER:
+                    state.channel.power = _ui_powerFromTyped(value);
+                    break;
+#endif
                 default:
                     break;
             }
@@ -9398,6 +10114,9 @@ void ui_updateFSM(bool *sync_rtx)
     _ui_tetraVfoFilter();
     _ui_vfoCodesRestore();
 #endif
+#ifdef CONFIG_NXDN_RX
+    _ui_nxdnVfoRate(sync_rtx);
+#endif
 
 #if !defined(PLATFORM_TTWRPLUS)
     // The side key's menu, not latched, goes when the side key is up, even
@@ -9436,6 +10155,9 @@ void ui_updateFSM(bool *sync_rtx)
 #if !defined(PLATFORM_TTWRPLUS)
     if ((!state.emergency) && (!txOngoing) && (state.charge <= 0))
     {
+        #ifdef CONFIG_FAST_COPY
+        _ui_toneScanEnd();
+        #endif
         state.ui_screen = LOW_BAT;
         if(event.type == EVENT_KBD && event.payload)
         {
@@ -9493,6 +10215,9 @@ void ui_updateFSM(bool *sync_rtx)
     _ui_takeModeRequest(txOngoing, sync_rtx);
     _ui_takeSettingsChange(sync_rtx);
     _ui_leaveModeOff(sync_rtx);
+    #ifdef CONFIG_FAST_COPY
+    _ui_toneScanTick();
+    #endif
 
     long long now = getTick();
     // Process pressed keys
@@ -10110,6 +10835,14 @@ void ui_updateFSM(bool *sync_rtx)
                 {
                     struct dmrStatus ds;
                     dmr_getStatus(&ds);
+                    #ifdef CONFIG_DPMR
+                    if(state.channel.mode == OPMODE_DPMR)
+                    {
+                        struct dpmrStatus ps;
+                        dpmr_getStatus(&ps);
+                        ds.nRecent = ps.nRecent;
+                    }
+                    #endif
                     if(ui_state.menu_selected + 1 < ds.nRecent)
                         ui_state.menu_selected++;
                 }
@@ -10158,19 +10891,19 @@ void ui_updateFSM(bool *sync_rtx)
             case TETRA_FINDER:
                 if(msg.long_press)
                     break;
-                _ui_tetraFinderKey(msg);
+                _ui_tetraFinderKey(msg, sync_rtx);
                 break;
             // A hunt: stop it, or hunt again
             case TETRA_HUNT_VIEW:
                 if(msg.long_press)
                     break;
-                _ui_tetraHuntKey(msg);
+                _ui_tetraHuntKey(msg, sync_rtx);
                 break;
             // The cells the hunts found: green tunes one
             case TETRA_HISTORY_VIEW:
                 if(msg.long_press)
                     break;
-                _ui_tetraHistoryKey(msg);
+                _ui_tetraHistoryKey(msg, sync_rtx);
                 break;
 #if defined(CONFIG_VOX) && defined(CONFIG_MIC_TEST)
             // Mic test: Enter clears the peak, red leaves
@@ -10249,6 +10982,9 @@ void ui_updateFSM(bool *sync_rtx)
                             break;
 #endif
 #ifdef CONFIG_TETRA
+                        case M_FINDER:
+                            _ui_tetraFinderOpen(true);
+                            break;
                         case M_MESSAGES:
                             ui_state.msg_sel = 0;
                             state.ui_screen = TETRA_MESSAGES;
@@ -10569,6 +11305,11 @@ void ui_updateFSM(bool *sync_rtx)
 #ifdef CONFIG_P25_RX
                         case S_P25:
                             state.ui_screen = SETTINGS_P25;
+                            break;
+#endif
+#ifdef CONFIG_DPMR
+                        case S_DPMR:
+                            state.ui_screen = SETTINGS_DPMR;
                             break;
 #endif
                         case S_ACCESSIBILITY:
@@ -11224,6 +11965,11 @@ void ui_updateFSM(bool *sync_rtx)
                         && ((ui_state.menu_selected == FM_TX_TONE)
                             || (ui_state.menu_selected == FM_RX_TONE)))
                     _ui_tonePickOpen(ui_state.menu_selected == FM_TX_TONE);
+                #ifdef CONFIG_FAST_COPY
+                else if((msg.keys & KEY_ENTER)
+                        && (ui_state.menu_selected == FM_TONE_SCAN))
+                    _ui_toneScanOpen();
+                #endif
                 else if(msg.keys & KEY_ENTER)
                     ui_state.edit_mode = !ui_state.edit_mode;
                 else if(msg.keys & KEY_ESC)
@@ -11238,6 +11984,12 @@ void ui_updateFSM(bool *sync_rtx)
             case TONE_PICK:
                 _ui_tonePickKey(msg, sync_rtx);
                 break;
+
+            #ifdef CONFIG_FAST_COPY
+            case TONE_SCAN:
+                _ui_toneScanKey(msg, sync_rtx);
+                break;
+            #endif
 
             #ifdef CONFIG_BCAST_FM
             case BCAST_FM:
@@ -11412,6 +12164,35 @@ void ui_updateFSM(bool *sync_rtx)
                     _ui_menuUp(settings_nxdn_num);
                 else if(msg.keys & KEY_DOWN || msg.keys & KNOB_RIGHT)
                     _ui_menuDown(settings_nxdn_num);
+                else if(msg.keys & KEY_ENTER)
+                    ui_state.edit_mode = !ui_state.edit_mode;
+                else if(msg.keys & KEY_ESC)
+                    _ui_menuBack(MENU_SETTINGS);
+                break;
+#endif
+#ifdef CONFIG_DPMR
+            // dPMR settings: Enter, then Up / Down change the value
+            case SETTINGS_DPMR:
+                if(ui_state.edit_mode &&
+                   (msg.keys & (KEY_UP | KEY_DOWN | KNOB_LEFT | KNOB_RIGHT |
+                                KEY_LEFT | KEY_RIGHT)))
+                {
+                    int step = (msg.keys & (KEY_UP | KNOB_RIGHT | KEY_RIGHT))
+                             ? 1 : -1;
+                    _ui_changeDpmrSetting(ui_state.menu_selected, step);
+                    *sync_rtx = true;
+                }
+#ifdef CONFIG_DPMR_TX
+                // * makes the ID called a talkgroup's, one more * each time
+                else if((msg.keys & KEY_STAR) && !msg.long_press
+                        && (ui_state.menu_selected == DPMR_TX_TO))
+                    state.settings.dpmrTxTo = dpmrTx_nextKind(
+                        dpmrTx_called(state.settings.dpmrTxTo));
+#endif
+                else if(msg.keys & KEY_UP || msg.keys & KNOB_LEFT)
+                    _ui_menuUp(settings_dpmr_num);
+                else if(msg.keys & KEY_DOWN || msg.keys & KNOB_RIGHT)
+                    _ui_menuDown(settings_dpmr_num);
                 else if(msg.keys & KEY_ENTER)
                     ui_state.edit_mode = !ui_state.edit_mode;
                 else if(msg.keys & KEY_ESC)
@@ -11594,11 +12375,23 @@ void ui_updateFSM(bool *sync_rtx)
             tetraCall = tetraCall || dv.call.active;
         }
         #endif
+        #ifdef CONFIG_DPMR
+        if(state.channel.mode == OPMODE_DPMR)
+        {
+            struct dpmrStatus ps;
+            dpmr_getStatus(&ps);
+            tetraCall = tetraCall || ps.current.active;
+        }
+        #endif
 
         bool watching = false;
         #ifdef CONFIG_SPECTRUM
         // The spectrum view keeps the screen on
         watching = (state.ui_screen == SPECTRUM);
+        #endif
+        #ifdef CONFIG_FAST_COPY
+        // So does a tone scan, until it has a result
+        watching = watching || ui_state.tone_scan_on;
         #endif
 
         // VOX transmits without PTT
@@ -11718,9 +12511,17 @@ bool ui_updateGUI()
             _ui_drawSettingsP25(&ui_state);
             break;
 #endif
+#ifdef CONFIG_DPMR
+        case SETTINGS_DPMR:
+            _ui_drawSettingsDpmr(&ui_state);
+            break;
+#endif
 #ifdef CONFIG_FAST_COPY
         case FAST_COPY:
             _ui_drawFastCopy(&ui_state);
+            break;
+        case TONE_SCAN:
+            _ui_drawToneScan(&ui_state);
             break;
 #endif
 #ifdef CONFIG_SPECTRUM

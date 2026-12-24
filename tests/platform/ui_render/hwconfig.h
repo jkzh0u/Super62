@@ -44,6 +44,9 @@
 #define CONFIG_DMR_RX
 #define CONFIG_DMR_TX
 #define CONFIG_NXDN_RX
+#define CONFIG_NXDN_TX
+#define CONFIG_DPMR
+#define CONFIG_DPMR_TX
 #define CONFIG_P25_RX
 #define CONFIG_DSTAR
 #define CONFIG_YSF

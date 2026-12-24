@@ -45,6 +45,7 @@
 #include "protocols/TETRA/TetraStatus.h"
 #include "protocols/DMR/DmrStatus.h"
 #include "protocols/NXDN/NxdnStatus.h"
+#include "protocols/DPMR/DpmrStatus.h"
 #include "protocols/P25/P25Status.h"
 #include "protocols/DV/DvStatus.h"
 #include "core/settings.h"
@@ -92,6 +93,7 @@ void _ui_drawTetraFinder(ui_state_t *ui_state);
 void _ui_drawTetraHunt(ui_state_t *ui_state);
 void _ui_drawTetraHistory(ui_state_t *ui_state);
 void _ui_drawFastCopy(ui_state_t *ui_state);
+void _ui_drawToneScan(ui_state_t *ui_state);
 void _ui_drawSpectrum(ui_state_t *ui_state);
 void _ui_drawBcast(ui_state_t *ui_state);
 void _ui_drawReplay(void);
@@ -118,6 +120,8 @@ void _ui_drawSettingsFM(ui_state_t *ui_state);
 void _ui_drawSettingsAccessibility(ui_state_t *ui_state);
 void _ui_drawSettingsTetra(ui_state_t *ui_state);
 void _ui_drawSettingsDmr(ui_state_t *ui_state);
+void _ui_drawSettingsNxdn(ui_state_t *ui_state);
+void _ui_drawSettingsDpmr(ui_state_t *ui_state);
 void _ui_drawSettingsReset2Defaults(ui_state_t *ui_state);
 void _ui_drawMenuInfo(ui_state_t *ui_state);
 void _ui_drawMenuProgram(ui_state_t *ui_state);
@@ -727,7 +731,12 @@ rtxStatus_t rtx_getCurrentStatus()
         strcpy(s.M17_refl, "M17-CAN C");
     }
     s.opMode = last_state.channel.mode;
-    s.opStatus = pttStatus ? TX : (fmRxOpen ? RX : OFF);
+    /* A receive only NXDN or dPMR channel: PTT does nothing
+     * (OpMode_NXDN.cpp, OpMode_DPMR.cpp) */
+    s.opStatus = (pttStatus && ((last_state.channel.mode != OPMODE_NXDN
+                                 && last_state.channel.mode != OPMODE_DPMR)
+                      || !last_state.channel.rx_only)) ? TX :
+                 (fmRxOpen ? RX : OFF);
     s.rxFrequency = last_state.channel.rx_frequency;
     s.txFrequency = last_state.channel.tx_frequency;
     return s;
@@ -942,6 +951,11 @@ static void dumpList(void)
 /* Dual-Watch: B the main side, in the scenes drawn */
 static bool dwOnB;
 
+/* TETRA finder: a limit being typed (TF_FROM, TF_TO), its digits, a note */
+static uint8_t finderTyping;
+static const char *finderDigits = "";
+static const char *finderStatusNote;
+
 static void draw(const char *name, enum screen screen)
 {
     static ui_state_t ui;
@@ -959,6 +973,9 @@ static void draw(const char *name, enum screen screen)
     ui.spec_center = specCenter;
     ui.spec_zoom = specZoom;
     strncpy(ui.spec_digits, specTyped, sizeof(ui.spec_digits) - 1);
+    ui.tf_typing = finderTyping;
+    strncpy(ui.tf_digits, finderDigits, sizeof(ui.tf_digits) - 1);
+    ui.tf_status = finderStatusNote;
     if (screen == SCREEN_MEM)
         _ui_drawMainMEM(&ui);
     else if (screen == SCREEN_RECENT)
@@ -1154,18 +1171,63 @@ static void tetraScenes(unsigned mcc, unsigned mnc, uint32_t group,
     tetra.netsTime = now - 8000;
     tetra.nNeighbours = 0;
     tetra.nMeasured = 0;
-    scroll = 4;
+    scroll = TF_AUTO;
     draw("tetra-15c-finder", SCREEN_FINDER);
     scroll = 0;
     draw("tetra-15c1-finder-nearby", SCREEN_FINDER);
-    scroll = 2;
+    scroll = TF_HISTORY;
     draw("tetra-15c2-finder-history", SCREEN_FINDER);
-    scroll = 3;
-    draw("tetra-15c3-finder-span", SCREEN_FINDER);
+    /* The range: not set, set, one limit, too narrow, typed, refused */
+    scroll = TF_NEARBY;
+    draw("tetra-15c3-finder-top", SCREEN_FINDER);
+    scroll = TF_RANGE;
+    draw("tetra-15c3-finder-range-unset", SCREEN_FINDER);
+    last_state.settings.tetraHuntLo = 412000000;
+    draw("tetra-15c4-finder-range-from-only", SCREEN_FINDER);
+    last_state.settings.tetraHuntHi = 424687500;
+    draw("tetra-15c5-finder-range", SCREEN_FINDER);
+    scroll = TF_TO;
+    draw("tetra-15c6-finder-to", SCREEN_FINDER);
+    finderTyping = TF_TO;
+    finderDigits = "4236";
+    draw("tetra-15c7-finder-typing", SCREEN_FINDER);
+    finderTyping = 0;
+    finderStatusNote = "Only 18 to 600 MHz";
+    draw("tetra-15c8-finder-refused", SCREEN_FINDER);
+    finderStatusNote = NULL;
+    last_state.settings.tetraHuntHi = 560000000;
+    scroll = TF_RANGE;
+    draw("tetra-15cd-finder-range-wide", SCREEN_FINDER);
+    last_state.settings.tetraHuntHi = 412050000;
+    scroll = TF_RANGE;
+    draw("tetra-15c9-finder-narrow", SCREEN_FINDER);
+    last_state.settings.tetraHuntHi = 424687500;
+    scroll = TF_ALL;
+    draw("tetra-15ca-finder-all", SCREEN_FINDER);
+    settings_setModeOff(&last_state.settings, OPMODE_TETRA, true);
+    draw("tetra-15ce-finder-mode-off", SCREEN_FINDER);
+    settings_setModeOff(&last_state.settings, OPMODE_TETRA, false);
+    tetra.searching = true;
+    tetra.huntAny = true;
+    tetra.huntRange = true;
+    tetra.huntPercent = 47;
+    scroll = TF_RANGE;
+    draw("tetra-15cb-finder-range-hunting", SCREEN_FINDER);
+    tetra.hunt = (struct tetraStatusHunt){ 0 };
+    tetra.hunt.lo = 412000000;
+    tetra.hunt.hi = 424687500;
+    tetra.hunt.phase = TETRA_HUNT_SWEEP;
+    tetra.hunt.hz = 419375000;
+    draw("tetra-15cc-hunt-range", SCREEN_HUNT);
+    scene("tetra-1d-hunting-range", false);
+    tetra.searching = false;
+    tetra.huntRange = false;
+    last_state.settings.tetraHuntLo = 0;
+    last_state.settings.tetraHuntHi = 0;
     tetra.searching = true;
     tetra.huntAny = true;
     tetra.huntPercent = 62;
-    scroll = 1;
+    scroll = TF_ALL;
     draw("tetra-15d-finder-hunting", SCREEN_FINDER);
     /* The hunt's own screen: each phase, then the endings */
     tetra.huntAny = false;
@@ -1294,6 +1356,17 @@ static void tetraScenes(unsigned mcc, unsigned mnc, uint32_t group,
     tetra.callId = 21;
     tetra.followHz = 392562500;
     scene("tetra-5-call-followed", false);
+
+    /* Joined mid-call: the called party not heard yet, so neither group
+     * nor private */
+    tetra.followHz = 0;
+    tetra.callId = 22;
+    tetra.callDst = 0;
+    tetra.callGroup = false;
+    tetra.voice = true;
+    scene("tetra-5b-call-unknown-party", false);
+    tetra.callGroup = true;
+    tetra.callDst = group;
 
     /* Encrypted call, talker not known */
     tetra.followHz = 0;
@@ -1773,8 +1846,146 @@ static void nxdnScenes(void)
     nxdnCallEvent(NXDN_CALL_END, 299, 1234, NXDN_CIPHER_NONE, false,
                   now - 1000);
 
+    /* NXDN96: the mode's name, transmitting; a receive only channel, NO TX
+     * with PTT held */
+    last_state.channel.rx_frequency = 461125000;
+    last_state.channel.tx_frequency = 461125000;
+    last_state.channel.rx_only = 0;
+    strcpy(last_state.channel.name, "Plant 96");
+    last_state.nxdn96 = true;
+    nxdnStatus_reset(461125000);
+    nxdnStatus_stopCall(now); /* The call before, still shown */
+    scene("nxdn-9-96-listening", true);
+    scene("nxdn-9b-96-vfo", false);
+    pttStatus = true;
+    scene("nxdn-9c-96-ptt", true);
+    last_state.charge = 100;
+    scene("nxdn-9e-96-ptt-full", true);
+    last_state.charge = 80;
+    last_state.channel.rx_only = 1;
+    scene("nxdn-9f-96-rx-only-ptt", true);
+    pttStatus = false;
+    scene("nxdn-9g-96-rx-only", true);
+    last_state.channel.rx_only = 0;
+    memset(&ev, 0, sizeof(ev));
+    ev.type = NXDN_EV_LOCK;
+    ev.u.lock.locked = true;
+    nxdnStatus_onEvent(&ev, now - 5000);
+    nxdnStatus_setLink(&link);
+    nxdnCallEvent(NXDN_CALL_START, 240, 31415, NXDN_CIPHER_NONE, false,
+                  now - 3000);
+    scene("nxdn-9d-96-call", true);
+    nxdnCallEvent(NXDN_CALL_END, 240, 31415, NXDN_CIPHER_NONE, false,
+                  now - 1000);
+    last_state.nxdn96 = false;
+
     last_state.channel = saved;
     strcpy(last_state.channel.name, savedName);
+    last_state.rssi = -85;
+}
+
+static void dpmrCallEvent(enum dpmrCallWhat what, uint32_t called,
+                          uint32_t own, bool scrambled, bool late,
+                          long long at)
+{
+    struct dpmrEvent ev;
+    memset(&ev, 0, sizeof(ev));
+    ev.type = DPMR_EV_CALL;
+    ev.u.call.what = what;
+    ev.u.call.call.calledKnown = true;
+    ev.u.call.call.ownKnown = true;
+    ev.u.call.call.codeKnown = true;
+    ev.u.call.call.called = called;
+    ev.u.call.call.own = own;
+    ev.u.call.call.code = 31;
+    ev.u.call.call.scrambled = scrambled;
+    ev.u.call.call.late = late;
+    dpmrStatus_onEvent(&ev, at);
+}
+
+/** dPMR: listening, a call to one radio, to a group, scrambled without and
+ *  with a wrong key, the recent calls, PTT held */
+static void dpmrScenes(void)
+{
+    const uint32_t one = 1806845, group = 1806892, other = 1806846;
+    long long now = getTick();
+    channel_t saved = last_state.channel;
+    struct dpmrEvent ev;
+    struct dpmrLink link;
+
+    last_state.channel.mode = OPMODE_DPMR;
+    last_state.channel.rx_frequency = 446103125;
+    last_state.channel.tx_frequency = 446103125;
+    last_state.channel.rx_only = 1;
+    strcpy(last_state.channel.name, "dPMR 1");
+    last_state.channel_index = 140;
+    dpmrStatus_reset(446103125);
+    last_state.rssi = -127;
+    scene("dpmr-1-listening", false);
+    pttStatus = true;
+    scene("dpmr-1b-ptt", false);
+    pttStatus = false;
+    last_state.settings.dpmrCode = 32;
+    scene("dpmr-1c-code-memory", true);
+    last_state.settings.dpmrCode = 0;
+
+    /* Not receive only: who is called, transmitting, with IDs of its own */
+    last_state.channel.rx_only = 0;
+    scene("dpmr-1d-tx-listening", false);
+    scene("dpmr-1e-tx-memory", true);
+    pttStatus = true;
+    scene("dpmr-1f-transmitting", false);
+    last_state.settings.dpmrTxTo = one;
+    last_state.settings.dpmrTxId = other;
+    last_state.settings.dpmrTxCode = 8;
+    scene("dpmr-1g-transmitting-memory", true);
+    pttStatus = false;
+    last_state.settings.dpmrTxTo = 0xF833A6; /* All Call */
+    scene("dpmr-1h-all-call", true);
+    last_state.settings.dpmrTxTo = 0;
+    last_state.settings.dpmrTxId = 0;
+    last_state.settings.dpmrTxCode = 0;
+    last_state.channel.rx_only = 1;
+
+    last_state.rssi = -95;
+    memset(&ev, 0, sizeof(ev));
+    ev.type = DPMR_EV_LOCK;
+    ev.u.lock.locked = true;
+    dpmrStatus_onEvent(&ev, now - 60000);
+    memset(&link, 0, sizeof(link));
+    link.goodFrames = 50;
+    link.error = 0.1f;
+    dpmrStatus_setLink(&link);
+
+    dpmrCallEvent(DPMR_CALL_START, other, one, false, false, now - 50000);
+    scene("dpmr-2-call", true);
+    dpmrCallEvent(DPMR_CALL_END, other, one, false, false, now - 45000);
+    dpmrCallEvent(DPMR_CALL_START, group, one, false, true, now - 30000);
+    scene("dpmr-3-group-late", false);
+    dpmrCallEvent(DPMR_CALL_END, group, one, false, true, now - 25000);
+    scene("dpmr-4-last-heard", true);
+
+    dpmrCallEvent(DPMR_CALL_START, group, other, true, false, now - 9000);
+    dpmrStatus_setKey(DPMR_KEY_NONE);
+    scene("dpmr-5-scrambled", true);
+    dpmrStatus_setKey(DPMR_KEY_WRONG);
+    scene("dpmr-5b-wrong-key", true);
+    dpmrStatus_setKey(DPMR_KEY_OK);
+    scene("dpmr-5c-descrambled", true);
+    dpmrStatus_setKey(DPMR_KEY_NONE);
+    dpmrCallEvent(DPMR_CALL_END, group, other, true, false, now - 5000);
+    memset(&ev, 0, sizeof(ev));
+    ev.type = DPMR_EV_CALL;
+    ev.u.call.what = DPMR_CALL_START;
+    ev.u.call.call.ownKnown = true;
+    ev.u.call.call.own = 0xE00000; /* Not a number that can be dialled */
+    ev.u.call.call.otherVocoder = true;
+    dpmrStatus_onEvent(&ev, now - 2000);
+    ev.u.call.what = DPMR_CALL_END;
+    dpmrStatus_onEvent(&ev, now - 1000);
+    draw("dpmr-6-recent", SCREEN_DMR_RECENT);
+
+    last_state.channel = saved;
     last_state.rssi = -85;
 }
 
@@ -2265,6 +2476,35 @@ static void memoryFormDmr(ui_state_t *ui_state)
     _ui_drawSettingsMemory(ui_state);
 }
 
+/** The form of M2 as an NXDN96 channel: its rate, and RX only as on any */
+static void memoryFormNxdn96(ui_state_t *ui_state)
+{
+    ui_state->mem_slot = 1;
+    ui_state->mem_form = true;
+    memch_read(1, &ui_state->mem_ch);
+    ui_state->mem_ch.mode = OPMODE_NXDN;
+    ui_state->mem_codes.rx = MEMCH_NXDN96 | 6;
+    ui_state->mem_codes.tx = 0;
+    ui_state->mem_codes.txTg = 0;
+    ui_state->mem_row = 5;
+    _ui_drawSettingsMemory(ui_state);
+}
+
+/** The form of M2 as a dPMR channel that transmits: its codes, whom it calls */
+static void memoryFormDpmr(ui_state_t *ui_state)
+{
+    ui_state->mem_slot = 1;
+    ui_state->mem_form = true;
+    memch_read(1, &ui_state->mem_ch);
+    ui_state->mem_ch.mode = OPMODE_DPMR;
+    ui_state->mem_ch.rx_only = 0;
+    ui_state->mem_codes.rx = 6;
+    ui_state->mem_codes.tx = 0;
+    ui_state->mem_codes.txTg = 1806892;
+    ui_state->mem_row = 7;
+    _ui_drawSettingsMemory(ui_state);
+}
+
 /** The form of a new channel in M3, its RX frequency being typed */
 static void memoryFormTyping(ui_state_t *ui_state)
 {
@@ -2318,6 +2558,43 @@ static void tonePickKinds(ui_state_t *ui_state)
     ui_state->tone_pick_kind = TP_KIND_CTCSS;
     ui_state->tone_pick_list = false;
     _ui_drawTonePick(ui_state);
+}
+
+/** Tone scan: a phase of it, on a GMRS channel */
+static struct toneScanResult toneRes;
+static const char *toneWhy;
+static bool toneChoose;
+static void toneScanView(ui_state_t *ui_state)
+{
+    ui_state->tone_scan_hz = 462562500;
+    ui_state->tone_scan_res = toneRes;
+    ui_state->tone_scan_why = toneWhy;
+    ui_state->tone_scan_choose = toneChoose;
+    _ui_drawToneScan(ui_state);
+}
+
+static void toneScanScenes(void)
+{
+    toneRes = (struct toneScanResult){ TONE_SCAN_WAITING, 0, 0, 0, -118 };
+    menu("tone-scan-1-waiting", toneScanView, 0);
+    toneRes = (struct toneScanResult){ TONE_SCAN_LISTENING, 0, 0, 38, -87 };
+    menu("tone-scan-2-listening", toneScanView, 0);
+    toneRes = (struct toneScanResult){ TONE_SCAN_CTCSS, 12, 1003, 0, -87 };
+    menu("tone-scan-3-ctcss", toneScanView, 0);
+    toneChoose = true;
+    menu("tone-scan-3b-choice", toneScanView, 0);
+    toneChoose = false;
+    toneRes = (struct toneScanResult){ TONE_SCAN_DCS, 0, 0, 0, -101 };
+    menu("tone-scan-4-dcs", toneScanView, 0);
+    toneRes = (struct toneScanResult){ TONE_SCAN_ODD, 0, 1053, 0, -87 };
+    menu("tone-scan-5-odd", toneScanView, 0);
+    toneRes = (struct toneScanResult){ TONE_SCAN_NO_TONE, 0, 0, 100, -87 };
+    menu("tone-scan-6-no-tone", toneScanView, 0);
+    toneRes = (struct toneScanResult){ TONE_SCAN_NO_SIGNAL, 0, 0, 0, -119 };
+    menu("tone-scan-7-no-signal", toneScanView, 0);
+    toneWhy = "Tone scan: FM only";
+    menu("tone-scan-8-not-here", toneScanView, 0);
+    toneWhy = NULL;
 }
 
 #ifdef CONFIG_MEMCH_MENU
@@ -2449,6 +2726,26 @@ static void chlFormNxdn(ui_state_t *ui_state)
 {
     ui_state->chl.row = 3;
     chlScene(ui_state, CHL_FORM, 3);
+}
+
+static void chlFormNxdn96(ui_state_t *ui_state)
+{
+    chlOpen();
+    che_edit(4)->flags |= CHLIST_NXDN96;
+    ui_state->chl.row = 4;
+    chlScene(ui_state, CHL_FORM, 4);
+}
+
+static void chlFormDpmr(ui_state_t *ui_state)
+{
+    chlOpen();
+    che_edit(4)->mode = OPMODE_DPMR;
+    che_edit(4)->flags = CHLIST_RX_ONLY | CHLIST_DPMR_TX;
+    che_edit(4)->rxTone = 8;
+    che_edit(4)->toneFlags = 1806892 & 0xFF;
+    che_edit(4)->spare = 1806892 >> 8;
+    ui_state->chl.row = 5;
+    chlScene(ui_state, CHL_FORM, 4);
 }
 
 static void chlFormP25Typing(ui_state_t *ui_state)
@@ -2828,6 +3125,8 @@ static void menuScenes(void)
     menu("menu-07h-tone-pick", tonePickCtcss, 0);
     menu("menu-07i-tone-pick-dcs", tonePickDcs, 0);
     menu("menu-07j-tone-pick-typing", tonePickTyping, 0);
+    menu("menu-07k-fm-tone-scan", _ui_drawSettingsFM, FM_TONE_SCAN);
+    toneScanScenes();
     last_state.channel = before;
     menu("menu-08-accessibility", _ui_drawSettingsAccessibility, 0);
     menu("menu-08b-tetra", _ui_drawSettingsTetra, 0);
@@ -2844,6 +3143,8 @@ static void menuScenes(void)
     menu("menu-07f2-memory-actions", memoryActions, 0);
     menu("menu-07f3-memory-form-fm", memoryFormFm, 0);
     menu("menu-07f4-memory-form-dmr", memoryFormDmr, 0);
+    menu("menu-07f4b-memory-form-nxdn96", memoryFormNxdn96, 0);
+    menu("menu-07f4c-memory-form-dpmr", memoryFormDpmr, 0);
     menu("menu-07f5-memory-form-typing", memoryFormTyping, 0);
     menu("menu-07g-memory-name", memoryNaming, 0);
 #endif
@@ -2856,6 +3157,8 @@ static void menuScenes(void)
     menu("menu-07m4-chlist-form-fm", chlFormFm, 0);
     menu("menu-07m5-chlist-form-dmr", chlFormDmr, 0);
     menu("menu-07m6-chlist-form-nxdn", chlFormNxdn, 0);
+    menu("menu-07m6b-chlist-form-nxdn96", chlFormNxdn96, 0);
+    menu("menu-07m6c-chlist-form-dpmr", chlFormDpmr, 0);
     menu("menu-07m7-chlist-form-p25", chlFormP25Typing, 0);
     menu("menu-07m8-chlist-form-tetra", chlFormTetra, 0);
     menu("menu-07m9-chlist-name", chlName, 0);
@@ -2885,6 +3188,16 @@ static void menuScenes(void)
     menu("menu-07mf-chlist-done", chlDone, 0);
 #endif
     menu("menu-08c-dmr", _ui_drawSettingsDmr, 0);
+    menu("menu-08d-nxdn", _ui_drawSettingsNxdn, 0);
+    last_state.nxdn96 = true;
+    menu("menu-08e-nxdn96", _ui_drawSettingsNxdn, 0);
+    last_state.nxdn96 = false;
+    menu("menu-08f-dpmr", _ui_drawSettingsDpmr, 0);
+    last_state.settings.dpmrCode = 32;
+    last_state.settings.dpmrTxTo = 1806892;
+    menu("menu-08f2-dpmr-code", _ui_drawSettingsDpmr, 2);
+    last_state.settings.dpmrTxTo = 0;
+    last_state.settings.dpmrCode = 0;
     menu("menu-09-reset", _ui_drawSettingsReset2Defaults, 0);
     menu("menu-09m-activity", activityList, 0);
     menu("menu-09n-activity-detail", activityDetail, 0);
@@ -3027,6 +3340,27 @@ static void fastCopyReadScenes(void)
     fastCopyReadOn = false;
 }
 
+#ifdef CHE_RENDER_IMAGE
+/** An NXDN list channel with a scrambler key: listening (a padlock), and
+ *  transmitting, in the clear. After menuScenes(): it opens a channel list */
+static void keyedTxScenes(void)
+{
+    channel_t saved = last_state.channel;
+
+    chlOpen();
+    last_state.channel.mode = OPMODE_NXDN;
+    last_state.channel.rx_frequency = 422475000;
+    last_state.channel.tx_frequency = 422475000;
+    last_state.channel.rx_only = 0;
+    strcpy(last_state.channel.name, "OnQ Site");
+    scene("nxdn-10-keyed", true);
+    pttStatus = true;
+    scene("nxdn-10b-keyed-transmitting", true);
+    pttStatus = false;
+    last_state.channel = saved;
+}
+#endif
+
 int main(int argc, char *argv[])
 {
     unsigned mcc = 235, mnc = 78;
@@ -3087,10 +3421,14 @@ int main(int argc, char *argv[])
     m17Scenes();
     dmrScenes();
     nxdnScenes();
+    dpmrScenes();
     p25Scenes();
     dvScenes();
     fastCopyReadScenes();
     menuScenes();
+#ifdef CHE_RENDER_IMAGE
+    keyedTxScenes();
+#endif
     if (tetraIds_filterCount() > 1)
         filterScenes();
 #ifdef CPS_BUILTIN_LIST

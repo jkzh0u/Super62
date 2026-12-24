@@ -64,6 +64,7 @@ python3 "$ROOT/scripts/chlist.py" "$ROOT/tests/unit/chlist_keys_list.h" \
 
 # newlib's sniprintf() is the firmware's; the host has snprintf()
 set -- -std=gnu17 -O1 -w -o "$BUILD/ui_render" \
+    -DCONFIG_CHLIST \
     -DPLATFORM_LINUX -DFONT_UBUNTU_REGULAR -D_GNU_SOURCE \
     -Dsniprintf=snprintf -Dvsniprintf=vsnprintf \
     -DGIT_VERSION="\"$(git -C "$ROOT" describe --tags --always --dirty 2>/dev/null || echo unknown)\"" \
@@ -76,6 +77,7 @@ set -- -std=gnu17 -O1 -w -o "$BUILD/ui_render" \
     "$ROOT/openrtx/src/core/chlist_edit.c" \
     "$ROOT/openrtx/src/core/graphics.c" \
     "$ROOT/openrtx/src/core/utils.c" \
+    "$ROOT/openrtx/src/core/tone_scan.c" \
     "$ROOT/openrtx/src/core/roger_beep.c" \
     "$ROOT/openrtx/src/core/startup_sound.c" \
     "$ROOT/openrtx/src/ui/default/ui_main.c" \
@@ -83,6 +85,13 @@ set -- -std=gnu17 -O1 -w -o "$BUILD/ui_render" \
     "$ROOT/openrtx/src/ui/default/ui_modes.c" \
     "$ROOT/openrtx/src/protocols/DMR/DmrStatus.c" \
     "$ROOT/openrtx/src/protocols/NXDN/NxdnStatus.c" \
+    "$ROOT/openrtx/src/protocols/NXDN/NxdnTx.c" \
+    "$ROOT/openrtx/src/protocols/NXDN/NxdnCoding.c" \
+    "$ROOT/openrtx/src/protocols/DMR/DmrTx.c" \
+    "$ROOT/openrtx/src/protocols/DMR/DmrFec.c" \
+    "$ROOT/openrtx/src/protocols/DPMR/DpmrStatus.c" \
+    "$ROOT/openrtx/src/protocols/DPMR/DpmrCoding.c" \
+    "$ROOT/openrtx/src/protocols/DPMR/DpmrTx.c" \
     "$ROOT/openrtx/src/protocols/P25/P25Status.c" \
     "$ROOT/openrtx/src/protocols/DV/DvStatus.c" \
     "$ROOT/openrtx/src/ui/default/ui_strings.c" \

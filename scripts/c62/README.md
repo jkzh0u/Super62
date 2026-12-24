@@ -25,7 +25,8 @@ This firmware:
 - receives **DMR** ("D" mode): who calls whom on each timeslot, the
   colour code, names from your channel list. DMR voice and DMR transmit
   are in the releases since 0.4.1 (section 11);
-- receives **NXDN48** ("N" mode): conventional calls with the RAN and
+- receives **NXDN** ("N" mode; NXDN48, and NXDN96, new and not yet
+  tested on air): conventional calls with the RAN and
   names, and calls followed on NEXEDGE trunked systems, roaming between
   their sites. Its voice uses the same codec as DMR, and it can transmit
   too, not yet tested on air (section 12);
@@ -37,6 +38,10 @@ This firmware:
 - receives **D-STAR** ("S" mode) and **Yaesu System Fusion** ("Y" mode):
   callsigns, the repeater, the D-STAR message and the YSF DG-ID, with the
   speech (section 14). Not yet tested on air;
+- receives **dPMR** ("R" mode): the dPMR446 licence-free radios of Europe
+  and conventional Mode 1 and Mode 2 channels, with the IDs, the channel
+  code and the speech (section 16). It can transmit clear speech too. Not
+  yet tested on air;
 - talks to a **browser console** over the programming cable: live audio,
   calls, the radio's screen and keys, its settings, and talking from the
   computer's microphone in FM (section 15);
@@ -57,8 +62,8 @@ This firmware:
 - builds with Docker (section 1), and its screens can be previewed on a
   computer (section 7).
 
-T mode is receive only. D, N, P, S and Y modes transmit too (sections 11
-to 14); N, P, S and Y transmit is not yet tested on air.
+T mode is receive only. D, N, P, S, Y and R modes transmit too (sections 11
+to 14 and 16); N, P, S, Y and R transmit is not yet tested on air.
 
 ## Quick start
 
@@ -140,8 +145,8 @@ own does the same, without the side key.
 
 | Side key + | Does |
 |---|---|
-| **5** | Change mode: FM, M17, T (TETRA), D (DMR), N (NXDN), P (P25) |
-| **1** / **2** / **3** | FM: CTCSS off, encode, decode or both / tone down / tone up. D: the colour code received, any or one (1, the one heard last, else the one sent) / colour code sent down (2) / up (3) |
+| **5** | Change mode: FM, M17, T (TETRA), D (DMR), N (NXDN), P (P25), S (D-STAR), Y (YSF), R (dPMR) |
+| **1** / **2** / **3** | FM: CTCSS off, encode, decode or both / tone down / tone up. D: the colour code received, any or one (1, the one heard last, else the one sent) / colour code sent down (2) / up (3). R: the channel code received, any or the one heard last (1) |
 | **4** | FM: bandwidth 12.5 or 25 kHz. D: the RX timeslot, as **#** |
 | **6** | Transmit power |
 | **7** / **8** | Brightness down / up |
@@ -316,6 +321,8 @@ docker run --rm -it --user "$(id -u):$(id -g)" \
 | `C62_P25_TX_NAC` | `0x293` | With `C62_P25_TX`: the NAC sent when none is heard on the channel |
 | `C62_DV` | `ON` | D-STAR and YSF receive modes "S" and "Y" (section 14). Needs `C62_DMR`; speech with `C62_DMR_VOICE` |
 | `C62_DV_TX` | `ON` | D-STAR and YSF transmit (section 14), not yet tested on air. Needs `C62_DV` and `C62_DMR_TX` |
+| `C62_DPMR` | `ON` | dPMR receive mode "R" (section 16). Needs `C62_DMR`; speech with `C62_DMR_VOICE` |
+| `C62_DPMR_TX` | `ON` | dPMR transmit: PTT in R mode calls an ID or talkgroup, clear speech only. Needs `C62_DPMR` and `C62_DMR_TX`; add `C62_DMR_VOICE=ON`, or it sends silence (section 16) |
 | `C62_CHANNELS` | empty | Also build the channel list image `channels.bin` from this list (section 6). The firmware itself holds no channels |
 | `C62_REMOTE` | `OFF` | Remote control over the programming cable, for automated tests (section 8). PTT does not work in these builds |
 | `C62_REG43_SWEEP` | `OFF` | Cycle `REG_43` through 7 test values in M17 RX |
@@ -671,7 +678,8 @@ TETRA radio does on a cold power on:
   cell's network codes (MCC and MNC).
 - **Auto find** (Settings > TETRA, on at first): when no cell has been found
   for 15 s, the radio hunts by itself, +-5 MHz around the frequency it was on
-  (**Find span**: +-2, +-5 or +-10 MHz), and stays on the first cell of the
+  (**Find span**: +-2, +-5 or +-10 MHz; the finder's typed range plays no
+  part in it), and stays on the first cell of the
   network it had last (any cell at a cold power on). If nothing is found it
   goes back, and waits a minute before it tries again. Off: only the keys
   hunt.
@@ -679,17 +687,31 @@ TETRA radio does on a cold power on:
   410-430 and 450-470 MHz; not the 800 MHz ones) and lists every network
   found, strongest first, with its MCC-MNC and carrier, then goes to the
   strongest one.
-- **TETRA finder:** pick it as the action of P1, P2 or red, short or long
-  (Settings > Custom Keys). Its rows: **Find nearby cell** (this network's
-  cells around the frequency), **Scan all bands** (every TETRA band, any
-  network), **History**, **Find span**, **Auto find**. A grey line at the
-  bottom says what the selected row does. Red goes back.
+- **TETRA finder:** **Menu** > **TETRA finder**, from any mode, or pick it
+  as the action of P1, P2 or red, short or long (Settings > Custom Keys).
+  Its rows: **Find nearby cell** (this network's cells around the
+  frequency), **Scan range** (any network between **From** and **To**),
+  **Scan all bands** (every TETRA band, any network), **History**, **Auto
+  find**. A grey line at the bottom says what the selected row does. Red goes
+  back. Started from another mode, a hunt changes to T mode and the radio
+  stays in it; in a zone without a TETRA channel, or with TETRA mode turned
+  off (Settings > General), the grey line says why it can't.
+- **Scan range:** on **From** and **To** type the frequency in MHz, `412`
+  then green for 412.00000 (Up/Down erases, red leaves it as it was, `0`
+  goes back to Auto). It hunts exactly between them, the lower first
+  whichever way round they are, inside the TETRA bands or not: 18 to
+  600 MHz, at least 0.1 MHz apart. It lists every network found, as Scan all
+  bands does. The grey line says how long it takes: the sweep alone (about 1 s
+  for 1.8 MHz) to about the longest, when it has up to 20 strong carriers to
+  try. With both on Auto it hunts Find span either side of the frequency; with
+  one set, twice the span from it. A range of 5 MHz or less tries every
+  carrier again, also those passed over (below).
 - **History** lists the cells the hunts found since power on, newest first
   (up to 10; a cell found again moves to the top): network and country
   (`302-2013 Canada`), location area, frequency and how long ago. Green
   tunes one (not while a hunt runs). Kept in memory only.
-- **Hunt screen:** green on Find nearby cell or Scan all bands starts it and
-  opens its screen: what it is doing (`Sweeping`, `Checking peaks`,
+- **Hunt screen:** green on Find nearby cell, Scan range or Scan all bands
+  starts it and opens its screen: what it is doing (`Sweeping`, `Checking peaks`,
   `Trying 2 of 6`), the frequency, the span and a bar. At the end it says
   the network found (`302-2013`), `3 networks`, `Nothing found` or
   `Stopped`, then lists the cells found, each on its main carrier
@@ -724,7 +746,7 @@ first.
 | Freq. correct | The bottom line shows the correction in use on the right, `AFC +120` (Hz), green while it is measuring (blocks decoding), grey when it holds, `AFC off` when turned off. Tunes itself so the signal decodes best: the C62 decodes best about 1.6 kHz off the channel frequency, plus its crystal error. Found within about 20 s of decoding and kept across channel changes. Remembered at power off, so the radio starts corrected even on a weak signal. If a strong signal stops decoding for 8 s, it goes back to the remembered correction, then to none, and searches again | Tunes exactly to the channel frequency |
 | Show freq | The bottom line starts with the frequency in memory mode too | The frequency in VFO mode only, the network in memory mode (at first) |
 | Auto find | Hunts by itself for a cell on unknown frequencies when none was found for 15 s (Hunt above) | Only the keys hunt |
-| Find span | How far the hunt reaches either side of the frequency: +-5, +-2 or +-10 MHz | |
+| Find span | How far Find nearby cell and Auto find reach either side of the frequency: +-5, +-2 or +-10 MHz (a range of your own: Scan range in the TETRA finder) | |
 | Cell country | The cell line of a cell without a name in the channel list starts with the country, `Canada 2013 LA 30` | The country is left out: `302-2013 LA 30` |
 | Cell network | A three-way choice. Auto: the network code is shown, `Canada 2013 LA 30` (with the country turned off the whole code, `302-2013 LA 30`). MNC only: the network code alone as the main text, the country left out, `2013 LA 30` (turn Cell LA off for just `2013`). Off: the network code is left out, `Canada LA 30`. **Up** / **Down** step through them | Auto (at first) |
 | Cell LA | The location area is shown, `Canada 2013 LA 30` | The location area is left out: `Canada 2013`. With all three off, the location area is shown anyway |
@@ -912,7 +934,7 @@ Menu > Settings is grouped:
 | Custom Keys | Key map (what each key does on the main screen), P1 short, P1 long, P2 short, P2 long, Macro latch, Auto lock (seconds without a key before the keys lock, 0 off) |
 | Transmit | Transmit (On, or Off: no transmitting in any mode), Offset (opens a list of the standard repeater shifts: none, 100 kHz for 10 m, 600 kHz for 2 m, 1.6 MHz for 1.25 m, 1.7 MHz for 6 m, 5 MHz for 70 cm in the US, 7.6 MHz for 70 cm in Europe, or your own typed in; Direction picks + or -), Direction, Talk permit, Roger beep, VOX, VOX delay, TX timeout |
 | Scan | Resume, Modes, Scan from / to / step, Dual-Watch, Watch freq |
-| The modes | TETRA, M17, FM, DMR, NXDN, P25 |
+| The modes | TETRA, M17, FM, DMR, NXDN, P25, dPMR |
 | System | Time and date, GPS, Default settings |
 
 Talk permit and Roger beep are on both Sound and Transmit. A setting with
@@ -925,14 +947,14 @@ choice under the cursor, quietly. Each page opens on the row it was left on.
 - **P1 short / long, P2 short / long, Red short / long**: each one of Replay (the instant
   replay), Monitor (squelch open while held), Reverse (listen on the
   transmit frequency while held), Scan, Dual-Watch on/off, Power
-  (low/high), Key lock, Spectrum (FM), Torch, TG hold (TETRA, DMR, NXDN
+  (low/high), Key lock, Spectrum (FM), Tone scan (FM), Torch, TG hold (TETRA, DMR, NXDN
   and P25: hear only the talkgroup of the call, until pressed again; pink
   `Hold` in the header), DW A/B (the Dual-Watch side to transmit on), Step
   size (the next VFO step), Zones (the zone list, to pick one), Keep freq
   (Mode change on or off), Chan/VFO (VFO or memory mode) or Nothing.
   Scan in T mode is the search for the best signal. New or reset
   settings: P1 short Zones, P1 long Torch, P2 short Replay, P2 long TG
-  hold, Red short Chan/VFO, Red long Scan. In DMR, NXDN, P25 and T mode
+  hold, Red short Chan/VFO, Red long Scan. In DMR, NXDN, P25, dPMR and T mode
   red stops a call heard before its own action. A short
   press acts when let go; Monitor or Reverse as a short press starts at
   once and leaves no long press. Torch and TG hold work on any screen, the
@@ -970,8 +992,8 @@ with the name (ASCII, 12 characters show on screen), the frequency in Hz
 and `OPMODE_FM`, `OPMODE_M17`, `OPMODE_TETRA`, `OPMODE_DMR` or
 `OPMODE_NXDN`. These channels are receive only. `FM_CHANNEL` gives an FM
 channel a transmit frequency, width and tones (section 10);
-`DMR_CHANNEL`, `NXDN_CHANNEL` and `P25_CHANNEL` are in sections 11, 12
-and 13.
+`DMR_CHANNEL`, `NXDN_CHANNEL`, `P25_CHANNEL` and `DPMR_CHANNEL` are in
+sections 11, 12, 13 and 16.
 
 Turn the list into an image and check it, with Python 3 and nothing else:
 
@@ -1297,8 +1319,10 @@ The main screen shows, from the top:
   squelch, `Transmitting` or the transmit frequency while transmitting;
 - then `Simplex`, `TX 451.000` or `RX only`. The digital modes show what
   they send here: DMR `TS1  TG 37270  ID 11629`, NXDN `RAN 1  TG 1  ID 1`,
-  P25 the talkgroup and ID, TETRA the network, colour code and cell load.
-  A padlock by the mode on the top bar marks a channel with a privacy key;
+  P25 the talkgroup and ID, dPMR `CC 48  TG 000000*`, TETRA the network, colour code and cell load.
+  A padlock by the mode on the top bar marks a channel with a privacy key.
+  NXDN and dPMR keys are only for receiving: transmitting on such a channel
+  shows `TX NOT SCRAMBLED`;
 - the meter: **SIG** (signal in S units, with a
   yellow tick where the squelch opens) and **SQL** (squelch level), or
   **MIC** (microphone level) while transmitting.
@@ -1314,6 +1338,7 @@ The main screen shows, from the top:
 | Tone mode | None, Encode (send the tone), Decode (open only on the tone), Both |
 | TX tone | The tone sent: Off, a CTCSS tone, 67.0 to 254.1 Hz, or a DCS code, D023N to D754N, then the inverted D023I to D754I. **Green** opens the list of them (below) |
 | RX tone | The tone the squelch waits for, from the same list. A DCS code opens it whether it arrives normal or inverted |
+| Tone scan | **Green** listens on the channel's frequency for the tone or code a station sends (Tone scan, below) |
 | # in TX | What **#** sends while transmitting: DTMF # (at first) or 1750 Hz, for repeaters opened by a 1750 Hz tone burst. Saved |
 
 **Menu** > **Settings** > **Radio** holds what applies to every mode that
@@ -1337,7 +1362,7 @@ direction:
 | Scan step | The step of the VFO scan: VFO step (at first, the step you tune with) or 1 to 100 kHz (3.125 kHz, the NXDN raster, included). Saved |
 | Dual-Watch | Off (at first) or On: in FM, listen to a second frequency (Watch freq) as well as the one in use. See Dual-Watch below. Saved |
 | Watch freq | The frequency Dual-Watch looks at (Not set at first). Saved |
-| M17 / TETRA / DMR / NXDN / P25 / D-STAR / YSF mode | On (at first) or Off: a mode turned off is passed over by a long **5**, by scan with All modes and by the saved calls' * and #; turned off while in use, the radio moves to the next mode on. FM is always on |
+| M17 / TETRA / DMR / NXDN / P25 / D-STAR / YSF / dPMR mode | On (at first) or Off: a mode turned off is passed over by a long **5**, by scan with All modes and by the saved calls' * and #; turned off while in use, the radio moves to the next mode on. FM is always on |
 
 **Green** on TX tone or RX tone first asks which kind: Off, CTCSS, DCS
 (normal) or DCS inv (inverted). The kind in use shows its tone on the
@@ -1388,7 +1413,7 @@ their place in the list. **Green** on a channel offers Edit, Add (a
 channel of the same mode after it), Delete (**green** twice) and Move up /
 down (past the previous or next channel of the same mode). The form has
 the channel's name, mode, RX and TX frequency, its mode's codes (colour
-code, RAN, NAC, talkgroup), key, RX only and Zones. On a number row, type
+code, NXDN rate, NAC, talkgroup, the ID a dPMR channel calls), key, RX only and Zones. On a number row, type
 the digits straight away (`44600625` is 446.00625 MHz); **green** still
 works. Zones opens a list of all zones with a tick box each: **green**
 puts the channel in or takes it out, and a channel can be in several
@@ -1417,6 +1442,32 @@ save cut short by a power loss leaves the one before. Flashing a different
 TETRA names, talkgroup filters and ranges, and the NXDN and P25 talkgroup
 filters, are kept as they are and cannot be edited on the radio. Width and tones
 changed on Settings > FM are folded into the list at the next save.
+
+### Tone scan
+
+Finds the CTCSS tone or DCS code a station sends on the FM frequency you are
+on, for a repeater or a group whose tone you do not know. Open it from
+Settings > FM > Tone scan, or give it to P1, P2 or red (Settings > Custom
+Keys, `Tone scan`). From a key during a channel scan, the scan ends on the
+channel it is on.
+
+- It listens on the carrier squelch, whatever RX tone the channel has, with
+  the speaker off: `Waiting for a signal`, then `Listening` with a bar while
+  a station transmits. With Squelch off it waits for a signal above -110 dBm.
+- The result comes once several readings agree, about a second or two into
+  a transmission: `CTCSS 100.0` or `DCS 023 N`. A steady tone in no list is
+  shown as measured (`105.3 Hz`, not a standard tone) and cannot be set.
+  `No tone` after 8 s of signal: the station sends none. Nothing heard for a
+  minute: `No signal heard`. The radio receives normally again as soon as
+  the result shows.
+- **Green** on a result asks what to set: TX and RX, TX only or RX only, on
+  the channel in use, as the tone picker does. With no result, green listens
+  again. **Red** goes back without changing anything; PTT stops the scan,
+  and then transmits.
+- A DCS code sent inverted is, bit for bit, another code sent normal: `047 I`
+  and `023 N` are the same signal. The scan always gives the normal one, with
+  the other name under it.
+- FM only, not AM, and with Dual-Watch on side A.
 
 ### Fast copy
 
@@ -1829,8 +1880,8 @@ ZONE()
 
 Scrambled calls play when the radio has their key. `KEY` lines in the
 channel list give it keys for Motorola's DMR Basic Privacy, Hytera's DMR
-Basic Privacy, NXDN's scrambler and TETRA air encryption (TEA1, TEA2,
-TEA3):
+Basic Privacy, the scrambler of NXDN and dPMR and TETRA air encryption
+(TEA1, TEA2, TEA3):
 
 ```c
 KEY(DMR, BP, 0, 7)                          /* every DMR channel, and the VFO */
@@ -1839,6 +1890,7 @@ KEY(DMR, HBP, 0, 0123456789, "Hytera DMR")  /* Hytera Basic Privacy, 40-bit */
 KEY(NXDN, SCRAMBLER, 1, 1234)               /* NXDN key ID 1, every channel */
 KEY(NXDN, SCRAMBLER, 1, 777, "GO*")         /* every channel named GO... */
 KEY(NXDN, SCRAMBLER, 2, 4321, "GO1 Barrie") /* this one, key ID 2 too */
+KEY(DPMR, SCRAMBLER, 0, 1234, "dPMR 1")     /* dPMR sends no key ID: 0 */
 KEY(TETRA, TEA1, 0, 00112233445566778899)   /* TETRA TEA1, 80-bit key */
 KEY(DMR, AES256, 2, 0123...def)             /* DMR AES-256 transmit, 64 hex */
 KEY(P25, AES256, 1, 0123...def, "Home P25") /* P25 AES-256 transmit */
@@ -1851,6 +1903,7 @@ The fields are the mode, the scheme, the key ID and the key:
 | `BP` | `DMR` | `0` (Basic Privacy sends no key ID) | The key index, 1 to 255 |
 | `HBP` | `DMR` | `0` (Hytera Basic Privacy sends no key ID) | 10, 32 or 64 hex digits (40, 128 or 256 bits) |
 | `SCRAMBLER` | `NXDN` | The key ID the calls send, 0 to 255 | 1 to 32767 |
+| `SCRAMBLER` | `DPMR` | `0` (dPMR sends no key ID) | 1 to 32767 (section 16) |
 | `TEA1`, `TEA2`, `TEA3` | `TETRA` | `0` (TETRA sends no key ID) | 20 hex digits (80 bits) |
 | `AES256` | `DMR`, `P25` | The key ID the call sends, 0 to 255 | 64 hex digits (256 bits) |
 
@@ -1865,7 +1918,7 @@ every channel whose name starts that way, such as all the control and
 traffic channels of a trunked system, so following a call keeps the
 system's key. A channel's own key comes first, then the key for every
 channel; a channel named exactly wins over a `*` name. A call whose key
-the radio doesn't have stays silent (DMR) or plays scrambled (NXDN), and
+the radio doesn't have stays silent (DMR, dPMR) or plays scrambled (NXDN), and
 the receive log says so.
 
 Keys change with the channel list: rebuild `channels.bin` and flash it,
@@ -1944,8 +1997,8 @@ dmr signal -84 dBm, locked, symbol error 9%, bursts 1532 ok 4 bad
 
 ## 12. NXDN mode
 
-N mode is NXDN48 (6.25 kHz, 4800 bps), used by Kenwood NEXEDGE and Icom
-IDAS business and rail networks.
+N mode is NXDN, used by Kenwood NEXEDGE and Icom IDAS business and rail
+networks: NXDN48 (6.25 kHz, 4800 bps) and NXDN96 (12.5 kHz, 9600 bps).
 
 | | Release firmware | Your own build |
 |---|---|---|
@@ -1961,6 +2014,21 @@ NXDN_CHANNEL("GO Lakeshore", 160830000)
 NXDN_ID(100, "Dispatch")
 NXDN_ID(200, "Yard", TF(OPS))   /* in the talkgroup filter OPS */
 ```
+
+A signal does not say which rate it has, so the channel does. Add `NXDN96`
+for a 9600 bps one, alone or with `CC` or `TRUNK`:
+
+```c
+NXDN_CHANNEL("Plant", 461125000, NXDN96)
+NXDN_CHANNEL("Plant CC", 461225000, NXDN96, CC)
+```
+
+In VFO mode the rate is **Settings** > **NXDN** > **Rate**. The top bar
+shows `NXDN96`, or `NXDN` for NXDN48. If a channel shows a strong signal
+but nothing decodes, try the other rate. PTT transmits at the rate shown,
+with the half rate vocoder (EHR); full rate (EFR) is not sent. NXDN96 is new
+and **not tested on air** in either direction: it is built from the NXDN
+standard, checked against its test frames and with made-up signals.
 
 During a call the talkgroup or unit called is large, the talking unit
 below it, then the RAN; `Encrypted` calls are named but not played, and
@@ -2004,6 +2072,7 @@ nothing there.
 
 | Setting | Values |
 |---|---|
+| Rate | NXDN48 (at first) or NXDN96: the VFO's. On a channel it holds until the channel is chosen again; change the channel's own in **Programming** > **Channels** |
 | RAN | Any (at first), or 0 to 63: calls on other RANs are hidden |
 | Follow calls | On (at first), or Off to stay on the control channel |
 | Encrypted | Show (at first) or Hide |
@@ -2016,7 +2085,14 @@ roger beep and VOX come from **Settings** > **Radio**.
 
 ```c
 NXDN_CHANNEL("Home", 462700000, TX)
+NXDN_CHANNEL("Home 96", 462725000, NXDN96, TX)
 ```
+
+An `NXDN96` channel with `TX` stays receive only on firmware from before
+NXDN96: that would send NXDN48 there. The radio sends clear speech only, at
+both rates: a `SCRAMBLER` key is for calls it hears. NXDN96 takes a 12.5 kHz
+channel, twice NXDN48's. Transmitting only where, how and as wide as your
+licence allows is your responsibility.
 
 The receive log has lines starting with `nxdn`. `-DC62_NXDN=OFF` builds the
 firmware without N mode.
@@ -2180,4 +2256,95 @@ Nothing leaves the computer.
 It comes over the cable between the receive log's lines
 (`platform/targets/c62/pclink_c62.h`); `scripts/c62_log.py` leaves it out
 of the log. `-DC62_PCLINK=OFF` builds the firmware without it.
+
+## 16. dPMR mode
+
+R mode is dPMR: digital voice in 6.25 kHz, used by the licence-free
+dPMR446 radios of Europe (446.1 to 446.2 MHz) and by some business radios.
+**Neither receive nor transmit is tested on air yet.** It is for
+conventional voice: dPMR446, Mode 1 (direct) and Mode 2 (through a
+repeater). Trunked Mode 3 and data are not in it.
+
+Select R with a long **5**, or put the channel in the list, with `CC(n)`
+to hear one channel code only (0 to 63):
+
+```c
+DPMR_CHANNEL("dPMR 1", 446103125)
+DPMR_CHANNEL("Warehouse", 453003125, CC(31))
+```
+
+Such a channel is receive only (PTT shows `NO TX`) unless you add `TX`, below.
+Firmware from before dPMR stays silent on it.
+
+A call shows who is called large (`To 1234567`, or `TG 12345**` for a
+group: a `*` stands for any digit, `*******` calls everyone), the caller
+below it, then the channel code. An ID that cannot be dialled on a keypad
+shows as `#` and its number in hexadecimal. Tuned in mid-call the radio says
+`late` and has the IDs within a second. **Red** silences a call until it
+ends. **0** lists the last 8 calls; they are not saved, and Fast copy does
+not read dPMR.
+
+**Channel code** in **Menu** > **Settings** > **dPMR** is Any (at first) or
+0 to 63: calls on other codes are neither shown nor played. The **side key**
++ **1**, or **\***, switches between any and the code heard last. A channel's
+own `CC(n)` is set when you choose the channel.
+
+**Speech** is AMBE+2, the codec of DMR and NXDN48, with `C62_DMR_VOICE`.
+Calls with another codec, which some makers use, show `No codec`.
+
+**Scrambled calls** play only with the key you put in the channel list
+(section 11, Privacy keys). Without it a call is silent and shows
+`Scrambled`. With a key that does not turn it into speech it goes silent
+within about a second and shows `Wrong key`. The radio does not look for
+keys. **The scrambler was never checked on a real scrambled signal**: it is
+not in the dPMR standard, and how it works comes only from two open
+decoders, dsd-neo and DSD-FME. If you have such a radio and its key, a log
+or recording of it would settle it.
+
+### dPMR transmit
+
+**Untested on air: no dPMR radio has heard it yet.** PTT (or VOX) in R mode
+sends a call in clear AMBE+2 speech, in VFO mode or on a channel with `TX`.
+The screen shows whom you call, your ID, the channel code and the time, as
+in N mode. TX inhibit, the rated bands, the time limit, talk permit and the
+roger beep work as there. It never sends scrambled: on a channel with a
+scrambler key, too, your speech goes out in the clear.
+
+**Menu** > **Settings** > **dPMR**:
+
+| Row | At first | What it is |
+|---|---|---|
+| TX code | Auto | The channel code sent, 0 to 63. Auto takes the one the standard gives the frequency; the number is in brackets |
+| Called ID | `000000*` | Whom you call: a radio's seven digits, or a talkgroup with `*` for its last digits |
+| Own ID | `0000001` | Your radio's seven digits: give each radio its own |
+| Power | | As in the other modes |
+
+Type the digits straight away. On Called ID, **\*** changes the last digit
+to `*`, then the last two, up to four, then `*******` (everyone), then
+`#FFFFFF` (everyone, for dPMR446 radios that use one common ID instead of
+numbers), then a radio's ID again.
+
+In the channel list, `TX` makes a channel transmit, `TX(hz)` sends on a
+repeater's input (Mode 2) and `TO("ID")` calls an ID of its own. `CC(n)` is
+then the code sent, too:
+
+```c
+DPMR_CHANNEL("dPMR 1", 446103125, TX)
+DPMR_CHANNEL("Yard", 453003125, CC(31), TX, TO("123456*"))
+DPMR_CHANNEL("Yard Rptr", 453003125, CC(7), TX(458003125), TO("*******"))
+```
+
+Firmware without dPMR transmit keeps these channels receive only.
+
+If another radio does not answer, check that it uses AMBE+2 (some makers
+use another codec), then its channel code, then whether it uses numbers or
+a common ID.
+
+Staying within your licence is up to you. dPMR446 is licence-free only for
+radios approved for it, with at most 0.5 W and a fixed antenna. **The C62 is
+not one of them**, even on low power, so transmitting on those channels
+with it is not covered.
+
+The receive log has lines starting with `dpmr`. `-DC62_DPMR=OFF` builds the
+firmware without R mode, `-DC62_DPMR_TX=OFF` with receive only.
 
