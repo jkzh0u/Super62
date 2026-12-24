@@ -41,6 +41,21 @@ static uint32_t firstGrid(uint32_t lo)
     return f;
 }
 
+/**
+ * The grid frequency after f. A typed range is measured at both its limits
+ * too, on the grid or not.
+ */
+static uint32_t nextGrid(const struct tetraHunt *h, uint32_t f)
+{
+    if (h->mode != TETRA_HUNT_RANGE)
+        return f + TETRA_HUNT_STEP_HZ;
+    uint32_t hi = h->hi[h->range];
+    if (f >= hi)
+        return hi + 1;
+    uint32_t next = firstGrid(f + 1);
+    return next < hi ? next : hi;
+}
+
 static void addRange(struct tetraHunt *h, uint32_t lo, uint32_t hi)
 {
     if (lo >= hi || h->nRanges >= TETRA_HUNT_RANGES)
@@ -83,6 +98,88 @@ void tetraHunt_start(struct tetraHunt *h, enum tetraHuntMode mode,
     }
     h->next = firstGrid(h->lo[0]);
     h->phase = TETRA_HUNT_SWEEP;
+}
+
+void tetraHunt_startRange(struct tetraHunt *h, uint32_t lo, uint32_t hi)
+{
+    memset(h, 0, sizeof(*h));
+    h->mode = TETRA_HUNT_RANGE;
+    h->maxCand = TETRA_HUNT_MAX_CANDIDATES;
+
+    if (lo > hi) {
+        uint32_t t = lo;
+        lo = hi;
+        hi = t;
+    }
+    if (lo < TETRA_HUNT_RX_MIN_HZ)
+        lo = TETRA_HUNT_RX_MIN_HZ;
+    if (hi > TETRA_HUNT_RX_MAX_HZ)
+        hi = TETRA_HUNT_RX_MAX_HZ;
+    lo += (TETRA_HUNT_RASTER_HZ - lo % TETRA_HUNT_RASTER_HZ)
+        % TETRA_HUNT_RASTER_HZ;
+    hi -= hi % TETRA_HUNT_RASTER_HZ;
+    if (lo >= hi) {
+        h->phase = TETRA_HUNT_FINISHED;
+        return;
+    }
+
+    h->lo[0] = lo;
+    h->hi[0] = hi;
+    h->nRanges = 1;
+    /* The limits, and the grid between them */
+    h->points = 2;
+    uint32_t first = firstGrid(lo + 1);
+    if (first < hi)
+        h->points += (hi - 1 - first) / TETRA_HUNT_STEP_HZ + 1;
+    h->next = lo;
+    h->phase = TETRA_HUNT_SWEEP;
+}
+
+bool tetraHunt_range(uint32_t from, uint32_t to, uint32_t centre,
+                     uint32_t span, uint32_t *lo, uint32_t *hi)
+{
+    uint32_t a, b;
+
+    if (from != 0 && to != 0) {
+        a = from < to ? from : to;
+        b = from < to ? to : from;
+    } else if (from != 0) {
+        a = from;
+        b = from + 2 * span;
+    } else if (to != 0) {
+        a = to > 2 * span ? to - 2 * span : 0;
+        b = to;
+    } else {
+        a = centre > span ? centre - span : 0;
+        b = centre + span;
+        for (unsigned i = 0; i < TETRA_HUNT_RANGES; i++) {
+            if (centre < bands[i].lo || centre > bands[i].hi)
+                continue;
+            if (a < bands[i].lo)
+                a = bands[i].lo;
+            if (b > bands[i].hi)
+                b = bands[i].hi;
+        }
+    }
+    if (a < TETRA_HUNT_RX_MIN_HZ)
+        a = TETRA_HUNT_RX_MIN_HZ;
+    if (b > TETRA_HUNT_RX_MAX_HZ)
+        b = TETRA_HUNT_RX_MAX_HZ;
+    *lo = a;
+    *hi = b;
+    return b > a && b - a >= TETRA_HUNT_MIN_RANGE_HZ;
+}
+
+void tetraHunt_estimate(uint32_t width, unsigned *least, unsigned *most)
+{
+    uint32_t sweep = (width / TETRA_HUNT_STEP_HZ + 1) * TETRA_HUNT_POINT_MS;
+    uint32_t peaks = width / TETRA_HUNT_MIN_SPACING_HZ + 1;
+    if (peaks > TETRA_HUNT_MAX_CANDIDATES)
+        peaks = TETRA_HUNT_MAX_CANDIDATES;
+    uint32_t tries = peaks * (TETRA_HUNT_REFINE_POINTS * TETRA_HUNT_POINT_MS
+                              + TETRA_HUNT_CAND_MS);
+    *least = (sweep + 999) / 1000;
+    *most = (sweep + tries + 999) / 1000;
 }
 
 void tetraHunt_stop(struct tetraHunt *h)
@@ -211,6 +308,10 @@ static void gridPoint(struct tetraHunt *h, uint32_t freq, int rssi)
 
     if (h->nWin == 3 && h->win[1] >= h->win[0] && h->win[1] > h->win[2])
         addCandidate(h, h->winFreq[1], h->win[1]);
+    /* A peak at the first point, the limit typed, has none before it */
+    if (h->mode == TETRA_HUNT_RANGE && h->nWin == 2 && h->pointsDone == 2
+        && h->win[0] > h->win[1])
+        addCandidate(h, h->winFreq[0], h->win[0]);
 }
 
 /** The window's end: a peak at the last point of a range has no point
@@ -245,6 +346,20 @@ static void sweepDone(struct tetraHunt *h)
 
 /* ---- refinement ---- */
 
+/** A typed range is neither measured nor tuned outside its limits */
+static bool outside(const struct tetraHunt *h, uint32_t f)
+{
+    return h->mode == TETRA_HUNT_RANGE && (f < h->lo[0] || f > h->hi[0]);
+}
+
+/** The point of the refinement measured next */
+static uint32_t refineAt(const struct tetraHunt *h)
+{
+    return h->cand[h->refining].freq
+         + (uint32_t)((int)h->refinePoint - TETRA_HUNT_REFINE_STEPS)
+               * TETRA_HUNT_RASTER_HZ;
+}
+
 static void refineDone(struct tetraHunt *h)
 {
     /* The middle of the points within 1 dB of the strongest: the filter is
@@ -264,6 +379,18 @@ static void refineDone(struct tetraHunt *h)
     }
     h->cand[h->refining].freq = h->refineFreq[(a + b) / 2];
     h->cand[h->refining].rssi = (int16_t)best;
+}
+
+static void refineTake(struct tetraHunt *h, uint32_t freq, int rssi)
+{
+    h->refineFreq[h->refinePoint] = freq;
+    h->refineRssi[h->refinePoint] = (int16_t)rssi;
+    h->refinePoint++;
+    if (h->refinePoint >= TETRA_HUNT_REFINE_POINTS) {
+        refineDone(h);
+        h->refining++;
+        h->refinePoint = 0;
+    }
 }
 
 static void sortCandidates(struct tetraHunt *h)
@@ -393,6 +520,8 @@ struct tetraHuntStep tetraHunt_tick(struct tetraHunt *h, long long now,
             return s;
 
         case TETRA_HUNT_REFINE:
+            while (h->refining < h->nCand && outside(h, refineAt(h)))
+                refineTake(h, refineAt(h), INT16_MIN);
             if (h->refining >= h->nCand) {
                 sortCandidates(h);
                 h->phase = TETRA_HUNT_TRY;
@@ -402,9 +531,7 @@ struct tetraHuntStep tetraHunt_tick(struct tetraHunt *h, long long now,
                 return s;
             }
             s.action = TETRA_HUNT_PROBE;
-            s.freq = h->cand[h->refining].freq
-                   + (uint32_t)((int)h->refinePoint - TETRA_HUNT_REFINE_STEPS)
-                         * TETRA_HUNT_RASTER_HZ;
+            s.freq = refineAt(h);
             return s;
 
         case TETRA_HUNT_TRY: {
@@ -442,8 +569,10 @@ struct tetraHuntStep tetraHunt_tick(struct tetraHunt *h, long long now,
             long long lockMs = h->alt ? TETRA_HUNT_ALT_LOCK_MS
                                       : TETRA_HUNT_LOCK_MS;
             if (!h->sawLock && since >= lockMs) {
-                if (h->alt < 2) {
+                do
                     h->alt++;
+                while (h->alt <= 2 && outside(h, tryFreq(h)));
+                if (h->alt <= 2) {
                     h->tunePending = true;
                     return s;
                 }
@@ -470,16 +599,9 @@ void tetraHunt_probed(struct tetraHunt *h, uint32_t freq, int rssi)
 {
     if (h->phase == TETRA_HUNT_SWEEP) {
         gridPoint(h, freq, rssi);
-        h->next += TETRA_HUNT_STEP_HZ;
+        h->next = nextGrid(h, h->next);
     } else if (h->phase == TETRA_HUNT_REFINE) {
-        h->refineFreq[h->refinePoint] = freq;
-        h->refineRssi[h->refinePoint] = (int16_t)rssi;
-        h->refinePoint++;
-        if (h->refinePoint >= TETRA_HUNT_REFINE_POINTS) {
-            refineDone(h);
-            h->refining++;
-            h->refinePoint = 0;
-        }
+        refineTake(h, freq, rssi);
     }
 }
 

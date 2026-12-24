@@ -159,6 +159,9 @@ void OpMode_FM::disable()
     // Clean shutdown.
     platform_ledOff(GREEN);
     platform_ledOff(RED);
+    #ifdef CONFIG_FAST_COPY
+    fastCopy_halt();
+    #endif
     audioPath_release(rxAudioPath);
     audioPath_release(txAudioPath);
     audioOpen = false;
@@ -225,6 +228,12 @@ void OpMode_FM::update(rtxStatus_t *const status, const bool newCfg)
             afOn = false;
         }
         sqlOpen = false;
+        if(!borrowed)
+        {
+            // Not left as the squelch had them
+            platform_ledOff(GREEN);
+            platform_ledOff(RED);
+        }
         borrowed = true;
         sleepFor(0u, 10u);
         return;

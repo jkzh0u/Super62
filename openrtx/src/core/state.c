@@ -84,6 +84,15 @@ static void state_sanitiseSettings(void)
         s->nxdnRan = 0;
     if (s->nxdnTxRan > 64)
         s->nxdnTxRan = 0;
+    s->nxdnRate = (s->nxdnRate == 1);
+    if (s->dpmrCode > 64)
+        s->dpmrCode = 0;
+    if (s->dpmrTxCode > 64)
+        s->dpmrTxCode = 0;
+    if (s->dpmrTxTo > 0xFFFFFFu)
+        s->dpmrTxTo = 0;
+    if (s->dpmrTxId > 0xFFFFFFu)
+        s->dpmrTxId = 0;
     if (s->spkBoost > 2)
         s->spkBoost = 0;
     if (s->fmScrambler > FM_SCRAMBLER_CODES)

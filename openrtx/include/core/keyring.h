@@ -42,6 +42,7 @@ enum keyringProto {
     KEYRING_PROTO_NXDN = 1,
     KEYRING_PROTO_P25 = 2,
     KEYRING_PROTO_TETRA = 3,
+    KEYRING_PROTO_DPMR = 4, /**< Scrambler only; sends no key ID: 0 */
 };
 
 /** Scrambling algorithms */
@@ -121,8 +122,8 @@ const struct keyringEntry *keyring_find(uint8_t proto, uint8_t keyId,
  *
  * One entry per line, `#` begins a comment, blank lines ignored:
  *   <proto> <algorithm> <id> <key>
- * where <proto> is dmr, nxdn, p25 or tetra; <algorithm> is scrambler, bp, ep,
- * hbp (Hytera Basic Privacy, DMR, 10, 32 or 64 hex digits), aes256, tea1,
+ * where <proto> is dmr, nxdn, p25, tetra or dpmr; <algorithm> is scrambler,
+ * bp, ep, hbp (Hytera Basic Privacy, DMR, 10, 32 or 64 hex digits), aes256, tea1,
  * tea2 or tea3; <id> is decimal; and <key> is the scrambler seed
  * (decimal or 0x hex, 1 to 32767), the Basic Privacy index (decimal, 1 to
  * 255), the Enhanced Privacy key (up to 10 hex digits), or the TETRA TEA key

@@ -82,6 +82,10 @@
 #if defined(CONFIG_DSTAR) || defined(CONFIG_YSF)
 #include "protocols/DV/DvStatus.h"
 #endif
+#ifdef CONFIG_DPMR
+#include "protocols/DPMR/DpmrStatus.h"
+#include "protocols/DPMR/DpmrCoding.h"
+#endif
 #include "pclink_c62.h"
 #include "core/graphics.h"
 #include "hwconfig.h"
@@ -163,6 +167,9 @@ static struct nxdnStatus nxdn __attribute__((section(".psram_section")));
 #endif
 #ifdef CONFIG_P25_RX
 static struct p25Status p25 __attribute__((section(".psram_section")));
+#endif
+#ifdef CONFIG_DPMR
+static struct dpmrStatus dpmr __attribute__((section(".psram_section")));
 #endif
 
 void pclink_pushSample(int16_t sample)
@@ -444,7 +451,7 @@ static void infoPacket(long long now)
     field("bat", "%u", state.charge);
 #ifdef C62_PCLINK_CMD
     {
-        static const char letters[] = "?FDMTNPSY";
+        static const char letters[] = "?FDMTNPSYR";
         uint8_t modes[10];
         char ctl[sizeof(modes) + 1];
         uint8_t n = ui_modesBuiltIn(modes, sizeof(modes));
@@ -488,7 +495,8 @@ static void infoPacket(long long now)
              * whether for any network */
             if (tetra.searching && tetra.huntPercent <= 100) {
                 field("hunt", "%u", tetra.huntPercent);
-                field("hunta", "%d", tetra.huntAny);
+                /* 0 nearby, 1 all bands, 2 the range typed */
+                field("hunta", "%d", tetra.huntRange ? 2 : tetra.huntAny);
             }
             field("roam", "%u", tetra.roamState);
             if (tetra.followHz)
@@ -613,6 +621,15 @@ static void infoPacket(long long now)
                 field("hold", "%lu", (unsigned long)p25Status_hold());
             break;
 #endif
+#ifdef CONFIG_DPMR
+        case OPMODE_DPMR:
+            dpmr_getStatus(&dpmr);
+            field("se", "%u", dpmr.symbolError);
+            field("inv", "%d", dpmr.inverted);
+            field("good", "%lu", (unsigned long)dpmr.goodFrames);
+            field("bad", "%lu", (unsigned long)dpmr.badFrames);
+            break;
+#endif
         default:
             break;
     }
@@ -634,7 +651,7 @@ static bool statusPacket(long long now)
 
     uint8_t mode = state.channel.mode;
     rtxStatus_t rtx = rtx_getCurrentStatus();
-    static const char modes[] = "?FDMTNPSY";
+    static const char modes[] = "?FDMTNPSYR";
     char nameBuf[CPS_STR_SIZE + 1];
     memcpy(nameBuf, state.channel.name, CPS_STR_SIZE);
     nameBuf[CPS_STR_SIZE] = '\0';
@@ -690,7 +707,11 @@ static bool statusPacket(long long now)
     /* PTT held where the radio may not transmit: NO TX on the screen */
     if (rtx.opStatus != TX && platform_getPttStatus()
         && (state.channel.rx_only || state.txDisable || state.txTimedOut
-            || state.settings.txOff))
+            || state.settings.txOff
+#if defined(CONFIG_DPMR) && !defined(CONFIG_DPMR_TX)
+            || mode == OPMODE_DPMR /* TX not built */
+#endif
+            ))
         field("ntx", "1");
 #ifdef CONFIG_BCAST_FM
     /* Broadcast FM playing: its sound is not sent (pclink_pushSample()) */
@@ -856,6 +877,10 @@ static bool statusPacket(long long now)
             nxdn_getStatus(&nxdn);
             const struct nxdnStatusCall *c = nxdn_shownCall(&nxdn, now);
             bool on = c != NULL && c->active;
+            /* NXDN96: the mode's name */
+            if (state.nxdn96)
+                field("n96", "1");
+            field("ro", "%d", state.channel.rx_only);
             field("rx", "%d", on);
             field("lock", "%d", nxdn.locked);
             field("sl", "%u", rssiToSlevel(rtx_getRssi()));
@@ -983,6 +1008,49 @@ static bool statusPacket(long long now)
             name("msg", c->text);
             if (mode == OPMODE_YSF)
                 field("dg", "%u", c->dgid);
+            break;
+        }
+#endif
+#ifdef CONFIG_DPMR
+        case OPMODE_DPMR: {
+            dpmr_getStatus(&dpmr);
+            const struct dpmrStatusCall *c = dpmr_shownCall(&dpmr, now);
+            bool on = c != NULL && c->active;
+            char id[DPMR_ID_TEXT], text[DPMR_ID_TEXT + 4];
+#ifdef CONFIG_DPMR_TX
+            field("ro", "%d", state.channel.rx_only);
+            if (state.channel.tx_frequency != freq)
+                field("txf", "%lu", (unsigned long)state.channel.tx_frequency);
+#endif
+            field("rx", "%d", on);
+            field("lock", "%d", dpmr.locked);
+            field("sl", "%u", rssiToSlevel(rtx_getRssi()));
+            field("dec", "%u", decLevel(dpmr.locked, dpmr.symbolError));
+            field("call", "%d", on);
+            if (c == NULL)
+                break;
+            field("shw", "1");
+            field("ca", "%lu", (unsigned long)(now - c->start));
+            field("late", "%d", c->call.late);
+            if (c->call.codeKnown)
+                field("pcc", "%u", c->call.code);
+            field("emg", "%d", c->call.emergency);
+            field("enc", "%d", c->call.scrambled && dpmr_silentText(c) != NULL);
+            name("msg", dpmr_silentText(c));
+            /* The IDs as the screen shows them, with wild cards: names on
+             * the page */
+            if (c->call.calledKnown) {
+                bool group = dpmr_idIsGroup(c->call.called);
+                field("g", "%d", group);
+                dpmr_idText(c->call.called, id);
+                snprintf(text, sizeof(text), "%s %s", group ? "TG" : "To", id);
+                name("dstn", text);
+            }
+            if (c->call.ownKnown) {
+                dpmr_idText(c->call.own, id);
+                snprintf(text, sizeof(text), "ID %s", id);
+                name("ta", text);
+            }
             break;
         }
 #endif

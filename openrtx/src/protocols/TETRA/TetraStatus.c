@@ -494,6 +494,7 @@ void tetraStatus_reset(void)
     /* ... and a hunt's progress and the networks it found */
     uint8_t huntPercent = status.huntPercent;
     bool huntAny = status.huntAny;
+    bool huntRange = status.huntRange;
     uint8_t nNets = status.nNets;
     struct tetraStatusNet net[TETRA_STATUS_NETS];
     memcpy(net, status.net, sizeof(net));
@@ -505,6 +506,7 @@ void tetraStatus_reset(void)
     status.roamState = TETRA_STATUS_NO_ROAM;
     status.huntPercent = huntRunning ? huntPercent : TETRA_STATUS_NO_HUNT;
     status.huntAny = huntAny;
+    status.huntRange = huntRange;
     status.nNets = nNets;
     memcpy(status.net, net, sizeof(net));
     status.netsTime = netsTime;
@@ -582,11 +584,12 @@ void tetraStatus_setMeasured(const struct tetraStatusMeasured *m, unsigned n)
     pthread_mutex_unlock(&statusMutex);
 }
 
-void tetraStatus_setHunt(uint8_t percent, bool any)
+void tetraStatus_setHunt(uint8_t percent, uint8_t mode)
 {
     pthread_mutex_lock(&statusMutex);
     status.huntPercent = percent;
-    status.huntAny = any;
+    status.huntAny = mode != TETRA_HUNT_AROUND;
+    status.huntRange = mode == TETRA_HUNT_RANGE;
     huntRunning = percent != TETRA_STATUS_NO_HUNT;
     pthread_mutex_unlock(&statusMutex);
 }
@@ -650,13 +653,29 @@ unsigned tetraStatus_history(struct tetraHuntSeen *out)
 /* Written by the UI, read by the receiver */
 static volatile uint8_t searchRequests;
 static volatile uint8_t huntRequests;
-static volatile bool huntAnyRequested;
+/* What was asked for, taken by the receiver when it runs: a request older
+ * than this is dropped at a (re)start of the receiver, ms */
+#define HUNT_PENDING_MS 8000
+static volatile uint8_t huntModeRequested;
+static volatile uint32_t huntFrom, huntTo;
+static volatile bool huntWaits;
+static long long huntAskedAt;
 static volatile uint8_t netRequests;
 static volatile uint8_t netRequestedIndex;
 
-void tetraStatus_requestHunt(bool any)
+void tetraStatus_requestHunt(uint8_t mode, uint32_t from, uint32_t to)
 {
-    huntAnyRequested = any;
+    /* The screen of the hunt shows this one, not how the last one ended */
+    pthread_mutex_lock(&statusMutex);
+    status.hunt.result = TETRA_STATUS_HUNT_NONE;
+    status.huntAny = mode != TETRA_HUNT_AROUND;
+    status.huntRange = mode == TETRA_HUNT_RANGE;
+    huntAskedAt = getTick();
+    pthread_mutex_unlock(&statusMutex);
+    huntModeRequested = mode;
+    huntFrom = from;
+    huntTo = to;
+    huntWaits = true;
     huntRequests++;
 }
 
@@ -665,9 +684,24 @@ uint8_t tetraStatus_huntRequests(void)
     return huntRequests;
 }
 
-bool tetraStatus_huntRequestAny(void)
+uint8_t tetraStatus_huntRequested(uint32_t *from, uint32_t *to)
 {
-    return huntAnyRequested;
+    *from = huntFrom;
+    *to = huntTo;
+    return huntModeRequested;
+}
+
+bool tetraStatus_huntPending(void)
+{
+    pthread_mutex_lock(&statusMutex);
+    bool recent = getTick() - huntAskedAt < HUNT_PENDING_MS;
+    pthread_mutex_unlock(&statusMutex);
+    return huntWaits && recent;
+}
+
+void tetraStatus_huntTaken(void)
+{
+    huntWaits = false;
 }
 
 void tetraStatus_requestNet(uint8_t index)
@@ -689,9 +723,12 @@ uint8_t tetraStatus_netRequested(void)
 static volatile uint8_t huntStopRequests;
 static volatile uint8_t cellRequests;
 static volatile uint32_t cellRequestedHz;
+static volatile bool cellWaits;
+static long long cellAskedAt;
 
 void tetraStatus_requestHuntStop(void)
 {
+    huntWaits = false;
     huntStopRequests++;
 }
 
@@ -702,7 +739,11 @@ uint8_t tetraStatus_huntStopRequests(void)
 
 void tetraStatus_requestCell(uint32_t hz)
 {
+    pthread_mutex_lock(&statusMutex);
+    cellAskedAt = getTick();
+    pthread_mutex_unlock(&statusMutex);
     cellRequestedHz = hz;
+    cellWaits = true;
     cellRequests++;
 }
 
@@ -714,6 +755,19 @@ uint8_t tetraStatus_cellRequests(void)
 uint32_t tetraStatus_cellRequested(void)
 {
     return cellRequestedHz;
+}
+
+bool tetraStatus_cellPending(void)
+{
+    pthread_mutex_lock(&statusMutex);
+    bool recent = getTick() - cellAskedAt < HUNT_PENDING_MS;
+    pthread_mutex_unlock(&statusMutex);
+    return cellWaits && recent;
+}
+
+void tetraStatus_cellTaken(void)
+{
+    cellWaits = false;
 }
 
 void tetraStatus_requestSearch(void)

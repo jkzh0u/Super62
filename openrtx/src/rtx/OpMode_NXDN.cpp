@@ -18,6 +18,9 @@
 #include "protocols/NXDN/NxdnLink.h"
 #include "protocols/NXDN/NxdnStatus.h"
 #include "protocols/NXDN/NxdnTrunk.h"
+#ifdef CONFIG_P25_RX
+#include "protocols/P25/P25Link.h"
+#endif
 #ifdef CONFIG_CHLIST
 #include "core/chlist.h"
 #include "core/keyring.h"
@@ -319,6 +322,49 @@ static void controlMessage(const struct nxdnEvent *ev)
         measureRequest = true;
 }
 
+/** @return true if the receiver is on NXDN96 (state.nxdn96 asked for it) */
+static bool rate96(void)
+{
+    return receiver.demod.rate == NXDN_RATE_96;
+}
+
+#ifdef CONFIG_CHLIST
+/** @return true for an NXDN channel of the list at the rate received */
+static bool ourChannel(const struct chlistChannel *c)
+{
+    return c->mode == OPMODE_NXDN
+        && ((c->flags & CHLIST_NXDN96) != 0) == rate96();
+}
+#endif
+
+/**
+ * NXDN96's full rate speech: two frames of 144 bits, coded and interleaved
+ * as P25 Phase 1's IMBE frames (NxdnLink.h). Only in the clear.
+ */
+static void playFullRate(const struct nxdnEvent *ev)
+{
+#ifdef CONFIG_P25_RX
+    if (ev->u.voice.cipher == NXDN_CIPHER_NONE) {
+        uint8_t bits[P25_IMBE_BITS], soft[P25_IMBE_BITS];
+        for (unsigned f = 0; f + 1 < ev->u.voice.frames; f += 2) {
+            unsigned at = f / 2 * P25_IMBE_BITS;
+            for (unsigned i = 0; i < P25_IMBE_BITS; i++) {
+                bits[i] = ev->u.voice.bits[at + p25_imbeInterleave[i]];
+                soft[i] = ev->u.voice.soft[at + p25_imbeInterleave[i]];
+            }
+            dmrSpeech_imbe(bits, soft);
+        }
+        return;
+    }
+#endif
+    (void)ev;
+#ifdef CONFIG_TETRA_LOG
+    if (!encryptedLogged)
+        NLOG("nxdn full rate speech, scrambled or encrypted: not played");
+    encryptedLogged = true;
+#endif
+}
+
 static void onEvent(void *user, const struct nxdnEvent *ev)
 {
     (void)user;
@@ -390,6 +436,10 @@ static void onEvent(void *user, const struct nxdnEvent *ev)
                 callSeen(ev);
             break;
         case NXDN_EV_VOICE:
+            if (ev->u.voice.fullRate) {
+                playFullRate(ev);
+                break;
+            }
             if (ev->u.voice.cipher == NXDN_CIPHER_SCRAMBLER) {
                 /* Scrambler (not encryption): descramble with the channel's
                  * key or the keyring's, or play unmodified if the key ID is unknown */
@@ -437,43 +487,53 @@ static void onEvent(void *user, const struct nxdnEvent *ev)
 #ifdef CONFIG_NXDN_TX
 /*
  * Transmission (C62_NXDN_TX): on PTT or VOX, a conventional group call to the
- * talkgroup, from the unit ID and on the RAN of Settings > NXDN: a 40 ms
- * preamble, the header twice, voice frames while keyed and until the speech
- * said by then is sent and the roger beep (whole superframes), then TX_REL
- * and a 40 ms idle tail; a talk permit tone in the speaker first when keyed
- * with PTT. The voice frames carry the microphone's speech (DmrTxVoice.h),
- * or silence without C62_DMR_VOICE or while the encoder is behind; the
- * preamble and headers give it 200 ms to get ahead (the first voice frame
- * is built 200 ms after key-up, so a take is never short: simulated with
- * the frame arrival jitter up to 120 ms and clock drift 0.3 %, no take late).
- * Not on a trunked control channel, nor while following. Staying within
- * your licence is up to you.
+ * talkgroup, from the unit ID and on the RAN of Settings > NXDN, at the
+ * channel's or the VFO's rate (state.nxdn96): a preamble, the header twice,
+ * voice frames while keyed and until the speech said by then is sent and the
+ * roger beep (whole superframes), then TX_REL and a 40 ms idle tail; a talk
+ * permit tone in the speaker first when keyed with PTT. The voice frames
+ * carry the microphone's speech (DmrTxVoice.h), or silence without
+ * C62_DMR_VOICE or while the encoder is behind; the preamble and headers
+ * give it 200 ms to get ahead (the first voice frame is built 200 ms after
+ * key-up, so a take is never short: simulated with the frame arrival jitter
+ * up to 120 ms and clock drift 0.3 %, no take late). NXDN96's longer
+ * preamble makes up for its shorter headers, and its voice frames are every
+ * second one of 40 ms: speech is taken at the same moments at both rates,
+ * four frames each 80 ms from 200 ms on. Speech is sent in the clear. Not on
+ * a trunked control channel, nor while following. Staying within your
+ * licence is up to you.
  */
 #define TX_FINISH_MAX_MS 3000
-/* Outer deviation 1050 Hz (NXDN48: +-350 and +-1050 Hz), as M17's 2400 Hz is
- * reached (OpMode_DMR.cpp), scaled */
+/* Outer deviation (NXDN_MOD_OUTER_48, _96) as M17's 2400 Hz is reached
+ * (OpMode_DMR.cpp), scaled */
 #define M17_RRC_GAIN 23000.0f
-#define NXDN_OVER_M17 (1050.0f / 2400.0f)
+#define M17_OUTER_HZ 2400.0f
 
 /* DMR's transmit buffer (OpMode_DMR.cpp): two periods of 40 ms fit */
 extern int16_t dmrTxBuffer[2 * DMR_MOD_PERIOD_SAMPLES];
 static_assert(NXDN_MOD_SAMPLES <= DMR_MOD_PERIOD_SAMPLES,
               "NXDN periods in DMR's transmit buffer");
 
+/* Periods of 40 ms before the first voice frame: the same at both rates, and
+ * a voice frame every second period from there */
+static_assert(NXDN_TX_LEAD_48 + 2 * NXDN_TX_HEADERS
+                  == NXDN_TX_LEAD_96 + NXDN_TX_HEADERS,
+              "speech taken at the same moments at both rates");
+
 static struct nxdnMod txMod;
 static struct nxdnTxCall txCall;
 static uint8_t txFrame[384];
 static uint8_t txVch[NXDN_TX_VOICE_FRAMES * NXDN_VCH_BITS];
-static unsigned txHalf;   /* Half of txFrame sent next */
+static unsigned txHalf;   /* Half of txFrame sent next (NXDN96: 0, it goes
+                             in one period) */
 static unsigned txSeq;    /* Frames built in this call */
-static unsigned txVoice;  /* Voice frames among them */
+static unsigned txVoice;  /* Frames of its superframes among them */
 static unsigned txSilent; /* Voice frames sent with silence */
 static bool txFinishing;  /* Let go: the rest of the speech going out */
 static bool txEnding;     /* TX_REL next */
 static bool txDone;       /* TX_REL built */
-static bool txPreamble;   /* Preamble sent */
+static unsigned txLead;   /* Preamble periods still to send */
 static bool txTail;       /* Idle period after TX_REL sent */
-static uint8_t txPad[NXDN_TX_PAD_BITS];
 static long long txFinishStart;
 static long long txStart;
 static pathId txPath = -1;
@@ -500,10 +560,14 @@ static bool txKeyed(const rtxStatus_t *rtx)
     return ptt || vox;
 }
 
-/** @return true if PTT or VOX asks for a transmission allowed here */
+/**
+ * @return true if PTT or VOX asks for a transmission allowed here. Not in
+ * the moment the rate is changing: it is sent at the one received
+ */
 static bool txWanted(const rtxStatus_t *rtx)
 {
-    return txKeyed(rtx) && !rtx->txDisable && !trunk.ccSeen && !trunk.away;
+    return txKeyed(rtx) && !rtx->txDisable && !trunk.ccSeen && !trunk.away
+        && rate96() == state.nxdn96;
 }
 
 /** Start a call: the transmitter on, the modulator's output stream open */
@@ -512,12 +576,15 @@ static bool txBegin(const rtxStatus_t *rtx)
     float dc = 0;
     for (size_t i = 0; i < M17::rrc_taps_48k.size(); i += DMR_MOD_SPS)
         dc += M17::rrc_taps_48k[i];
-    float outer = 3.0f * M17_RRC_GAIN * dc * NXDN_OVER_M17;
+    txCall.rate96 = rate96();
+    float overM17 = (txCall.rate96 ? NXDN_MOD_OUTER_96 : NXDN_MOD_OUTER_48)
+                  / M17_OUTER_HZ;
+    float outer = 3.0f * M17_RRC_GAIN * dc * overM17;
 #if defined(PLATFORM_C62)
     /* The modulator inverts, as for M17 and DMR */
     outer = -outer;
 #endif
-    nxdnMod_init(&txMod, outer);
+    nxdnMod_init(&txMod, outer, txCall.rate96);
 
     txCall.group = true;
     txCall.dst = nxdnTx_talkgroup(state.settings.nxdnTxTg);
@@ -530,7 +597,7 @@ static bool txBegin(const rtxStatus_t *rtx)
     txFinishing = false;
     txEnding = false;
     txDone = false;
-    txPreamble = false;
+    txLead = txCall.rate96 ? NXDN_TX_LEAD_96 : NXDN_TX_LEAD_48;
     txTail = false;
     txStart = getTick();
 
@@ -546,7 +613,8 @@ static bool txBegin(const rtxStatus_t *rtx)
     if (txStream < 0)
         return false;
     txIdle = outputStream_getIdleBuffer(txStream);
-    NLOG("nxdn tx on %lu.%05lu: TG %u from %u, RAN %u, %s",
+    NLOG("nxdn%s tx on %lu.%05lu: TG %u from %u, RAN %u, %s",
+         txCall.rate96 ? "96" : "48",
          (unsigned long)(rtx->txFrequency / 1000000),
          (unsigned long)(rtx->txFrequency % 1000000 / 10), txCall.dst,
          txCall.src, txCall.ran, voice ? "speech" : "silence");
@@ -598,11 +666,15 @@ static bool txNextFrame(const rtxStatus_t *rtx)
         nxdnTx_headerFrame(txFrame, &txCall);
     } else if (!txEnding) {
         unsigned part = txVoice % 4;
-        if (!dmrTxVoice_frames72(txVch)) {
-            nxdnTx_silence(txVch);
-            txSilent++;
+        if (nxdnTx_hasVoice(&txCall, part)) {
+            if (!dmrTxVoice_frames72(txVch)) {
+                nxdnTx_silence(txVch);
+                txSilent++;
+            }
+            nxdnTx_voiceFrame(txFrame, &txCall, part, txVch);
+        } else {
+            nxdnTx_facchFrame(txFrame, &txCall, part);
         }
-        nxdnTx_voiceFrame(txFrame, &txCall, part, txVch);
         txVoice++;
         if ((part == 3) && txFinishing
             && (dmrTxVoice_drained()
@@ -619,30 +691,46 @@ static bool txNextFrame(const rtxStatus_t *rtx)
 }
 
 /**
+ * A 40 ms period of idle symbols in txFrame (no frame is in it before the
+ * first and after the last), ending in the preamble or not.
+ */
+static void txPad(bool preamble)
+{
+    uint8_t *last = txFrame;
+    if (txCall.rate96) {
+        nxdnTx_idle(txFrame);
+        last += NXDN_TX_PAD_BITS;
+    }
+    if (preamble)
+        nxdnTx_preamble(last);
+    else
+        nxdnTx_idle(last);
+}
+
+/**
  * Send the next 40 ms period: the preamble first (it also covers the
- * transmitter coming up), then half frames, then idle symbols that bring
- * the last symbols of TX_REL out of the filter.
+ * transmitter coming up), then half frames, or NXDN96's whole ones, then
+ * idle symbols that bring the last symbols of TX_REL out of the filter.
  *
  * @return false once the call is over.
  */
 static bool txNext(const rtxStatus_t *rtx)
 {
-    const uint8_t *half;
-    if (!txPreamble) {
-        nxdnTx_preamble(txPad);
-        half = txPad;
-        txPreamble = true;
+    const uint8_t *bits = txFrame;
+    if (txLead > 0) {
+        txPad(txLead == 1);
+        txLead--;
     } else if (txHalf == 0 && !txNextFrame(rtx)) {
         if (txTail)
             return false;
-        nxdnTx_idle(txPad);
-        half = txPad;
+        txPad(false);
         txTail = true;
     } else {
-        half = &txFrame[192 * txHalf];
-        txHalf ^= 1;
+        bits += 192 * txHalf;
+        if (!txCall.rate96)
+            txHalf ^= 1;
     }
-    nxdnMod_period(&txMod, half, txIdle);
+    nxdnMod_period(&txMod, bits, txIdle);
     outputStream_sync(txStream, true);
     txIdle = outputStream_getIdleBuffer(txStream);
     return true;
@@ -783,19 +871,20 @@ void OpMode_NXDN::reset()
     nxdnStatus_setTgFilter(tgPasses);
 #endif
 #ifdef CONFIG_CHLIST
-    /* With channels marked CC or TRUNK, only those: the others are
-     * conventional channels (NXDN_CHANNEL in chlist.py) */
+    /* Those at the rate received. With channels marked CC or TRUNK, only
+     * those: the others are conventional channels (NXDN_CHANNEL in
+     * chlist.py) */
     struct chlistChannel c;
     bool marked = false;
     for (size_t i = 0; chlist_channel(i, &c); i++)
-        if (c.mode == OPMODE_NXDN
+        if (ourChannel(&c)
             && (c.flags & (CHLIST_CONTROL | CHLIST_TRAFFIC)) != 0)
             marked = true;
     /* A site: its CC lines, then its TRUNK lines */
     uint8_t site = 0;
     bool inCcs = false;
     for (size_t i = 0; freq != 0 && chlist_channel(i, &c); i++) {
-        if (c.mode != OPMODE_NXDN)
+        if (!ourChannel(&c))
             continue;
         if (c.flags & CHLIST_CONTROL) {
             if (!inCcs && site < 255)
@@ -823,7 +912,7 @@ void OpMode_NXDN::reset()
     tetraRoam_init(&roam, freq, getTick());
 #ifdef CONFIG_CHLIST
     for (size_t i = 0; freq != 0 && chlist_channel(i, &c); i++)
-        if (c.mode == OPMODE_NXDN && (c.flags & CHLIST_CONTROL)
+        if (ourChannel(&c) && (c.flags & CHLIST_CONTROL)
             && c.rxHz != freq)
             tetraRoam_addScan(&roam, c.rxHz);
 #endif
@@ -847,7 +936,8 @@ void OpMode_NXDN::reset()
 #endif
 #ifdef CONFIG_TETRA_LOG
     if (freq != 0)
-        NLOG("nxdn start on %lu.%05lu", (unsigned long)(freq / 1000000),
+        NLOG("nxdn%s start on %lu.%05lu", rate96() ? "96" : "48",
+             (unsigned long)(freq / 1000000),
              (unsigned long)(freq % 1000000 / 10));
     lastSignalLog = getTick();
 #endif
@@ -1314,6 +1404,13 @@ void OpMode_NXDN::update(rtxStatus_t *const rtx, const bool newCfg)
      * following a call, back to its traffic channel
      */
     rtxCfg = rtx;
+    /* The other rate: as a new frequency. While following a call, with the
+     * settings that come with it (rtx has the traffic channel's frequency) */
+    enum nxdnRate rate = state.nxdn96 ? NXDN_RATE_96 : NXDN_RATE_48;
+    if (rate != receiver.demod.rate && (newCfg || !trunk.away)) {
+        nxdnLink_setRate(&receiver, rate);
+        homeFreq = 0;
+    }
     if ((newCfg || homeFreq == 0) && rtx->rxFrequency != homeFreq) {
         homeFreq = rtx->rxFrequency;
         freq = homeFreq;

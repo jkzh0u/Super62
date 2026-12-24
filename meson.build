@@ -511,6 +511,7 @@ nxdn_rx_test = executable('nxdn_rx_test',
                                      'openrtx/src/protocols/NXDN/NxdnStatus.c',
                                      'openrtx/src/protocols/NXDN/NxdnTrunk.c',
                                      'openrtx/src/protocols/NXDN/NxdnTx.c',
+                                     'openrtx/src/protocols/NXDN/NxdnCrypt.c',
                                      'openrtx/src/protocols/DMR/DmrTx.c',
                                      'openrtx/src/protocols/DMR/DmrFec.c',
                                      'openrtx/src/protocols/DMR/DmrDemod.c',
@@ -637,6 +638,34 @@ chlist_ysftx_test = executable('chlist_ysftx_test',
                                   'cpp_args' : linux_cpp_args + ['-DCONFIG_CHLIST',
                                       '-DCHLIST_IMAGE="' + chlist_ysftx_image.full_path() + '"']})
 
+# NXDN channels with their rate, NXDN96
+chlist_nxdn96_image = custom_target('chlist_nxdn96_image',
+                                   input   : 'tests/unit/chlist_nxdn96_list.h',
+                                   output  : 'chlist_nxdn96_list.bin',
+                                   command : [chlist_py, '@INPUT@', '-o', '@OUTPUT@'])
+chlist_nxdn96_test = executable('chlist_nxdn96_test',
+                               sources : ['openrtx/src/core/chlist.c',
+                                          'openrtx/src/core/chlist_edit.c',
+                                          'tests/unit/chlist_nxdn96.cpp'],
+                               kwargs  : unit_test_opts + {
+                                   'c_args'   : chlist_c_args,
+                                   'cpp_args' : linux_cpp_args + ['-DCONFIG_CHLIST',
+                                       '-DCHLIST_IMAGE="' + chlist_nxdn96_image.full_path() + '"']})
+
+# dPMR channels and their key in an image (DPMR_CHANNEL, KEY(DPMR...))
+chlist_dpmr_image = custom_target('chlist_dpmr_image',
+                                  input   : 'tests/unit/chlist_dpmr_list.h',
+                                  output  : 'chlist_dpmr_list.bin',
+                                  command : [chlist_py, '@INPUT@', '-o', '@OUTPUT@'])
+chlist_dpmr_test = executable('chlist_dpmr_test',
+                              sources : ['openrtx/src/core/chlist.c',
+                                         'openrtx/src/core/chlist_edit.c',
+                                         'tests/unit/chlist_dpmr.cpp'],
+                              kwargs  : unit_test_opts + {
+                                  'c_args'   : chlist_c_args,
+                                  'cpp_args' : linux_cpp_args + ['-DCONFIG_CHLIST',
+                                      '-DCHLIST_IMAGE="' + chlist_dpmr_image.full_path() + '"']})
+
 # The channel list editor (core/chlist_edit.h): lists built by
 # scripts/chlist.py come out of it again byte for byte
 che_images = {}
@@ -699,6 +728,18 @@ fast_copy_sweep_test = executable('fast_copy_sweep_test',
                                   sources : ['tests/unit/fast_copy_sweep.cpp'],
                                   kwargs  : unit_test_opts)
 
+# FM tone scan: votes, CTCSS snapping, DCS canonical codes
+tone_scan_test = executable('tone_scan_test',
+                            sources : ['openrtx/src/core/tone_scan.c',
+                                       'openrtx/src/core/utils.c',
+                                       'openrtx/src/core/cps.c',
+                                       'openrtx/src/core/fast_copy.c',
+                                       'tests/unit/tone_scan.cpp'],
+                            kwargs  : unit_test_opts + {
+                              'c_args' : linux_c_args + ['-DCONFIG_FAST_COPY'],
+                              'cpp_args' : linux_cpp_args
+                                           + ['-DCONFIG_FAST_COPY']})
+
 # DMR talker alias
 dmr_alias_test = executable('dmr_alias_test',
                             sources : ['openrtx/src/protocols/DMR/DmrAlias.c',
@@ -720,6 +761,40 @@ ysf_rx_test = executable('ysf_rx_test',
                                     'openrtx/src/protocols/YSF/YsfLink.c',
                                     'tests/unit/ysf_rx.cpp'],
                          kwargs  : unit_test_opts)
+
+# dPMR receiver: coding, NXDN's demodulator with dPMR's sync words, link
+# layer, scrambled speech, with a simulated transmitter
+dpmr_rx_test = executable('dpmr_rx_test',
+                          sources : ['openrtx/src/protocols/DPMR/DpmrCoding.c',
+                                     'openrtx/src/protocols/DPMR/DpmrLink.c',
+                                     'openrtx/src/protocols/DPMR/DpmrStatus.c',
+                                     'openrtx/src/protocols/DPMR/DpmrVoice.c',
+                                     'openrtx/src/protocols/DMR/DmrVoice.c',
+                                     'openrtx/src/protocols/NXDN/NxdnCoding.c',
+                                     'openrtx/src/protocols/NXDN/NxdnCrypt.c',
+                                     'openrtx/src/protocols/NXDN/NxdnDemod.c',
+                                     'openrtx/src/protocols/NXDN/NxdnLink.c',
+                                     'openrtx/src/protocols/P25/P25Coding.c',
+                                     'tests/unit/dpmr_rx.cpp'],
+                          kwargs  : unit_test_opts)
+
+# dPMR transmit: frames against another encoder's, and through the NXDN48
+# modulator into the receiver
+dpmr_tx_test = executable('dpmr_tx_test',
+                          sources : ['openrtx/src/protocols/DPMR/DpmrCoding.c',
+                                     'openrtx/src/protocols/DPMR/DpmrLink.c',
+                                     'openrtx/src/protocols/DPMR/DpmrTx.c',
+                                     'openrtx/src/protocols/DPMR/DpmrVoice.c',
+                                     'openrtx/src/protocols/DMR/DmrFec.c',
+                                     'openrtx/src/protocols/DMR/DmrTx.c',
+                                     'openrtx/src/protocols/DMR/DmrVoice.c',
+                                     'openrtx/src/protocols/NXDN/NxdnCoding.c',
+                                     'openrtx/src/protocols/NXDN/NxdnDemod.c',
+                                     'openrtx/src/protocols/NXDN/NxdnLink.c',
+                                     'openrtx/src/protocols/NXDN/NxdnTx.c',
+                                     'openrtx/src/protocols/P25/P25Coding.c',
+                                     'tests/unit/dpmr_tx.cpp'],
+                          kwargs  : unit_test_opts)
 
 # D-STAR and YSF transmit: through their modulators into the receivers
 dv_tx_test = executable('dv_tx_test',
@@ -815,10 +890,13 @@ test('DMR Pulsed Transmit Test', dmr_pulse_test)
 test('Fast Copy IDs Test',  fast_copy_ids_test)
 test('Fast Copy Sweep Test', fast_copy_sweep_test)
 test('Fast Copy CC Test',   fast_copy_cc_test)
+test('Tone Scan Test',      tone_scan_test)
 test('Scan Watch Test', scan_watch_test)
 test('DMR Talker Alias Test', dmr_alias_test)
 test('D-STAR Receiver Test', dstar_rx_test)
 test('YSF Receiver Test',    ysf_rx_test)
+test('dPMR Receive Test',    dpmr_rx_test, timeout : 120) # ~40 s in Docker
+test('dPMR Transmit Test',   dpmr_tx_test)
 test('D-STAR and YSF Transmit Test', dv_tx_test)
 test('D-STAR Reference Test', dstar_ref_test)
 test('NXDN Scrambler Test',  nxdn_crypt_test)
@@ -829,6 +907,8 @@ test('Keyring Test',         keyring_test)
 test('Channel List Keys Test', chlist_keys_test, depends : chlist_keys_image)
 test('Channel List Hytera BP Test', chlist_hbp_test, depends : chlist_hbp_image)
 test('Channel List YSF TX Test', chlist_ysftx_test, depends : chlist_ysftx_image)
+test('Channel List NXDN96 Test', chlist_nxdn96_test, depends : chlist_nxdn96_image)
+test('Channel List dPMR Test', chlist_dpmr_test, depends : chlist_dpmr_image)
 test('Channel List Editor Test', chlist_edit_test,
      depends : [che_images['example'], che_images['ttc'], che_images['gmrs'],
                 che_images['cps'], che_images['ids'], che_images['contacts_a'],

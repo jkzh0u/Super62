@@ -8,6 +8,11 @@
 #include "protocols/NXDN/NxdnCoding.h"
 #include "protocols/NXDN/NxdnLink.h"
 
+static bool is96(const struct nxdnLink *l)
+{
+    return l->demod.rate == NXDN_RATE_96;
+}
+
 static void emit(struct nxdnLink *l, const struct nxdnEvent *ev)
 {
     if (l->onEvent != NULL)
@@ -60,6 +65,9 @@ bool nxdnLink_parseVcall(const uint8_t *msg, struct nxdnCall *c)
     c->dst = (uint16_t)((msg[5] << 8) | msg[6]);
     c->cipher = (uint8_t)(msg[7] >> 6);
     c->keyId = msg[7] & 0x3F;
+    /* The option's transmission mode: 0 4800 bit/s, 2 9600 with the half
+     * rate vocoder, 3 9600 with the full rate one (NXDN TS 1-A 6.5.13) */
+    c->fullRate = (msg[2] & 0x07) == 3;
     c->ids = true;
     return true;
 }
@@ -148,6 +156,26 @@ static void sacchQuarter(struct nxdnLink *l, const uint8_t sacch[4])
     }
 }
 
+/** NXDN96: the two FACCH1 of a superframe's second and fourth frames */
+static bool facchFrame(struct nxdnLink *l, const uint8_t *soft)
+{
+    uint8_t msg[10];
+    bool any = false;
+    for (unsigned half = 0; half < 2; half++) {
+        if (!nxdn_facch1(l->bits, soft,
+                         NXDN_PAYLOAD_AT + half * NXDN_FACCH1_BITS, msg))
+            continue;
+        any = true;
+        /* A call's names, repeated all through it: joined late if they are
+         * the first heard of it */
+        if ((msg[0] & 0x3F) == NXDN_MSG_VCALL)
+            vcall(l, msg, true);
+        else
+            message(l, msg);
+    }
+    return any;
+}
+
 static void voice(struct nxdnLink *l, const uint8_t *soft, unsigned at,
                   unsigned frames, bool checked, uint8_t pos)
 {
@@ -174,6 +202,7 @@ static void voice(struct nxdnLink *l, const uint8_t *soft, unsigned at,
     ev.u.voice.bits = &l->bits[at];
     ev.u.voice.soft = &soft[at];
     ev.u.voice.frames = (uint8_t)frames;
+    ev.u.voice.fullRate = is96(l) && l->call.fullRate;
     ev.u.voice.encrypted = l->call.ids && l->call.cipher != NXDN_CIPHER_NONE;
     ev.u.voice.cipher = l->call.ids ? l->call.cipher : NXDN_CIPHER_NONE;
     ev.u.voice.keyId = l->call.keyId;
@@ -189,14 +218,22 @@ void nxdnLink_frame(void *link, const struct nxdnFrame *f)
     nxdn_scramble(l->bits);
     const uint8_t *soft = f->soft;
 
-    l->error = (l->goodFrames + l->badFramesTotal == 0) ?
-                   f->error :
-                   0.8f * l->error + 0.2f * f->error;
-
     uint8_t lich = nxdn_lich(l->bits);
     uint8_t sacch[4];
     bool lichOk = nxdn_lichValid(lich);
     unsigned rfct = lich >> 6, fct = (lich >> 4) & 3, option = (lich >> 2) & 3;
+    /*
+     * NXDN96: an idle frame has only its LICH and SACCH; the transmitter may
+     * send anything, or nothing, for the rest (TS 1-B 4.1.2.1)
+     */
+    bool idle = is96(l) && lichOk && rfct != NXDN_RFCT_RCCH
+             && fct == NXDN_FCT_SACCH_IDLE;
+
+    if (l->goodFrames + l->badFramesTotal == 0)
+        l->error = f->error;
+    else if (!idle)
+        l->error = 0.8f * l->error + 0.2f * f->error;
+
     /* A trunked control channel, outbound, has a CAC where the SACCH is */
     l->control = lichOk && rfct == NXDN_RFCT_RCCH && fct == 0
               && (lich & NXDN_LICH_OUTBOUND) != 0;
@@ -248,7 +285,17 @@ void nxdnLink_frame(void *link, const struct nxdnFrame *f)
         uint8_t posNone = quarter == 0xFF ? 0xFF : (uint8_t)(quarter * 4);
         uint8_t posSecondHalf = quarter == 0xFF ? 0xFF :
                                                   (uint8_t)(quarter * 4 + 2);
+        /* NXDN96, half rate: voice is in the first and third frame. Voice in
+         * the others tells the full rate vocoder before the call is named */
+        if (is96(l) && sacchOk && (quarter & 1) != 0
+            && option != NXDN_STEAL_FACCH && l->active && !l->call.ids)
+            l->call.fullRate = true;
         switch (option) {
+            case NXDN_STEAL_FACCH:
+                /* A CRC of 12 bits: enough to lock on */
+                if (is96(l) && facchFrame(l, soft))
+                    decoded = true;
+                break;
             case NXDN_STEAL_NONE:
                 voice(l, soft, NXDN_PAYLOAD_AT, 4, sacchOk, posNone);
                 break;
@@ -271,13 +318,21 @@ void nxdnLink_frame(void *link, const struct nxdnFrame *f)
         }
         if (sacchOk && l->active)
             sacchQuarter(l, sacch);
+    } else if (idle) {
+        decoded = l->locked || sacchOk;
+        if (sacchOk && l->active)
+            sacchQuarter(l, sacch);
+        /* What the DC was tracked on after the SACCH is not a signal */
+        l->demod.dc = f->dc;
     }
 
     /* A lock needs a CRC; once locked, a valid LICH keeps it */
     if (decoded || (lichOk && l->locked)) {
         /* A CRC passed: the polarity found is the receiver's */
-        if (decoded)
+        if (decoded) {
             l->demod.polarityKnown = true;
+            l->demod.trusted = true;
+        }
         l->goodFrames++;
         l->badFrames = 0;
         if (!l->locked) {
@@ -286,7 +341,12 @@ void nxdnLink_frame(void *link, const struct nxdnFrame *f)
         }
     } else {
         l->badFramesTotal++;
-        if (++l->badFrames >= NXDN_LINK_BAD_FRAMES) {
+        /* As long in time at both rates; NXDN96 lets a lock that never
+         * decoded go sooner, its frames are over sooner too */
+        unsigned most = NXDN_LINK_BAD_FRAMES;
+        if (is96(l) && l->locked)
+            most *= 2;
+        if (++l->badFrames >= most) {
             /* Not NXDN, or gone: look for an FSW again */
             endCall(l);
             nxdnDemod_reset(&l->demod);
@@ -299,8 +359,9 @@ void nxdnLink_frame(void *link, const struct nxdnFrame *f)
         }
     }
 
-    if (l->active
-        && (uint32_t)(l->demod.frames - l->lastVoice) > NXDN_LINK_CALL_TIMEOUT)
+    const uint32_t timeout = is96(l) ? 2 * NXDN_LINK_CALL_TIMEOUT :
+                                       NXDN_LINK_CALL_TIMEOUT;
+    if (l->active && (uint32_t)(l->demod.frames - l->lastVoice) > timeout)
         endCall(l);
 }
 
@@ -321,9 +382,19 @@ void nxdnLink_reset(struct nxdnLink *l)
     void *user = l->user;
     bool inverted = l->demod.inverted;
     bool polarityKnown = l->demod.polarityKnown;
+    uint8_t rate = l->demod.rate;
     nxdnLink_init(l, fn, user);
+    l->demod.rate = rate;
     l->demod.inverted = inverted;
     l->demod.polarityKnown = polarityKnown;
+}
+
+void nxdnLink_setRate(struct nxdnLink *l, enum nxdnRate rate)
+{
+    if (l->demod.rate == rate)
+        return;
+    nxdnLink_reset(l);
+    l->demod.rate = (uint8_t)rate;
 }
 
 void nxdnLink_process(struct nxdnLink *l, const int16_t *samples, unsigned n)

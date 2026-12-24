@@ -450,6 +450,225 @@ TEST_CASE("All the bands keep more peaks than a hunt around a frequency")
     REQUIRE(h.net[0].mcc == 302);
 }
 
+// Runs a range hunt, checking that nothing outside lo..hi is measured or
+// tuned, and that the percentage never falls
+static void runRange(Sim &sim, tetraHunt &h, uint32_t lo, uint32_t hi)
+{
+    uint8_t last = 0;
+    for (long long end = sim.now + 3600000; sim.now < end; sim.now += 30) {
+        const Carrier *c = sim.locked();
+        tetraHuntStep s = tetraHunt_tick(&h, sim.now, c != nullptr,
+                                         c != nullptr, c ? c->mcc : 0,
+                                         c ? c->mnc : 0,
+                                         sim.level(sim.tuned));
+        uint8_t p = tetraHunt_percent(&h);
+        if (p < last || p > 100)
+            FAIL("percent " << (int)last << " to " << (int)p);
+        last = p;
+        if (s.action == TETRA_HUNT_DONE) {
+            REQUIRE(p == 100);
+            return;
+        }
+        if (s.action == TETRA_HUNT_NONE)
+            continue;
+        if (s.freq < lo || s.freq > hi)
+            FAIL("outside the range: " << s.freq);
+        if (s.action == TETRA_HUNT_PROBE) {
+            sim.probes++;
+            sim.lowest = std::min(sim.lowest, s.freq);
+            sim.highest = std::max(sim.highest, s.freq);
+            tetraHunt_probed(&h, s.freq, sim.level(s.freq));
+            sim.now -= 29;
+        } else {
+            sim.tunes.push_back(s.freq);
+            sim.tuned = s.freq;
+            sim.tunedAt = sim.now;
+        }
+    }
+    FAIL("the hunt did not end");
+}
+
+TEST_CASE("Range: measured exactly from one limit to the other")
+{
+    Sim sim;
+    sim.carriers = { { TORONTO, -80, true, 302, 1 },
+                     { 411987500, -50, true, 302, 7 },   // just below it
+                     { 424012500, -50, true, 302, 8 } }; // just above
+    tetraHunt h;
+    tetraHunt_startRange(&h, 412000000, 424000000);
+    REQUIRE(tetraHunt_active(&h));
+    runRange(sim, h, 412000000, 424000000);
+    REQUIRE(sim.lowest == 412000000);
+    REQUIRE(sim.highest == 424000000);
+    REQUIRE(tetraHunt_found(&h) == 0);
+    REQUIRE(h.nNets == 1);
+    REQUIRE(h.net[0].freq == TORONTO);
+}
+
+TEST_CASE("Range: every network in it is listed, not the first alone")
+{
+    Sim sim;
+    sim.carriers = { { 413012500, -70, true, 302, 7 },
+                     { TORONTO, -80, true, 302, 1 },
+                     { 452012500, -60, true, 310, 1 } }; // not in the range
+    tetraHunt h;
+    tetraHunt_startRange(&h, 412000000, 424000000);
+    runRange(sim, h, 412000000, 424000000);
+    REQUIRE(h.nNets == 2);
+    REQUIRE(h.net[0].mnc == 7);
+    REQUIRE(h.net[1].mnc == 1);
+}
+
+TEST_CASE("Range: a carrier on either limit is found")
+{
+    for (uint32_t at : { 422000000u, 423000000u, 422006250u, 422993750u }) {
+        Sim sim;
+        sim.carriers = { { at, -80, true, 302, 1 } };
+        tetraHunt h;
+        tetraHunt_startRange(&h, 422000000, 423000000);
+        runRange(sim, h, 422000000, 423000000);
+        CAPTURE(at);
+        REQUIRE(h.nNets == 1);
+        REQUIRE(h.net[0].freq == at);
+    }
+}
+
+TEST_CASE("Range: the narrowest finds its carrier")
+{
+    Sim sim;
+    sim.carriers = { { TORONTO, -85, true, 302, 1 } };
+    uint32_t lo, hi;
+    REQUIRE(tetraHunt_range(422637500, 422737500, 0, TETRA_HUNT_SPAN_5, &lo,
+                            &hi));
+    tetraHunt h;
+    tetraHunt_startRange(&h, lo, hi);
+    REQUIRE(h.points == 5);
+    runRange(sim, h, 422637500, 422737500);
+    REQUIRE(h.nNets == 1);
+    REQUIRE(h.net[0].freq == TORONTO);
+}
+
+TEST_CASE("Range: all the receiver tunes, full of carriers")
+{
+    Sim sim;
+    // More carriers than places, none TETRA but the two strongest
+    for (uint32_t i = 0; i < 200; i++)
+        sim.carriers.push_back({ 20012500 + i * 2500000, -90 + (int)(i % 7),
+                                 false, 0, 0 });
+    sim.carriers.push_back({ 151012500, -60, true, 302, 1 });
+    sim.carriers.push_back({ 555012500, -62, true, 302, 2 });
+    tetraHunt h;
+    tetraHunt_startRange(&h, TETRA_HUNT_RX_MIN_HZ, TETRA_HUNT_RX_MAX_HZ);
+    runRange(sim, h, TETRA_HUNT_RX_MIN_HZ, TETRA_HUNT_RX_MAX_HZ);
+    REQUIRE(sim.lowest == TETRA_HUNT_RX_MIN_HZ);
+    REQUIRE(sim.highest == TETRA_HUNT_RX_MAX_HZ);
+    REQUIRE(h.points == h.pointsDone);
+    REQUIRE(h.nCand <= TETRA_HUNT_MAX_CANDIDATES);
+    REQUIRE(h.nNets == 2);
+}
+
+TEST_CASE("Range: progress counts every point, whatever the limits")
+{
+    const uint32_t r[][2] = { { 412000000, 412100000 },
+                              { 412012500, 412112500 },
+                              { 412006250, 413000000 },
+                              { 412012500, 412987500 },
+                              { 400000000, 410000000 } };
+    for (auto &x : r) {
+        Sim sim;
+        tetraHunt h;
+        tetraHunt_startRange(&h, x[0], x[1]);
+        runRange(sim, h, x[0], x[1]);
+        CAPTURE(x[0], x[1]);
+        REQUIRE(h.points == h.pointsDone);
+        REQUIRE(sim.probes == h.points);
+        REQUIRE(sim.lowest == x[0]);
+        REQUIRE(sim.highest == x[1]);
+    }
+}
+
+TEST_CASE("Range: outside the TETRA bands it hunts just what was typed")
+{
+    Sim sim;
+    sim.carriers = { { 146012500, -80, true, 302, 1 },
+                     { TORONTO, -60, true, 302, 2 } };
+    REQUIRE(!tetraHunt_inBands(146012500));
+    tetraHunt h;
+    tetraHunt_startRange(&h, 144000000, 148000000);
+    runRange(sim, h, 144000000, 148000000);
+    REQUIRE(h.nNets == 1);
+    REQUIRE(h.net[0].freq == 146012500);
+}
+
+TEST_CASE("Range: limits off the raster are rounded inwards, cut and swapped")
+{
+    tetraHunt h;
+    tetraHunt_startRange(&h, 424000100, 412003300);
+    REQUIRE(h.lo[0] == 412006250);
+    REQUIRE(h.hi[0] == 424000000);
+    tetraHunt_startRange(&h, 1000000, 900000000);
+    REQUIRE(h.lo[0] == TETRA_HUNT_RX_MIN_HZ);
+    REQUIRE(h.hi[0] == TETRA_HUNT_RX_MAX_HZ);
+    // Nothing the receiver tunes: over at once
+    tetraHunt_startRange(&h, 700000000, 800000000);
+    REQUIRE(!tetraHunt_active(&h));
+    REQUIRE(tetraHunt_tick(&h, 0, false, false, 0, 0, -100).action
+            == TETRA_HUNT_DONE);
+}
+
+TEST_CASE("The range of the limits typed")
+{
+    uint32_t lo = 0, hi = 0;
+    const uint32_t span = TETRA_HUNT_SPAN_5;
+
+    // Both, in either order
+    REQUIRE(tetraHunt_range(412000000, 424000000, TORONTO, span, &lo, &hi));
+    REQUIRE(lo == 412000000);
+    REQUIRE(hi == 424000000);
+    REQUIRE(tetraHunt_range(424000000, 412000000, TORONTO, span, &lo, &hi));
+    REQUIRE(lo == 412000000);
+    REQUIRE(hi == 424000000);
+    // One: twice the span from it
+    REQUIRE(tetraHunt_range(412000000, 0, TORONTO, span, &lo, &hi));
+    REQUIRE(lo == 412000000);
+    REQUIRE(hi == 422000000);
+    REQUIRE(tetraHunt_range(0, 424000000, TORONTO, span, &lo, &hi));
+    REQUIRE(lo == 414000000);
+    REQUIRE(hi == 424000000);
+    // None: around the frequency, in its band
+    REQUIRE(tetraHunt_range(0, 0, TORONTO, span, &lo, &hi));
+    REQUIRE(lo == TORONTO - span);
+    REQUIRE(hi == TORONTO + span);
+    REQUIRE(tetraHunt_range(0, 0, 412000000, span, &lo, &hi));
+    REQUIRE(lo == 410000000);
+    REQUIRE(hi == 417000000);
+    REQUIRE(tetraHunt_range(0, 0, 146000000, span, &lo, &hi));
+    REQUIRE(lo == 141000000);
+    REQUIRE(hi == 151000000);
+    // Too narrow, and past what the receiver tunes
+    REQUIRE(!tetraHunt_range(412000000, 412000000, TORONTO, span, &lo, &hi));
+    REQUIRE(!tetraHunt_range(412000000, 412099900, TORONTO, span, &lo, &hi));
+    REQUIRE(tetraHunt_range(412000000, 412100000, TORONTO, span, &lo, &hi));
+    REQUIRE(!tetraHunt_range(650000000, 660000000, TORONTO, span, &lo, &hi));
+    REQUIRE(tetraHunt_range(590000000, 660000000, TORONTO, span, &lo, &hi));
+    REQUIRE(hi == TETRA_HUNT_RX_MAX_HZ);
+}
+
+TEST_CASE("How long a hunt takes")
+{
+    unsigned least = 0, most = 0;
+    // All the bands: 33 s of measurements on the radio, 20 peaks at most
+    tetraHunt_estimate(TETRA_HUNT_BANDS_HZ, &least, &most);
+    REQUIRE(least >= 32);
+    REQUIRE(least <= 35);
+    REQUIRE(most > least + 120);
+    REQUIRE(most < 200);
+    // A narrow range has room for few peaks
+    tetraHunt_estimate(TETRA_HUNT_MIN_RANGE_HZ, &least, &most);
+    REQUIRE(least == 1);
+    REQUIRE(most <= 21);
+}
+
 TEST_CASE("Stopped, the hunt asks for nothing")
 {
     tetraHunt h;

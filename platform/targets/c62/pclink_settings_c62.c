@@ -34,6 +34,9 @@
 #ifdef CONFIG_TETRA_CALLREC
 #include "protocols/TETRA/TetraCallRec.h"
 #endif
+#ifdef CONFIG_TETRA
+#include "protocols/TETRA/TetraHunt.h"
+#endif
 #ifdef CONFIG_FM_SCRAMBLER
 #include "core/fm_privacy.h"
 #endif
@@ -135,6 +138,9 @@ static const struct item items[] = {
 #ifdef CONFIG_YSF
     { "yon", MODE, 0, 1, OPMODE_YSF },
 #endif
+#ifdef CONFIG_DPMR
+    { "ron", MODE, 0, 1, OPMODE_DPMR },
+#endif
     /* FM */
     { "sql", NUMBER, 0, 15, 0 },
 #ifdef CONFIG_DTMF
@@ -169,6 +175,11 @@ static const struct item items[] = {
     { "tcc", ON, 0, 1, 0 },
     { "tcn", NUMBER, 0, 2, 0 }, /* 0 auto, 1 MNC only, 2 off */
     { "tcl", ON, 0, 1, 0 },
+    { "tauto", ON, 0, 1, 0 },
+    { "tspan", NUMBER, 0, 2, 0 }, /* 0 +-5 MHz, 1 +-2, 2 +-10 */
+    /* TETRA finder > Scan range: Hz, 0 not set */
+    { "thlo", NUMBER, 0, TETRA_HUNT_RX_MAX_HZ, 0 },
+    { "thhi", NUMBER, 0, TETRA_HUNT_RX_MAX_HZ, 0 },
 #endif
 /* DMR */
 #ifdef CONFIG_DMR_RX
@@ -186,6 +197,7 @@ static const struct item items[] = {
 #endif
 /* NXDN */
 #ifdef CONFIG_NXDN_RX
+    { "nrate", NUMBER, 0, 1, 0 }, /* The VFO's: 0 NXDN48, 1 NXDN96 */
     { "nran", NUMBER, 0, 64, 0 },
     { "nfol", ON, 0, 1, 0 },
     { "nhide", ON, 0, 1, 0 },
@@ -196,6 +208,17 @@ static const struct item items[] = {
 #endif
 #ifdef CONFIG_TETRA_CALLREC
     { "nsave", SAVED, 0, 1, OPMODE_NXDN },
+#endif
+#endif
+/* dPMR: the channel code received + 1, 0 any */
+#ifdef CONFIG_DPMR
+    { "rcc", NUMBER, 0, 64, 0 },
+#ifdef CONFIG_DPMR_TX
+    /* The code sent + 1, 0 the frequency's; the IDs as sent, 24 bits
+     * (DpmrTx.h), 0 the built-in ones */
+    { "rtxcc", NUMBER, 0, 64, 0 },
+    { "rtxto", NUMBER, 0, 16777215, 0 },
+    { "rtxid", NUMBER, 0, 16777215, 0 },
 #endif
 #endif
 /* P25 */
@@ -360,6 +383,14 @@ static uint32_t get(const settings_t *s, const struct item *it)
         return (s->tetraCellHide & 0x02) ? 2 : (s->tetraCellHide & 0x08) ? 1 : 0;
     if (!strcmp(k, "tcl"))
         return !(s->tetraCellHide & 0x04);
+    if (!strcmp(k, "tauto"))
+        return !s->tetraHuntOff;
+    if (!strcmp(k, "tspan"))
+        return s->tetraHuntSpan;
+    if (!strcmp(k, "thlo"))
+        return s->tetraHuntLo;
+    if (!strcmp(k, "thhi"))
+        return s->tetraHuntHi;
 #endif
 #ifdef CONFIG_DMR_RX
     if (!strcmp(k, "slot"))
@@ -378,6 +409,8 @@ static uint32_t get(const settings_t *s, const struct item *it)
 #endif
 #endif
 #ifdef CONFIG_NXDN_RX
+    if (!strcmp(k, "nrate"))
+        return s->nxdnRate;
     if (!strcmp(k, "nran"))
         return s->nxdnRan;
     if (!strcmp(k, "nfol"))
@@ -391,6 +424,18 @@ static uint32_t get(const settings_t *s, const struct item *it)
         return s->nxdnTxTg;
     if (!strcmp(k, "ntxid"))
         return s->nxdnTxId;
+#endif
+#endif
+#ifdef CONFIG_DPMR
+    if (!strcmp(k, "rcc"))
+        return s->dpmrCode;
+#ifdef CONFIG_DPMR_TX
+    if (!strcmp(k, "rtxcc"))
+        return s->dpmrTxCode;
+    if (!strcmp(k, "rtxto"))
+        return s->dpmrTxTo;
+    if (!strcmp(k, "rtxid"))
+        return s->dpmrTxId;
 #endif
 #endif
 #ifdef CONFIG_P25_RX
@@ -565,6 +610,15 @@ static void set(settings_t *s, const struct item *it, uint32_t v)
                                      | (v == 2 ? 0x02 : v == 1 ? 0x08 : 0));
     else if (!strcmp(k, "tcl"))
         s->tetraCellHide = v ? (s->tetraCellHide & ~0x04) : (s->tetraCellHide | 0x04);
+    else if (!strcmp(k, "tauto"))
+        s->tetraHuntOff = !v;
+    else if (!strcmp(k, "tspan"))
+        s->tetraHuntSpan = v;
+    /* Below what the receiver tunes: not set */
+    else if (!strcmp(k, "thlo"))
+        s->tetraHuntLo = (v >= TETRA_HUNT_RX_MIN_HZ) ? v : 0;
+    else if (!strcmp(k, "thhi"))
+        s->tetraHuntHi = (v >= TETRA_HUNT_RX_MIN_HZ) ? v : 0;
 #endif
 #ifdef CONFIG_DMR_RX
     else if (!strcmp(k, "slot"))
@@ -583,6 +637,8 @@ static void set(settings_t *s, const struct item *it, uint32_t v)
 #endif
 #endif
 #ifdef CONFIG_NXDN_RX
+    else if (!strcmp(k, "nrate"))
+        s->nxdnRate = (v != 0);
     else if (!strcmp(k, "nran"))
         s->nxdnRan = v;
     else if (!strcmp(k, "nfol"))
@@ -596,6 +652,18 @@ static void set(settings_t *s, const struct item *it, uint32_t v)
         s->nxdnTxTg = v;
     else if (!strcmp(k, "ntxid"))
         s->nxdnTxId = v;
+#endif
+#endif
+#ifdef CONFIG_DPMR
+    else if (!strcmp(k, "rcc"))
+        s->dpmrCode = v;
+#ifdef CONFIG_DPMR_TX
+    else if (!strcmp(k, "rtxcc"))
+        s->dpmrTxCode = v;
+    else if (!strcmp(k, "rtxto"))
+        s->dpmrTxTo = v;
+    else if (!strcmp(k, "rtxid"))
+        s->dpmrTxId = v;
 #endif
 #endif
 #ifdef CONFIG_P25_RX

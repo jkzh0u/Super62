@@ -162,11 +162,12 @@ double txPulse(double t)
     return table[i] * (1 - f) + table[i + 1] * f;
 }
 
-/* Discriminator output at 48 kHz: lead samples first, 2400 symbols/s off
- * by ppm, outer symbols at +-outer */
+/* Discriminator output at 48 kHz: lead samples first, 2400 symbols/s (or
+ * baud) off by ppm, outer symbols at +-outer */
 std::vector<int16_t> modulate(const std::vector<uint8_t> &bits, int lead,
                               double ppm, double outer, double dc, double noise,
-                              bool invert, unsigned seed = 3)
+                              bool invert, unsigned seed = 3,
+                              double baud = 2400.0)
 {
     std::vector<double> sym;
     for (size_t i = 0; i + 1 < bits.size(); i += 2) {
@@ -176,7 +177,7 @@ std::vector<int16_t> modulate(const std::vector<uint8_t> &bits, int lead,
 
     std::mt19937 rng(seed);
     std::normal_distribution<double> gauss(0.0, 1.0);
-    double rate = 2400.0 * (1.0 + ppm * 1e-6) / 48000.0;
+    double rate = baud * (1.0 + ppm * 1e-6) / 48000.0;
     size_t total = (size_t)lead + (size_t)((double)sym.size() / rate) + 4800;
     std::vector<int16_t> out(total);
     for (size_t n = 0; n < total; n++) {
@@ -1108,6 +1109,7 @@ TEST_CASE("NXDN follower with direct frequency assignment", "[nxdn][trunk]")
     REQUIRE(nxdnTrunk_target(&t) == 400000000u + 40810u * 1250u);
 }
 
+#include "protocols/NXDN/NxdnCrypt.h"
 #include "protocols/NXDN/NxdnTx.h"
 #include "protocols/DMR/DmrTx.h"
 
@@ -1135,7 +1137,7 @@ TEST_CASE("NXDN transmitter: a call through the modulator is received",
 
     /* Lead-in of idle symbols, then the call, then a tail */
     struct nxdnMod m;
-    nxdnMod_init(&m, 3000.0f);
+    nxdnMod_init(&m, 3000.0f, false);
     std::vector<uint8_t> lead(4 * 192, 0), tail(4 * 192, 0);
     std::vector<uint8_t> stream = lead;
     stream.insert(stream.end(), all.begin(), all.end());
@@ -1239,4 +1241,545 @@ TEST_CASE("NXDN Location ID text: system and site code, category if set",
     char small[8];
     REQUIRE(nxdnStatus_locationText(small, sizeof(small), 0x0102CA));
     REQUIRE(std::strlen(small) == 7);
+}
+
+/*
+ * NXDN96: the same frames at 4800 symbols/s. The speech of a call with the
+ * half rate vocoder is in the first and third frame of a superframe; the
+ * others carry two FACCH1 or are idle (NXDN TS 1-B 4.1.2.1)
+ */
+namespace
+{
+
+const uint8_t LICH_FACCH = (NXDN_RFCT_RDCH << 6) | (NXDN_FCT_SACCH_SS << 4)
+                         | (NXDN_STEAL_FACCH << 2);
+const uint8_t LICH_IDLE = (NXDN_RFCT_RDCH << 6) | (NXDN_FCT_SACCH_IDLE << 4);
+
+struct Rx96 : Rx {
+    Rx96()
+    {
+        nxdnLink_setRate(&link, NXDN_RATE_96);
+    }
+};
+
+enum Style { FACCH, IDLE, FULL_RATE };
+
+std::vector<uint8_t> callBits96(const Call &c, int superframes, Style style,
+                                std::vector<uint8_t> *voiceSent,
+                                bool header = true, bool release = true)
+{
+    std::mt19937 rng(5);
+    std::vector<uint8_t> bits;
+    uint8_t msg[10], sacch[4];
+    vcallMessage(c, msg);
+    msg[2] |= (style == FULL_RATE) ? 3 : 2; /* Transmission mode */
+
+    auto add = [&](const std::vector<uint8_t> &f) {
+        bits.insert(bits.end(), f.begin(), f.end());
+    };
+    if (header) {
+        sacchOf(NXDN_SR_SINGLE, c.ran, nullptr, 0, sacch);
+        add(frame(LICH_HEADER, sacch, msg, nullptr));
+    }
+    static const uint8_t sr[4] = { NXDN_SR_1_4, NXDN_SR_2_4, NXDN_SR_3_4,
+                                   NXDN_SR_4_4 };
+    for (int s = 0; s < superframes; s++) {
+        for (unsigned part = 0; part < 4; part++) {
+            sacchOf(sr[part], c.ran, msg, part, sacch);
+            uint8_t vch[4 * NXDN_VCH_BITS];
+            for (auto &b : vch)
+                b = (uint8_t)(rng() & 1);
+            if (part % 2 == 0 || style == FULL_RATE) {
+                if (voiceSent)
+                    voiceSent->insert(voiceSent->end(), vch, vch + sizeof(vch));
+                add(frame(LICH_VOICE, sacch, nullptr, vch));
+            } else if (style == FACCH) {
+                add(frame(LICH_FACCH, sacch, msg, nullptr));
+            } else {
+                add(frame(LICH_IDLE, sacch, nullptr, vch));
+            }
+        }
+    }
+    if (release) {
+        uint8_t rel[10] = { NXDN_MSG_TX_REL };
+        sacchOf(NXDN_SR_SINGLE, c.ran, nullptr, 0, sacch);
+        add(frame(LICH_HEADER, sacch, rel, nullptr));
+    }
+    return bits;
+}
+
+std::vector<int16_t> modulate96(const std::vector<uint8_t> &bits, int lead,
+                                double ppm, double outer, double dc,
+                                double noise, bool invert, unsigned seed = 3)
+{
+    return modulate(bits, lead, ppm, outer, dc, noise, invert, seed, 4800.0);
+}
+
+std::vector<uint8_t> hexBits(const std::string &hex)
+{
+    std::vector<uint8_t> b;
+    for (char ch : hex) {
+        int v = std::stoi(std::string(1, ch), nullptr, 16);
+        for (int i = 3; i >= 0; i--)
+            b.push_back((uint8_t)((v >> i) & 1));
+    }
+    return b;
+}
+
+} // namespace
+
+TEST_CASE("NXDN96 call received from the discriminator", "[nxdn][link][96]")
+{
+    Call c = { 2001, 100, true, 9, NXDN_CIPHER_NONE };
+
+    /* Timing between samples, clock error, deviation 40 % low and 30 % high
+     * (outer 3000 here, whatever it is in Hz), DC, noise, polarity */
+    struct Case {
+        int lead;
+        double ppm, outer, dc, noise;
+        bool invert;
+    } cases[] = {
+        { 7777, 0, 3000, 0, 0, false },     { 7778, 0, 3000, 0, 0, false },
+        { 7779, 0, 3000, 0, 0, false },     { 7780, 0, 3000, 0, 0, true },
+        { 5001, 60, 3000, 700, 150, false }, { 5002, -60, 1800, -500, 100, true },
+        { 5003, 30, 3900, 900, 300, false }, { 5000, 0, 3000, 0, 450, false },
+    };
+
+    for (Style style : { FACCH, IDLE }) {
+        for (const auto &k : cases) {
+            std::vector<uint8_t> sent;
+            Rx96 rx;
+            rx.run(modulate96(callBits96(c, 6, style, &sent), k.lead, k.ppm,
+                              k.outer, k.dc, k.noise, k.invert));
+
+            INFO("style " << style << " lead " << k.lead << " ppm " << k.ppm
+                          << " outer " << k.outer << " noise " << k.noise);
+            REQUIRE(rx.count(NXDN_CALL_START) == 1);
+            REQUIRE(rx.count(NXDN_CALL_END) == 1);
+            nxdnCall s = rx.last(NXDN_CALL_START);
+            REQUIRE(s.ids);
+            REQUIRE_FALSE(s.lateEntry);
+            REQUIRE_FALSE(s.fullRate);
+            REQUIRE(s.src == 2001);
+            REQUIRE(s.dst == 100);
+            REQUIRE(s.ran == 9);
+            REQUIRE(rx.link.demod.inverted == k.invert);
+
+            /* Only the voice frames give speech, each at its scrambler
+             * position: 0 to 3 and 8 to 11 (TS 1-D 5.4.4.1) */
+            REQUIRE(rx.voice.size() == sent.size());
+            REQUIRE(bitErrors(rx.voice, sent) <= sent.size() / 200);
+            unsigned n = 0;
+            for (const auto &e : rx.events)
+                if (e.type == NXDN_EV_VOICE) {
+                    REQUIRE(e.u.voice.frames == 4);
+                    REQUIRE_FALSE(e.u.voice.fullRate);
+                    REQUIRE(e.u.voice.pos == ((n++ % 2) ? 8 : 0));
+                }
+        }
+    }
+}
+
+TEST_CASE("NXDN96 timing between samples costs no more than on them",
+          "[nxdn][link][96]")
+{
+    /* The symbol error of a clean signal, its centres at each eighth of a
+     * 24 kHz sample: without interpolation it is several times larger half
+     * way between two samples */
+    Call c = { 2001, 100, true, 9, NXDN_CIPHER_NONE };
+    auto bits = callBits96(c, 4, FACCH, nullptr, true, false);
+    for (int eighth = 0; eighth < 8; eighth++) {
+        /* A run of symbols delayed by a part of one */
+        auto s = modulate(bits, 0, 0, 3000, 0, 0, false, 3, 4800.0);
+        std::vector<int16_t> d(s.size());
+        double f = eighth / 4.0; /* 48 kHz samples */
+        size_t whole = (size_t)f;
+        double r = f - (double)whole;
+        for (size_t i = whole + 1; i < s.size(); i++)
+            d[i] = (int16_t)std::lround(s[i - whole] * (1 - r)
+                                        + s[i - whole - 1] * r);
+        Rx96 rx;
+        rx.run(d);
+        INFO("eighth " << eighth << " error " << rx.link.error);
+        REQUIRE(rx.link.goodFrames >= 17);
+        REQUIRE(rx.link.error < 0.05f);
+    }
+}
+
+TEST_CASE("NXDN96 call joined late", "[nxdn][link][96]")
+{
+    Call c = { 77, 17, true, 17, NXDN_CIPHER_NONE };
+    for (Style style : { FACCH, IDLE }) {
+        Rx96 rx;
+        rx.run(modulate96(callBits96(c, 3, style, nullptr, false), 5000, 0, 3000,
+                          0, 100, false));
+        REQUIRE(rx.count(NXDN_CALL_START) == 1);
+        nxdnCall u = rx.last(NXDN_CALL_UPDATE);
+        REQUIRE(u.ids);
+        REQUIRE(u.lateEntry);
+        REQUIRE(u.src == 77);
+        REQUIRE(u.dst == 17);
+        REQUIRE(u.ran == 17);
+        REQUIRE_FALSE(u.fullRate);
+        REQUIRE(rx.count(NXDN_CALL_END) == 1);
+    }
+}
+
+TEST_CASE("NXDN96 call survives a fade, ends without a release",
+          "[nxdn][link][96]")
+{
+    /* 200 ms lost in a call of 1.5 s: the same time as NXDN48 rides out */
+    Call c = { 2001, 100, true, 9, NXDN_CIPHER_NONE };
+    auto s = modulate96(callBits96(c, 9, FACCH, nullptr, true, false), 3000, 0,
+                        3000, 0, 100, false);
+    std::mt19937 rng(17);
+    std::normal_distribution<double> gauss(0.0, 2500.0);
+    for (size_t n = 30000; n < 30000 + 9600; n++)
+        s[n] = (int16_t)std::max(-32768.0, std::min(32767.0, gauss(rng)));
+    s.resize(s.size() + 48000, 0);
+    Rx96 rx;
+    rx.run(s);
+    REQUIRE(rx.count(NXDN_CALL_START) == 1);
+    REQUIRE(rx.count(NXDN_CALL_END) == 1);
+}
+
+TEST_CASE("NXDN96 full rate vocoder call is marked", "[nxdn][link][96]")
+{
+    Call c = { 2001, 100, true, 9, NXDN_CIPHER_NONE };
+    for (bool header : { true, false }) {
+        std::vector<uint8_t> sent;
+        Rx96 rx;
+        rx.run(modulate96(callBits96(c, 3, FULL_RATE, &sent, header), 5000, 0,
+                          3000, 0, 100, false));
+        REQUIRE(rx.count(NXDN_CALL_START) == 1);
+        REQUIRE(rx.voice.size() == sent.size());
+        unsigned n = 0;
+        for (const auto &e : rx.events)
+            if (e.type == NXDN_EV_VOICE) {
+                /* Joined late: known from the second frame's voice */
+                REQUIRE(e.u.voice.fullRate == (header || n > 0));
+                n++;
+            }
+        REQUIRE(n == 12);
+    }
+}
+
+TEST_CASE("NXDN96 frames of the conformance test specification",
+          "[nxdn][link][96]")
+{
+    /*
+     * NXDN TS 2-B version 1.2, table 6.7-12 (9600 bit/s, half rate vocoder),
+     * pattern 7 to 9: LICH, SACCH and payload of the six frames of a call,
+     * scrambled as sent
+     */
+    static const char *const fsw = "CDF59";
+    struct Frames {
+        uint16_t src, dst;
+        uint8_t ran;
+        const char *frame[6];
+    } calls[] = {
+#define V_EHR "4CAADE8B26E4F28288C68A7429A4ECD00822" \
+              "CEA2FC018CECDA0AA0EE8A7E2B26CCF88A08"
+#define F_7 "CAA6212C1A29AAB2CA0D202E90183A86698A" \
+            "48AE03A6B021823AE2252024929A1AAEEBA0"
+#define R_7 "8A1661281A28ACB08A8D20EEE02032846C8A" \
+            "081E43A2B0208438A2A520E4E2A212ACEEA0"
+#define F_8 "DE2E200F0B68EE408331B6EAD509A306CD8A" \
+            "5C260285A160C6C8AB19B6E0D78B832E4FA0"
+#define R_8 "9E9E600B0B69E842C3B1B62AA531AB04C88A" \
+            "1C964281A161C0CAEB99B620A7B38B2C4AA0"
+#define F_9 "DE2A222F08206AC2A314B4E295292346899A" \
+            "5C2200A5A228424A8B3CB4E897AB036E0BB0"
+#define R_9 "9E9A622B08216CC0E394B422E5112B448C9A" \
+            "1C9240A1A2294448CBBCB428E7930B6C0EB0"
+        { 1, 1, 1,
+          { "DD7D" "63C2B42E2A8A2A1" F_7, "D5DF" "CFA0A6E8A2356E8" V_EHR,
+            "D57F" "CFD9F2EB1B08683" F_7, "D5DF" "63A1B4A81A8E280" V_EHR,
+            "D57F" "4288302B02D07E2" F_7, "DD7D" "63C2B42E2A8A2A1" R_7 } },
+        { 0x7FF8, 0x7FF8, 32,
+          { "DD7D" "21C0A808230E491" F_8, "D5DF" "8DA2BACEABB10D8" V_EHR,
+            "D57F" "8C519F5D77A4877" F_8, "D5DF" "21318F9F9162937" V_EHR,
+            "D57F" "0888A88C0B048F9" F_8, "DD7D" "21C0A808230E491" R_8 } },
+        { 0xFFEF, 0xFFEF, 63,
+          { "DD7D" "6980A8CB3A124E0" F_9, "D5DF" "C5E2BA0DB2AD0A9" V_EHR,
+            "D57F" "EC598D8EA9A0046" F_9, "D5DF" "697B6974C16490E" V_EHR,
+            "D57F" "48D8384F3A02DE0" F_9, "DD7D" "6980A8CB3A124E0" R_9 } },
+    };
+
+    unsigned pattern = 7;
+    for (const auto &k : calls) {
+        std::vector<uint8_t> bits;
+        for (const char *f : k.frame) {
+            auto b = hexBits(std::string(fsw) + f);
+            REQUIRE(b.size() == 384);
+            bits.insert(bits.end(), b.begin(), b.end());
+        }
+        Rx96 rx;
+        rx.run(modulate96(bits, 4000, 0, 3000, 0, 50, false));
+        INFO("pattern " << pattern++);
+        REQUIRE(rx.count(NXDN_CALL_START) == 1);
+        REQUIRE(rx.count(NXDN_CALL_END) == 1);
+        nxdnCall s = rx.last(NXDN_CALL_START);
+        INFO("src " << s.src << " dst " << s.dst << " ran " << (int)s.ran);
+        REQUIRE(s.ids);
+        REQUIRE(rx.link.goodFrames == 6);
+        REQUIRE_FALSE(s.fullRate);
+        /* Two frames of tone, the vocoder frame of TS 1-A 7.2.1.1 */
+        auto tone = hexBits("CEA8FE83ACC458200A");
+        REQUIRE(rx.voice.size() == 8 * NXDN_VCH_BITS);
+        for (unsigned v = 0; v < 8; v++)
+            REQUIRE(memcmp(&rx.voice[v * NXDN_VCH_BITS], tone.data(),
+                           NXDN_VCH_BITS) == 0);
+        REQUIRE(s.src == k.src);
+        REQUIRE(s.dst == k.dst);
+        REQUIRE(s.ran == k.ran);
+    }
+}
+
+TEST_CASE("NXDN at the other rate gives no call", "[nxdn][link][96]")
+{
+    /* A minute of calls of each rate on a receiver of the other, with the
+     * deviation of their channels (1050 and 2400 Hz) and noise */
+    Call c = { 2001, 100, true, 9, NXDN_CIPHER_NONE };
+    auto slow = callBits(c, 45, nullptr);
+    auto fast = callBits96(c, 90, FACCH, nullptr);
+    for (unsigned seed = 1; seed <= 4; seed++) {
+        Rx96 on96;
+        on96.run(modulate(slow, 3000, 0, 1500, 0, 80, false, seed));
+        INFO("seed " << seed);
+        REQUIRE(on96.count(NXDN_CALL_START) == 0);
+        Rx on48;
+        on48.run(modulate96(fast, 3000, 0, 3400, 0, 80, false, seed));
+        REQUIRE(on48.count(NXDN_CALL_START) == 0);
+    }
+}
+
+TEST_CASE("NXDN96 receiver does not lock onto noise", "[nxdn][link][96]")
+{
+    std::mt19937 rng(8);
+    std::normal_distribution<double> gauss(0.0, 3000.0);
+    std::vector<int16_t> s(48000 * 60);
+    for (auto &v : s)
+        v = (int16_t)std::max(-32768.0, std::min(32767.0, gauss(rng)));
+    Rx96 rx;
+    rx.run(s);
+    REQUIRE(rx.count(NXDN_CALL_START) == 0);
+}
+
+TEST_CASE("NXDN96 control channel is read", "[nxdn][trunk][96]")
+{
+    /* TS 2-B table 6.7-1: a CAC frame with SITE_INFO, repeated */
+    auto f = hexBits("CDF59" "5D77"
+                     "FAC8A071EA80685826A6988AAC2AAB8F1082303"
+                     "FA0A38282932600A008A21643D2AA430A2C1"
+                     "758A08" "5775FD");
+    REQUIRE(f.size() == 384);
+    std::vector<uint8_t> bits;
+    for (int i = 0; i < 25; i++)
+        bits.insert(bits.end(), f.begin(), f.end());
+    Rx96 rx;
+    rx.run(modulate96(bits, 3000, 0, 3000, 200, 150, false));
+    REQUIRE(rx.control.size() == 25);
+    for (const auto &m : rx.control)
+        REQUIRE((m[0] & 0x3F) == NXDN_MSG_SITE_INFO);
+}
+
+TEST_CASE("NXDN rate: changed, and kept through a reset", "[nxdn][link][96]")
+{
+    Call c = { 2001, 100, true, 9, NXDN_CIPHER_NONE };
+    Rx rx;
+    REQUIRE(rx.link.demod.rate == NXDN_RATE_48);
+    rx.run(modulate(callBits(c, 1, nullptr), 3000, 0, 3000, 0, 100, true));
+    REQUIRE(rx.count(NXDN_CALL_START) == 1);
+    nxdnLink_setRate(&rx.link, NXDN_RATE_96);
+    nxdnLink_reset(&rx.link);
+    REQUIRE(rx.link.demod.rate == NXDN_RATE_96);
+    REQUIRE(rx.link.demod.polarityKnown); /* The receiver's, at any rate */
+    rx.run(modulate96(callBits96(c, 2, FACCH, nullptr), 3000, 0, 3000, 0, 100,
+                      true));
+    REQUIRE(rx.count(NXDN_CALL_START) == 2);
+    nxdnLink_setRate(&rx.link, NXDN_RATE_48);
+    rx.run(modulate(callBits(c, 1, nullptr), 3000, 0, 3000, 0, 100, true));
+    REQUIRE(rx.count(NXDN_CALL_START) == 3);
+}
+
+/*
+ * The NXDN96 transmitter (NxdnTx.c) to our receiver, a call as
+ * OpMode_NXDN.cpp sends it. NxdnTx.c's frames are checked against the
+ * standard's in nxdn_tx.cpp
+ */
+namespace
+{
+
+std::vector<int16_t> transmit96(const struct nxdnTxCall &c, int superframes,
+                                std::vector<uint8_t> *voice, bool release,
+                                double noise, float outer = 3000.0f,
+                                uint16_t key = 0)
+{
+    std::mt19937 rng(21);
+    std::normal_distribution<double> gauss(0.0, 1.0);
+    struct nxdnMod m;
+    nxdnMod_init(&m, outer, true);
+    std::vector<int16_t> out;
+    std::vector<uint8_t> f(384), vch(4 * NXDN_VCH_BITS);
+
+    auto quiet = [&](size_t n) {
+        for (size_t i = 0; i < n; i++)
+            out.push_back((int16_t)(noise * gauss(rng)));
+    };
+    auto period = [&]() {
+        int16_t s[NXDN_MOD_SAMPLES];
+        nxdnMod_period(&m, f.data(), s);
+        for (int16_t v : s)
+            out.push_back((int16_t)std::max(
+                -32768.0,
+                std::min(32767.0, std::round(v + noise * gauss(rng)))));
+    };
+
+    quiet(4801);
+    for (int i = NXDN_TX_LEAD_96; i > 0; i--) {
+        nxdnTx_idle(&f[0]);
+        if (i == 1)
+            nxdnTx_preamble(&f[192]);
+        else
+            nxdnTx_idle(&f[192]);
+        period();
+    }
+    for (int i = 0; i < NXDN_TX_HEADERS; i++) {
+        nxdnTx_headerFrame(f.data(), &c);
+        period();
+    }
+    for (unsigned part = 0; part < 4u * superframes; part++) {
+        if (nxdnTx_hasVoice(&c, part % 4)) {
+            for (auto &b : vch)
+                b = (uint8_t)(rng() & 1);
+            if (voice)
+                voice->insert(voice->end(), vch.begin(), vch.end());
+            /* The scrambler on 49 bits of each frame, at its position */
+            for (unsigned v = 0; v < 4 && key != 0; v++)
+                nxdnCrypt_frame(key, part % 4 * 4 + v,
+                                (char *)&vch[v * NXDN_VCH_BITS]);
+            nxdnTx_voiceFrame(f.data(), &c, part % 4, vch.data());
+        } else {
+            nxdnTx_facchFrame(f.data(), &c, part % 4);
+        }
+        period();
+    }
+    if (release) {
+        nxdnTx_endFrame(f.data(), &c);
+        period();
+        nxdnTx_idle(&f[0]);
+        nxdnTx_idle(&f[192]);
+        period();
+    }
+    quiet(24000);
+    return out;
+}
+
+} // namespace
+
+TEST_CASE("NXDN96 transmitter: a call through the modulator is received",
+          "[nxdn][tx][96]")
+{
+    struct Case {
+        struct nxdnTxCall c;
+        double noise;
+        float outer;
+    } cases[] = {
+        { { true, 4321, 77, 5, true }, 0, 3000 },
+        { { true, 4321, 77, 5, true }, 300, 3000 },
+        { { true, 65519, 65519, 63, true }, 450, 3000 },
+        { { false, 1, 2, 0, true }, 450, -3000 },
+        /* As the C62 modulates: inverted, its peaks at full scale */
+        { { true, 4321, 77, 5, true }, 0, -21715.2f },
+    };
+    for (const auto &k : cases) {
+        std::vector<uint8_t> sent;
+        Rx96 rx;
+        rx.run(transmit96(k.c, 8, &sent, true, k.noise, k.outer));
+        INFO("src " << k.c.src << " noise " << k.noise << " outer "
+                    << k.outer);
+        REQUIRE(rx.count(NXDN_CALL_START) == 1);
+        REQUIRE(rx.count(NXDN_CALL_END) == 1);
+        nxdnCall got = rx.last(NXDN_CALL_START);
+        REQUIRE(got.ids);
+        REQUIRE_FALSE(got.lateEntry);
+        REQUIRE_FALSE(got.fullRate);
+        REQUIRE(got.group == k.c.group);
+        REQUIRE(got.src == k.c.src);
+        REQUIRE(got.dst == k.c.dst);
+        REQUIRE(got.ran == k.c.ran);
+        REQUIRE(got.cipher == NXDN_CIPHER_NONE);
+        /* 80 ms of speech in each 80 ms: all of it, once, in order */
+        REQUIRE(sent.size() == 8 * 2 * 4 * NXDN_VCH_BITS);
+        REQUIRE(rx.voice.size() == sent.size());
+        REQUIRE(bitErrors(rx.voice, sent) <= sent.size() / 200);
+
+        /* Its TX_REL ends the call, not a timeout: with the noise after it
+         * cut to 20 ms it has ended too */
+        auto s = transmit96(k.c, 2, nullptr, true, k.noise, k.outer);
+        s.resize(s.size() - 24000 + 960);
+        Rx96 cut;
+        cut.run(s);
+        REQUIRE(cut.count(NXDN_CALL_END) == 1);
+    }
+}
+
+TEST_CASE("NXDN96 transmitter: a call without its release ends, one cut off "
+          "at its start is joined late",
+          "[nxdn][tx][96]")
+{
+    struct nxdnTxCall c = { true, 4321, 77, 5, true };
+    Rx96 rx;
+    rx.run(transmit96(c, 3, nullptr, false, 100));
+    REQUIRE(rx.count(NXDN_CALL_START) == 1);
+    REQUIRE(rx.count(NXDN_CALL_END) == 1);
+
+    /* From within the first superframe */
+    auto s = transmit96(c, 4, nullptr, true, 100);
+    s.erase(s.begin(), s.begin() + 4801 + 6 * NXDN_MOD_SAMPLES);
+    Rx96 late;
+    late.run(s);
+    nxdnCall got = late.last(NXDN_CALL_END);
+    REQUIRE(got.ids);
+    REQUIRE(got.lateEntry);
+    REQUIRE(got.src == 4321);
+    REQUIRE(got.dst == 77);
+    REQUIRE(got.ran == 5);
+}
+
+TEST_CASE("NXDN96 transmitter: scrambled voice at the positions it is "
+          "descrambled at",
+          "[nxdn][tx][96]")
+{
+    /*
+     * The radio itself sends clear speech only. Voice scrambled by the
+     * standard's positions (TS 1-D 5.4.4.1: they run on over the frames
+     * without voice) comes out of our receiver's positions as it went in.
+     * The frames' first 49 bits stand for the vocoder's here
+     */
+    struct nxdnTxCall c = { true, 4321, 77, 5, true };
+    std::vector<uint8_t> clear;
+    Rx96 rx;
+    rx.run(transmit96(c, 4, &clear, true, 0, 3000.0f, 1234));
+    REQUIRE(rx.voice.size() == clear.size());
+    REQUIRE(bitErrors(rx.voice, clear) > clear.size() / 5);
+    size_t at = 0;
+    for (const auto &e : rx.events) {
+        if (e.type != NXDN_EV_VOICE)
+            continue;
+        REQUIRE(e.u.voice.pos != 0xFF);
+        for (unsigned v = 0; v < 4; v++, at += NXDN_VCH_BITS)
+            nxdnCrypt_frame(1234, e.u.voice.pos + v, (char *)&rx.voice[at]);
+    }
+    REQUIRE(rx.voice == clear);
+}
+
+TEST_CASE("NXDN transmitter: a receiver of the other rate hears no call",
+          "[nxdn][tx][96]")
+{
+    struct nxdnTxCall c = { true, 4321, 77, 5, true };
+    Rx on48;
+    on48.run(transmit96(c, 25, nullptr, true, 80));
+    REQUIRE(on48.count(NXDN_CALL_START) == 0);
 }

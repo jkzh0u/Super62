@@ -65,7 +65,8 @@
 
 /*
  * Large state: static, one mode runs at a time. The sample buffer is DMR's
- * (OpMode_DMR.cpp, the same size); the receivers share their memory
+ * (OpMode_DMR.cpp, the same size); the receivers share their memory, and
+ * dPMR's is in it too (OpMode_DPMR.cpp)
  */
 extern int16_t dmrBaseband[2 * HALF_SAMPLES];
 #define baseband dmrBaseband
@@ -79,9 +80,9 @@ union dvReceivers {
 #endif
 };
 #ifdef CONFIG_DMR_SECTION
-static union dvReceivers rx __attribute__((section(CONFIG_DMR_SECTION)));
+union dvReceivers dvReceiver __attribute__((section(CONFIG_DMR_SECTION)));
 #else
-static union dvReceivers rx;
+union dvReceivers dvReceiver;
 #endif
 
 static struct dvStatus st; /* The mode's own copy, published on changes */
@@ -189,7 +190,7 @@ static void onYsf(void *user, const struct ysfFrame *fr)
     goodFrames++;
     st.locked = true;
     /* The polarity it decoded with is the receiver's from now on */
-    rx.ysf.polarityKnown = true;
+    dvReceiver.ysf.polarityKnown = true;
 
     if (f.fi == YSF_FI_HEADER || f.fi == YSF_FI_END) {
         uint8_t d[20];
@@ -565,14 +566,14 @@ OpMode_DV::~OpMode_DV()
 void OpMode_DV::reset()
 {
     settle = SETTLE_SAMPLES;
-    memset(&rx, 0, sizeof(rx)); /* PSRAM: not zeroed at boot */
+    memset(&dvReceiver, 0, sizeof(dvReceiver)); /* PSRAM: not zeroed at boot */
 #ifdef CONFIG_DSTAR
     if (id == OPMODE_DSTAR)
-        dstarRx_init(&rx.dstar, onDstar, NULL);
+        dstarRx_init(&dvReceiver.dstar, onDstar, NULL);
 #endif
 #ifdef CONFIG_YSF
     if (id == OPMODE_YSF)
-        ysfDemod_init(&rx.ysf, onYsf, NULL);
+        ysfDemod_init(&dvReceiver.ysf, onYsf, NULL);
 #endif
     memset(&st, 0, sizeof(st));
     st.mode = (uint8_t)id;
@@ -748,11 +749,11 @@ void OpMode_DV::update(rtxStatus_t *const rtx, const bool newCfg)
         if (dataErrors++ == 0) {
 #ifdef CONFIG_DSTAR
             if (id == OPMODE_DSTAR)
-                dstarRx_reset(&rx.dstar);
+                dstarRx_reset(&dvReceiver.dstar);
 #endif
 #ifdef CONFIG_YSF
             if (id == OPMODE_YSF)
-                ysfDemod_reset(&rx.ysf);
+                ysfDemod_reset(&dvReceiver.ysf);
 #endif
             DLOG("%s samples lost: resync", modeName());
         } else {
@@ -769,12 +770,12 @@ void OpMode_DV::update(rtxStatus_t *const rtx, const bool newCfg)
 
 #ifdef CONFIG_DSTAR
     if (id == OPMODE_DSTAR)
-        dstarRx_process(&rx.dstar, block.data, (unsigned)block.len);
+        dstarRx_process(&dvReceiver.dstar, block.data, (unsigned)block.len);
 #endif
 #ifdef CONFIG_YSF
     if (id == OPMODE_YSF) {
-        ysfDemod_process(&rx.ysf, block.data, (unsigned)block.len);
-        bool locked = ysfDemod_locked(&rx.ysf);
+        ysfDemod_process(&dvReceiver.ysf, block.data, (unsigned)block.len);
+        bool locked = ysfDemod_locked(&dvReceiver.ysf);
         if (locked != st.locked) {
             st.locked = locked;
             dvStatus_set(&st);

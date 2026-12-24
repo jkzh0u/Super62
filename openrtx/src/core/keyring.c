@@ -264,6 +264,8 @@ static bool parseLine(const char *line, struct keyringEntry *out)
         out->proto = KEYRING_PROTO_P25;
     else if (tokenIs(&proto, "tetra"))
         out->proto = KEYRING_PROTO_TETRA;
+    else if (tokenIs(&proto, "dpmr"))
+        out->proto = KEYRING_PROTO_DPMR;
     else
         return false;
 
@@ -328,7 +330,9 @@ static bool parseLine(const char *line, struct keyringEntry *out)
                 return false;
             break;
         default:
-            if (out->proto == KEYRING_PROTO_TETRA)
+            if (out->proto == KEYRING_PROTO_TETRA
+                || (out->proto == KEYRING_PROTO_DPMR
+                    && out->alg != KEYRING_ALG_NXDN_SCRAMBLER))
                 return false;
             break;
     }

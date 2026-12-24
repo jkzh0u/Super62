@@ -68,6 +68,11 @@ typedef struct {
     // the cell it was on, not the channel picked before cell tracking moved
     uint32_t tetraCellHz;
 #endif
+#ifdef CONFIG_NXDN_RX
+    // N mode is NXDN96 (9600 bit/s): the channel's rate on a memory
+    // channel, settings.nxdnRate in VFO mode. Not kept over a power off
+    bool nxdn96;
+#endif
 } state_t;
 
 extern const uint32_t freq_steps[];

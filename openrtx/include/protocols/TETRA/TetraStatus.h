@@ -143,6 +143,7 @@ struct tetraStatus {
     uint8_t huntPercent; /**< Hunt for a cell, 0 to 100, TETRA_STATUS_NO_HUNT
                               when none runs */
     bool huntAny;        /**< ... for any network (else around a frequency) */
+    bool huntRange;      /**< ... in the range typed (huntAny too) */
     uint8_t nNets;       /**< Cells of the last hunt */
     struct tetraStatusNet net[TETRA_STATUS_NETS];
     long long netsTime;  /**< Tick the list was made */
@@ -295,20 +296,38 @@ uint8_t tetraStatus_searchRequests(void);
 
 /**
  * Ask the receiver to hunt for a cell on frequencies nothing is known about
- * (TetraHunt.h). Called by the UI.
+ * (TetraHunt.h). Called by the UI. Asked right after a change to T mode, it
+ * starts once the receiver runs.
  *
- * @param any: every TETRA band, listing the networks found; else around the
- * frequency tuned.
+ * @param mode: enum tetraHuntMode: around the frequency tuned, every TETRA
+ * band, or a range.
+ * @param from, to: the range's limits as typed, Hz, 0 not set
+ * (tetraHunt_range()).
  */
-void tetraStatus_requestHunt(bool any);
+void tetraStatus_requestHunt(uint8_t mode, uint32_t from, uint32_t to);
 
 /**
  * @return a number that changes with every hunt request.
  */
 uint8_t tetraStatus_huntRequests(void);
 
-/** @return whether the last hunt request was for any network. */
-bool tetraStatus_huntRequestAny(void);
+/**
+ * The last hunt asked for.
+ *
+ * @param from, to: the range's limits, as asked for.
+ * @return enum tetraHuntMode.
+ */
+uint8_t tetraStatus_huntRequested(uint32_t *from, uint32_t *to);
+
+/**
+ * @return whether the last hunt asked for has neither started nor been
+ * stopped (tetraStatus_requestHuntStop()) and is recent: the receiver may
+ * have been starting.
+ */
+bool tetraStatus_huntPending(void);
+
+/** The receiver has seen to the last hunt asked for. */
+void tetraStatus_huntTaken(void);
 
 /**
  * Ask the receiver to go to a network of the last hunt's list. Called by
@@ -325,7 +344,8 @@ uint8_t tetraStatus_netRequests(void);
 uint8_t tetraStatus_netRequested(void);
 
 /**
- * Ask the receiver to stop the hunt running (none running: nothing).
+ * Ask the receiver to stop the hunt running, or the one asked for that has
+ * not started yet (none: nothing).
  * Called by the UI.
  */
 void tetraStatus_requestHuntStop(void);
@@ -347,6 +367,13 @@ uint8_t tetraStatus_cellRequests(void);
 /** @return the frequency of the last cell requested, Hz. */
 uint32_t tetraStatus_cellRequested(void);
 
+/** @return whether the last cell asked for has not been seen to
+ * (tetraStatus_cellTaken()) and is recent, as tetraStatus_huntPending(). */
+bool tetraStatus_cellPending(void);
+
+/** The receiver has seen to the last cell asked for. */
+void tetraStatus_cellTaken(void);
+
 /**
  * The cells the hunts found since power on (each list handed to
  * tetraStatus_setNets goes in), newest first.
@@ -360,9 +387,9 @@ unsigned tetraStatus_history(struct tetraHuntSeen *out);
  * The progress of a hunt, for the UI.
  *
  * @param percent: 0 to 100, or TETRA_STATUS_NO_HUNT when it ended.
- * @param any: for any network.
+ * @param mode: enum tetraHuntMode.
  */
-void tetraStatus_setHunt(uint8_t percent, bool any);
+void tetraStatus_setHunt(uint8_t percent, uint8_t mode);
 
 /**
  * What a hunt is doing, for its screen.

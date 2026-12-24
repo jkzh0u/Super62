@@ -26,6 +26,8 @@ extern "C" {
  *   and of the network wanted when one is given (wantMcc, wantMnc).
  * - TETRA_HUNT_ANY: every TETRA band the radio receives; tries the strongest
  *   carriers and lists the networks found, each once, strongest first.
+ * - TETRA_HUNT_RANGE: as ANY, in a range the user typed and nowhere else,
+ *   inside the TETRA bands or not (tetraHunt_startRange()).
  *
  * It runs in steps, like the roaming: measure the signal on a grid of
  * frequencies (TETRA_HUNT_STEP_HZ, one measurement a PROBE), pick the peaks,
@@ -75,10 +77,26 @@ extern "C" {
 #define TETRA_HUNT_SPAN_5 5000000u
 #define TETRA_HUNT_SPAN_2 2000000u
 #define TETRA_HUNT_SPAN_10 10000000u
+/** What the receiver tunes (RX_WIDE_MIN_HZ, RX_WIDE_MAX_HZ of tx_band.h),
+ * the limits of a typed range, Hz */
+#define TETRA_HUNT_RX_MIN_HZ 18000000u
+#define TETRA_HUNT_RX_MAX_HZ 600000000u
+/** The narrowest range: a carrier and quiet channels either side, for the
+ * average its peak must stand above, Hz */
+#define TETRA_HUNT_MIN_RANGE_HZ 100000u
+/** A range this narrow tries every peak, also those that did not lock in a
+ * recent hunt (tetraHunt_skip()): it has places for them, Hz */
+#define TETRA_HUNT_SKIP_MIN_RANGE_HZ 5000000u
+/** The width of all the TETRA bands together, Hz */
+#define TETRA_HUNT_BANDS_HZ 60000000u
+/** One grid measurement, for the estimate: all the bands (2400 points) took
+ * 33 s on the radio (2026-12-19), ms */
+#define TETRA_HUNT_POINT_MS 14
 
 enum tetraHuntMode {
     TETRA_HUNT_AROUND, /**< Around a centre frequency, first cell that locks */
     TETRA_HUNT_ANY,    /**< All the TETRA bands, every network listed */
+    TETRA_HUNT_RANGE,  /**< A typed range, every network listed */
 };
 
 enum tetraHuntAction {
@@ -183,6 +201,42 @@ struct tetraHunt {
 void tetraHunt_start(struct tetraHunt *h, enum tetraHuntMode mode,
                      uint32_t centre, uint32_t span, uint16_t wantMcc,
                      uint16_t wantMnc);
+
+/**
+ * Start a hunt of a range for any network. It measures from lo to hi, both
+ * included (rounded inwards to the 6.25 kHz raster the carriers are on), and
+ * neither measures nor tunes outside them.
+ *
+ * @param h: hunt.
+ * @param lo, hi: the range, Hz, in either order; cut to what the receiver
+ * tunes.
+ */
+void tetraHunt_startRange(struct tetraHunt *h, uint32_t lo, uint32_t hi);
+
+/**
+ * The range hunted for the limits typed (settings tetraHuntLo, tetraHuntHi).
+ * Both: between them, whichever is the lower. One: span twice from it. None:
+ * the span either side of the centre, in the centre's TETRA band if it is
+ * in one. Cut to what the receiver tunes.
+ *
+ * @param from, to: the limits typed, Hz, 0 not set.
+ * @param centre: the frequency tuned, Hz.
+ * @param span: Hz either side of it.
+ * @param lo, hi: the range, Hz.
+ * @return false if it is narrower than TETRA_HUNT_MIN_RANGE_HZ.
+ */
+bool tetraHunt_range(uint32_t from, uint32_t to, uint32_t centre,
+                     uint32_t span, uint32_t *lo, uint32_t *hi);
+
+/**
+ * How long a hunt of a width takes, seconds.
+ *
+ * @param width: Hz.
+ * @param least: with no peak to try: the measurements alone.
+ * @param most: about, with every place for a peak taken by a carrier that
+ * is not TETRA.
+ */
+void tetraHunt_estimate(uint32_t width, unsigned *least, unsigned *most);
 
 /**
  * Next step. Call repeatedly: a PROBE is answered with tetraHunt_probed()

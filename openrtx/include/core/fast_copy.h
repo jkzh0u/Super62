@@ -10,6 +10,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include "core/datatypes.h"
+#include "core/tone_scan.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -118,6 +119,19 @@ void fastCopy_start(uint8_t mode);
  */
 void fastCopy_startAt(uint8_t mode, uint32_t hz);
 
+/**
+ * FM tone scan (UI): the tone or code a station sends on a known frequency,
+ * on the carrier squelch whatever the channel's tone squelch is. The rtx
+ * thread runs it as it does a fast copy; fastCopy_stop() ends it.
+ *
+ * @param hz: the frequency, Hz.
+ * @param sqlLevel: the squelch setting (settings.sqlLevel).
+ */
+void fastCopy_startTone(uint32_t hz, uint8_t sqlLevel);
+
+/** Copy the tone scan's progress and result (UI). */
+void fastCopy_getTone(struct toneScanResult *out);
+
 /** Stop, and give the radio back to normal reception (UI). */
 void fastCopy_stop(void);
 
@@ -136,6 +150,12 @@ void fastCopy_get(struct fastCopyResult *out);
  * and receives again normally once it returns false.
  */
 bool fastCopy_run(long long now);
+
+/**
+ * For the FM mode, when it is left (another mode, power off) with fast copy
+ * or the tone scan still on: the scanners off.
+ */
+void fastCopy_halt(void);
 
 /*
  * DMR, once the frequency is found: the colour code read from the bursts

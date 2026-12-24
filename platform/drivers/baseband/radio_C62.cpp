@@ -28,6 +28,21 @@
 #include <zephyr/drivers/pwm.h>
 #include <zephyr/kernel.h>
 
+/** The integer square root: the largest r with r * r <= n */
+static uint32_t isqrt32(uint32_t n)
+{
+    uint32_t r = 0;
+    for (uint32_t bit = 1U << 30; bit != 0; bit >>= 2) {
+        if (n >= r + bit) {
+            n -= r + bit;
+            r = (r >> 1) + bit;
+        } else {
+            r >>= 1;
+        }
+    }
+    return r;
+}
+
 /**
  * Set TX power using PWM on pin A03
  * PWM Period: 1000us (1kHz), adjustable duty cycle for power level
@@ -172,14 +187,14 @@ static void applyTetraRxGain(void)
 
 /**
  * Digital modes receive through the flat, wide M17 audio path: M17, and
- * TETRA, DMR, NXDN, P25, D-STAR and YSF.
+ * TETRA, DMR, NXDN, P25, D-STAR, YSF and dPMR.
  */
 static bool flatMode(enum opmode mode)
 {
     return (mode == OPMODE_M17) || (mode == OPMODE_TETRA)
         || (mode == OPMODE_DMR) || (mode == OPMODE_NXDN)
         || (mode == OPMODE_P25) || (mode == OPMODE_DSTAR)
-        || (mode == OPMODE_YSF);
+        || (mode == OPMODE_YSF) || (mode == OPMODE_DPMR);
 }
 
 /**
@@ -437,9 +452,14 @@ void radio_enableRx()
 
 void radio_enableTx()
 {
-    /* TETRA receive only; D-STAR and YSF in the transmit build */
+    /* TETRA receives only; D-STAR and YSF in the transmit build */
     if (config->txDisable == 1 || radioMode == OPMODE_TETRA)
         return;
+#ifndef CONFIG_DPMR_TX
+    /* dPMR transmits only when built with it (C62_DPMR_TX) */
+    if (radioMode == OPMODE_DPMR)
+        return;
+#endif
 #ifndef CONFIG_DV_TX
     if (radioMode == OPMODE_DSTAR || radioMode == OPMODE_YSF)
         return;
@@ -494,14 +514,16 @@ void radio_enableTx()
 
     gpioDev_set(&c62_bk4819_gpio, GPIO_ALC_TX_LED);
 
-    // depending on power level set PWM duty cycle for APC voltage control
-    // Need table for this instead of quadratic mapping,
-    // and also consider frequency dependence of PA efficiency
-    // and battery voltage, but for now just use a crude quadratic mapping
-    uint8_t power_percent =
-        std::min(config->txPower * config->txPower * 100 / (5000 * 5000), 100U);
-    if (power_percent > 60)
-        power_percent = 60; // limit to 60% duty cycle for safety
+    // Depending on the power level set the PWM duty cycle of the APC voltage.
+    // The PA's output power goes with the square of that voltage, so the duty
+    // cycle goes with the square root of the power asked for; the old mapping
+    // squared the power ratio instead (1 W gave 4%, a few mW on air). Full
+    // power keeps the 60% duty cycle it always had, lower levels are scaled
+    // from it, so none can exceed what 5 W gave before. Not measured on air:
+    // frequency and battery voltage are not taken into account.
+    uint32_t asked = std::min<uint32_t>(config->txPower, 5000U);
+    uint32_t full_percent = isqrt32(2U * asked);
+    uint8_t power_percent = (uint8_t)(full_percent * 60 / 100);
     set_tx_power(power_percent);
 
 #ifdef CONFIG_FM_SCRAMBLER
@@ -640,6 +662,23 @@ static int8_t sweepWidth = -1;
 static uint32_t sweepTuned; /* Where the sweep has the receiver, Hz */
 static bool sweepVhf; /* The LNA the sweep reads with */
 
+/*
+ * REG_51 as it was before a tone was looked for (which clears it): its low
+ * bits are the CTCSS transmit gain, which bk4819_enable_tx_ctcss() leaves as
+ * it finds it, so left at 0 the tone sent afterwards would be missing.
+ */
+static uint16_t toneReg51;
+static bool toneReg51Kept;
+
+static void clearToneReg()
+{
+    if (!toneReg51Kept) {
+        toneReg51 = BK4819_readReg(&c62_bk4819, BK4819_REG_51);
+        toneReg51Kept = true;
+    }
+    BK4819_writeReg(&c62_bk4819, BK4819_REG_51, 0);
+}
+
 void radio_fastCopyStart()
 {
     /*
@@ -708,8 +747,54 @@ void radio_fastCopyTone(uint32_t hz)
     BK4819_writeReg(&c62_bk4819, BK4819_REG_32, FREQ_SCAN_OFF);
     bk4819_set_freq(&c62_bk4819, hz);
     /* CTCSS/DCS generator off, detectors on: they report what they hear */
-    BK4819_writeReg(&c62_bk4819, BK4819_REG_51, 0);
+    clearToneReg();
     bk4819_rx_on(&c62_bk4819);
+}
+
+void radio_toneScanStart(uint32_t hz)
+{
+    if (radioStatus != RX)
+        radio_enableRx();
+    BK4819_SetAF(&c62_bk4819, 0);
+    BK4819_writeReg(&c62_bk4819, BK4819_REG_32, FREQ_SCAN_OFF);
+    bool vhf = vhfLna(hz);
+    gpioDev_clear(&c62_bk4819_gpio, vhf ? GPIO_UHF_RX_LNA : GPIO_VHF_RX_LNA);
+    gpioDev_set(&c62_bk4819_gpio, vhf ? GPIO_VHF_RX_LNA : GPIO_UHF_RX_LNA);
+    radio_toneScanArm(hz);
+}
+
+void radio_toneScanArm(uint32_t hz)
+{
+#ifdef CONFIG_FM_SCRAMBLER
+    /* The tone as it is sent; radio_enableRx() turns it on again */
+    if (scrSet != 0) {
+        bk4819_set_scrambler(&c62_bk4819, 0);
+        scrSet = 0;
+    }
+#endif
+    /* As the UV-K5's scanner: the receiver off between two readings, so the
+     * next one is a new measurement */
+    BK4819_writeReg(&c62_bk4819, BK4819_REG_30, 0);
+    clearToneReg();
+    bk4819_set_freq(&c62_bk4819, hz + rxOffset); /* Receiving again */
+}
+
+bool radio_toneScanRead(uint16_t *ctcss, bool *dcs, uint32_t *codeword)
+{
+    uint16_t high = BK4819_readReg(&c62_bk4819, BK4819_REG_69);
+    uint16_t ctc = BK4819_readReg(&c62_bk4819, BK4819_REG_68);
+
+    *ctcss = 0;
+    *codeword = 0;
+    *dcs = (high & 0x8000) == 0;
+    if (*dcs) {
+        uint16_t low = BK4819_readReg(&c62_bk4819, BK4819_REG_6A);
+        *codeword = (((uint32_t)high & 0xfff) << 12) | (low & 0xfff);
+    }
+    /* Units of 0.04843 Hz, as REG_07 of bk4819_enable_rx_ctcss() */
+    if ((ctc & 0x8000) == 0)
+        *ctcss = (uint16_t)(((uint32_t)(ctc & 0x1fff) * 4843 + 5000) / 10000);
+    return *dcs || *ctcss != 0;
 }
 
 bool radio_fastCopyToneResult(uint16_t *tone)
@@ -779,7 +864,10 @@ rssi_t radio_fastCopySweepRssi(uint32_t hz, bool wide)
 void radio_fastCopyStop()
 {
     BK4819_writeReg(&c62_bk4819, BK4819_REG_32, FREQ_SCAN_OFF);
-    BK4819_writeReg(&c62_bk4819, BK4819_REG_51, 0);
+    if (toneReg51Kept) {
+        BK4819_writeReg(&c62_bk4819, BK4819_REG_51, toneReg51);
+        toneReg51Kept = false;
+    }
 }
 #endif
 

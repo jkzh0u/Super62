@@ -35,6 +35,8 @@ static volatile bool requested;
 static volatile uint8_t session;
 static volatile uint8_t forMode;
 static volatile uint32_t forHz; /* DMR, P25: where a sweep starts, 0: none */
+static volatile uint32_t toneHz; /* A tone scan there, 0: a fast copy */
+static volatile uint8_t toneSql;
 
 /* The rtx thread's state */
 static uint8_t running; /* Session being run, 0 for none */
@@ -51,6 +53,15 @@ static uint32_t lastFound; /* The last DMR search's result, read first next */
 static long long lastLog;
 static struct fcSweep sweep;
 
+/* Tone scan: the time the scanner needs for a reading (the UV-K5 waits 210
+ * ms between two), and to give the signal strength; none in the last: again
+ * from scratch */
+#define TONE_READ_MS 210
+#define TONE_RSSI_MS 50
+#define TONE_REARM_MS 2000
+static struct toneScan tones;
+static long long armedAt;
+
 void fastCopy_start(uint8_t mode)
 {
     fastCopy_startAt(mode, 0);
@@ -60,9 +71,29 @@ void fastCopy_startAt(uint8_t mode, uint32_t hz)
 {
     forMode = mode;
     forHz = ((mode == OPMODE_DMR) || (mode == OPMODE_P25)) ? hz : 0;
+    toneHz = 0;
     uint8_t s = (uint8_t)(session + 1);
     session = (s == 0) ? 1 : s;
     requested = true;
+}
+
+void fastCopy_startTone(uint32_t hz, uint8_t sqlLevel)
+{
+    toneHz = hz;
+    toneSql = sqlLevel;
+    uint8_t s = (uint8_t)(session + 1);
+    session = (s == 0) ? 1 : s;
+    requested = true;
+}
+
+void fastCopy_getTone(struct toneScanResult *out)
+{
+    *out = tones.r;
+    /* Not begun yet: the last scan's */
+    if (!requested || running != session) {
+        memset(out, 0, sizeof(*out));
+        out->rssi = -127;
+    }
 }
 
 void fastCopy_stop(void)
@@ -201,6 +232,54 @@ static uint32_t absDiff(uint32_t a, uint32_t b)
     return (a > b) ? a - b : b - a;
 }
 
+void fastCopy_halt(void)
+{
+    if (running == 0)
+        return;
+    radio_fastCopyStop();
+    running = 0;
+    result.state = FAST_COPY_OFF;
+}
+
+/** A tone scan's turn: the signal strength, and a reading when it is due */
+static void toneRun(long long now)
+{
+    if (running != session) {
+        toneScan_init(&tones, toneSql, now);
+        radio_toneScanStart(toneHz);
+        armedAt = now;
+        running = session;
+        FCLOG("tonescan: %lu Hz, squelch %d dBm", (unsigned long)toneHz,
+              (int)tones.squelch);
+        return;
+    }
+    /* Right after arming, the receiver has just been turned on again */
+    if (toneScan_done(&tones) || now - armedAt < TONE_RSSI_MS)
+        return;
+
+    bool arm = toneScan_rssi(&tones, radio_getRssi(), now);
+    uint16_t ctcss = 0;
+    uint32_t cw = 0;
+    bool dcs = false;
+    if (!arm && now - armedAt >= TONE_READ_MS) {
+        arm = radio_toneScanRead(&ctcss, &dcs, &cw);
+        if (arm) {
+            FCLOG("tonescan: ctcss %u, dcs %s%06lx, rssi %d", (unsigned)ctcss,
+                  dcs ? "" : "none ", (unsigned long)cw, (int)tones.r.rssi);
+            toneScan_reading(&tones, ctcss, dcs, cw);
+        }
+    }
+    if (toneScan_done(&tones)) {
+        FCLOG("tonescan: done, %d, tone %u, code %u", (int)tones.r.phase,
+              (unsigned)tones.r.tone, (unsigned)tones.r.index);
+        return;
+    }
+    if (arm || now - armedAt >= TONE_REARM_MS) {
+        radio_toneScanArm(toneHz);
+        armedAt = now;
+    }
+}
+
 bool fastCopy_run(long long now)
 {
     if (!requested) {
@@ -210,6 +289,11 @@ bool fastCopy_run(long long now)
             result.state = FAST_COPY_OFF;
         }
         return false;
+    }
+
+    if (toneHz != 0) {
+        toneRun(now);
+        return true;
     }
 
     if (running != session) {

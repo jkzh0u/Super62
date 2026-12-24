@@ -40,7 +40,8 @@ extern "C" {
  *   then the records, in that order:
  *     channel 20 bytes: u32 rx Hz, u32 tx Hz, u32 name, u8 mode, u8
  *       bandwidth (enum bandwidth), u8 flags (bit 0: receive only, 1:
- *       control channel, 2: traffic channel), u8 rx
+ *       control channel, 2: traffic channel, 3: NXDN96, 4: NXDN96 that
+ *       transmits, whatever bit 0 says), u8 rx
  *       tone, u8 tx tone (bit 7: enabled, bits 6-0: CTCSS index), 3 x u8 0
  *     filter 4 bytes: u32 name (filter 1 onwards; 0 is "All")
  *     identity 12 bytes: u32 SSI (bits 0-23) and priority (bits 24-31),
@@ -116,6 +117,21 @@ extern "C" {
  * traffic channels (TRUNK). Firmware before them reads only bit 0 */
 #define CHLIST_CONTROL 0x02
 #define CHLIST_TRAFFIC 0x04
+/* NXDN: 9600 bit/s (NXDN_CHANNEL ... NXDN96), not NXDN48. P25 has its NAC in
+ * this bit and those above */
+#define CHLIST_NXDN96 0x08
+/*
+ * NXDN96 that transmits (NXDN_CHANNEL ... NXDN96, TX). CHLIST_RX_ONLY stays
+ * set beside it: firmware that does not know the rate reads only that bit,
+ * and would send NXDN48 on the channel. Read and set with
+ * chlist_rxOnly() and chlist_withRxOnly()
+ */
+#define CHLIST_NXDN96_TX 0x10
+/*
+ * dPMR that transmits (DPMR_CHANNEL ... TX). As above CHLIST_RX_ONLY stays
+ * set beside it: every dPMR channel was receive only before
+ */
+#define CHLIST_DPMR_TX 0x10
 
 struct chlistChannel {
     uint32_t rxHz;
@@ -127,7 +143,7 @@ struct chlistChannel {
     uint8_t rxTone;
     uint8_t txTone;
     uint8_t toneFlags; /**< CHLIST_RX_DCS... */
-    uint16_t spare;    /**< P25: the radio ID's high 16 bits (below) */
+    uint16_t spare;    /**< P25, dPMR: an ID's high 16 bits (below) */
 };
 
 /*
@@ -139,6 +155,11 @@ struct chlistChannel {
 #define CHLIST_DMR_CC(rxTone) ((rxTone) & 0x1f)
 #define CHLIST_DMR_RS(rxTone) (((rxTone) >> 5) & 3)
 /*
+ * dPMR channels: the channel code (CC(n), 0 to 63) + 1 in rxTone, 0 for
+ * none: Settings > dPMR's; received and, on a channel that transmits, sent.
+ * Such a channel may have the ID it calls, 24 bits, in toneFlags (low byte)
+ * and spare (high 16 bits). 0: Settings > dPMR's.
+ *
  * A P25 channel that transmits (P25_CHANNEL(..., TX, tg, id)) may have its
  * own talkgroup, in rxTone (low byte) and txTone (high byte), and radio ID,
  * in toneFlags (low byte) and spare (high 16 bits). 0: Settings > P25's.
@@ -159,6 +180,46 @@ bool chlist_p25ChannelNac(const char *name, uint32_t hz, uint16_t *nac);
 
 /** A channel's mode for P mode (OPMODE_P25 in rtx.h, as chlist.py) */
 #define CHLIST_MODE_P25 6
+
+/** N mode's (OPMODE_NXDN in rtx.h) */
+#define CHLIST_MODE_NXDN 5
+
+/** R mode's (OPMODE_DPMR in rtx.h) */
+#define CHLIST_MODE_DPMR 9
+
+/** @return the ID a dPMR channel calls, 0 for Settings > dPMR's. */
+static inline uint32_t chlist_dpmrCalled(uint8_t toneFlags, uint16_t spare)
+{
+    return toneFlags | ((uint32_t)spare << 8);
+}
+
+/** @return true if a channel of this mode and flags may not transmit. */
+static inline bool chlist_rxOnly(uint8_t mode, uint8_t flags)
+{
+    if (mode == CHLIST_MODE_NXDN && (flags & CHLIST_NXDN96) != 0)
+        return (flags & CHLIST_NXDN96_TX) == 0;
+    if (mode == CHLIST_MODE_DPMR)
+        return (flags & CHLIST_DPMR_TX) == 0;
+    return (flags & CHLIST_RX_ONLY) != 0;
+}
+
+/** @return a channel's flags, with its permission to transmit changed. */
+static inline uint8_t chlist_withRxOnly(uint8_t mode, uint8_t flags,
+                                        bool rxOnly)
+{
+    if (mode == CHLIST_MODE_DPMR) {
+        flags &= (uint8_t)~CHLIST_DPMR_TX;
+        return flags | CHLIST_RX_ONLY | (rxOnly ? 0 : CHLIST_DPMR_TX);
+    }
+    bool rate96 = mode == CHLIST_MODE_NXDN && (flags & CHLIST_NXDN96) != 0;
+    if (mode == CHLIST_MODE_NXDN)
+        flags &= (uint8_t)~CHLIST_NXDN96_TX;
+    if (rate96 && !rxOnly)
+        flags |= CHLIST_NXDN96_TX;
+    if (rate96 || rxOnly)
+        return flags | CHLIST_RX_ONLY;
+    return flags & (uint8_t)~CHLIST_RX_ONLY;
+}
 
 /** Channel names compared up to this many characters (CPS_STR_SIZE) */
 #define CHLIST_NAME_CMP 32

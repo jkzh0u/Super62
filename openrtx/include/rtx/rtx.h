@@ -76,10 +76,11 @@ enum opmode
     OPMODE_DMR  = 2,        /**< DMR                */
     OPMODE_M17  = 3,        /**< M17                */
     OPMODE_TETRA = 4,       /**< TETRA (receive)    */
-    OPMODE_NXDN = 5,        /**< NXDN48 (receive)   */
+    OPMODE_NXDN = 5,        /**< NXDN48 and NXDN96  */
     OPMODE_P25  = 6,        /**< P25 Phase 1 (receive) */
     OPMODE_DSTAR = 7,       /**< D-STAR (receive)   */
-    OPMODE_YSF  = 8         /**< Yaesu System Fusion (receive) */
+    OPMODE_YSF  = 8,        /**< Yaesu System Fusion (receive) */
+    OPMODE_DPMR = 9         /**< dPMR               */
 };
 
 /**

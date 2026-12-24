@@ -117,6 +117,16 @@ TEST_CASE("Keyring loads a Hytera Basic Privacy key", "[keyring]")
     REQUIRE(keyring_loadText("nxdn hbp 0 0123456789\n") == -1);
 }
 
+TEST_CASE("Keyring loads a dPMR scrambler key", "[keyring]")
+{
+    REQUIRE(keyring_loadText("dpmr scrambler 0 1234\n") == 1);
+    const struct keyringEntry *e = keyring_lookup(KEYRING_PROTO_DPMR, 0);
+    REQUIRE(e != nullptr);
+    REQUIRE(e->alg == KEYRING_ALG_NXDN_SCRAMBLER);
+    REQUIRE(keyring_lookup(KEYRING_PROTO_NXDN, 0) == nullptr);
+    REQUIRE(keyring_loadText("dpmr bp 0 12\n") == -1);
+}
+
 TEST_CASE("Keyring loads a TETRA TEA key", "[keyring]")
 {
     const char *cfg = "tetra tea1 0 00112233445566778899\n"

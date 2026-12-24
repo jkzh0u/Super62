@@ -12,10 +12,13 @@
 #include "rtx/OpMode.hpp"
 
 /**
- * NXDN receive mode (NXDN48, conventional): demodulates the radio's flat FM
- * discriminator output (4FSK, 2400 symbols/s) and decodes who calls whom
- * (NxdnLink.h), for the UI (NxdnStatus.h), and plays the speech when built
- * with CONFIG_DMR_VOICE (AMBE+2, as DMR's). Receive only: PTT does nothing.
+ * NXDN receive mode (NXDN48 and NXDN96): demodulates the radio's flat FM
+ * discriminator output (4FSK, 2400 or 4800 symbols/s) and decodes who calls
+ * whom (NxdnLink.h), for the UI (NxdnStatus.h), and plays the speech when
+ * built with CONFIG_DMR_VOICE (AMBE+2, as DMR's; NXDN96's full rate frames
+ * are IMBE, as P25's). The rate is the channel's or the VFO's
+ * (state.nxdn96): a signal does not tell it. Transmits at that rate too
+ * (C62_NXDN_TX).
  *
  * On a trunked system's control channel (NEXEDGE, Type-C) it follows each
  * voice call to its traffic channel and comes back after (NxdnTrunk.h).

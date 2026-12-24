@@ -28,7 +28,9 @@ openrtx/include/protocols/TETRA/TetraIds.h:
     NXDN_CHANNEL("Name", frequency_hz)             # NXDN48, receive only;
                                                    # then TX to transmit, or
                                                    # CC / TRUNK: a trunked
-                                                   # control / traffic channel
+                                                   # control / traffic channel;
+                                                   # NXDN96 for a 9600 bit/s
+                                                   # one
     NXDN_ID(id, "Name")                            # an NXDN group or unit;
                                                    # then TF(ID) | ... for
                                                    # its filters
@@ -44,6 +46,12 @@ openrtx/include/protocols/TETRA/TetraIds.h:
                                                    # receive only; then TX
                                                    # to transmit, or TX(hz)
                                                    # for a repeater's input
+    DPMR_CHANNEL("Name", frequency_hz)             # dPMR, receive only; then
+                                                   # CC(n) for its channel
+                                                   # code, TX to transmit or
+                                                   # TX(hz) for a repeater's
+                                                   # input, TO("123456*") for
+                                                   # the ID it calls
     P25_TG(tg, "Name")                             # a P25 talkgroup; also
                                                    # P25_SKIP | P25_ENC |
                                                    # P25_PRIORITY(n) | TF(ID)
@@ -56,6 +64,7 @@ openrtx/include/protocols/TETRA/TetraIds.h:
                                                    # digits (80 bits)
     KEY(DMR, HBP, 0, 0123456789, "Name")           # Hytera Basic Privacy,
                                                    # 10, 32 or 64 hex digits
+    KEY(DPMR, SCRAMBLER, 0, key, "Name")           # dPMR's voice scrambler
 
 with C comments. CPS_CHANNEL channels are receive only, 25 kHz, without
 tones. FM_CHANNEL is an FM channel with all its settings: tx_hz the
@@ -78,7 +87,10 @@ for N mode, receive only unless TX follows the frequency. CC after the
 frequency marks a trunked system's control channel, TRUNK one of its
 traffic channels (both receive only): N mode roams between the control
 channels (to the strongest site, and long 0 searches), looks for the calls
-on the traffic channels, and its scan passes over both. NXDN_ID names
+on the traffic channels, and its scan passes over both. NXDN96 after the
+frequency, alone or with one of the words above, marks a channel of
+9600 bit/s (12.5 kHz) in place of NXDN48's 4800; firmware before it hears
+nothing there, and does not transmit there even with TX. NXDN_ID names
 an NXDN talkgroup or unit (1 to 65535), as DMR_ID does for DMR: kept with
 the DMR names, apart from them (bit 24 set). P25_CHANNEL is a P25 Phase 1
 channel (a conventional one, or a trunked system's control channel),
@@ -88,7 +100,16 @@ its transmissions use, in place of Settings > P25's. DSTAR_CHANNEL and YSF_CHANN
 are D-STAR and Yaesu System Fusion channels, for S and Y mode, receive
 only unless TX follows (firmware with C62_DV_TX); on a YSF_CHANNEL TX(hz) in its place sets a
 separate transmit frequency, for a repeater's input (D-STAR sends on its
-receive frequency only for now). P25_TG names a P25 talkgroup
+receive frequency only for now). DPMR_CHANNEL is a dPMR channel (dPMR446,
+or a conventional one of 6.25 kHz), for R mode, receive only unless TX follows
+(firmware with C62_DPMR_TX; the others only receive there); CC(n), 0 to 63,
+after the frequency is its channel code: received only on it, and sent, in
+place of Settings > dPMR's. TX(hz) in TX's place sets a separate transmit
+frequency, for a repeater's input. TO("...") with TX is the ID its calls go
+to, in place of Settings > dPMR's: seven digits, up to four * at their end for
+a talkgroup, "*******" for everyone, or "#" and the ID's six hex digits (dPMR446
+radios with common ID addressing: "#FFFFFF", all of them). Firmware without R
+mode stays silent on such a channel. P25_TG names a P25 talkgroup
 (1 to 65535) for P mode's screens and log; its flags: P25_SKIP not
 followed on a trunked system, P25_ENC known encrypted (as when its grants
 say so), P25_PRIORITY(n) from 1 (lowest) to 15: a call to it is followed
@@ -100,7 +121,8 @@ talkgroup in one (# and * step through the filters on those screens), and
 a filter none of a mode's talkgroups is in lets all its calls through. KEY gives the radio a privacy key to
 play scrambled calls with: NXDN's scrambler (SCRAMBLER, key 1 to 32767, for
 the key ID the calls send) or Motorola's DMR Basic Privacy (BP, key index 1
-to 255; key ID 0, as BP sends none). Without a name it serves every channel
+to 255; key ID 0, as BP sends none), or dPMR's scrambler (SCRAMBLER, key 1
+to 32767, key ID 0, as it sends none). Without a name it serves every channel
 of that mode and the VFO; with one, only the channels of that mode named so,
 or, ending in *, every one whose name starts so (a whole trunked system, its
 control and traffic channels), save those named exactly in another KEY. A
@@ -127,7 +149,7 @@ HEADER_SIZE = 32
 MAX_FILTERS = 30
 OPMODES = {"OPMODE_FM": 1, "OPMODE_DMR": 2, "OPMODE_M17": 3,
            "OPMODE_TETRA": 4, "OPMODE_NXDN": 5, "OPMODE_P25": 6,
-           "OPMODE_DSTAR": 7, "OPMODE_YSF": 8}
+           "OPMODE_DSTAR": 7, "OPMODE_YSF": 8, "OPMODE_DPMR": 9}
 MODE_NAMES = {v: k[7:] for k, v in OPMODES.items()}
 BW_12_5 = 0
 BW_25 = 1
@@ -155,6 +177,13 @@ CTCSS = (670, 693, 719, 744, 770, 797, 825, 854, 885, 915, 948, 974, 1000,
 RX_ONLY = 0x01
 CONTROL = 0x02  # NXDN_CHANNEL CC: a trunked system's control channel
 TRAFFIC = 0x04  # NXDN_CHANNEL TRUNK: one of its traffic channels
+NXDN96 = 0x08  # NXDN_CHANNEL NXDN96: 9600 bit/s, not NXDN48's 4800
+# NXDN_CHANNEL NXDN96, TX: transmits. RX_ONLY stays set, for firmware that
+# would send NXDN48 there
+NXDN96_TX = 0x10
+# DPMR_CHANNEL TX: transmits. RX_ONLY stays set, as every dPMR channel had it
+# before
+DPMR_TX = 0x10
 TF_ALARM = 1
 TF_SAVE = 0x80000000  # Calls saved with Save calls set to Marked
 MAX_PRIORITY = 15
@@ -163,10 +192,11 @@ TF_EVERY = 0x7FFFFFFE
 MACROS = ("CPS_CHANNEL", "FM_CHANNEL", "TETRA_FILTER", "TETRA_ID",
           "TETRA_LA", "TETRA_ID_RANGE", "DMR_ID", "DMR_CHANNEL",
           "NXDN_CHANNEL", "NXDN_ID", "P25_CHANNEL", "P25_TG", "KEY",
-          "DSTAR_CHANNEL", "YSF_CHANNEL", "ZONE")
+          "DSTAR_CHANNEL", "YSF_CHANNEL", "DPMR_CHANNEL", "ZONE")
 # Channel-making entries, one channel each, in list order (zones count them)
 CHANNEL_MACROS = ("CPS_CHANNEL", "FM_CHANNEL", "DMR_CHANNEL", "NXDN_CHANNEL",
-                  "P25_CHANNEL", "DSTAR_CHANNEL", "YSF_CHANNEL")
+                  "P25_CHANNEL", "DSTAR_CHANNEL", "YSF_CHANNEL",
+                  "DPMR_CHANNEL")
 # NXDN names sit with the DMR ones, marked in the ID's top byte
 NXDN_NAME_FLAG = 1 << 24
 # P25 talkgroups too: bit 25, then their flags above (core/chlist.h)
@@ -193,13 +223,14 @@ ZONE_VERSION = 1
 ZONE_HEADER_SIZE = 16
 MAX_ZONES = 64
 # enum keyringProto and enum keyringAlg (core/keyring.h)
-KEY_PROTOS = {"DMR": 0, "NXDN": 1, "P25": 2, "TETRA": 3}
+KEY_PROTOS = {"DMR": 0, "NXDN": 1, "P25": 2, "TETRA": 3, "DPMR": 4}
 KEY_PROTO_MODES = {"DMR": OPMODES["OPMODE_DMR"],
                    "NXDN": OPMODES["OPMODE_NXDN"],
                    "P25": OPMODES["OPMODE_P25"],
-                   "TETRA": OPMODES["OPMODE_TETRA"]}
+                   "TETRA": OPMODES["OPMODE_TETRA"],
+                   "DPMR": OPMODES["OPMODE_DPMR"]}
 # algorithm: (code, protocol or protocols it belongs to)
-KEY_ALGS = {"SCRAMBLER": (1, "NXDN"), "BP": (2, "DMR"),
+KEY_ALGS = {"SCRAMBLER": (1, ("NXDN", "DPMR")), "BP": (2, "DMR"),
             "TEA1": (4, "TETRA"), "TEA2": (5, "TETRA"), "TEA3": (6, "TETRA"),
             "AES256": (7, ("DMR", "P25")), "HBP": (8, "DMR")}
 FORMAT_RE = re.compile(r"%(%|[0-]*\d{0,2}u|.?)")
@@ -414,6 +445,43 @@ def ssi(arg, line):
     return v
 
 
+def dpmr_id(text, line):
+    """A dPMR ID (ETSI TS 102 490 A.2.1.1.6, 8.1.1) as its 24 bits: up to
+    seven digits, zeros put in front, up to four * at the end; "n******" or
+    "*******", the All Calls; or # and six hex digits"""
+    if re.fullmatch(r"#[0-9A-Fa-f]{6}", text) and int(text[1:], 16):
+        return int(text[1:], 16)
+    if text == "*******":
+        return 0xF833A6
+    if re.fullmatch(r"[0-9]\*{6}", text):
+        return 0xF8339C + int(text[0])
+    if re.fullmatch(r"[0-9]{0,7}\*{0,4}", text) and 1 <= len(text) <= 7 \
+            and not re.fullmatch(r"0*|[0-9]0{6}", text):
+        value = 0
+        for i, c in enumerate(text.rjust(7, "0")):
+            value = value * (11 if i > 2 else 10) \
+                + (10 if c == "*" else int(c))
+        return value
+    raise ListError(f"line {line}: dPMR ID {text!r}: seven digits, up to four "
+                    "* at their end, or # and six hex digits")
+
+
+def dpmr_id_text(ident):
+    """An ID as dialled, or # and its hex digits"""
+    if 0xF8339C <= ident <= 0xF833A6:
+        n = ident - 0xF8339C
+        return ("*" if n == 10 else str(n)) + "******"
+    text = ""
+    rest = ident
+    for _ in range(4):
+        text = "0123456789*"[rest % 11] + text
+        rest //= 11
+    text = f"{rest:03}" + text
+    if rest > 999 or not re.fullmatch(r"[0-9]+\**", text):
+        return f"#{ident:06X}"
+    return text
+
+
 def parse(text):
     channels, filters, ids, las, ranges, dmr = [], {}, [], [], [], {}
     keys = []  # (channel index, key bytes)
@@ -442,7 +510,8 @@ def parse(text):
                 "TETRA_ID": 3, "TETRA_LA": 2, "TETRA_ID_RANGE": 5,
                 "DMR_ID": 2, "DMR_CHANNEL": 3, "NXDN_CHANNEL": 2,
                 "NXDN_ID": 2, "P25_CHANNEL": 2, "P25_TG": 2,
-                "DSTAR_CHANNEL": 2, "YSF_CHANNEL": 2}[name]
+                "DSTAR_CHANNEL": 2, "YSF_CHANNEL": 2,
+                "DPMR_CHANNEL": 2}[name]
         # DMR and NXDN channels: TX or RX_ONLY may follow
         tx_word = None
         p25_flags = 0
@@ -487,6 +556,39 @@ def parse(text):
                 else:
                     rest.append(a)
             args = args[:want] + rest
+        # NXDN channels: NXDN96 may come anywhere after the frequency
+        nxdn96 = False
+        if name == "NXDN_CHANNEL":
+            rest = [a for a in args[want:] if a.strip() != "NXDN96"]
+            nxdn96 = len(rest) < len(args[want:])
+            args = args[:want] + rest
+        # dPMR channels: CC(n), the channel code, TX or TX(hz) and TO("ID"),
+        # each once, may come after the frequency
+        dpmr = {}
+        if name == "DPMR_CHANNEL":
+            for a in args[want:]:
+                m = re.fullmatch(r"(CC|TX|TO)(?:\((.+)\))?", a.strip())
+                if not m or m.group(1) in dpmr \
+                        or (m.group(2) is None and m.group(1) != "TX"):
+                    raise ListError(f"line {line}: {a.strip()!r}: CC(n), TX "
+                                    "or TX(hz) and TO(\"ID\") may follow a "
+                                    "dPMR channel's frequency, once each")
+                word, v = m.groups()
+                if word == "CC":
+                    dpmr[word] = number(v, line)
+                    if not 0 <= dpmr[word] <= 63:
+                        raise ListError(f"line {line}: channel code "
+                                        f"{dpmr[word]}: 0 to 63")
+                elif word == "TO":
+                    dpmr[word] = dpmr_id(string(v, line).decode(), line)
+                else:
+                    dpmr[word] = 0 if v is None else number(v, line)
+                    if v is not None and not 1 <= dpmr[word] < 1 << 32:
+                        raise ListError(f"line {line}: bad frequency "
+                                        f"{a.strip()}")
+            if "TO" in dpmr and "TX" not in dpmr:
+                raise ListError(f"line {line}: TO(\"ID\") needs TX")
+            args = args[:want]
         # P25 channels: TX may follow, then the talkgroup and radio ID
         p25_tx = None
         p25_nac = None
@@ -615,12 +717,27 @@ def parse(text):
             freq = number(args[1], line)
             if not 1 <= freq < 1 << 32:
                 raise ListError(f"line {line}: bad frequency {args[1]}")
+            flags = {"TX": 0, "CC": RX_ONLY | CONTROL,
+                     "TRUNK": RX_ONLY | TRAFFIC}.get(tx_word, RX_ONLY)
+            if nxdn96:
+                flags |= NXDN96
+                if tx_word == "TX":
+                    flags |= RX_ONLY | NXDN96_TX
             channels.append((freq, freq, string(args[0], line),
-                             OPMODES["OPMODE_NXDN"], BW_12_5,
-                             0 if tx_word == "TX" else
-                             RX_ONLY | CONTROL if tx_word == "CC" else
-                             RX_ONLY | TRAFFIC if tx_word == "TRUNK" else
-                             RX_ONLY, 0, 0, 0, 0))
+                             OPMODES["OPMODE_NXDN"], BW_12_5, flags,
+                             0, 0, 0, 0))
+        elif name == "DPMR_CHANNEL":
+            freq = number(args[1], line)
+            if not 1 <= freq < 1 << 32:
+                raise ListError(f"line {line}: bad frequency {args[1]}")
+            # The channel code + 1 in rxTone, the ID called in the tone flags
+            # and the 2 spare bytes, 0 for none (Settings > dPMR's)
+            to = dpmr.get("TO", 0)
+            channels.append((freq, dpmr.get("TX") or freq,
+                             string(args[0], line),
+                             OPMODES["OPMODE_DPMR"], BW_12_5,
+                             RX_ONLY | (DPMR_TX if "TX" in dpmr else 0),
+                             dpmr.get("CC", -1) + 1, 0, to & 0xFF, to >> 8))
         elif name in ("P25_CHANNEL", "DSTAR_CHANNEL", "YSF_CHANNEL"):
             freq = number(args[1], line)
             if not 1 <= freq < 1 << 32:
@@ -747,6 +864,9 @@ def privacy_keys(items, channels):
             value = number(args[3], line)
             if not 0 <= key_id <= 255:
                 raise ListError(f"line {line}: key ID {args[2]}: 0 to 255")
+            if proto == "DPMR" and key_id != 0:
+                raise ListError(f"line {line}: dPMR's scrambler sends no key "
+                                "ID: use 0")
             if not 1 <= value <= 32767:
                 raise ListError(f"line {line}: scrambler key {args[3]}: 1 to "
                                 "32767")
@@ -983,14 +1103,27 @@ def show(data):
                 extra += f" TX {tx / 1e6:.5f}"
         elif mode in (OPMODES["OPMODE_DMR"], OPMODES["OPMODE_NXDN"],
                       OPMODES["OPMODE_P25"], OPMODES["OPMODE_DSTAR"],
-                      OPMODES["OPMODE_YSF"]):
-            extra = " RX only" if flags & RX_ONLY else " TX"
+                      OPMODES["OPMODE_YSF"], OPMODES["OPMODE_DPMR"]):
+            nxdn96 = mode == OPMODES["OPMODE_NXDN"] and flags & NXDN96
+            rx_only = not flags & NXDN96_TX if nxdn96 else flags & RX_ONLY
+            if mode == OPMODES["OPMODE_DPMR"]:
+                rx_only = not flags & DPMR_TX
+            extra = " RX only" if rx_only else " TX"
             if flags & CONTROL:
                 extra += " control"
             if flags & TRAFFIC:
                 extra += " traffic"
+            if nxdn96:
+                extra += " NXDN96"
             if mode == OPMODES["OPMODE_DMR"] and rxt & 0x1f:
                 extra += f" CC{(rxt & 0x1f) - 1}"
+            if mode == OPMODES["OPMODE_DPMR"] and rxt:
+                extra += f" CC{rxt - 1}"
+            if mode == OPMODES["OPMODE_DPMR"] and not rx_only:
+                if tx != rx:
+                    extra += f" TX {tx / 1e6:.5f}"
+                if tflags or ext:
+                    extra += f" to {dpmr_id_text(tflags | ext << 8)}"
             if mode == OPMODES["OPMODE_DMR"] and rxt >> 5 & 3:
                 extra += " RS" + ("BOTH" if rxt >> 5 & 3 == 3
                                   else str(rxt >> 5 & 3))

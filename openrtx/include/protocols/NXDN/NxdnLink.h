@@ -25,6 +25,15 @@ extern "C" {
  * On a trunked system's control channel, the CAC messages (call
  * assignments, site information) go up as they are, for NxdnTrunk.h.
  *
+ * Both rates (NxdnDemod.h) carry the same frames, except in a call's speech:
+ * at 9600 bit/s with the half rate vocoder (EHR), a frame's four voice
+ * frames are 80 ms of speech in 40 ms, so voice is in the first and third
+ * frame of a superframe only; the second and fourth carry two FACCH1, or
+ * are idle (NXDN TS 1-B 4.1.2.1). With the full rate vocoder (EFR, an
+ * option) every frame has two voice frames of 144 bits, the same coding and
+ * bit order as P25 Phase 1's IMBE frames (the tone and silence frames of
+ * TS 2-B table 6.7-13 and TS 1-A 7.2.2 come out right that way).
+ *
  * Receive only. What it gives is who calls whom, on which RAN, and the
  * voice frames, AMBE+2 laid out as DMR's, which DmrSpeech plays when built
  * with it (CONFIG_DMR_VOICE). Encrypted calls (DES, AES, or the scrambler)
@@ -37,9 +46,11 @@ extern "C" {
 #define NXDN_CIPHER_DES 2
 #define NXDN_CIPHER_AES 3
 
-/** Frames without voice before a call is taken as ended (no TX_REL) */
+/** Frames without voice before a call is taken as ended (no TX_REL): 320 ms
+ *  of NXDN48, NXDN96 waits as long (twice as many) */
 #define NXDN_LINK_CALL_TIMEOUT 4
-/** Frames in a row that decode nothing before a lock is dropped */
+/** Frames in a row that decode nothing before a lock is dropped: 240 ms of
+ *  NXDN48, NXDN96 waits as long once a frame decoded */
 #define NXDN_LINK_BAD_FRAMES 3
 
 struct nxdnCall {
@@ -53,6 +64,7 @@ struct nxdnCall {
     uint8_t keyId;
     bool emergency;
     bool lateEntry; /**< Named from the SACCH superframe, no header */
+    bool fullRate;  /**< NXDN96 with the full rate vocoder (EFR) */
 };
 
 enum nxdnEventType {
@@ -83,6 +95,8 @@ struct nxdnEvent {
                                       other, one bit per byte */
             const uint8_t *soft; /**< Each bit's reliability */
             uint8_t frames;      /**< 2 or 4 */
+            bool fullRate;       /**< Each two of the frames are one of 144
+                                      bits, IMBE as P25 Phase 1 sends it */
             bool encrypted;      /**< The call's cipher is known and set */
             uint8_t cipher;      /**< The call's cipher, NXDN_CIPHER_x */
             uint8_t keyId;       /**< The call's key ID */
@@ -143,6 +157,12 @@ void nxdnLink_reset(struct nxdnLink *l);
  * @param n: number of samples.
  */
 void nxdnLink_process(struct nxdnLink *l, const int16_t *samples, unsigned n);
+
+/**
+ * Set the transmission rate received (NXDN48 after nxdnLink_init()); the
+ * signal is forgotten, as nxdnLink_reset(), if it changes.
+ */
+void nxdnLink_setRate(struct nxdnLink *l, enum nxdnRate rate);
 
 /**
  * Handle one frame: for tests, and called by the demodulator.

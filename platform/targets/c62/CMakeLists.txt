@@ -196,8 +196,8 @@ set(C62_DMR_TX_RAMP_US 1000 CACHE STRING
     "Soft edges: the ramp's length, us (up to the guard)")
 set(C62_DMR_TX_RAMP_STEPS 10 CACHE STRING
     "Soft edges: bias levels in a ramp (up to 10)")
-# C62_NXDN: NXDN48 receive mode ("N" after D under key 5), conventional:
-#   who calls whom and the RAN (openrtx/include/protocols/NXDN/NxdnLink.h),
+# C62_NXDN: NXDN48 and NXDN96 receive mode ("N" after D under key 5),
+#   conventional: who calls whom and the RAN (openrtx/include/protocols/NXDN/NxdnLink.h),
 #   and the speech with C62_DMR_VOICE (the same AMBE+2 decoder). On a
 #   NEXEDGE Type-C control channel it follows the voice calls to their
 #   traffic channels (NxdnTrunk.h). Receive only. Needs C62_DMR.
@@ -255,6 +255,21 @@ option(C62_DV "D-STAR and YSF receive modes" ON)
 #   Needs C62_DV and C62_DMR_TX. On by default, not yet tested on air;
 #   staying within your licence is up to you.
 option(C62_DV_TX "D-STAR and YSF transmit" ON)
+# C62_DPMR: dPMR receive mode (R on the mode key), conventional: dPMR446,
+#   Mode 1 and Mode 2 (openrtx/include/protocols/DPMR/DpmrLink.h). Who calls
+#   whom and the channel code, and the speech with C62_DMR_VOICE (the AMBE+2
+#   vocoder only), also scrambled with a key from the channel list. No Mode 3
+#   trunking, no data. Needs C62_DMR.
+option(C62_DPMR "dPMR receive mode" ON)
+# C62_DPMR_TX: dPMR transmit. PTT in R mode, on a channel that transmits (or
+#   VFO), sends a conventional call (dPMR446, Mode 1; Mode 2 to a repeater
+#   when the transmit frequency is another one): header, superframes, end
+#   frame, to the called ID, from the own ID and on the channel code of
+#   Settings > dPMR or the channel; the speech as DMR's (C62_DMR_VOICE),
+#   else silence, never scrambled. Needs C62_DPMR and C62_DMR_TX. On by
+#   default, not yet tested on air; staying within your licence is up to
+#   you.
+option(C62_DPMR_TX "dPMR transmit" ON)
 set(C62_DMR_TX_SRC 1 CACHE STRING "DMR transmit test: this radio's ID")
 set(C62_DMR_TX_TG 1 CACHE STRING "DMR transmit test: talkgroup called")
 set(C62_REG43_SWEEP_MS 1400 CACHE STRING "REG_43 sweep dwell time, ms")
@@ -425,6 +440,7 @@ target_compile_definitions(app PRIVATE CONFIG_CHEDITS)
 
 # FM fast copy (CONFIG_FAST_COPY in hwconfig.h)
 target_sources(app PRIVATE ${OPENRTX_ROOT}/openrtx/src/core/fast_copy.c)
+target_sources(app PRIVATE ${OPENRTX_ROOT}/openrtx/src/core/tone_scan.c)
 target_sources(app PRIVATE ${OPENRTX_ROOT}/openrtx/src/core/spectrum.c)
 target_sources(app PRIVATE ${OPENRTX_ROOT}/openrtx/src/core/bcast.c)
 target_sources(app PRIVATE ${OPENRTX_ROOT}/openrtx/src/core/replay.c)
@@ -497,6 +513,25 @@ if(C62_DMR)
     endif()
     target_compile_definitions(app PRIVATE CONFIG_DSTAR CONFIG_YSF)
   endif()
+  if(C62_DPMR)
+    target_sources(app PRIVATE
+      ${OPENRTX_ROOT}/openrtx/src/protocols/DPMR/DpmrCoding.c
+      ${OPENRTX_ROOT}/openrtx/src/protocols/DPMR/DpmrLink.c
+      ${OPENRTX_ROOT}/openrtx/src/protocols/DPMR/DpmrVoice.c
+      ${OPENRTX_ROOT}/openrtx/src/protocols/DPMR/DpmrStatus.c
+      ${OPENRTX_ROOT}/openrtx/src/rtx/OpMode_DPMR.cpp)
+    # NXDN's demodulator, with dPMR's sync words
+    if(NOT C62_NXDN)
+      target_sources(app PRIVATE
+        ${OPENRTX_ROOT}/openrtx/src/protocols/NXDN/NxdnDemod.c)
+    endif()
+    # P25's Golay code
+    if(NOT C62_P25 AND NOT C62_DV)
+      target_sources(app PRIVATE
+        ${OPENRTX_ROOT}/openrtx/src/protocols/P25/P25Coding.c)
+    endif()
+    target_compile_definitions(app PRIVATE CONFIG_DPMR)
+  endif()
   if(C62_DMR_TX)
     target_sources(app PRIVATE
       ${OPENRTX_ROOT}/openrtx/src/protocols/DMR/DmrTx.c
@@ -506,6 +541,20 @@ if(C62_DMR)
       target_sources(app PRIVATE
         ${OPENRTX_ROOT}/openrtx/src/protocols/NXDN/NxdnTx.c)
       target_compile_definitions(app PRIVATE CONFIG_NXDN_TX)
+    endif()
+    if(C62_DPMR AND C62_DPMR_TX)
+      target_sources(app PRIVATE
+        ${OPENRTX_ROOT}/openrtx/src/protocols/DPMR/DpmrTx.c)
+      # NXDN48's modulator
+      if(NOT C62_NXDN)
+        target_sources(app PRIVATE
+          ${OPENRTX_ROOT}/openrtx/src/protocols/NXDN/NxdnCoding.c)
+      endif()
+      if(NOT C62_NXDN OR NOT C62_NXDN_TX)
+        target_sources(app PRIVATE
+          ${OPENRTX_ROOT}/openrtx/src/protocols/NXDN/NxdnTx.c)
+      endif()
+      target_compile_definitions(app PRIVATE CONFIG_DPMR_TX)
     endif()
     if(C62_DV AND C62_DV_TX)
       target_sources(app PRIVATE
@@ -687,7 +736,9 @@ target_sources(app PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/c62_keys_gen.cpp)
 
 message(STATUS "C62: wide RX ${C62_WIDE_RX}, DMR ${C62_DMR} "
                "(voice ${C62_DMR_VOICE}, tx ${C62_DMR_TX}), NXDN ${C62_NXDN} "
-               "(tx ${C62_NXDN_TX}), P25 ${C62_P25}, TETRA ${C62_TETRA} "
+               "(tx ${C62_NXDN_TX}), P25 ${C62_P25}, dPMR ${C62_DPMR} "
+               "(tx ${C62_DPMR_TX}), "
+               "TETRA ${C62_TETRA} "
                "(speech ${C62_TETRA_SPEECH}, follow ${C62_TETRA_FOLLOW}, "
                "roam ${C62_TETRA_ROAM}), REG_43 sweep ${C62_REG43_SWEEP}, "
                "baseband dump ${C62_BASEBAND_DUMP} "

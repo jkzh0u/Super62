@@ -162,6 +162,28 @@ void radio_fastCopyTone(uint32_t hz);
  */
 bool radio_fastCopyToneResult(uint16_t *tone);
 
+/**
+ * FM tone scan (core/tone_scan.h): listen on a frequency with the audio, the
+ * tone squelch and the voice scrambler off, and look for its CTCSS tone or
+ * DCS code. radio_fastCopyStop() ends it.
+ *
+ * @param hz: frequency, Hz.
+ */
+void radio_toneScanStart(uint32_t hz);
+
+/** Look again, from scratch, after a reading. */
+void radio_toneScanArm(uint32_t hz);
+
+/**
+ * What the scanner has found since it was last armed.
+ *
+ * @param ctcss: a tone, tenths of Hz, 0 for none.
+ * @param dcs: codeword is one.
+ * @param codeword: a DCS codeword, 23 bits, from any bit on.
+ * @return true if there is either.
+ */
+bool radio_toneScanRead(uint16_t *ctcss, bool *dcs, uint32_t *codeword);
+
 /** Stop the scanners. Reception is set up again with radio_enableRx(). */
 void radio_fastCopyStop();
 

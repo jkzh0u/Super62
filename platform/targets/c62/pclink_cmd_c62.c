@@ -403,7 +403,7 @@ static void txAudio(const char *text)
 static void execute(char *cmd)
 {
     /* The status's mode letters, by OPMODE_ value */
-    static const char modes[] = "?FDMTNP";
+    static const char modes[] = "?FDMTNPSYR";
 
     if ((cmd[0] == 'm') && (cmd[1] == ' ') && (cmd[2] != '\0')
         && (cmd[3] == '\0')) {

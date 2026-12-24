@@ -66,7 +66,8 @@ enum p2Key
     P2_ZONES,       // The zones list, to pick one (memory mode)
     P2_KEEP_FREQ,   // Mode change keeps the VFO frequency: on or off
     P2_CHAN_VFO,    // Channel / VFO mode, in turn (red's short default)
-    P2_TETRA_FINDER, // T mode: the TETRA finder (hunt nearby, all networks)
+    P2_TETRA_FINDER, // The TETRA finder (as Menu > TETRA finder)
+    P2_TONE_SCAN,   // FM: find the tone or code a station sends
     P2_KEYS
 };
 /* enum p2Key is the action list of every programmable key (P1 and P2,
@@ -243,7 +244,8 @@ typedef struct
                                   // line in memory mode too (0: VFO only)
     uint8_t  tetraHuntOff;        // T mode: 1: no hunt for a cell by itself
                                   // when none is found (0: hunts)
-    uint8_t  tetraHuntSpan;       // T mode hunt: 0 +-5 MHz, 1 +-2, 2 +-10
+    uint8_t  tetraHuntSpan;       // T mode hunt nearby: 0 +-5 MHz, 1 +-2,
+                                  // 2 +-10; a typed range: tetraHuntLo
     uint8_t  tetraCellHide;       // T mode cell line, HIDE bits (0: all
                                   // shown): bit0 country, bit1 network,
                                   // bit2 location area; bit3: the network
@@ -253,6 +255,19 @@ typedef struct
                                   // 0 off, 1 to FM_SCRAMBLER_CODES a code
     uint8_t  fmVsc;               // Voice squelch: 1 the audio is heard only
                                   // while it sounds like speech
+    /* TETRA finder > Scan range, zero (not set) as before they were added:
+     * tetraHunt_range() says what is hunted then */
+    uint32_t tetraHuntLo;         // From, Hz
+    uint32_t tetraHuntHi;         // To, Hz
+    uint8_t  nxdnRate;            // NXDN in VFO mode: 0 NXDN48, 1 NXDN96. A
+                                  // memory channel has its own (state.nxdn96)
+    uint8_t  dpmrCode;            // dPMR channel code received: 0 any, else
+                                  // the code + 1 (1 to 64)
+    /* dPMR transmit (protocols/DPMR/DpmrTx.h), zero when added */
+    uint8_t  dpmrTxCode;          // Channel code sent + 1; 0: the one the
+                                  // standard gives the frequency
+    uint32_t dpmrTxTo;            // ID called, 24 bits; 0: talkgroup 000000*
+    uint32_t dpmrTxId;            // This radio's ID, 24 bits; 0: 0000001
 }
 __attribute__((packed)) settings_t;
 

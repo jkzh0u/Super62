@@ -27,6 +27,9 @@
 #if defined(CONFIG_DSTAR) || defined(CONFIG_YSF)
 #include "rtx/OpMode_DV.hpp"
 #endif
+#ifdef CONFIG_DPMR
+#include "rtx/OpMode_DPMR.hpp"
+#endif
 
 static pthread_mutex_t   *cfgMutex;     // Mutex for incoming config messages
 static const rtxStatus_t *newCnf;       // Pointer for incoming config messages
@@ -57,6 +60,9 @@ static OpMode_DV dstarMode(OPMODE_DSTAR); // D-STAR receive mode handler
 #endif
 #ifdef CONFIG_YSF
 static OpMode_DV ysfMode(OPMODE_YSF);   // YSF receive mode handler
+#endif
+#ifdef CONFIG_DPMR
+static OpMode_DPMR dpmrMode;            // dPMR receive mode handler
 #endif
 
 
@@ -228,6 +234,9 @@ void rtx_task()
                 #endif
                 #ifdef CONFIG_YSF
                 case OPMODE_YSF:   currMode = &ysfMode;   break;
+                #endif
+                #ifdef CONFIG_DPMR
+                case OPMODE_DPMR:  currMode = &dpmrMode;  break;
                 #endif
                 default:   currMode = &noMode;
             }

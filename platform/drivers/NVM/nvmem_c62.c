@@ -260,6 +260,9 @@ static bool memchMode(uint8_t mode)
 #ifdef CONFIG_YSF
         case OPMODE_YSF:
 #endif
+#ifdef CONFIG_DPMR
+        case OPMODE_DPMR:
+#endif
             return true;
         default:
             return false;
@@ -269,7 +272,8 @@ static bool memchMode(uint8_t mode)
 /** The modes whose slots keep codes (struct memchCodes) */
 static bool memchHasCodes(uint8_t mode)
 {
-    return mode == OPMODE_DMR || mode == OPMODE_NXDN || mode == OPMODE_M17;
+    return mode == OPMODE_DMR || mode == OPMODE_NXDN || mode == OPMODE_M17
+        || mode == OPMODE_DPMR;
 }
 
 static uint8_t memchSlotMode(const struct memchRecord *r)
@@ -287,6 +291,10 @@ bool memch_read(uint16_t slot, channel_t *ch)
     memset(ch, 0, sizeof(*ch));
     ch->mode = memchSlotMode(r);
     ch->rx_only = (r->mode & MEMCH_M_RX_ONLY) ? 1 : 0;
+    if (ch->mode == OPMODE_NXDN)
+        ch->rx_only = memch_nxdnRxOnly(r->rxTone, r->txTone, ch->rx_only);
+    if (ch->mode == OPMODE_DPMR)
+        ch->rx_only = memch_dpmrRxOnly(r->txTone);
     ch->bandwidth = (r->flags & MEMCH_F_WIDE) ? BW_25 : BW_12_5;
     ch->rx_frequency = r->rx;
     ch->tx_frequency = r->tx;
@@ -315,6 +323,10 @@ bool memch_codes(uint16_t slot, struct memchCodes *codes)
     if (memchHasCodes(memchSlotMode(r))) {
         codes->rx = r->rxTone;
         codes->tx = r->txTone;
+        if (memchSlotMode(r) == OPMODE_NXDN)
+            codes->tx &= (uint8_t)~MEMCH_NXDN96_TX;
+        if (memchSlotMode(r) == OPMODE_DPMR)
+            codes->tx &= (uint8_t)~MEMCH_DPMR_TX;
         codes->txTg = (uint32_t)r->tg[0] | ((uint32_t)r->tg[1] << 8)
                     | ((uint32_t)r->tg[2] << 16);
     }
@@ -353,6 +365,13 @@ int memch_write(uint16_t slot, const channel_t *ch,
         }
         r.rxTone = codes->rx;
         r.txTone = codes->tx;
+        if (ch->mode == OPMODE_NXDN
+            && memch_storeNxdn96(r.rxTone, &r.txTone, ch->rx_only))
+            r.mode |= MEMCH_M_RX_ONLY;
+        if (ch->mode == OPMODE_DPMR) {
+            r.txTone = memch_storeDpmr(r.txTone, ch->rx_only);
+            r.mode |= MEMCH_M_RX_ONLY;
+        }
         r.tg[0] = (uint8_t)codes->txTg;
         r.tg[1] = (uint8_t)(codes->txTg >> 8);
         r.tg[2] = (uint8_t)(codes->txTg >> 16);
