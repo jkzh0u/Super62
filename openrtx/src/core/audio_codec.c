@@ -6,6 +6,7 @@
 
 #include "core/audio_stream.h"
 #include "core/audio_codec.h"
+#include "core/codec2_pool.h"
 #include <pthread.h>
 #include "core/threads.h"
 // codec2 system library has a weird include prefix
@@ -237,41 +238,59 @@ static void toneFrame(int16_t *pcm, size_t n)
 }
 #endif
 
-/*
- * Codec2's state at 3200 bit/s takes about 31 kB, 35 kB at the first frame,
- * in blocks of up to 5.4 kB. codec2_create() asserts, halting the radio,
- * when an allocation inside it fails: check there is room first, in pieces
- * of that size (one block of all of it may not be free even when there is
- * room), and run without voice if not.
- */
-#define CODEC2_PROBE_BLOCK (6 * 1024)
-#define CODEC2_PROBE_BLOCKS 6
+/* A saved call playing is stopped by PTT and by a received call, and closes
+ * its Codec2 within a few frames: wait for it this long, ms */
+#define CODEC2_WAIT_MS 200
 
-static struct CODEC2 *createCodec(void)
+/* What the last encoder or decoder did, for the log (codec_getReport()) */
+static struct codecReport report;
+static volatile bool reportReady;
+
+/** A clock for the time a frame takes, us; 0 where there is none */
+static uint32_t clockUs(void)
 {
-    void *probe[CODEC2_PROBE_BLOCKS];
-    int got = 0;
-    while (got < CODEC2_PROBE_BLOCKS) {
-        probe[got] = malloc(CODEC2_PROBE_BLOCK);
-        if (probe[got] == NULL)
-            break;
-        got++;
-    }
-    for (int i = 0; i < got; i++)
-        free(probe[i]);
-    if (got < CODEC2_PROBE_BLOCKS) {
-        /* newlib's integer-only printf: the full one, with floats, was in
-         * the firmware for this line only (6.7 kB, 2026-12-20) */
-#ifdef __NEWLIB__
-        iprintf("codec2: not enough memory to start (%d kB free)\n",
-                got * CODEC2_PROBE_BLOCK / 1024);
+#ifdef __ZEPHYR__
+    return k_cyc_to_us_floor32(k_cycle_get_32());
 #else
-        printf("codec2: not enough memory to start (%d kB free)\n",
-               got * CODEC2_PROBE_BLOCK / 1024);
+    return 0;
 #endif
-        return NULL;
-    }
-    return codec2_create(CODEC2_MODE_3200);
+}
+
+static struct CODEC2 *createCodec(bool encoding)
+{
+    reportReady = false;
+    memset(&report, 0, sizeof(report));
+    report.encoding = encoding;
+    struct CODEC2 *codec2 = codec2Pool_open(CODEC2_WAIT_MS);
+    report.started = (codec2 != NULL);
+    if (codec2 == NULL)
+        reportReady = true;
+    return codec2;
+}
+
+static void destroyCodec(struct CODEC2 *codec2)
+{
+    codec2Pool_close(codec2);
+    reportReady = true;
+}
+
+/** Count a frame that took from startUs until now */
+static void countFrame(uint32_t startUs)
+{
+    uint32_t us = clockUs() - startUs;
+    report.frames++;
+    report.totalUs += us;
+    if (us > report.worstUs)
+        report.worstUs = us;
+}
+
+bool codec_getReport(struct codecReport *out)
+{
+    if (!reportReady)
+        return false;
+    *out = report;
+    reportReady = false;
+    return true;
 }
 
 /** The encoder or decoder stopped: wake a codec_popFrame() waiting */
@@ -328,7 +347,7 @@ static void *encodeFunc(void *arg)
 #if CONFIG_MIC_OVERSAMPLE > 1
     dsp_firDecimatorInit(&decimator, CONFIG_MIC_OVERSAMPLE);
 #endif
-    codec2 = createCodec();
+    codec2 = createCodec(true);
     if (codec2 == NULL) {
         audioStream_terminate(iStream);
         goto exit;
@@ -373,7 +392,9 @@ static void *encodeFunc(void *arg)
 #ifdef CONFIG_ROGER_BEEP
         toneFrame((int16_t *)audio.data, outIdx);
 #endif
+        uint32_t startUs = clockUs();
         codec2_encode(codec2, ((uint8_t *)&frame), audio.data);
+        countFrame(startUs);
 
         pthread_mutex_lock(&data_mutex);
 
@@ -395,7 +416,7 @@ static void *encodeFunc(void *arg)
     }
 
     audioStream_terminate(iStream);
-    codec2_destroy(codec2);
+    destroyCodec(codec2);
 
 exit:
 #ifndef CONFIG_CODEC2_STACK_SECTION
@@ -432,7 +453,7 @@ static void *decodeFunc(void *arg)
         return NULL;
     }
 
-    codec2 = createCodec();
+    codec2 = createCodec(false);
     if (codec2 == NULL) {
         audioStream_stop(oStream);
         pthread_detach(pthread_self());
@@ -474,7 +495,9 @@ static void *decodeFunc(void *arg)
             break;
 
         if (newData) {
+            uint32_t startUs = clockUs();
             codec2_decode(codec2, audioBuf, ((uint8_t *)&frame));
+            countFrame(startUs);
 #ifdef CONFIG_REPLAY
             // M17 speech kept for the instant replay and the call history
             replay_record(OPMODE_M17, audioBuf, CODEC2_FRAME_SAMPLES);
@@ -499,7 +522,7 @@ static void *decodeFunc(void *arg)
 
     // Stop stream and wait until its effective termination
     audioStream_stop(oStream);
-    codec2_destroy(codec2);
+    destroyCodec(codec2);
 
     // In case thread terminates due to invalid path or stream error, detach it
     // to ensure that its memory gets freed by the OS.
@@ -573,7 +596,7 @@ static bool startThread(const pathId path, void *(*func)(void *))
 
     // Start thread
     int ret = pthread_create(&codecThread, &codecAttr, func, &audioPath);
-    if (ret < 0)
+    if (ret != 0)
         running = false;
 
     return running;

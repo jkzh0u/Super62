@@ -51,7 +51,9 @@ _Static_assert(TF_COUNT_ - 1 <= TETRA_IDS_MAX_FILTERS, "Too many filters");
 #define TF_SAVE 0x80000000ul
 /* Above the 32-bit mask: priority 1 to 15, split off by TETRA_ID() */
 #define TF_PRIORITY(n) ((uint64_t)(n) << 32)
-#define PRIORITY_OF(f) ((uint8_t)((uint64_t)(f) >> 32))
+/* A radio, not a talkgroup: only the channel list editor tells them apart */
+#define TF_ISSI (16ull << 32)
+#define PRIORITY_OF(f) ((uint8_t)(((uint64_t)(f) >> 32) & 15))
 /* Priority of an alarm talkgroup given none */
 #define ALARM_PRIORITY 15
 #define TF_EVERY (0x7ffffffeul)

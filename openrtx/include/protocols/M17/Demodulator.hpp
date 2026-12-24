@@ -192,7 +192,7 @@ private:
     static constexpr std::array < float, 3 > sfDen = {1.0f,           -1.98148851f,     0.98165828f};
 
     DemodState                     demodState;      ///< Demodulator state
-    std::unique_ptr< int16_t[] >   baseband_buffer; ///< Buffer for baseband audio handling.
+    int16_t *   baseband_buffer = nullptr; ///< Buffer for baseband audio handling.
     streamId                       basebandId;      ///< Id of the baseband input stream.
     pathId                         basebandPath;    ///< Id of the baseband input path.
     std::unique_ptr<frame_t >      demodFrame;      ///< Frame being demodulated.

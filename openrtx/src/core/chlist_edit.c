@@ -69,6 +69,15 @@ struct contact {
     const char *name;
 };
 static struct contact contacts[CHE_MAX_CONTACTS] IN_PSRAM;
+/* A TETRA name: its SSI, priority and kind as the image has them (chlist.h) */
+struct tetraName {
+    uint32_t word;
+    const char *name;
+    uint32_t filters;
+};
+#define SSI_MASK 0xffffffu
+#define SSI_ISSI (1u << 28)
+static struct tetraName tetra[CHE_MAX_TETRA] IN_PSRAM;
 /* The writer's offsets of the contacts' names in the extension's strings */
 static uint32_t contactOff[CHE_MAX_CONTACTS] IN_PSRAM;
 static char pool[POOL_SIZE] IN_PSRAM;
@@ -77,14 +86,17 @@ static const char *strP[MAX_STRINGS] IN_PSRAM;
 static uint16_t strOff[MAX_STRINGS] IN_PSRAM;
 static uint16_t strHash[MAX_STRINGS] IN_PSRAM;
 
-static size_t nChans, nKeys, nDmrKeys, nZones, nContacts, poolUsed;
+static size_t nChans, nKeys, nDmrKeys, nZones, nContacts, nTetra, poolUsed;
+/* The TETRA names are in the model, else too many: the list's are written */
+static bool tetraHeld;
 static bool opened, edited;
 
 /* ---- the model ------------------------------------------------------- */
 
 static void clearAll(void)
 {
-    nChans = nKeys = nDmrKeys = nZones = nContacts = poolUsed = 0;
+    nChans = nKeys = nDmrKeys = nZones = nContacts = nTetra = poolUsed = 0;
+    tetraHeld = false;
     opened = false;
     edited = false;
 }
@@ -162,6 +174,18 @@ int che_open(void)
         struct contact *c = &contacts[nContacts];
         if (chlist_nameAt(i, &c->key, &c->name))
             nContacts++;
+    }
+
+    tetraHeld = chlist_idCount() <= CHE_MAX_TETRA;
+    for (size_t i = 0; tetraHeld && i < chlist_idCount(); i++) {
+        struct chlistId d;
+        if (!chlist_id(i, &d))
+            break;
+        tetra[nTetra].word = d.ssi | ((uint32_t)d.priority << 24)
+                           | (d.issi ? SSI_ISSI : 0);
+        tetra[nTetra].name = d.name;
+        tetra[nTetra].filters = d.filters;
+        nTetra++;
     }
 
     opened = true;
@@ -534,8 +558,25 @@ size_t che_contactCount(void)
     return nContacts;
 }
 
+/** The TETRA name of a contact's index, NULL if it is not one */
+static struct tetraName *tetraAt(size_t i)
+{
+    if (i < CHE_TETRA_AT || i - CHE_TETRA_AT >= nTetra)
+        return NULL;
+    return &tetra[i - CHE_TETRA_AT];
+}
+
 bool che_contact(size_t i, uint32_t *key, const char **name)
 {
+    const struct tetraName *t = tetraAt(i);
+
+    if (t != NULL) {
+        if (key != NULL)
+            *key = (t->word & SSI_MASK) | CHE_KEY_TETRA;
+        if (name != NULL)
+            *name = t->name;
+        return true;
+    }
     if (i >= nContacts)
         return false;
     if (key != NULL)
@@ -558,14 +599,112 @@ int che_contactFind(uint32_t key)
     return -1;
 }
 
+int che_contactKind(size_t i)
+{
+    const struct tetraName *t = tetraAt(i);
+
+    if (t != NULL)
+        return (t->word & SSI_ISSI) ? CHE_CT_ISSI : CHE_CT_GSSI;
+    if (i >= nContacts)
+        return -1;
+    if (contacts[i].key & CHLIST_P25_NAME)
+        return CHE_CT_P25;
+    return (contacts[i].key & CHLIST_NXDN_NAME) ? CHE_CT_NXDN : CHE_CT_DMR;
+}
+
+/** Where the contacts that can be of a kind start, and how many they are */
+static size_t kindRange(uint8_t kind, size_t *n)
+{
+    bool isTetra = (kind == CHE_CT_GSSI) || (kind == CHE_CT_ISSI);
+
+    *n = isTetra ? nTetra : nContacts;
+    return isTetra ? CHE_TETRA_AT : 0;
+}
+
+size_t che_contactKindCount(uint8_t kind)
+{
+    size_t n, count = 0;
+    size_t at = kindRange(kind, &n);
+
+    for (size_t i = 0; i < n; i++)
+        if (che_contactKind(at + i) == kind)
+            count++;
+    return count;
+}
+
+int che_contactKindAt(uint8_t kind, size_t pos)
+{
+    size_t n;
+    size_t at = kindRange(kind, &n);
+
+    for (size_t i = 0; i < n; i++)
+        if (che_contactKind(at + i) == kind && pos-- == 0)
+            return (int)(at + i);
+    return -1;
+}
+
+int che_contactKindPos(size_t i)
+{
+    int kind = che_contactKind(i);
+    int pos = 0;
+    size_t n;
+
+    if (kind < 0)
+        return -1;
+    for (size_t k = kindRange((uint8_t)kind, &n); k < i; k++)
+        if (che_contactKind(k) == kind)
+            pos++;
+    return pos;
+}
+
+bool che_tetraHas(uint32_t ssi)
+{
+    for (size_t i = 0; i < nTetra; i++)
+        if ((tetra[i].word & SSI_MASK) == ssi)
+            return true;
+    return false;
+}
+
+int che_tetraInsert(uint32_t ssi, bool issi, const char *name)
+{
+    if (!tetraHeld || nTetra >= CHE_MAX_TETRA)
+        return -1;
+    if (ssi == 0 || ssi > SSI_MASK || che_tetraHas(ssi))
+        return -3;
+    const char *p = keep(name != NULL ? name : "", CHE_CONTACT_NAME_MAX);
+    if (p == NULL)
+        return -2;
+    tetra[nTetra].word = ssi | (issi ? SSI_ISSI : 0);
+    tetra[nTetra].name = p;
+    tetra[nTetra].filters = 0;
+    edited = true;
+    return (int)(CHE_TETRA_AT + nTetra++);
+}
+
+int che_tetraSetIssi(size_t i, bool issi)
+{
+    struct tetraName *t = tetraAt(i);
+
+    if (t == NULL)
+        return -1;
+    t->word = (t->word & ~SSI_ISSI) | (issi ? SSI_ISSI : 0);
+    edited = true;
+    return 0;
+}
+
 int che_contactSetName(size_t i, const char *name)
 {
-    if (i >= nContacts)
+    struct tetraName *t = tetraAt(i);
+
+    if (t == NULL && i >= nContacts)
         return -1;
     const char *p = keep(name, CHE_CONTACT_NAME_MAX);
     if (p == NULL)
         return -2;
-    contacts[i].name = p;
+    if (t != NULL)
+        t->name = p;
+    else
+        contacts[i].name = p;
     edited = true;
     return 0;
 }
@@ -582,6 +721,19 @@ static size_t contactPlace(uint32_t key)
 
 int che_contactSetId(size_t i, uint32_t id)
 {
+    struct tetraName *t = tetraAt(i);
+
+    if (t != NULL) {
+        if (id == 0 || id > SSI_MASK)
+            return -3;
+        if (id != (t->word & SSI_MASK)) {
+            if (che_tetraHas(id))
+                return -3;
+            t->word = (t->word & ~SSI_MASK) | id;
+            edited = true;
+        }
+        return (int)i;
+    }
     if (i >= nContacts)
         return -1;
     if (!che_contactIsDmr(contacts[i].key))
@@ -629,6 +781,14 @@ int che_contactInsert(uint32_t id, const char *name)
 
 int che_contactDelete(size_t i)
 {
+    struct tetraName *t = tetraAt(i);
+
+    if (t != NULL) {
+        memmove(t, t + 1, (size_t)(&tetra[nTetra] - (t + 1)) * sizeof(*t));
+        nTetra--;
+        edited = true;
+        return 0;
+    }
     if (i >= nContacts)
         return -1;
     if (!che_contactIsDmr(contacts[i].key))
@@ -746,7 +906,7 @@ static int32_t strRef(struct gen *g, const char *s)
 static void genImage(struct gen *g)
 {
     uint8_t b[HEADER_SIZE];
-    size_t nf = chlist_filterCount(), ni = chlist_idCount();
+    size_t nf = chlist_filterCount(), ni = tetraHeld ? nTetra : chlist_idCount();
     size_t nl = chlist_laCount(), nr = chlist_rangeCount();
 
     g->nStr = 0;
@@ -792,8 +952,15 @@ static void genImage(struct gen *g)
     }
     for (size_t i = 0; i < ni; i++) {
         struct chlistId d;
-        chlist_id(i, &d);
-        put32(r, d.ssi | ((uint32_t)d.priority << 24));
+        if (tetraHeld) {
+            d.name = tetra[i].name;
+            d.filters = tetra[i].filters;
+            put32(r, tetra[i].word);
+        } else {
+            chlist_id(i, &d);
+            put32(r, d.ssi | ((uint32_t)d.priority << 24)
+                         | (d.issi ? SSI_ISSI : 0));
+        }
         put32(r + 4, (uint32_t)strRef(g, d.name));
         put32(r + 8, d.filters);
         emit(g, r, ID_SIZE);

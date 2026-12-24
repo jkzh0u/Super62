@@ -14,6 +14,7 @@
 #include <openacelp.h>
 #include "codec2.h"
 #include "core/audio_path.h"
+#include "core/codec2_pool.h"
 #include "core/replay.h"
 #include "protocols/DMR/DmrSpeech.h"
 #include "core/audio_stream.h"
@@ -571,6 +572,9 @@ bool tetraCallRec_busy(void)
 }
 
 /** Play one saved call, until its end, a new request or a call heard */
+/* M17: a live call has the one Codec2 there is; wait for its end, ms */
+#define PLAY_CODEC2_WAIT_MS 200
+
 static void playCall(uint32_t seq, uint8_t req)
 {
     struct callStoreInfo ci;
@@ -590,7 +594,7 @@ static void playCall(uint32_t seq, uint8_t req)
              || (mode == OPMODE_P25); /* Phase 2's AMBE+2 */
     struct CODEC2 *c2 = NULL;
     if (mode == OPMODE_M17) {
-        c2 = codec2_create(CODEC2_MODE_3200);
+        c2 = codec2Pool_open(PLAY_CODEC2_WAIT_MS);
         if (c2 == NULL)
             return;
     }
@@ -609,8 +613,7 @@ static void playCall(uint32_t seq, uint8_t req)
     pathId path = audioPath_request(SOURCE_MCU, SINK_SPK, PRIO_PROMPT);
     if (audioPath_getStatus(path) != PATH_OPEN) {
         audioPath_release(path);
-        if (c2 != NULL)
-            codec2_destroy(c2);
+        codec2Pool_close(c2);
         return;
     }
     /* Half the buffer a frame: 240 samples of ACELP, 160 of the others */
@@ -620,8 +623,7 @@ static void playCall(uint32_t seq, uint8_t req)
                                         STREAM_OUTPUT | BUF_CIRC_DOUBLE);
     if (stream < 0) {
         audioPath_release(path);
-        if (c2 != NULL)
-            codec2_destroy(c2);
+        codec2Pool_close(c2);
         return;
     }
 
@@ -697,8 +699,7 @@ static void playCall(uint32_t seq, uint8_t req)
 
     audioStream_stop(stream);
     audioPath_release(path);
-    if (c2 != NULL)
-        codec2_destroy(c2);
+    codec2Pool_close(c2);
     playing = false;
 }
 

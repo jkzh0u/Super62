@@ -502,3 +502,74 @@ TEST_CASE("Channel list editor: contacts with channels, zones and keys",
     REQUIRE(chlist_open(out.data(), out.size()) == 0);
     REQUIRE(chlist_dmrCount() == 2);
 }
+
+TEST_CASE("Channel list editor: TETRA names, talkgroups and radios apart",
+          "[chlist][chedit][contacts]")
+{
+    std::vector<uint8_t> image = load(CHE_TETRA_A_IMAGE);
+    std::vector<uint8_t> expected = load(CHE_TETRA_B_IMAGE);
+    start(image);
+    REQUIRE(written() == image);
+
+    /* The priority is not disturbed by the kind */
+    struct chlistId d;
+    REQUIRE(chlist_id(1, &d));
+    REQUIRE(d.priority == 15);
+    REQUIRE_FALSE(d.issi);
+    REQUIRE(chlist_id(2, &d));
+    REQUIRE(d.priority == 0);
+    REQUIRE(d.issi);
+
+    /* Not among the DMR, NXDN and P25 ones */
+    REQUIRE(che_contactCount() == 1);
+    REQUIRE(che_contactKindCount(CHE_CT_DMR) == 1);
+    REQUIRE(che_contactKindCount(CHE_CT_GSSI) == 4);
+    REQUIRE(che_contactKindCount(CHE_CT_ISSI) == 1);
+    REQUIRE(che_contactKindCount(CHE_CT_NXDN) == 0);
+
+    int radio = che_contactKindAt(CHE_CT_ISSI, 0);
+    uint32_t key;
+    const char *name;
+    REQUIRE(radio == CHE_TETRA_AT + 2);
+    REQUIRE(che_contact((size_t)radio, &key, &name));
+    REQUIRE(key == (CHE_KEY_TETRA | 5398));
+    REQUIRE(std::string(name) == "Dispatch");
+    REQUIRE_FALSE(che_contactIsDmr(key));
+    REQUIRE(che_contactKindAt(CHE_CT_ISSI, 1) < 0);
+    REQUIRE(che_contactKindAt(CHE_CT_GSSI, 2) == CHE_TETRA_AT + 3);
+    REQUIRE(che_contactKindPos(CHE_TETRA_AT + 3) == 2);
+    REQUIRE(che_contactKind(CHE_TETRA_AT + 5) == -1);
+
+    /* Bad and listed SSIs */
+    REQUIRE(che_tetraInsert(0, false, "x") == -3);
+    REQUIRE(che_tetraInsert(0x1000000, false, "x") == -3);
+    REQUIRE(che_tetraInsert(5398, false, "x") == -3);
+    REQUIRE(che_contactSetId(CHE_TETRA_AT + 1, 5398) == -3);
+    REQUIRE(che_contactSetId(CHE_TETRA_AT + 1, 0) == -3);
+    REQUIRE(che_tetraSetIssi(0, true) == -1);
+    REQUIRE_FALSE(che_dirty());
+
+    /* Renamed, another SSI, deleted, made a radio, two added */
+    REQUIRE(che_contactSetName(CHE_TETRA_AT + 1, "Bus One") == 0);
+    REQUIRE(che_contactSetId(CHE_TETRA_AT + 1, 111) == CHE_TETRA_AT + 1);
+    REQUIRE(che_contactDelete(CHE_TETRA_AT + 3) == 0);
+    REQUIRE(che_tetraSetIssi(CHE_TETRA_AT + 3, true) == 0);
+    REQUIRE(che_tetraInsert(1, false, "New group") == CHE_TETRA_AT + 4);
+    REQUIRE(che_tetraInsert(2, true, "New radio") == CHE_TETRA_AT + 5);
+    REQUIRE(che_dirty());
+
+    /* As python builds it, byte for byte: filters and priority kept */
+    REQUIRE(written() == expected);
+
+    che_discard();
+    REQUIRE(che_contactKindCount(CHE_CT_GSSI) == 4);
+
+    /* Full: no more, and the image reads back */
+    int r = 0;
+    for (uint32_t ssi = 100000; r >= 0; ssi++)
+        r = che_tetraInsert(ssi, false, "Filler");
+    REQUIRE(r == -1);
+    std::vector<uint8_t> out = written();
+    REQUIRE(chlist_open(out.data(), out.size()) == 0);
+    REQUIRE(chlist_idCount() == CHE_MAX_TETRA);
+}

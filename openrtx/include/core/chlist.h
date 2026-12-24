@@ -44,8 +44,9 @@ extern "C" {
  *       transmits, whatever bit 0 says), u8 rx
  *       tone, u8 tx tone (bit 7: enabled, bits 6-0: CTCSS index), 3 x u8 0
  *     filter 4 bytes: u32 name (filter 1 onwards; 0 is "All")
- *     identity 12 bytes: u32 SSI (bits 0-23) and priority (bits 24-31),
- *       u32 name, u32 filter mask
+ *     identity 12 bytes: u32 SSI (bits 0-23), priority (bits 24-27) and
+ *       bit 28 for a radio (ISSI, TF_ISSI), else a talkgroup (GSSI), u32
+ *       name, u32 filter mask
  *     location area 8 bytes: u16 LA, u16 0, u32 name
  *     identity range 20 bytes: u32 first SSI (bits 0-23) and priority
  *       (bits 24-31), u32 last SSI, u32 name format, u32 base, u32 filter
@@ -247,6 +248,7 @@ struct chlistId {
     const char *name;
     uint32_t filters;
     uint8_t priority; /**< 0 none, 1 to 15 */
+    bool issi;        /**< a radio, else a talkgroup or not said */
 };
 
 struct chlistLa {

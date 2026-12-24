@@ -453,7 +453,8 @@ bool chlist_id(size_t i, struct chlistId *out)
     const uint8_t *r = img + idsAt + i * ID_SIZE;
     uint32_t ssi = rd32(r);
     out->ssi = ssi & 0xffffff;
-    out->priority = (uint8_t)(ssi >> 24);
+    out->priority = (uint8_t)((ssi >> 24) & 15);
+    out->issi = ((ssi >> 28) & 1) != 0;
     out->name = str(rd32(r + 4));
     out->filters = rd32(r + 8);
     return true;
@@ -478,7 +479,7 @@ bool chlist_range(size_t i, struct chlistRange *out)
     const uint8_t *r = img + rangesAt + i * RANGE_SIZE;
     uint32_t first = rd32(r);
     out->first = first & 0xffffff;
-    out->priority = (uint8_t)(first >> 24);
+    out->priority = (uint8_t)((first >> 24) & 15);
     out->last = rd32(r + 4) & 0xffffff;
     out->format = str(rd32(r + 8));
     out->base = rd32(r + 12);

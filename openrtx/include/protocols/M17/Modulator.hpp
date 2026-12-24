@@ -103,7 +103,7 @@ private:
     static constexpr float  RRC_OFFSET        = 0.0f;
 
     std::array< int8_t, FRAME_SYMBOLS > symbols;
-    std::unique_ptr< int16_t[] > baseband_buffer;  ///< Buffer for baseband audio handling.
+    int16_t * baseband_buffer = nullptr;  ///< Buffer for baseband audio handling.
     stream_sample_t              *idleBuffer;      ///< Half baseband buffer, free for processing.
     streamId                     outStream;        ///< Baseband output stream ID.
     pathId                       outPath;          ///< Baseband output path ID.

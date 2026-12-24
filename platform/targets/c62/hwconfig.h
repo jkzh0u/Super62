@@ -103,12 +103,16 @@ extern "C" {
 #define CONFIG_TETRA_SPEECH_SECTION ".psram_section"
 
 /*
- * The UI thread's stack and the calls list in PSRAM: the heap in RAM (about
- * 77 kB) is what Codec2 allocates from when M17 starts, and it ran out
+ * The UI thread's stack and the calls list in PSRAM: the heap in RAM is
+ * small
  */
 #define CONFIG_UI_STACK_SECTION ".psram_section"
 #define CONFIG_UI_CALLS_SECTION ".psram_section"
 #define CONFIG_CODEC2_STACK_SECTION ".psram_section"
+/* Codec2's state (core/codec2_pool.h) and M17's baseband buffers too: of the
+ * heap only about 19 kB is left, and they want 35 and 10 kB */
+#define CONFIG_CODEC2_POOL_SECTION ".psram_section"
+#define CONFIG_M17_SECTION ".psram_section"
 #define CONFIG_DMR_SECTION ".psram_section"
 /* The screen's drawing calls for the PC link (graphics.c), in PSRAM */
 #define CONFIG_GFX_DISPLAY_LIST

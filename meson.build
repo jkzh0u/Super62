@@ -49,6 +49,7 @@ openrtx_src = ['openrtx/src/core/state.c',
                'openrtx/src/core/datetime.c',
                'openrtx/src/core/openrtx.c',
                'openrtx/src/core/audio_codec.c',
+               'openrtx/src/core/codec2_pool.c',
                'openrtx/src/core/audio_stream.c',
                'openrtx/src/core/audio_path.cpp',
                'openrtx/src/core/data_conversion.c',
@@ -585,6 +586,15 @@ aes_test = executable('aes_test',
                                  'tests/unit/aes.cpp'],
                       kwargs  : unit_test_opts)
 
+codec2_pool_test = executable('codec2_pool_test',
+                              sources : ['platform/mcu/x86_64/drivers/delays.c',
+                                         'tests/unit/codec2_pool.cpp'],
+                              kwargs  : unit_test_opts)
+
+pa_curve_test = executable('pa_curve_test',
+                          sources : ['tests/unit/pa_curve.cpp'],
+                          kwargs  : unit_test_opts)
+
 vsc_test = executable('vsc_test',
                       sources : ['openrtx/src/core/vsc.c',
                                  'tests/unit/vsc.cpp'],
@@ -675,7 +685,9 @@ foreach nm, src : {'example'   : 'scripts/c62/channels/example.h',
                    'cps'       : cps_builtin_list,
                    'ids'       : tetra_ids_list,
                    'contacts_a': 'tests/unit/chlist_edit_contacts_a.h',
-                   'contacts_b': 'tests/unit/chlist_edit_contacts_b.h'}
+                   'contacts_b': 'tests/unit/chlist_edit_contacts_b.h',
+                   'tetra_a'   : 'tests/unit/chlist_edit_tetra_a.h',
+                   'tetra_b'   : 'tests/unit/chlist_edit_tetra_b.h'}
     che_images += {nm : custom_target('che_image_' + nm,
                                       input   : src,
                                       output  : 'che_' + nm + '.bin',
@@ -693,6 +705,8 @@ chlist_edit_test = executable('chlist_edit_test',
                                       '-DCHE_GMRS_IMAGE="' + che_images['gmrs'].full_path() + '"',
                                       '-DCHE_CPS_IMAGE="' + che_images['cps'].full_path() + '"',
                                       '-DCHE_IDS_IMAGE="' + che_images['ids'].full_path() + '"',
+                                      '-DCHE_TETRA_A_IMAGE="' + che_images['tetra_a'].full_path() + '"',
+                                      '-DCHE_TETRA_B_IMAGE="' + che_images['tetra_b'].full_path() + '"',
                                       '-DCHE_CONTACTS_A_IMAGE="' + che_images['contacts_a'].full_path() + '"',
                                       '-DCHE_CONTACTS_B_IMAGE="' + che_images['contacts_b'].full_path() + '"',
                                       '-DCHE_KEYS_IMAGE="' + chlist_keys_image.full_path() + '"']})
@@ -912,10 +926,13 @@ test('Channel List dPMR Test', chlist_dpmr_test, depends : chlist_dpmr_image)
 test('Channel List Editor Test', chlist_edit_test,
      depends : [che_images['example'], che_images['ttc'], che_images['gmrs'],
                 che_images['cps'], che_images['ids'], che_images['contacts_a'],
-                che_images['contacts_b'], chlist_keys_image])
+                che_images['contacts_b'], che_images['tetra_a'],
+                che_images['tetra_b'], chlist_keys_image])
 test('AES Test', aes_test)
 test('Crypt TX Test', crypt_tx_test)
 test('Voice Squelch Test', vsc_test)
+test('Codec2 Pool Test', codec2_pool_test)
+test('C62 PA Curve Test', pa_curve_test)
 test('M17 Baseband Replay Test', m17_replay_test, timeout : 120) # ~40 s in CI with coverage
 
 # TETRA receive chain on a synthetic cell: libtetra's signal generator,

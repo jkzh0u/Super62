@@ -7,6 +7,7 @@
 #include <new>
 #include <cstddef>
 #include <cstring>
+#include "hwconfig.h"
 #include "protocols/M17/Modulator.hpp"
 #include "protocols/M17/Utils.hpp"
 #include "protocols/M17/DSP.hpp"
@@ -35,8 +36,17 @@ void Modulator::init()
      * audio.
      */
 
-    baseband_buffer = std::make_unique< int16_t[] >(2 * FRAME_SAMPLES);
-    idleBuffer      = baseband_buffer.get();
+    #ifdef CONFIG_M17_SECTION
+    // One modulator in the firmware: a fixed buffer, the heap has no room
+    static int16_t samples[2 * FRAME_SAMPLES]
+        __attribute__((section(CONFIG_M17_SECTION), aligned(8)));
+    memset(samples, 0, sizeof(samples));
+    baseband_buffer = samples;
+    #else
+    delete[] baseband_buffer;
+    baseband_buffer = new int16_t[2 * FRAME_SAMPLES]();
+    #endif
+    idleBuffer      = baseband_buffer;
     txRunning       = false;
     #if defined(PLATFORM_MD3x0) || defined(PLATFORM_MDUV3x0)
     pwmComp.reset();
@@ -56,7 +66,10 @@ void Modulator::terminate()
     audioPath_release(outPath);
 
     // Deallocate memory.
-    baseband_buffer.reset();
+    #ifndef CONFIG_M17_SECTION
+    delete[] baseband_buffer;
+    #endif
+    baseband_buffer = nullptr;
 }
 
 bool Modulator::start()
@@ -69,7 +82,7 @@ bool Modulator::start()
     if(outPath < 0)
         return false;
 
-    outStream = audioStream_start(outPath, baseband_buffer.get(),
+    outStream = audioStream_start(outPath, baseband_buffer,
                                   2*FRAME_SAMPLES, TX_SAMPLE_RATE,
                                   STREAM_OUTPUT | BUF_CIRC_DOUBLE);
 
@@ -123,7 +136,7 @@ void Modulator::stop()
 
     audioStream_stop(outStream);
     txRunning  = false;
-    idleBuffer = baseband_buffer.get();
+    idleBuffer = baseband_buffer;
     audioPath_release(outPath);
 
     #if defined(PLATFORM_MD3x0) || defined(PLATFORM_MDUV3x0)

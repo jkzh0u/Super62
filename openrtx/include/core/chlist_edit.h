@@ -20,10 +20,9 @@ extern "C" {
  * Front panel programming (CONFIG_CHLIST_EDIT): the channel list edited on
  * the radio. The editor takes the list in use (core/chlist.h) into a model
  * of its own: the channels, their zones and privacy keys, and the contacts
- * (the DMR, NXDN and P25 names). What it does not edit (the TETRA names,
- * filters and location areas, the NXDN and P25 talkgroup filters) is carried
- * over from the list in use. Saving
- * writes a whole new image, in the format chlist.h describes and
+ * (the DMR, NXDN and P25 names, and the TETRA ones). What it does not edit
+ * (the TETRA filters, ranges and location areas, the NXDN and P25 talkgroup
+ * filters) is carried over from the list in use. Saving writes a whole new image, in the format chlist.h describes and
  * scripts/chlist.py writes (the same bytes for the same list), which the
  * platform keeps apart from the flashed one (platform/drivers/NVM/
  * chlist_store_c62.h) and opens instead at the next start.
@@ -42,6 +41,12 @@ extern "C" {
 #define CHE_MAX_ZONES 64
 /** Contacts held (DMR, NXDN and P25 names together) */
 #define CHE_MAX_CONTACTS 1024
+/** TETRA names held. A list with more keeps them as they are */
+#define CHE_MAX_TETRA 768
+/** Contacts from this index on are TETRA ones, in list order */
+#define CHE_TETRA_AT 0x4000
+/** The key of a TETRA contact is its SSI with these bits */
+#define CHE_KEY_TETRA 0x03000000
 /** Longest contact name typed */
 #define CHE_CONTACT_NAME_MAX 31
 /** A DMR contact's ID is 1 to this; NXDN and P25 ones have type bits above */
@@ -185,9 +190,49 @@ void che_clearKey(size_t channel, uint8_t proto);
  * above it, as chlist.h). DMR contacts can be added, renamed, given another
  * ID and deleted; NXDN and P25 ones can only be renamed, as their talkgroup
  * filters are kept by key and carried over unchanged.
+ *
+ * TETRA names (TETRA_ID), talkgroups (GSSI) and radios (ISSI, TF_ISSI), are
+ * contacts too, indexed from CHE_TETRA_AT in the order of the list. They can
+ * be added, renamed, given another SSI, changed from one kind to the other
+ * and deleted; their filters, alarm and priority stay.
  */
 
-/** @return the number of contacts. */
+enum cheContactKind {
+    CHE_CT_DMR = 0,
+    CHE_CT_GSSI,
+    CHE_CT_ISSI,
+    CHE_CT_NXDN,
+    CHE_CT_P25,
+    CHE_CT_NUM
+};
+
+/** @return the kind of a contact, or -1 if there is none at the index. */
+int che_contactKind(size_t i);
+
+/** @return the number of contacts of a kind. */
+size_t che_contactKindCount(uint8_t kind);
+
+/** @return the index of the pos-th contact of a kind, or -1. */
+int che_contactKindAt(uint8_t kind, size_t pos);
+
+/** @return the place of a contact among those of its kind, or -1. */
+int che_contactKindPos(size_t i);
+
+/**
+ * Add a TETRA contact at the end, in no filter.
+ *
+ * @return its index, or a negative number (-1 the editor is full, -2 no room
+ * for names, -3 the SSI is not 1 to 0xffffff or is already listed).
+ */
+int che_tetraInsert(uint32_t ssi, bool issi, const char *name);
+
+/** @return true if a TETRA contact has this SSI. */
+bool che_tetraHas(uint32_t ssi);
+
+/** Make a TETRA contact a radio (ISSI) or a talkgroup (GSSI). */
+int che_tetraSetIssi(size_t i, bool issi);
+
+/** @return the number of contacts, the TETRA ones not counted. */
 size_t che_contactCount(void);
 
 /**
@@ -215,10 +260,11 @@ int che_contactFind(uint32_t key);
 int che_contactSetName(size_t i, const char *name);
 
 /**
- * Give a DMR contact another ID; it moves to its place in key order.
+ * Give a DMR contact another ID (it moves to its place in key order), or a
+ * TETRA one another SSI.
  *
- * @return its new index, or a negative number (-1 no such contact, -2 not a
- * DMR one, -3 the ID is not 1 to CHE_DMR_ID_MAX or is another contact's).
+ * @return its new index, or a negative number (-1 no such contact, -2 an
+ * NXDN or P25 one, -3 the ID is not 1 to CHE_DMR_ID_MAX or is another contact's).
  */
 int che_contactSetId(size_t i, uint32_t id);
 
@@ -231,9 +277,10 @@ int che_contactSetId(size_t i, uint32_t id);
 int che_contactInsert(uint32_t id, const char *name);
 
 /**
- * Delete a DMR contact.
+ * Delete a DMR or TETRA contact.
  *
- * @return 0, or a negative number (-1 no such contact, -2 not a DMR one).
+ * @return 0, or a negative number (-1 no such contact, -2 an NXDN or P25
+ * one).
  */
 int che_contactDelete(size_t i);
 

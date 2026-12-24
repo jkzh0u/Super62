@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+#include "hwconfig.h"
 #include "protocols/M17/Demodulator.hpp"
 #include "protocols/M17/DSP.hpp"
 #include "protocols/M17/Utils.hpp"
@@ -151,7 +152,16 @@ void Demodulator::init()
      * placement new.
      */
 
-    baseband_buffer = std::make_unique< int16_t[] >(2 * SAMPLE_BUF_SIZE);
+    #ifdef CONFIG_M17_SECTION
+    // One demodulator in the firmware: a fixed buffer, the heap has no room
+    static int16_t samples[2 * SAMPLE_BUF_SIZE]
+        __attribute__((section(CONFIG_M17_SECTION), aligned(8)));
+    memset(samples, 0, sizeof(samples));
+    baseband_buffer = samples;
+    #else
+    delete[] baseband_buffer;
+    baseband_buffer = new int16_t[2 * SAMPLE_BUF_SIZE]();
+    #endif
     demodFrame      = std::make_unique< frame_t >();
     readyFrame      = std::make_unique< frame_t >();
 
@@ -173,7 +183,10 @@ void Demodulator::terminate()
     stopBasebandSampling();
 
     // Delete the buffers and deallocate memory.
-    baseband_buffer.reset();
+    #ifndef CONFIG_M17_SECTION
+    delete[] baseband_buffer;
+    #endif
+    baseband_buffer = nullptr;
     demodFrame.reset();
     readyFrame.reset();
 
@@ -185,7 +198,7 @@ void Demodulator::terminate()
 void Demodulator::startBasebandSampling()
 {
     basebandPath = audioPath_request(SOURCE_RTX, SINK_MCU, PRIO_RX);
-    basebandId = audioStream_start(basebandPath, baseband_buffer.get(),
+    basebandId = audioStream_start(basebandPath, baseband_buffer,
                                    2 * SAMPLE_BUF_SIZE, RX_SAMPLE_RATE,
                                    STREAM_INPUT | BUF_CIRC_DOUBLE);
 

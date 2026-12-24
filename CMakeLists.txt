@@ -118,6 +118,7 @@ target_sources(app
     openrtx/src/core/datetime.c
     openrtx/src/core/openrtx.c
     openrtx/src/core/audio_codec.c
+    openrtx/src/core/codec2_pool.c
     openrtx/src/core/audio_stream.c
     openrtx/src/core/audio_path.cpp
     openrtx/src/core/data_conversion.c
@@ -168,3 +169,11 @@ target_sources(app
     lib/minmea/minmea.c
     lib/QRCode/qrcode.c
 )
+
+# Codec2 allocates from a pool of its own (core/codec2_pool.h)
+if (${BOARD} STREQUAL "c62")
+    get_target_property(APP_SOURCES app SOURCES)
+    list(FILTER APP_SOURCES INCLUDE REGEX "subprojects/codec2/src/")
+    set_source_files_properties(${APP_SOURCES} PROPERTIES COMPILE_OPTIONS
+        "-include;${CMAKE_CURRENT_LIST_DIR}/openrtx/include/core/codec2_pool_alloc.h")
+endif()

@@ -16,7 +16,7 @@ openrtx/include/protocols/TETRA/TetraIds.h:
     TETRA_FILTER(ID, "Name")
     TETRA_ID(ssi, "Name", TF(ID) | TF(OTHER))      # or 0, TF_EVERY; also
                                                    # | TF_ALARM, TF_SAVE,
-                                                   # TF_PRIORITY(n)
+                                                   # TF_PRIORITY(n), TF_ISSI
     TETRA_LA(la, "Name")
     TETRA_ID_RANGE(first, last, "Run %u", base, TF(ID))
     DMR_ID(id, "Name")                             # a DMR contact
@@ -71,6 +71,8 @@ tones. FM_CHANNEL is an FM channel with all its settings: tx_hz the
 transmit frequency (0: receive only), width_hz 12500 or 25000, and the
 tones: CTCSS in tenths of Hz (885 for 88.5 Hz), a DCS code as D023N
 (normal) or D023I (inverted), or 0 for none.
+TF_ISSI marks a TETRA_ID that is a radio (ISSI), not a talkgroup (GSSI):
+the radio's contacts list the two apart.
 TF_PRIORITY(n), n from 1 (lowest) to 15, gives a
 talkgroup's calls priority over others; alarm talkgroups have 15 unless
 given another. DMR_ID names a DMR radio ID or talkgroup: the DMR screens
@@ -187,6 +189,7 @@ DPMR_TX = 0x10
 TF_ALARM = 1
 TF_SAVE = 0x80000000  # Calls saved with Save calls set to Marked
 MAX_PRIORITY = 15
+TF_ISSI = 16 << 32  # A radio, not a talkgroup: bit 28 of the SSI word
 SSI_MASK = 0xFFFFFF  # SSIs are 24-bit: priority in bits 24-31
 TF_EVERY = 0x7FFFFFFE
 MACROS = ("CPS_CHANNEL", "FM_CHANNEL", "TETRA_FILTER", "TETRA_ID",
@@ -343,7 +346,8 @@ def string(arg, line):
 
 def number(arg, line, filters=None):
     """An integer expression: numbers, OPMODE_x, TF(x), TF_EVERY,
-    TF_ALARM, TF_SAVE, TF_PRIORITY(n), with | + - * << and parentheses.
+    TF_ALARM, TF_SAVE, TF_ISSI, TF_PRIORITY(n), with | + - * << and
+    parentheses.
     TF_PRIORITY(n) gives n << 32, above the 32-bit filter mask."""
     def tf(m):
         if filters is None or m.group(1) not in filters:
@@ -363,7 +367,7 @@ def number(arg, line, filters=None):
                         f"TF_PRIORITY(1) to TF_PRIORITY({MAX_PRIORITY})")
     expr = re.sub(r"\bTF\s*\(\s*([A-Za-z_]\w*)\s*\)", tf, expr)
     names = dict(OPMODES, TF_EVERY=TF_EVERY, TF_ALARM=TF_ALARM,
-                 TF_SAVE=TF_SAVE)
+                 TF_SAVE=TF_SAVE, TF_ISSI=TF_ISSI)
     expr = re.sub(r"\b(\d+|0[xX][0-9a-fA-F]+)[uUlL]*\b", r"\1", expr)
     try:
         tree = ast.parse(expr, mode="eval")
@@ -1151,7 +1155,8 @@ def show(data):
                  if m >> b & 1]
         return ", ".join(names + (["alarm"] if m & 1 else [])
                          + (["save"] if m & TF_SAVE else [])
-                         + ([f"priority {prio}"] if prio else []))
+                         + (["radio"] if prio & 16 else [])
+                         + ([f"priority {prio & 15}"] if prio & 15 else []))
 
     for _ in range(ni):
         ident, name, mask = struct.unpack_from("<III", data, at)

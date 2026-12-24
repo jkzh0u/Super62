@@ -16,6 +16,7 @@
 #include <string>
 
 #include "drivers/baseband/BK4819.h"
+#include "drivers/baseband/pa_curve_c62.h"
 #include "core/tx_band.h"
 #ifdef CONFIG_BCAST_FM
 #include "drivers/I2C/i2c_bitbang.h"
@@ -28,37 +29,15 @@
 #include <zephyr/drivers/pwm.h>
 #include <zephyr/kernel.h>
 
-/** The integer square root: the largest r with r * r <= n */
-static uint32_t isqrt32(uint32_t n)
-{
-    uint32_t r = 0;
-    for (uint32_t bit = 1U << 30; bit != 0; bit >>= 2) {
-        if (n >= r + bit) {
-            n -= r + bit;
-            r = (r >> 1) + bit;
-        } else {
-            r >>= 1;
-        }
-    }
-    return r;
-}
-
 /**
- * Set TX power using PWM on pin A03
- * PWM Period: 1000us (1kHz), adjustable duty cycle for power level
+ * Set the TX power with the APC voltage, a 1 kHz PWM on pin A03
  *
- * @param power_percent: 0-100 (0 = min power, 100 = max power)
+ * @param permille: duty cycle, 0 to 1000 (pa_curve_c62.h)
  */
-static void set_tx_power(uint8_t power_percent)
+static void set_tx_power(uint32_t permille)
 {
-    //TODO: Check if this works... May need to adjust mapping of
-    // power_percent to duty cycle based on actual power output
-    // vs duty cycle curve of the PA, and also consider frequency
-    // dependence of PA efficiency
-
-    // Calculate duty cycle (1000us period = 1kHz)
     uint32_t period_us = 1000; // 1kHz PWM frequency
-    uint32_t pulse_us = (period_us * power_percent) / 100;
+    uint32_t pulse_us = permille;
 
     int ret = pwm_set_dt(&pwm_rf_apc, PWM_USEC(period_us), PWM_USEC(pulse_us));
 
@@ -514,17 +493,9 @@ void radio_enableTx()
 
     gpioDev_set(&c62_bk4819_gpio, GPIO_ALC_TX_LED);
 
-    // Depending on the power level set the PWM duty cycle of the APC voltage.
-    // The PA's output power goes with the square of that voltage, so the duty
-    // cycle goes with the square root of the power asked for; the old mapping
-    // squared the power ratio instead (1 W gave 4%, a few mW on air). Full
-    // power keeps the 60% duty cycle it always had, lower levels are scaled
-    // from it, so none can exceed what 5 W gave before. Not measured on air:
-    // frequency and battery voltage are not taken into account.
-    uint32_t asked = std::min<uint32_t>(config->txPower, 5000U);
-    uint32_t full_percent = isqrt32(2U * asked);
-    uint8_t power_percent = (uint8_t)(full_percent * 60 / 100);
-    set_tx_power(power_percent);
+    // Each band's amplifier has its own curve, 5 W at most
+    set_tx_power(paCurve_permille(config->txFrequency < 174000000,
+                                  config->txPower));
 
 #ifdef CONFIG_FM_SCRAMBLER
     applyScrambler(true);

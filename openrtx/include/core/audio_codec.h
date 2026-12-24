@@ -92,6 +92,23 @@ int codec_popFrame(uint8_t *frame, const bool blocking);
  */
 int codec_pushFrame(const uint8_t *frame, const bool blocking);
 
+/** What an encoder or decoder did, from its start to its stop */
+struct codecReport {
+    bool encoding;    /**< Else decoding */
+    bool started;     /**< false: no memory for Codec2, no speech */
+    uint32_t frames;  /**< Of 20 ms */
+    uint32_t totalUs; /**< Time in Codec2, all the frames */
+    uint32_t worstUs; /**< The slowest frame */
+};
+
+/**
+ * Get the report of the last encoder or decoder, once, after it stopped.
+ *
+ * @param out: the report.
+ * @return false if there is none, or it was taken already.
+ */
+bool codec_getReport(struct codecReport *out);
+
 #ifdef CONFIG_ROGER_BEEP
 /**
  * Encode these tones in place of the microphone, one 20 ms frame each (a

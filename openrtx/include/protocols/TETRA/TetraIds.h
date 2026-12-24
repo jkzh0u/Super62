@@ -39,7 +39,8 @@ extern "C" {
  * radio stays on the main carrier for a while after them (TetraFollow.h).
  * Alarm talkgroups have priority 15 unless given another. Adding TF_SAVE
  * marks a talkgroup whose calls are saved with Settings > TETRA > Save
- * calls set to Marked (TetraCallRec.h).
+ * calls set to Marked (TetraCallRec.h). Adding TF_ISSI says that the SSI is
+ * a radio's (ISSI), not a talkgroup's (GSSI), for the list of contacts.
  *
  *     TETRA_LA(39, "Line 5 east")
  *

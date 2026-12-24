@@ -24,6 +24,9 @@ static char taggedSrc[10];
 #include "core/state.h"
 #include "core/utils.h"
 #include "rtx/rtx.h"
+#ifdef CONFIG_TETRA_LOG
+#include "protocols/TETRA/TetraLog.h"
+#endif
 #ifdef CONFIG_VOX
 #include "core/vox.h"
 #endif
@@ -64,6 +67,28 @@ static bool txByPtt;
 static bool txFinishing;
 static unsigned txTail; /* Frames still to send once the tones are encoded */
 static unsigned txFinishFrames; /* Stream frames left before giving up */
+
+/** A log line for each encoder or decoder that stopped (the receive log is
+ * the TETRA one, written by the rtx thread only) */
+static void m17LogCodec(void)
+{
+#ifdef CONFIG_TETRA_LOG
+    struct codecReport r;
+    if(!codec_getReport(&r))
+        return;
+    const char *what = r.encoding ? "tx" : "rx";
+    if(!r.started)
+    {
+        tetraLog_printf(getTick(), "m17 %s speech: Codec2 not started", what);
+        return;
+    }
+    uint32_t mean = (r.frames > 0) ? r.totalUs / r.frames : 0;
+    tetraLog_printf(getTick(),
+                    "m17 %s speech: %u frames, %u us each, slowest %u us",
+                    what, (unsigned)r.frames, (unsigned)mean,
+                    (unsigned)r.worstUs);
+#endif
+}
 
 /** @return true while PTT or VOX keys the transmitter */
 static bool m17Keyed(const rtxStatus_t *status, bool busy, bool transmitting)
@@ -158,6 +183,7 @@ void OpMode_M17::disable()
 void OpMode_M17::update(rtxStatus_t *const status, const bool newCfg)
 {
     (void) newCfg;
+    m17LogCodec();
     #if defined(PLATFORM_MD3x0) || defined(PLATFORM_MDUV3x0)
     //
     // Invert TX phase for all MDx models.
