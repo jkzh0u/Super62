@@ -51,6 +51,9 @@
 #define CONFIG_MIC_GAIN 1
 #endif
 
+/* Settings > Transmit > Mic gain, 1/256 */
+static volatile int32_t micTrim = 256;
+
 #ifndef CONFIG_MIC_OVERSAMPLE
 #define CONFIG_MIC_OVERSAMPLE 1
 #endif
@@ -103,6 +106,13 @@ void codec_terminate()
 
     if (running)
         stopThread();
+}
+
+void codec_setMicGain(int8_t steps)
+{
+    static const int16_t trim[9] = { 64, 91, 128, 181, 256,
+                                     362, 512, 724, 1024 };
+    micTrim = (steps >= -4 && steps <= 4) ? trim[steps + 4] : 256;
 }
 
 bool codec_startEncode(const pathId path)
@@ -381,7 +391,7 @@ static void *encodeFunc(void *arg)
             // CONFIG_MIC_GAIN, 13 on the C62, a loud crack of the opposite
             // sign), then cut flat: now the peaks are rounded off
             audio.data[outIdx++] =
-                dsp_softClip((int32_t)sample * CONFIG_MIC_GAIN);
+                dsp_softClip((int32_t)sample * CONFIG_MIC_GAIN * micTrim / 256);
         }
 
         // CODEC2 encodes 160 speech samples (20 ms), into 8 bytes: here we

@@ -68,6 +68,7 @@ enum p2Key
     P2_CHAN_VFO,    // Channel / VFO mode, in turn (red's short default)
     P2_TETRA_FINDER, // The TETRA finder (as Menu > TETRA finder)
     P2_TONE_SCAN,   // FM: find the tone or code a station sends
+    P2_SKIP,        // Memory mode: scanning passes over the channel, or not
     P2_KEYS
 };
 /* enum p2Key is the action list of every programmable key (P1 and P2,
@@ -268,8 +269,17 @@ typedef struct
                                   // standard gives the frequency
     uint32_t dpmrTxTo;            // ID called, 24 bits; 0: talkgroup 000000*
     uint32_t dpmrTxId;            // This radio's ID, 24 bits; 0: 0000001
+    /* Zero (as before) when added */
+    int8_t   micGain;             // Digital modes' microphone, steps of 3 dB
+                                  // up or down (MIC_GAIN_MAX)
+    char     dstarRpt[8];         // D-STAR repeater and its module letter
+                                  // ("VE3YYZ B"), no zero if 8; empty direct
+    char     dstarUr[8];          // D-STAR called station; empty CQCQCQ
 }
 __attribute__((packed)) settings_t;
+
+/** settings.micGain goes from -MIC_GAIN_MAX to MIC_GAIN_MAX */
+#define MIC_GAIN_MAX 4
 
 /** P1's short press, an enum p2Key (p1Short, else the older p1Key) */
 static inline uint8_t settings_p1Short(const settings_t *s)

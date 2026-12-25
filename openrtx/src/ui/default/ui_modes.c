@@ -658,25 +658,29 @@ static bool _ui_mdKeyed(int ch)
     static uint8_t lastMode = 0xff;
     static bool keyed;
     uint8_t mode = last_state.channel.mode;
-    if (ch == lastCh && mode == lastMode)
+    static long long checked;
+    long long now = getTick();
+    /* Looked up again now and then: the list may be edited on the radio */
+    if (ch == lastCh && mode == lastMode && now - checked < 1000)
         return keyed;
+    checked = now;
     lastCh = ch;
     lastMode = mode;
     keyed = false;
-    if (ch < 0)
-        return keyed;
+    /* The VFO: only keys for every channel */
+    size_t ci = (ch >= 0) ? (size_t)ch : CHLIST_KEY_EVERY;
     uint8_t proto = (mode == OPMODE_DMR)  ? KEYRING_PROTO_DMR :
                     (mode == OPMODE_NXDN) ? KEYRING_PROTO_NXDN :
                     (mode == OPMODE_DPMR) ? KEYRING_PROTO_DPMR :
                                             KEYRING_PROTO_P25;
     if (mode == OPMODE_DMR) {
         uint8_t k[5], id;
-        if (chlist_dmrKey((size_t)ch, k, &id))
+        if (ch >= 0 && chlist_dmrKey((size_t)ch, k, &id))
             return keyed = true;
     }
     for (unsigned id = 0; id < 256 && !keyed; id++) {
         uint8_t alg, key[32];
-        if (chlist_key((size_t)ch, proto, (uint8_t)id, &alg, key))
+        if (chlist_key(ci, proto, (uint8_t)id, &alg, key))
             keyed = true;
     }
     return keyed;
@@ -692,9 +696,7 @@ static void _ui_mdClearTx(struct uiCallCard *card, bool memory)
     card->labelColor = mdTx;
 #ifdef CONFIG_CHLIST
     if (memory
-        && _ui_mdKeyed(chlist_find(last_state.channel.name,
-                                   sizeof(last_state.channel.name),
-                                   last_state.channel.mode))) {
+        && _ui_mdKeyed(state_listChannel(last_state.channel.mode))) {
         card->label = "TX NOT SCRAMBLED";
         card->labelColor = mdWarn;
     }
@@ -1207,6 +1209,40 @@ void _ui_drawM17Main(ui_state_t *ui_state, bool memory)
     const char *dst = (strnlen(rtx.destination_address, 10) == 0) ?
                           currentLanguage->broadcast :
                           rtx.destination_address;
+
+#ifdef CONFIG_UI_STATUS_BAR
+    /* Transmitting: the other modes' card, with how long */
+    static bool wasTx;
+    static long long txSince;
+    long long txNow = getTick();
+    if (tx && !wasTx)
+        txSince = txNow;
+    wasTx = tx;
+    if (tx) {
+        char place[40], d[16];
+        _ui_mdFreq(freq, sizeof(freq), ch->tx_frequency);
+        snprintf(place, sizeof(place), "CAN %u  %.16s",
+                 last_state.settings.m17_can, memory ? ch->name : freq);
+        _ui_mdDuration(d, sizeof(d), txNow - txSince);
+        struct uiCallCard card = {
+            .label = "TRANSMITTING",
+            .labelColor = mdTx,
+            .state = d,
+            .stateColor = mdTx,
+            .dst = dst,
+            .dstColor = mdTx,
+            .name = NULL,
+            .src = (last_state.settings.callsign[0] != '\0')
+                       ? last_state.settings.callsign
+                       : "no callsign",
+            .place = place,
+        };
+        _ui_drawCallCard(&card);
+        _ui_mdMeter("PWR", ch->power / 100, 50, mdTx, 0, "MIC", _ui_micBar(),
+                    255, mdTx);
+        return;
+    }
+#endif
 
     _ui_mdLines(&big, &small);
 
@@ -2190,9 +2226,7 @@ void _ui_mdHeader(const char *mode, const char *filter)
     }
     uint16_t right = CONFIG_SCREEN_WIDTH - layout.horizontal_pad;
     if (last_state.ui_screen == MAIN_MEM) {
-        int ch = chlist_find(last_state.channel.name,
-                             sizeof(last_state.channel.name),
-                             last_state.channel.mode);
+        int ch = state_listChannel(last_state.channel.mode);
         ui_keyedShown = _ui_mdKeyed(ch);
         if (ui_keyedShown)
             _ui_frameKeyed(); /* On the status bar, by the mode */
@@ -2345,8 +2379,7 @@ static void _ui_drawDmrTx(bool memory, long long since)
 
     bool encrypted = false;
 #ifdef CONFIG_CHLIST
-    uint8_t key[5], keyId;
-    encrypted = memory && chlist_dmrKey(last_state.channel_index, key, &keyId);
+    encrypted = _ui_mdKeyed(state_listChannel(OPMODE_DMR));
 #endif
 
 #ifdef CONFIG_UI_STATUS_BAR
@@ -3877,20 +3910,25 @@ static void _ui_drawDvTx(bool memory, bool dstar, long long since)
 {
     const channel_t *ch = &last_state.channel;
     char src[16], freq[16], place[40], d[24];
+    char rpt[9] = "", ur[9] = "ALL";
 
+    if (dstar)
+        state_dstarRoute(rpt, ur);
     snprintf(src, sizeof(src), "%.10s",
              last_state.settings.callsign[0] ? last_state.settings.callsign :
                                                "N0CALL");
     _ui_mdFreq(freq, sizeof(freq), ch->tx_frequency);
     snprintf(place, sizeof(place), "%s  %.16s", dstar ? "D-STAR" : "YSF",
              memory ? ch->name : freq);
+    if (rpt[0] != '\0')
+        snprintf(place, sizeof(place), "via %s  %s", rpt, freq);
     _ui_mdDuration(d, sizeof(d), getTick() - since);
     struct uiCallCard card = {
         .label = "TRANSMITTING",
         .labelColor = mdTx,
         .state = d,
         .stateColor = mdTx,
-        .dst = dstar ? "CQCQCQ" : "ALL",
+        .dst = ur,
         .dstColor = mdTx,
         .name = NULL,
         .src = src,

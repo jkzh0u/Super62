@@ -6,6 +6,9 @@
 
 #ifdef CONFIG_CHEDITS
 #include "core/chedits.h"
+#include "core/scan_skip.h"
+#include "rtx/rtx.h"
+#include "protocols/DV/DvTx.h"
 #endif
 #include "core/ui.h"
 #include <stdio.h>
@@ -15,6 +18,9 @@
 #include "core/state.h"
 #include "core/battery.h"
 #include "hwconfig.h"
+#ifdef CONFIG_CHLIST
+#include "core/chlist.h"
+#endif
 #include "interfaces/platform.h"
 #include "interfaces/nvmem.h"
 #include "interfaces/delays.h"
@@ -110,6 +116,8 @@ static void state_sanitiseSettings(void)
     if (s->keypadLight > 2)
         s->keypadLight = 0;
     s->keyBeep = (s->keyBeep != 0);
+    if (s->micGain < -MIC_GAIN_MAX || s->micGain > MIC_GAIN_MAX)
+        s->micGain = 0;
     if (s->lowBatPct > 50)
         s->lowBatPct = 0;
     s->bootMsg[sizeof(s->bootMsg) - 1] = '\0';
@@ -135,6 +143,7 @@ static void state_sanitiseSettings(void)
 void state_init()
 {
     pthread_mutex_init(&state_mutex, NULL);
+    state.listIndex = -1;
 
     /*
      * Try loading settings from nonvolatile memory and default to sane values
@@ -175,6 +184,7 @@ void state_init()
 #ifdef CONFIG_CHEDITS
     /* The memory channels' edits (core/chedits.h) */
     chedits_init();
+    scanSkip_init();
 #endif
 
 /*
@@ -222,6 +232,50 @@ static channel_t vfoToStore(void)
 #endif
     return vfo;
 }
+
+int state_listChannel(uint8_t mode)
+{
+#ifdef CONFIG_CHLIST
+    const channel_t *ch = &state.channel;
+    struct chlistChannel c;
+    int32_t i = state.listIndex;
+    /* Still that channel? Following a trunked system moves it off its
+     * frequency; without a name the frequency must say so */
+    if (i >= 0 && chlist_channel((size_t)i, &c) && c.mode == mode
+        && strncmp(c.name, ch->name, sizeof(ch->name) - 1) == 0
+        && (ch->name[0] != '\0' || c.rxHz == ch->rx_frequency))
+        return (int)i;
+    return chlist_find(ch->name, sizeof(ch->name), mode);
+#else
+    (void)mode;
+    return -1;
+#endif
+}
+
+#ifdef CONFIG_DV_TX
+void state_dstarRoute(char rpt[9], char ur[9])
+{
+    const settings_t *s = &state.settings;
+
+    dstarTx_callsign(s->dstarUr, sizeof(s->dstarUr), ur);
+    if (ur[0] == '\0')
+        strcpy(ur, "CQCQCQ  ");
+    rpt[0] = '\0';
+#ifdef CONFIG_CHLIST
+    struct chlistChannel c;
+    int i = state_listChannel(OPMODE_DSTAR);
+    if (i >= 0 && chlist_channel((size_t)i, &c)
+        && chlist_dstarRpt(chlist_dstarWord(c.rxTone, c.txTone,
+                                            (uint8_t)c.toneFlags, c.spare),
+                           rpt))
+        return;
+#endif
+    dstarTx_callsign(s->dstarRpt, sizeof(s->dstarRpt), rpt);
+    /* No module typed: the usual one of the band (B 70 cm, C 2 m) */
+    if (rpt[0] != '\0' && rpt[7] == ' ')
+        rpt[7] = (state.channel.tx_frequency < 300000000) ? 'C' : 'B';
+}
+#endif
 
 void state_terminate()
 {
@@ -318,6 +372,7 @@ void state_task()
 
 #ifdef CONFIG_CHEDITS
     chedits_task();
+    scanSkip_task();
 #endif
 
     pthread_mutex_lock(&state_mutex);

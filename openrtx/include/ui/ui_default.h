@@ -386,6 +386,14 @@ enum settingsRadioItems
 #endif
     R_TX_OFF,      // Transmit on or off, every mode (settings.txOff)
     R_KEEP_FREQ,   // Mode change: keep the VFO frequency or not
+    R_MIC_GAIN,    // Digital modes' microphone (settings.micGain)
+#ifdef CONFIG_DV_TX
+    R_DSTAR_RPT,   // D-STAR repeater (settings.dstarRpt)
+    R_DSTAR_UR,    // D-STAR station called (settings.dstarUr)
+#endif
+#ifdef CONFIG_SCAN
+    R_SCAN_SKIPPED, // How many channels the scan skips; pressed: none
+#endif
 };
 
 enum settingsM17Items
@@ -1146,6 +1154,8 @@ extern const uint8_t settings_radio_num;
  * @return the item, enum settingsRadioItems.
  */
 uint8_t _ui_radioItemAt(uint8_t screen, uint8_t row);
+/** A setting of Settings > Radio typed in as text */
+bool _ui_radioItemIsText(uint8_t item);
 
 /** @return the rows of Settings > Radio or Settings > Repeater */
 uint8_t _ui_radioRows(uint8_t screen);

@@ -28,7 +28,8 @@ extern "C" {
  * seconds after the last change, as the settings are.
  */
 
-#define CHEDITS_MAX 32
+/* The settings storage takes records under 255 bytes (chedits.c) */
+#define CHEDITS_MAX 15
 
 /**
  * Load the edits stored (at start up).

@@ -42,6 +42,13 @@ void codec_terminate();
 bool codec_startEncode(const pathId path);
 
 /**
+ * The microphone's level when encoding (M17).
+ *
+ * @param steps: of 3 dB, -4 to 4; 0 the usual level.
+ */
+void codec_setMicGain(int8_t steps);
+
+/**
  * Start dencoding of audio data sending the uncompressed samples to a given
  * audio destination.
  * Only an encoding or decoding operation at a time is possible: in case there

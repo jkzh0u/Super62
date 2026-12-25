@@ -194,6 +194,40 @@ static inline uint32_t chlist_dpmrCalled(uint8_t toneFlags, uint16_t spare)
     return toneFlags | ((uint32_t)spare << 8);
 }
 
+/** @return a D-STAR channel's repeater word: RPT("...") of the list, 0 none.
+ * It is its callsign, 7 places in base 37 (space, A to Z, 0 to 9), times 8
+ * plus the module (A 0 to H 7), low byte first in rxTone, txTone, toneFlags
+ * and spare. */
+static inline uint64_t chlist_dstarWord(uint8_t rxTone, uint8_t txTone,
+                                        uint8_t toneFlags, uint16_t spare)
+{
+    return rxTone | ((uint32_t)txTone << 8) | ((uint32_t)toneFlags << 16)
+         | ((uint64_t)spare << 24);
+}
+
+/**
+ * The repeater of that word, as the D-STAR header has it.
+ *
+ * @param out: 8 characters, the module last, and a zero; empty for none.
+ * @return false for none.
+ */
+static inline bool chlist_dstarRpt(uint64_t word, char out[9])
+{
+    uint64_t call = word >> 3;
+    out[0] = '\0';
+    if (call == 0 || call >= 94931877133ull /* 37^7 */)
+        return false;
+    for (int i = 6; i >= 0; i--) {
+        unsigned d = (unsigned)(call % 37);
+        call /= 37;
+        out[i] = (char)((d == 0) ? ' ' : (d <= 26) ? 'A' + d - 1
+                                                   : '0' + d - 27);
+    }
+    out[7] = (char)('A' + (word & 7));
+    out[8] = '\0';
+    return true;
+}
+
 /** @return true if a channel of this mode and flags may not transmit. */
 static inline bool chlist_rxOnly(uint8_t mode, uint8_t flags)
 {

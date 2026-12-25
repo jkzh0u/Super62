@@ -35,6 +35,8 @@ typedef struct {
     uint8_t tuner_mode;
 
     uint16_t channel_index;
+    int32_t listIndex;       // The channel loaded last, its place in the
+                             // whole list: state_listChannel()
     uint16_t channel_number; // Shown in memory mode: its place among
                              // the channels of its mode, from 1
     channel_t channel;
@@ -141,6 +143,27 @@ extern uint32_t state_nvmSaves;
  * leaving the settings menu, so a power off soon after keeps them.
  */
 void state_requestQuickSave();
+#endif
+
+/**
+ * The channel list's channel the radio is on, for its keys. Not by name
+ * alone: several can have the same one, and another's key, or none, would be
+ * used.
+ *
+ * @param mode: operating mode of the channel.
+ * @return its index in the list, -1 for a VFO.
+ */
+int state_listChannel(uint8_t mode);
+
+#ifdef CONFIG_DV_TX
+/**
+ * Where a D-STAR transmission goes: the channel's own repeater (RPT() in
+ * the list), else Settings > General's; and the station called.
+ *
+ * @param rpt: the repeater and its module, 8 characters; empty for direct.
+ * @param ur: the station called, CQCQCQ for everyone.
+ */
+void state_dstarRoute(char rpt[9], char ur[9]);
 #endif
 
 /**

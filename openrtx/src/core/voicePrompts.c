@@ -82,6 +82,8 @@ static bool voicePromptActive = false;
 static beepData_t beepSeriesBuffer[BEEP_SEQ_BUF_SIZE];
 static uint16_t currentBeepDuration = 0;
 static uint8_t beepSeriesIndex = 0;
+static bool beepLoud = false;    // A warning, vp_alarm()
+static bool beepPttHeld = false; // Goes on while PTT stays down
 static bool delayBeepUntilTick = false;
 
 static pathId vpAudioPath;
@@ -250,6 +252,19 @@ static inline void enableSpkOutput()
 
 /**
  * \internal
+ * The same for a beep. Where the platform plays it on a stream of its own
+ * (CONFIG_BEEP_STREAM) nothing is opened here: the path of a voice prompt
+ * would cut off the call being heard.
+ */
+static inline void beepSpkOutput()
+{
+#ifndef CONFIG_BEEP_STREAM
+    enableSpkOutput();
+#endif
+}
+
+/**
+ * \internal
  * Function managing release of audio path towards the speaker.
  */
 static inline void disableSpkOutput()
@@ -285,22 +300,24 @@ static bool beep_tick()
 {
     if (currentBeepDuration > 0) {
         if (delayBeepUntilTick) {
-            platform_beepStart(beepSeriesBuffer[beepSeriesIndex].freq);
+            platform_beepStart(beepSeriesBuffer[beepSeriesIndex].freq,
+                               beepLoud);
             delayBeepUntilTick = false;
         }
 
         currentBeepDuration--;
         if (currentBeepDuration == 0) {
-            platform_beepStop();
-
             // see if there are any more in the series to play.
             if ((beepSeriesBuffer[beepSeriesIndex + 1].freq != 0)
                 && (beepSeriesBuffer[beepSeriesIndex + 1].duration != 0)) {
                 beepSeriesIndex++;
                 currentBeepDuration =
                     beepSeriesBuffer[beepSeriesIndex].duration;
-                platform_beepStart(beepSeriesBuffer[beepSeriesIndex].freq);
+                // Takes the place of the one before, without a gap
+                platform_beepStart(beepSeriesBuffer[beepSeriesIndex].freq,
+                                   beepLoud);
             } else {
+                platform_beepStop();
                 // Clear all variables for beep management
                 beep_flush();
             }
@@ -504,10 +521,14 @@ void vp_play()
 
 void vp_tick()
 {
-    if (platform_getPttStatus()
-        && (voicePromptActive || (currentBeepDuration > 0))) {
-        vp_stop();
-        return;
+    if (platform_getPttStatus()) {
+        if (voicePromptActive || ((currentBeepDuration > 0) && !beepPttHeld)) {
+            vp_stop();
+            return;
+        }
+    } else {
+        // Let go: PTT pressed again is a new transmission, ending the beep
+        beepPttHeld = false;
     }
 
     if (beep_tick())
@@ -591,6 +612,11 @@ void vp_beep(uint16_t freq, uint16_t duration)
     if (state.settings.vpLevel < vpBeep)
         return;
 
+    vp_alert(freq, duration);
+}
+
+void vp_alert(uint16_t freq, uint16_t duration)
+{
     // Do not play a new one if one is playing.
     if (currentBeepDuration != 0)
         return;
@@ -605,8 +631,27 @@ void vp_beep(uint16_t freq, uint16_t duration)
     beepSeriesBuffer[1].duration = 0;
     currentBeepDuration = duration;
     beepSeriesIndex = 0;
-    platform_beepStart(freq);
-    enableSpkOutput();
+    beepLoud = false;
+    beepPttHeld = false;
+    platform_beepStart(freq, false);
+    beepSpkOutput();
+}
+
+void vp_alarm()
+{
+    // Where a small speaker is loudest; ticks of 25 ms
+    static const beepData_t tones[] = {
+        { 1500, 7 }, { 1000, 7 }, { 1500, 7 }, { 1000, 7 }, { 0, 0 }
+    };
+
+    beep_flush();
+    memcpy(beepSeriesBuffer, tones, sizeof(tones));
+    currentBeepDuration = tones[0].duration;
+    beepLoud = true;
+    beepPttHeld = true;
+    delayBeepUntilTick = false;
+    platform_beepStart(tones[0].freq, true);
+    beepSpkOutput();
 }
 
 void vp_beepSeries(const uint16_t *beepSeries)
@@ -617,7 +662,9 @@ void vp_beepSeries(const uint16_t *beepSeries)
     if (currentBeepDuration != 0)
         return;
 
-    enableSpkOutput();
+    beepLoud = false;
+    beepPttHeld = false;
+    beepSpkOutput();
 
     if (beepSeries == NULL)
         return;

@@ -7,12 +7,17 @@
 #include <string.h>
 #include "hwconfig.h"
 #include "core/spectrum.h"
+#include "core/tx_band.h"
 #include "interfaces/radio.h"
 
 #ifdef CONFIG_SPECTRUM
 
 /* Lowest and highest frequency the radio tunes to receive, Hz */
+#ifdef RX_WIDE_MIN_HZ
+#define RX_MIN_HZ RX_WIDE_MIN_HZ
+#else
 #define RX_MIN_HZ 136000000u
+#endif
 #define RX_MAX_HZ 600000000u
 
 /* Asked by the UI */

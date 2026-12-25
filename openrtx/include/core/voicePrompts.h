@@ -315,6 +315,19 @@ bool vp_sequenceNotEmpty();
 void vp_beep(uint16_t freq, uint16_t duration);
 
 /**
+ * A soft beep whatever the voice prompt level: for what has a setting of its
+ * own (key beep).
+ */
+void vp_alert(uint16_t freq, uint16_t duration);
+
+/**
+ * The warning that must be heard (transmit timeout, low battery): four loud
+ * tones, high and low in turn, 0.7 s in all. Takes the place of a beep being
+ * played. A PTT already held doesn't stop it, pressing PTT anew does.
+ */
+void vp_alarm();
+
+/**
  * Play a series of beeps at a given frequency for a given duration.
  * Array is freq, duration, ... 0, 0 to terminate series.
  */

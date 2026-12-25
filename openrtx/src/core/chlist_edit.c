@@ -351,7 +351,7 @@ int che_nac(const struct cheChannel *c)
 
 void che_setNac(struct cheChannel *c, int nac)
 {
-    int v = (nac < 0) ? 0 : (nac & 0x3ff) + 1;
+    int v = (nac < 0) ? 0 : (nac > 0xffe) ? 0xfff : nac + 1;
 
     c->bandwidth = (uint8_t)((c->bandwidth & 1) | ((v & 0x7f) << 1));
     c->flags = (uint8_t)((c->flags & 7) | ((v >> 7) << 3));

@@ -50,13 +50,20 @@ static struct {
     struct edit edits[CHEDITS_MAX];
 } __attribute__((packed)) record;
 
+/* eeep.c refuses 255 bytes or more: nothing was ever stored with 32 edits */
+_Static_assert(sizeof(record) < 255, "too large for the settings storage");
+
 static pthread_mutex_t mutex = PTHREAD_MUTEX_INITIALIZER;
 static bool dirty;          /* The edits changed since stored */
 static long long changedAt; /* Last change, ms */
 #ifdef CONFIG_MEMCH
-static bool savedPending;   /* A saved channel to write again */
-static uint16_t savedSlot;
-static channel_t savedChannel;
+/* Saved channels to write again: several can change within SAVE_DELAY_MS */
+#define SAVED_MAX 4
+static struct {
+    bool pending;
+    uint16_t slot;
+    channel_t channel;
+} savedEdits[SAVED_MAX];
 #endif
 
 /** The edit of a list channel, or NULL */
@@ -188,9 +195,17 @@ void chedits_noteSaved(uint16_t slot, const channel_t *ch)
 {
 #ifdef CONFIG_MEMCH
     pthread_mutex_lock(&mutex);
-    savedPending = true;
-    savedSlot = slot;
-    savedChannel = *ch;
+    /* The slot's own entry, else a free one; all taken: the last */
+    int at = SAVED_MAX - 1;
+    for (int i = SAVED_MAX - 1; i >= 0; i--)
+        if (!savedEdits[i].pending)
+            at = i;
+    for (int i = 0; i < SAVED_MAX; i++)
+        if (savedEdits[i].pending && savedEdits[i].slot == slot)
+            at = i;
+    savedEdits[at].pending = true;
+    savedEdits[at].slot = slot;
+    savedEdits[at].channel = *ch;
     changedAt = getTick();
     pthread_mutex_unlock(&mutex);
 #else
@@ -210,11 +225,18 @@ void chedits_task(void)
             count++;
     record.count = count;
 #ifdef CONFIG_MEMCH
-    bool writeSaved = due && savedPending;
-    uint16_t slot = savedSlot;
-    channel_t saved = savedChannel;
-    if (writeSaved)
-        savedPending = false;
+    /* One each time: the others are due at the next */
+    bool writeSaved = false;
+    uint16_t slot = 0;
+    channel_t saved;
+    for (int i = 0; i < SAVED_MAX && due && !writeSaved; i++) {
+        if (savedEdits[i].pending) {
+            writeSaved = true;
+            slot = savedEdits[i].slot;
+            saved = savedEdits[i].channel;
+            savedEdits[i].pending = false;
+        }
+    }
 #endif
     pthread_mutex_unlock(&mutex);
 

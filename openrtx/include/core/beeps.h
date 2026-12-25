@@ -11,7 +11,7 @@
 extern "C" {
 #endif
 
-// Duration in tenths of a second.
+// Duration in turns of the UI thread, 25 ms each (core/threads.c)
 #define SHORT_BEEP 3
 #define LONG_BEEP 7
 

@@ -24,16 +24,25 @@ extern "C" {
 /** Keys sent in this transmission, kept for the screen */
 #define DTMF_SENT_MAX 16
 
+/** Not a DTMF key: the 1750 Hz repeater tone, alone */
+#define DTMF_KEY_1750 'T'
+
 /**
  * The two tones of a key.
  *
- * @param key: '0' to '9', '*', '#', 'A' to 'D'.
+ * @param key: '0' to '9', '*', '#', 'A' to 'D', or DTMF_KEY_1750 (high 0).
  * @param low: row tone, Hz.
  * @param high: column tone, Hz.
  * @return false for another character.
  */
 static inline bool dtmf_tones(char key, uint16_t *low, uint16_t *high)
 {
+    if (key == DTMF_KEY_1750) {
+        *low = 1750;
+        *high = 0;
+        return true;
+    }
+
     static const char keys[] = "123A456B789C*0#D";
     static const uint16_t rows[4] = { 697, 770, 852, 941 };
     static const uint16_t cols[4] = { 1209, 1336, 1477, 1633 };

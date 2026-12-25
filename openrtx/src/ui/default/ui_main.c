@@ -898,6 +898,7 @@ static void _ui_drawTetraInfo(bool memory)
             .label = ts.callAlarm      ? "ALARM CALL" :
                      ts.callDst == 0   ? "CALL" :
                      group             ? "GROUP CALL" :
+                     !ts.callKindKnown ? "CALL" :
                                          "PRIVATE CALL",
             .labelColor = _ui_tetraColor(ts.callDst == 0 ? tetraMuted :
                                          group ? tetraGroup : tetraHeard),
@@ -3544,6 +3545,7 @@ static const char *_ui_frameRedLabel(const ui_state_t *ui_state)
         case P2_KEEP_FREQ: return "Keep f";
         case P2_TETRA_FINDER: return "Finder";
         case P2_TONE_SCAN: return "Tone";
+        case P2_SKIP:     return "Skip";
         default:          break;
     }
 #endif

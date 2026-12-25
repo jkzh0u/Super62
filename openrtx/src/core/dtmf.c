@@ -19,7 +19,7 @@ void dtmf_key(char key)
 
     if (key != 0 && !dtmf_tones(key, &lo, &hi))
         return;
-    if (key != 0 && key != current) {
+    if (key != 0 && key != current && key != DTMF_KEY_1750) {
         /* Keep the last DTMF_SENT_MAX keys */
         unsigned n = count;
         if (n == DTMF_SENT_MAX) {

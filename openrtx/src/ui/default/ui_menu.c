@@ -6,6 +6,7 @@
 
 #include <stdio.h>
 #include <string.h>
+#include "core/scan_skip.h"
 #include <stdlib.h>
 #include <inttypes.h>
 #include "core/utils.h"
@@ -510,7 +511,7 @@ static const char *const p2Names[P2_KEYS] = { "Replay", "Monitor", "Reverse",
                                               "DW A/B", "Step size",
                                               "Zones", "Keep freq",
                                               "Chan/VFO", "TETRA finder",
-                                              "Tone scan" };
+                                              "Tone scan", "Skip in scan" };
 
 /** A step of the frequency, in kHz */
 static void _ui_stepName(char *buf, uint8_t max_len, uint32_t st)
@@ -544,6 +545,15 @@ static void _ui_txTimeoutName(char *buf, uint8_t max_len, uint8_t n)
         sniprintf(buf, max_len, "%u s", sec);
     else
         sniprintf(buf, max_len, "%u min", sec / 60);
+}
+
+/** A microphone gain, in steps of 3 dB */
+static void _ui_micGainName(char *buf, uint8_t max_len, int steps)
+{
+    if (steps == 0)
+        sniprintf(buf, max_len, "Normal");
+    else
+        sniprintf(buf, max_len, "%+d dB", steps * 3);
 }
 
 /**
@@ -589,6 +599,9 @@ static void _ui_radioChoiceName(uint8_t item, uint8_t choice, char *buf,
 #endif
         case R_TX_TIMEOUT:
             _ui_txTimeoutName(buf, max_len, choice);
+            return;
+        case R_MIC_GAIN:
+            _ui_micGainName(buf, max_len, (int)choice - MIC_GAIN_MAX);
             return;
         case R_OFFSET:
         {
@@ -773,6 +786,29 @@ int _ui_getRadioValueName(char *buf, uint8_t max_len, uint8_t index)
         case R_TX_TIMEOUT:
             _ui_txTimeoutName(buf, max_len, last_state.settings.txTimeout);
             return 0;
+        case R_MIC_GAIN:
+            _ui_micGainName(buf, max_len, last_state.settings.micGain);
+            return 0;
+#ifdef CONFIG_DV_TX
+        case R_DSTAR_RPT:
+            sniprintf(buf, max_len, "%.8s",
+                      (last_state.settings.dstarRpt[0] != '\0')
+                          ? last_state.settings.dstarRpt : "Direct");
+            return 0;
+        case R_DSTAR_UR:
+            sniprintf(buf, max_len, "%.8s",
+                      (last_state.settings.dstarUr[0] != '\0')
+                          ? last_state.settings.dstarUr : "CQCQCQ");
+            return 0;
+#endif
+#ifdef CONFIG_SCAN
+        case R_SCAN_SKIPPED:
+            if (scanSkip_count() == 0)
+                sniprintf(buf, max_len, "None");
+            else
+                sniprintf(buf, max_len, "%u, clear", scanSkip_count());
+            return 0;
+#endif
 #ifdef CONFIG_ROGER_BEEP
         case R_TALK_PERMIT:
             sniprintf(buf, max_len, "%s",
@@ -5403,7 +5439,7 @@ void _ui_drawSettingsRadio(ui_state_t* ui_state)
                       layout.horizontal_pad, layout.input_font,
                       TEXT_ALIGN_CENTER, color_white, "%s%cHz", buf, prefix);
     }
-    else if ((ui_state->edit_mode) && (item == R_BOOT_MSG))
+    else if ((ui_state->edit_mode) && _ui_radioItemIsText(item))
     {
         uint16_t rect_width = CONFIG_SCREEN_WIDTH - (layout.horizontal_pad * 2);
         uint16_t rect_height = (CONFIG_SCREEN_HEIGHT - (layout.top_h + layout.bottom_h))/2;
@@ -5412,7 +5448,8 @@ void _ui_drawSettingsRadio(ui_state_t* ui_state)
 
         gfx_printLine(1, 4, layout.top_h, CONFIG_SCREEN_HEIGHT - layout.bottom_h,
                       layout.horizontal_pad, layout.menu_font,
-                      TEXT_ALIGN_LEFT, color_white, "Boot message");
+                      TEXT_ALIGN_LEFT, color_white,
+                      settings_radio_items[item]);
         gfx_drawRect(rect_origin, rect_width, rect_height, color_white, false);
         gfx_printLine(1, 1, layout.top_h, CONFIG_SCREEN_HEIGHT - layout.bottom_h,
                       layout.horizontal_pad, FONT_SIZE_8PT,
