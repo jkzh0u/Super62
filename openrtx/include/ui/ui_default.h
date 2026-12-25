@@ -340,6 +340,9 @@ enum settingsRadioItems
     R_SCAN_STEP,   // ... in steps of
     R_DW,          // Dual-Watch on or off
     R_DW_FREQ,     // Dual-Watch frequency
+#ifdef CONFIG_TRIPLE_WATCH
+    R_TW_FREQ,     // Triple-Watch's
+#endif
 #endif
     /* Modes on or off (settings.modesOff) */
 #ifdef CONFIG_M17
@@ -938,12 +941,25 @@ typedef struct ui_state_t
     uint8_t spec_zoom;
     // A frequency being typed on the keypad, MHz digits then the rest
     char spec_digits[9];
+#ifdef CONFIG_UI_TALL
+    // The marker's point of the view, and listening on it
+    uint8_t spec_marker;
+    bool spec_listen;
+#endif
 #endif
 #if defined(CONFIG_UI_NO_KEYBOARD)
     uint8_t macro_menu_selected;
 #endif // UI_NO_KEYBOARD
 }
 ui_state_t;
+
+#ifdef CONFIG_SCAN
+/** @return how many frequencies are watched: 1 none besides the channel. */
+uint8_t _ui_dwSides(const state_t *s);
+
+/** @return the frequency of side B (1) or C (2), Hz; 0 for the channel. */
+uint32_t _ui_dwFreq(const state_t *s, uint8_t side);
+#endif
 
 #ifdef CONFIG_SPECTRUM
 /* Spectrum view zooms (ui_modes.c): the first is the narrowest */
@@ -954,6 +970,11 @@ struct spectrumSweep;
 
 /** @return the distance between the points at a zoom, Hz. */
 uint32_t _ui_spectrumStep(uint8_t zoom);
+
+#ifdef CONFIG_UI_TALL
+/** @return the marker's frequency, Hz. */
+uint32_t _ui_spectrumMarkerHz(const ui_state_t *ui_state);
+#endif
 
 /** @return the strongest point of a sweep, or -1 before the first. */
 int _ui_spectrumPeak(const struct spectrumSweep *s);

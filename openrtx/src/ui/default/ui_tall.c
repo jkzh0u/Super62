@@ -148,9 +148,7 @@ void tall_title(color_t colour, const char *text)
     char shown[32];
     snprintf(shown, sizeof(shown), "%s", text);
     tall_fit(shown, FULL_10PT, TALL_W - 16);
-    int w = gfxFull_width(FULL_10PT, shown);
     gfxFull_text(TALL_W / 2, 21, FULL_10PT, TEXT_ALIGN_CENTER, colour, shown);
-    gfxFull_rect((TALL_W - w) / 2, 27, w, 2, red);
 }
 
 /*
@@ -213,7 +211,7 @@ static const struct {
     { "Settings", "Sound", "Beeps and spoken menus", "" },
     { "Settings", "Custom Keys", "What the keys do", "" },
     { "Settings", "Transmit", "Repeater shift", "" },
-    { "Settings", "Scan", "Where and how it scans,", "and dual watch" },
+    { "Settings", "Scan", "Where and how it scans,", "dual and triple watch" },
     { "Settings", "FM", "Squelch, width, power", "and tones" },
     { "Settings", "Default Settings", "Everything back as new", "" },
     { "General", "Callsign", "Yours, for the digital", "modes" },
@@ -239,8 +237,9 @@ static const struct {
     { "Scan", "Scan from", "Lowest frequency", "" },
     { "Scan", "Scan to", "Highest frequency", "" },
     { "Scan", "Scan step", "Between frequencies", "" },
-    { "Scan", "Dual-Watch", "Listens to a second", "frequency too" },
-    { "Scan", "Watch freq", "The second frequency", "" },
+    { "Scan", "Watch", "Listens to one or two", "more frequencies" },
+    { "Scan", "Frequency B", "The second one watched", "" },
+    { "Scan", "Frequency C", "The third one watched", "" },
     { "Scan", "Skipped", "Left out of scans", "" },
     { "FM", "Squelch", "How strong a signal must", "be to be heard" },
     { "FM", "Width", "25 kHz, 12.5 kHz or AM", "" },

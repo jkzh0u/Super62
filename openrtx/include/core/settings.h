@@ -209,7 +209,7 @@ typedef struct
     uint32_t scanRangeHi;         // VFO scan to, Hz; 0: the band's end
     uint8_t  scanRangeStep;       // VFO scan step: freq_steps[n - 1], 0 the
                                   // VFO's own
-    uint8_t  dwEnabled;           // Dual-Watch on
+    uint8_t  dwEnabled;           // Dual-Watch on; 2: Triple-Watch
     uint32_t dwFreq;              // Dual-Watch frequency, Hz; 0 none
     /* Modes 8 and up turned off (YSF), zero (all on) as before it was
      * added: modesOff holds modes 0 to 7 */
@@ -275,8 +275,17 @@ typedef struct
     char     dstarRpt[8];         // D-STAR repeater and its module letter
                                   // ("VE3YYZ B"), no zero if 8; empty direct
     char     dstarUr[8];          // D-STAR called station; empty CQCQCQ
+    uint32_t twFreq;              // Triple-Watch: the third frequency, Hz;
+                                  // 0 none (dwEnabled 2)
 }
 __attribute__((packed)) settings_t;
+
+/** The most settings.dwEnabled can be */
+#ifdef CONFIG_TRIPLE_WATCH
+#define DW_MAX 2
+#else
+#define DW_MAX 1
+#endif
 
 /** settings.micGain goes from -MIC_GAIN_MAX to MIC_GAIN_MAX */
 #define MIC_GAIN_MAX 4

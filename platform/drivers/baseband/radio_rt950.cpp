@@ -286,8 +286,8 @@ enum opstatus radio_getStatus()
 }
 
 #ifdef CONFIG_SPECTRUM
-/* From a retune to a signal strength that can be read, us */
-#define SETTLE_US 1500
+/* From a retune to a signal strength that can be read, ms (at least 1) */
+#define SETTLE_MS 2
 
 void radio_spectrumStart()
 {
@@ -300,7 +300,8 @@ rssi_t radio_spectrumRssi(uint32_t hz)
     select(hz);
     setBandwidth(chip, false);
     tune(chip, hz);
-    delayUs(SETTLE_US);
+    /* Asleep, not spinning: the keys and the screen need the time */
+    sleepFor(0, SETTLE_MS);
     return bk4819_get_rssi(chip);
 }
 

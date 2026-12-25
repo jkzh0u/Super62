@@ -133,7 +133,8 @@ static void state_sanitiseSettings(void)
         s->redLong = 0;
     if (s->scanRangeStep > n_freq_steps)
         s->scanRangeStep = 0;
-    s->dwEnabled = (s->dwEnabled != 0);
+    if (s->dwEnabled > DW_MAX)
+        s->dwEnabled = 1;
 
     s->callsign[sizeof(s->callsign) - 1] = '\0';
     s->m17_dest[sizeof(s->m17_dest) - 1] = '\0';
@@ -204,7 +205,7 @@ void state_init()
     state.emergency = false;
     state.txDisable = false;
     state.txTimedOut = false;
-    state.dwOnB = false;
+    state.dwSide = 0;
     state.step_index = 5; // Default frequency step 12.5kHz
 
     state_sanitiseSettings();

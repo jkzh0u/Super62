@@ -334,8 +334,14 @@ const char *settings_radio_items[] =
     "Scan from",
     "Scan to",
     "Scan step",
+#ifdef CONFIG_TRIPLE_WATCH
+    "Watch",
+    "Frequency B",
+    "Frequency C",
+#else
     "Dual-Watch",
     "Watch freq",
+#endif
 #endif
 #ifdef CONFIG_M17
     "M17 mode",
@@ -788,7 +794,11 @@ static const uint8_t rgTransmit[] = {
 #ifdef CONFIG_SCAN
 static const uint8_t rgScan[] = {
     R_SCAN_RESUME, R_SCAN_MODES, R_SCAN_LO, R_SCAN_HI, R_SCAN_STEP, R_DW,
-    R_DW_FREQ, R_SCAN_SKIPPED,
+    R_DW_FREQ,
+#ifdef CONFIG_TRIPLE_WATCH
+    R_TW_FREQ,
+#endif
+    R_SCAN_SKIPPED,
 };
 #endif
 
@@ -926,7 +936,17 @@ state_t last_state;
 bool macro_latched;
 static ui_state_t ui_state;
 #ifdef CONFIG_SCAN
-static bool _ui_dwVfoB(void);
+static bool _ui_dwVfoOther(void);
+
+/** The frequency of side B (1) or C (2) of Dual-Watch */
+static void _ui_dwSetFreq(uint8_t side, uint32_t hz)
+{
+    if (side == 1)
+        state.settings.dwFreq = hz;
+    else if (side == 2)
+        state.settings.twFreq = hz;
+}
+
 static void _ui_dwDefaultFreq(void);
 #endif
 static bool macro_menu = false;
@@ -1697,8 +1717,8 @@ static void _ui_fsm_confirmVFOInput(bool *sync_rtx)
            _ui_freq_check_limits(ui_state.new_tx_frequency))
         {
 #ifdef CONFIG_SCAN
-            if (_ui_dwVfoB())
-                state.settings.dwFreq = ui_state.new_rx_frequency;
+            if (_ui_dwVfoOther())
+                _ui_dwSetFreq(state.dwSide, ui_state.new_rx_frequency);
             else
 #endif
             {
@@ -3485,13 +3505,21 @@ static void _ui_changeRadioSetting(uint8_t item, int step)
                            + step) % (n_freq_steps + 1));
             break;
         case R_DW:
-            state.settings.dwEnabled = !state.settings.dwEnabled;
+            state.settings.dwEnabled =
+                (uint8_t)((state.settings.dwEnabled + DW_MAX + 1 + step)
+                          % (DW_MAX + 1));
             _ui_dwDefaultFreq();
             break;
         case R_DW_FREQ:
             state.settings.dwFreq =
                 _ui_stepWatchFreq(state.settings.dwFreq, step);
             break;
+#ifdef CONFIG_TRIPLE_WATCH
+        case R_TW_FREQ:
+            state.settings.twFreq =
+                _ui_stepWatchFreq(state.settings.twFreq, step);
+            break;
+#endif
 #endif
         default:
         {
@@ -4957,30 +4985,36 @@ static bool _ui_scanKey(kbd_msg_t msg, bool *sync_rtx)
  */
 static void _ui_dualWatchTick(long long now, bool *sync_rtx)
 {
-    uint32_t hz = state.settings.dwFreq;
+    const uint8_t sides = _ui_dwSides(&state);
     bool main = (state.ui_screen == MAIN_MEM) || (state.ui_screen == MAIN_VFO);
-    bool usable = state.settings.dwEnabled && (hz != 0)
-                  && (state.channel.mode == OPMODE_FM) && !ui_state.scan_on
-                  && _ui_freq_check_limits(hz);
-    /* A and B the same (as at first): nothing to look at */
-    bool on = usable && main && !macro_menu
-           && (hz != state.channel.rx_frequency);
+    bool usable = (sides > 1) && (state.channel.mode == OPMODE_FM)
+                  && !ui_state.scan_on
+                  && _ui_freq_check_limits(state.settings.dwFreq)
+                  && ((sides < 3)
+                      || _ui_freq_check_limits(state.settings.twFreq));
     bool tx = platform_getPttStatus()
            || (rtx_getCurrentStatus().opStatus == TX);
-    bool there = dualWatch_tick(&ui_state.dw, now, on, tx,
-                                rtx_rxSquelchOpen());
-    uint32_t want = there ? hz : 0;
-    bool txOk = there && (ui_state.dw.phase == DW_HOLD);
+    if ((!usable && !tx) || (state.dwSide >= sides))
+        state.dwSide = 0;
 
-    /* B the main side: stay on B, and look at A (the channel) now and
-     * then; transmit on whichever side is tuned */
-    if (!usable && !tx)
-        state.dwOnB = false;
-    if (state.dwOnB) {
-        want = there ? 0 : hz;
-        txOk = true;
-    }
+    /* A and B the same (as at first): nothing to look at */
+    bool on = usable && main && !macro_menu
+           && ((sides > 2)
+               || (state.settings.dwFreq != state.channel.rx_frequency));
+    uint8_t other = multiWatch_tick(&ui_state.dw, now, (uint8_t)(sides - 1),
+                                    on, tx, rtx_rxSquelchOpen());
 
+    /* Stay on the main side, and look at the others now and then; transmit
+     * on whichever side is tuned */
+    uint8_t tuned = (uint8_t)((state.dwSide + other) % sides);
+    uint32_t want = _ui_dwFreq(&state, tuned);
+    bool txOk = (tuned != 0)
+             && ((other == 0) || (ui_state.dw.phase == DW_HOLD));
+
+#if defined(CONFIG_SPECTRUM) && defined(CONFIG_UI_TALL)
+    if(ui_state.spec_listen)
+        return; /* _ui_spectrumTick() has the radio */
+#endif
     if((want != state.watchHz) || (txOk != state.watchTxOk))
     {
         state.watchHz = want;
@@ -5112,6 +5146,10 @@ static void _ui_spectrumOpen(void)
     ui_state.spec_center = state.channel.rx_frequency;
     ui_state.spec_zoom = SPECTRUM_ZOOM_START;
     ui_state.spec_digits[0] = '\0';
+#ifdef CONFIG_UI_TALL
+    ui_state.spec_marker = SPECTRUM_BINS / 2;
+    ui_state.spec_listen = false;
+#endif
     _ui_spectrumView();
     spectrum_start(ui_state.spec_center,
                    _ui_spectrumStep(ui_state.spec_zoom));
@@ -5123,6 +5161,9 @@ static void _ui_spectrumOpen(void)
  */
 static void _ui_spectrumTune(bool *sync_rtx)
 {
+#ifdef CONFIG_UI_TALL
+    freq_t hz = _ui_spectrumMarkerHz(&ui_state);
+#else
     struct spectrumSweep s;
     spectrum_get(&s);
     int peak = _ui_spectrumPeak(&s);
@@ -5130,6 +5171,7 @@ static void _ui_spectrumTune(bool *sync_rtx)
         return;
 
     freq_t hz = spectrum_binHz(s.center, s.step, (unsigned)peak);
+#endif
     if(!_ui_freq_check_limits(hz))
         return;
 
@@ -5165,11 +5207,65 @@ static void _ui_spectrumTyped(void)
     _ui_spectrumView();
 }
 
+#ifdef CONFIG_UI_TALL
+/** Listen on the marker, or sweep again (_ui_spectrumTick() retunes) */
+static void _ui_spectrumListen(bool on)
+{
+    ui_state.spec_listen = on;
+    if(on)
+        spectrum_stop();
+    else
+        spectrum_start(ui_state.spec_center,
+                       _ui_spectrumStep(ui_state.spec_zoom));
+}
+
+/**
+ * On each status update: while listening from the spectrum view, the radio
+ * is on the marker, as Dual-Watch has it on another frequency.
+ */
+static void _ui_spectrumTick(bool *sync_rtx)
+{
+    if(state.ui_screen != SPECTRUM)
+        ui_state.spec_listen = false;
+    if(!ui_state.spec_listen)
+        return;
+    uint32_t hz = _ui_spectrumMarkerHz(&ui_state);
+    if((state.watchHz != hz) || state.watchTxOk)
+    {
+        state.watchHz = hz;
+        state.watchTxOk = false;
+        *sync_rtx = true;
+    }
+}
+
+/** The marker by a point; at an edge the view moves on under it */
+static void _ui_spectrumMark(int dir)
+{
+    const int quarter = SPECTRUM_BINS / 4;
+    int m = ui_state.spec_marker + dir;
+    if((m < 0) || (m >= SPECTRUM_BINS))
+    {
+        const uint32_t was = ui_state.spec_center;
+        ui_state.spec_center += (uint32_t)(dir * quarter)
+                              * _ui_spectrumStep(ui_state.spec_zoom);
+        _ui_spectrumView();
+        if(ui_state.spec_center == was)
+            return; /* The end of what the radio receives */
+        m -= dir * quarter;
+    }
+    ui_state.spec_marker = (uint8_t)m;
+}
+#endif
+
 /**
  * Keys of the spectrum view: up and down move it a quarter of its width,
  * * and # zoom in and out, the numbers type a frequency to look at (green
  * goes there, red clears it), green tunes the VFO to the strongest signal,
  * red goes back.
+ *
+ * On a tall screen there is a marker: left, right and the knob move it, up
+ * and down the view; green tunes to it, the lower side key listens to it and
+ * back, A/B/C puts it on the strongest signal.
  */
 static void _ui_spectrumKey(kbd_msg_t msg, bool *sync_rtx)
 {
@@ -5200,6 +5296,34 @@ static void _ui_spectrumKey(kbd_msg_t msg, bool *sync_rtx)
             ui_state.spec_digits[0] = '\0';
         return;
     }
+
+#ifdef CONFIG_UI_TALL
+    if(msg.keys & (KEY_LEFT | KNOB_LEFT))
+    {
+        _ui_spectrumMark(-1);
+        return;
+    }
+    if(msg.keys & (KEY_RIGHT | KNOB_RIGHT))
+    {
+        _ui_spectrumMark(1);
+        return;
+    }
+    if(!msg.long_press && (msg.keys & KEY_F2))
+    {
+        _ui_spectrumListen(!ui_state.spec_listen);
+        return;
+    }
+    if(!msg.long_press && (msg.keys & KEY_F1))
+    {
+        struct spectrumSweep s;
+        spectrum_get(&s);
+        int peak = _ui_spectrumPeak(&s);
+        if((peak >= 0) && (s.center == ui_state.spec_center)
+           && (s.step == _ui_spectrumStep(ui_state.spec_zoom)))
+            ui_state.spec_marker = (uint8_t)peak;
+        return;
+    }
+#endif
 
     if(msg.keys & (KEY_UP | KNOB_RIGHT))
     {
@@ -5500,7 +5624,7 @@ static const char *_ui_toneScanWhyNot(void)
         return "No tones in AM";
 #ifdef CONFIG_SCAN
     /* Side B is a bare frequency, without tones to set */
-    if(state.dwOnB)
+    if(state.dwSide != 0)
         return "Dual-Watch: pick A";
 #endif
     return NULL;
@@ -5620,10 +5744,10 @@ static bool _ui_dwActive(void)
            && (state.channel.mode == OPMODE_FM) && !ui_state.scan_on;
 }
 
-/** VFO screen, B picked: typing and up/down tune B */
-static bool _ui_dwVfoB(void)
+/** VFO screen, B or C picked: typing and up/down tune that */
+static bool _ui_dwVfoOther(void)
 {
-    return state.dwOnB && _ui_dwActive()
+    return (state.dwSide != 0) && _ui_dwActive()
            && (state.ui_screen == MAIN_VFO
                || state.ui_screen == MAIN_VFO_INPUT);
 }
@@ -5633,35 +5757,44 @@ static void _ui_dwDefaultFreq(void)
 {
     if (state.settings.dwEnabled && state.settings.dwFreq == 0)
         state.settings.dwFreq = state.channel.rx_frequency;
+    if (state.settings.dwEnabled > 1 && state.settings.twFreq == 0)
+        state.settings.twFreq = state.channel.rx_frequency;
 }
 
-/** Dual-Watch: make A (the channel) or B (Watch freq) the main side */
-static void _ui_dwSelect(bool b, bool *sync_rtx)
+/** Dual-Watch: make A (the channel, 0), B or C the main side */
+static void _ui_dwSelect(uint8_t side, bool *sync_rtx)
 {
     if (!_ui_dwActive()) {
         _ui_keyNote(state.channel.mode != OPMODE_FM ? "Dual-Watch: FM only"
                                                     : "Dual-Watch is off");
         return;
     }
-    if (state.dwOnB != b) {
-        state.dwOnB = b;
+    if (state.dwSide != side) {
+        state.dwSide = side;
         dualWatch_init(&ui_state.dw, getTick());
         *sync_rtx = true;
     }
-    _ui_keyNote(b ? "TX on B" : "TX on A");
+#ifdef CONFIG_NO_TX
+    static const char *const picked[] = { "A picked", "B picked", "C picked" };
+#else
+    static const char *const picked[] = { "TX on A", "TX on B", "TX on C" };
+#endif
+    _ui_keyNote(picked[side]);
 }
 
-/** Main screens, FM, Dual-Watch on: short * picks A, short # picks B */
+/** Main screens, FM, Dual-Watch on: short * picks A, short # picks B, then
+ *  C and B in turn with Triple-Watch */
 static bool _ui_dwKey(kbd_msg_t msg, bool *sync_rtx)
 {
     if (msg.long_press || !_ui_dwActive() || ui_state.edit_mode)
         return false;
     if (msg.keys == KEY_STAR) {
-        _ui_dwSelect(false, sync_rtx);
+        _ui_dwSelect(0, sync_rtx);
         return true;
     }
     if (msg.keys == KEY_HASH) {
-        _ui_dwSelect(true, sync_rtx);
+        _ui_dwSelect((state.dwSide == 1 && _ui_dwSides(&state) > 2) ? 2 : 1,
+                     sync_rtx);
         return true;
     }
     return false;
@@ -5937,7 +6070,8 @@ static void _ui_keyDo(uint8_t act, bool *sync_rtx)
             break;
 #ifdef CONFIG_SCAN
         case P2_DW_SWAP:
-            _ui_dwSelect(!state.dwOnB, sync_rtx);
+            _ui_dwSelect((uint8_t)((state.dwSide + 1) % _ui_dwSides(&state)),
+                         sync_rtx);
             break;
 #endif
         case P2_SKIP:
@@ -5946,7 +6080,8 @@ static void _ui_keyDo(uint8_t act, bool *sync_rtx)
                 _ui_scanHop(getTick(), sync_rtx);
             break;
         case P2_DUAL_WATCH:
-            state.settings.dwEnabled = !state.settings.dwEnabled;
+            state.settings.dwEnabled =
+                (uint8_t)((state.settings.dwEnabled + 1) % (DW_MAX + 1));
             _ui_dwDefaultFreq();
             if (!state.settings.dwEnabled)
                 _ui_keyNote("Dual-Watch off");
@@ -5955,7 +6090,8 @@ static void _ui_keyDo(uint8_t act, bool *sync_rtx)
             else if (state.channel.mode != OPMODE_FM)
                 _ui_keyNote("Dual-Watch on (FM)");
             else
-                _ui_keyNote("Dual-Watch on");
+                _ui_keyNote(state.settings.dwEnabled > 1 ? "Triple-Watch on"
+                                                         : "Dual-Watch on");
             break;
 #endif
 #ifdef CONFIG_CHLIST
@@ -8192,10 +8328,10 @@ static void _ui_fsm_applyVfoFreq(bool *sync_rtx)
     }
 
 #ifdef CONFIG_SCAN
-    if(_ui_dwVfoB())
+    if(_ui_dwVfoOther())
     {
         // Typed on Dual-Watch's B side: B's frequency
-        state.settings.dwFreq = rx;
+        _ui_dwSetFreq(state.dwSide, rx);
         *sync_rtx = true;
         vp_announceFrequencies(rx, rx, vpqInit);
         vp_play();
@@ -8273,8 +8409,8 @@ static void _ui_fsm_insertVFONumber(kbd_msg_t msg, bool *sync_rtx)
                _ui_freq_check_limits(ui_state.new_tx_frequency))
             {
 #ifdef CONFIG_SCAN
-                if (_ui_dwVfoB())
-                    state.settings.dwFreq = ui_state.new_rx_frequency;
+                if (_ui_dwVfoOther())
+                    _ui_dwSetFreq(state.dwSide, ui_state.new_rx_frequency);
                 else
 #endif
                 {
@@ -9906,6 +10042,9 @@ static bool _ui_menuNumberRange(uint32_t *min, uint32_t *max, bool *zero)
                 case R_SCAN_LO:
                 case R_SCAN_HI:
                 case R_DW_FREQ:
+#ifdef CONFIG_TRIPLE_WATCH
+                case R_TW_FREQ:
+#endif
                     /* In 100 Hz: 4625625 is 462.5625 MHz */
                     *min = 1000000;
                     *max = 9999999;
@@ -10086,6 +10225,11 @@ static void _ui_menuNumberSet(uint32_t value, bool *sync_rtx)
                 case R_DW_FREQ:
                     state.settings.dwFreq = _ui_typedFreq(value);
                     break;
+#ifdef CONFIG_TRIPLE_WATCH
+                case R_TW_FREQ:
+                    state.settings.twFreq = _ui_typedFreq(value);
+                    break;
+#endif
 #endif
                 default:
                     break;
@@ -10798,16 +10942,16 @@ void ui_updateFSM(bool *sync_rtx)
                         }
                     }
 #ifdef CONFIG_SCAN
-                    else if(_ui_dwVfoB() && (msg.keys & (KEY_UP | KNOB_RIGHT
+                    else if(_ui_dwVfoOther() && (msg.keys & (KEY_UP | KNOB_RIGHT
                                                          | KEY_DOWN | KNOB_LEFT)))
                     {
                         /* B picked: up and down tune B */
                         freq_t st = freq_steps[state.step_index];
-                        freq_t f = state.settings.dwFreq;
+                        freq_t f = _ui_dwFreq(&state, state.dwSide);
                         f = (msg.keys & (KEY_UP | KNOB_RIGHT)) ? f + st : f - st;
                         if(_ui_freq_check_limits(f))
                         {
-                            state.settings.dwFreq = f;
+                            _ui_dwSetFreq(state.dwSide, f);
                             *sync_rtx = true;
                         }
                     }
@@ -12701,6 +12845,9 @@ void ui_updateFSM(bool *sync_rtx)
 #ifdef CONFIG_SCAN
         _ui_scanTick(now, sync_rtx);
         _ui_dualWatchTick(now, sync_rtx);
+#if defined(CONFIG_SPECTRUM) && defined(CONFIG_UI_TALL)
+        _ui_spectrumTick(sync_rtx);
+#endif
 #endif
 #ifdef CONFIG_NXDN_RX
         _ui_nxdnStrongestTick(sync_rtx);

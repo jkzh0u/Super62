@@ -1006,8 +1006,11 @@ static void draw(const char *name, enum screen screen)
     ui.scan_stopped = scanShown == 2;
     ui.scan_dir = 1;
     ui.dw.phase = dwHold ? DW_HOLD : DW_IDLE;
-    last_state.dwOnB = dwOnB;
+    last_state.dwSide = dwOnB;
     ui.spec_center = specCenter;
+#ifdef CONFIG_UI_TALL
+    ui.spec_marker = SPECTRUM_BINS / 2;
+#endif
     ui.spec_zoom = specZoom;
     strncpy(ui.spec_digits, specTyped, sizeof(ui.spec_digits) - 1);
     ui.tf_typing = finderTyping;
@@ -1735,6 +1738,9 @@ static void fmScenes(void)
             sweep.rssi[12] = -80;
         memset(&u, 0, sizeof(u));
         u.spec_center = specCenter;
+#ifdef CONFIG_UI_TALL
+        u.spec_marker = SPECTRUM_BINS / 2;
+#endif
         u.spec_zoom = specZoom;
         _ui_drawSpectrum(&u);
     }

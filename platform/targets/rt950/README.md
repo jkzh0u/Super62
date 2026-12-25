@@ -18,8 +18,10 @@ settings code, with drivers for this radio beside those of the C62.
 - FM receive, with CTCSS and DCS, step, squelch and the channel knob
 - The shortcuts grid (hold the upper side key), the spectrum, scan, tone scan
   and fast copy
-- Programming: up to 200 channels saved on the radio, and memory mode, dual
-  watch and scan with them
+- Programming: up to 200 channels saved on the radio, and memory mode and scan
+  with them
+- Dual and triple watch: the channel or VFO and one or two more frequencies
+  (Settings > Scan > Watch; * picks A, # B and C)
 - The stations heard last, on the main screen (until it is switched off)
 - Settings, and the frequency in use, kept when switched off
 
@@ -42,6 +44,10 @@ Not there yet:
 | Upper side key | shortcuts, while held |
 | Lower side key | the C62's P2 |
 | Knob, arrows | tune, move |
+
+In the spectrum the knob, left and right move the marker, up and down the view,
+\* and # zoom, A/B/C puts the marker on the strongest signal, the lower side key
+listens to it and MENU tunes to it.
 
 ## Build
 

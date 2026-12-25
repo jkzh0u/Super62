@@ -41,6 +41,7 @@
 /* FM */
 #define CONFIG_DCS
 #define CONFIG_SCAN
+#define CONFIG_TRIPLE_WATCH
 #define CONFIG_SPECTRUM
 #define CONFIG_FAST_COPY
 

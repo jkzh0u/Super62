@@ -16,6 +16,9 @@
  * it stays on it (the audio, and PTT answers there) until it has been quiet
  * for DW_HOLD_MS, then goes back. It does not look while the channel's own
  * squelch is open.
+ *
+ * Triple-Watch: the same with a third frequency (twFreq), looked at right
+ * after the second.
  */
 
 #ifndef SCAN_WATCH_H
@@ -56,6 +59,7 @@ enum dwPhase {
 
 struct dualWatch {
     uint8_t phase;    /**< enum dwPhase */
+    uint8_t other;    /**< Which of the others is looked at, from 1 */
     long long tick;   /**< When the phase began */
     long long heard;  /**< DW_HOLD: when the squelch was open last */
 };
@@ -63,6 +67,7 @@ struct dualWatch {
 static inline void dualWatch_init(struct dualWatch *d, long long now)
 {
     d->phase = DW_IDLE;
+    d->other = 0;
     d->tick = now;
     d->heard = now;
 }
@@ -70,64 +75,79 @@ static inline void dualWatch_init(struct dualWatch *d, long long now)
 /**
  * One step, on each status update.
  *
- * @param on: Dual-Watch is on and can work (FM, main screen, no scan).
+ * @param others: frequencies looked at besides the channel.
+ * @param on: watching is on and can work (FM, main screen, no scan).
  * @param tx: transmitting.
  * @param open: the squelch is open on what is tuned now.
- * @return true to be on the watched frequency, false on the channel.
+ * @return the one to be on, from 1, or 0 for the channel.
  */
-static inline bool dualWatch_tick(struct dualWatch *d, long long now, bool on,
-                                  bool tx, bool open)
+static inline uint8_t multiWatch_tick(struct dualWatch *d, long long now,
+                                      uint8_t others, bool on, bool tx,
+                                      bool open)
 {
     // Answering there: stay as long as the transmission lasts
     if (tx) {
         if (d->phase == DW_HOLD) {
             d->heard = now;
-            return true;
+            return d->other;
         }
         dualWatch_init(d, now);
-        return false;
+        return 0;
     }
 
-    if (!on) {
+    if (!on || others == 0) {
         dualWatch_init(d, now);
-        return false;
+        return 0;
     }
 
     switch (d->phase) {
         case DW_PEEK:
             if (now - d->tick < DW_SETTLE_MS)
-                return true;
+                return d->other;
             if (open) {
                 d->phase = DW_HOLD;
                 d->tick = now;
                 d->heard = now;
-                return true;
+                return d->other;
+            }
+            if (d->other < others) {
+                d->other++;
+                d->tick = now;
+                return d->other;
             }
             dualWatch_init(d, now);
-            return false;
+            return 0;
 
         case DW_HOLD:
             if (open)
                 d->heard = now;
             if (now - d->heard >= DW_HOLD_MS) {
                 dualWatch_init(d, now);
-                return false;
+                return 0;
             }
-            return true;
+            return d->other;
 
         default:
             // Something on the channel: keep listening to it
             if (open) {
                 d->tick = now;
-                return false;
+                return 0;
             }
             if (now - d->tick >= DW_INTERVAL_MS) {
                 d->phase = DW_PEEK;
+                d->other = 1;
                 d->tick = now;
-                return true;
+                return 1;
             }
-            return false;
+            return 0;
     }
+}
+
+/** multiWatch_tick() with one other. @return true to be on it. */
+static inline bool dualWatch_tick(struct dualWatch *d, long long now, bool on,
+                                  bool tx, bool open)
+{
+    return multiWatch_tick(d, now, 1, on, tx, open) != 0;
 }
 
 #ifdef __cplusplus

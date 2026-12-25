@@ -935,11 +935,21 @@ int _ui_getRadioValueName(char *buf, uint8_t max_len, uint8_t index)
         }
         case R_DW:
             sniprintf(buf, max_len, "%s",
+#ifdef CONFIG_TRIPLE_WATCH
+                      last_state.settings.dwEnabled > 1 ? "Triple" :
+                      last_state.settings.dwEnabled     ? "Dual" : "Off");
+#else
                       last_state.settings.dwEnabled ? "On" : "Off");
+#endif
             return 0;
         case R_DW_FREQ:
             _ui_menuFreq(buf, max_len, last_state.settings.dwFreq, "Not set");
             return 0;
+#ifdef CONFIG_TRIPLE_WATCH
+        case R_TW_FREQ:
+            _ui_menuFreq(buf, max_len, last_state.settings.twFreq, "Not set");
+            return 0;
+#endif
 #endif
         default:
             break;
@@ -6254,7 +6264,11 @@ static uint8_t _ui_keyMap(struct keyMapLine *l)
     } else if (fm) {
 #ifdef CONFIG_SCAN
         if (last_state.settings.dwEnabled && last_state.settings.dwFreq != 0)
+#ifdef CONFIG_NO_TX
+            KM("* / #", "Pick A / B");
+#else
             KM("* / #", "TX on A / B");
+#endif
 #endif
         KM("Long *", "Fast copy");
     }

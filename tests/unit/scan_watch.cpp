@@ -9,6 +9,7 @@
  */
 
 #include <catch2/catch_test_macros.hpp>
+#include <string>
 #include "core/scan_watch.h"
 
 TEST_CASE("Range scan steps within its range, around at the ends",
@@ -137,4 +138,53 @@ TEST_CASE("Dual-Watch: transmitting answers there, or stays home",
     watch(&d, t, 3000, true, false, busy, there);
     REQUIRE(there);
     REQUIRE(!dualWatch_tick(&d, t, false, false, true));
+}
+
+TEST_CASE("Triple-Watch looks at both others in each round", "[scan]")
+{
+    struct dualWatch d;
+    dualWatch_init(&d, 0);
+    long long at[3] = { 0, 0, 0 };
+    uint8_t last = 0;
+    char order[16] = "";
+    size_t n = 0;
+
+    for (long long t = 0; t < 7700; t += 50) {
+        uint8_t on = multiWatch_tick(&d, t, 2, true, false, false);
+        REQUIRE(on <= 2);
+        at[on] += 50;
+        if (on != last && n + 1 < sizeof(order))
+            order[n++] = (char)('0' + on);
+        last = on;
+    }
+    order[n] = '\0';
+    // Channel, the second, the third, the channel again
+    REQUIRE(std::string(order) == "120120120");
+    REQUIRE(at[0] > 3 * (at[1] + at[2]));
+}
+
+TEST_CASE("Triple-Watch stays on the third while it is heard", "[scan]")
+{
+    struct dualWatch d;
+    dualWatch_init(&d, 0);
+    uint8_t on = 0;
+    long long since = -1, until = -1;
+
+    for (long long t = 0; t < 14000; t += 50) {
+        bool open = (on == 2) && (t < 8000);
+        on = multiWatch_tick(&d, t, 2, true, false, open);
+        if (d.phase == DW_HOLD) {
+            REQUIRE(on == 2);
+            if (since < 0)
+                since = t;
+            until = t;
+        }
+    }
+    REQUIRE(since > 0);
+    REQUIRE(until >= 8000 + DW_HOLD_MS - 100);
+    REQUIRE(until < 8000 + DW_HOLD_MS + 100);
+    // Answering there keeps it there
+    d.phase = DW_HOLD;
+    d.other = 2;
+    REQUIRE(multiWatch_tick(&d, 20000, 2, true, true, false) == 2);
 }
