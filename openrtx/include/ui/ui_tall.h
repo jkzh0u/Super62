@@ -112,6 +112,34 @@ void tall_typing(const char *what, const char *digits, uint8_t missing);
  */
 void _ui_tallPieces(int y, const channel_t *ch, const color_t *colour);
 
+/** A row of two lines in a list: tall_row() */
+struct tallRow {
+    const char *left;
+    color_t leftColour;
+    const char *right; /**< NULL for nothing */
+    color_t rightColour;
+    const char *sub; /**< The small line below */
+    color_t subColour;
+    bool lock; /**< A padlock before the left text */
+};
+#define TALL_ROW_H 42 /**< Its height */
+#define TALL_LIST_Y 34 /**< Where a list below a title starts */
+
+void tall_row(int y, bool selected, const struct tallRow *r);
+
+/** How many of these rows fit from y to the footer */
+#define TALL_ROWS(y) ((TALL_FOOT_Y - (y)) / TALL_ROW_H)
+
+/** The largest of the fonts down to 10 pt that a text fits a width in */
+enum fullFont tall_largest(const char *text, enum fullFont from, int width);
+
+/** Text in lines, broken between words, down to the footer */
+void tall_wrap(int y, enum fullFont font, int pitch, color_t colour,
+               const char *text);
+
+/** A bar filled to a percentage */
+void tall_progress(int y, unsigned percent, color_t colour);
+
 /** The stations heard last, from a row down to the footer */
 void tall_heard(int y);
 

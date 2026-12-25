@@ -277,6 +277,8 @@ typedef struct
     char     dstarUr[8];          // D-STAR called station; empty CQCQCQ
     uint32_t twFreq;              // Triple-Watch: the third frequency, Hz;
                                   // 0 none (dwEnabled 2)
+    uint8_t  tetraRxFilter;       // The correction of the receiver's highs
+                                  // that decoded last (TetraRestore.h) + 1
 }
 __attribute__((packed)) settings_t;
 

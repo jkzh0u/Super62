@@ -81,13 +81,19 @@ static int battery(int right)
     return right;
 }
 
+/* On a line of text whose baseline is 18 below y. @return where text goes */
+static int padlockAt(int x, int y, color_t c)
+{
+    gfxFull_rect(x + 2, y + 6, 6, 1, c);
+    gfxFull_rect(x + 1, y + 7, 2, 5, c);
+    gfxFull_rect(x + 7, y + 7, 2, 5, c);
+    gfxFull_rect(x, y + 12, 10, 7, c);
+    return x + 14;
+}
+
 static int padlock(int x, color_t c)
 {
-    gfxFull_rect(x + 2, 6, 6, 1, c);
-    gfxFull_rect(x + 1, 7, 2, 5, c);
-    gfxFull_rect(x + 7, 7, 2, 5, c);
-    gfxFull_rect(x, 12, 10, 7, c);
-    return x + 14;
+    return padlockAt(x, 0, c);
 }
 
 void tall_status(const struct tallStatus *s)
@@ -401,6 +407,71 @@ void tall_list(uint8_t selected, tallEntry getName, tallEntry getValue,
             break;
         }
     }
+}
+
+void tall_row(int y, bool selected, const struct tallRow *r)
+{
+    int x = TALL_LEFT, right = TALL_RIGHT;
+    char text[48];
+    if (selected)
+        gfxFull_rect(0, y, TALL_W, TALL_ROW_H - 1, color_white);
+    if (r->right != NULL) {
+        gfxFull_text(right, y + 18, FULL_9PT, TEXT_ALIGN_RIGHT,
+                     selected ? color_black : r->rightColour, r->right);
+        right -= gfxFull_width(FULL_9PT, r->right) + 8;
+    }
+    if (r->lock)
+        x = padlockAt(x, y, selected ? color_black : yellow_fab413);
+    snprintf(text, sizeof(text), "%s", r->left);
+    tall_fit(text, FULL_10PT, right - x);
+    gfxFull_text(x, y + 18, FULL_10PT, TEXT_ALIGN_LEFT,
+                 selected ? color_black : r->leftColour, text);
+    snprintf(text, sizeof(text), "%s", r->sub);
+    tall_fit(text, FULL_8PT, TALL_RIGHT - TALL_LEFT);
+    gfxFull_text(TALL_LEFT, y + 35, FULL_8PT, TEXT_ALIGN_LEFT,
+                 selected ? color_black : r->subColour, text);
+}
+
+enum fullFont tall_largest(const char *text, enum fullFont from, int width)
+{
+    while (from > FULL_10PT && gfxFull_width(from, text) > width)
+        from--;
+    return from;
+}
+
+void tall_wrap(int y, enum fullFont font, int pitch, color_t colour,
+               const char *text)
+{
+    char line[48];
+    while (*text != '\0' && y < TALL_FOOT_Y - 3) {
+        while (*text == ' ')
+            text++;
+        size_t fit = 0, space = 0;
+        for (size_t i = 1; i < sizeof(line) && text[i - 1] != '\0'; i++) {
+            snprintf(line, sizeof(line), "%.*s", (int)i, text);
+            if (gfxFull_width(font, line) > TALL_RIGHT - TALL_LEFT)
+                break;
+            fit = i;
+            if (text[i] == ' ' || text[i] == '\0')
+                space = i;
+        }
+        if (fit == 0)
+            break;
+        if (space != 0)
+            fit = space;
+        snprintf(line, sizeof(line), "%.*s", (int)fit, text);
+        gfxFull_text(TALL_LEFT, y, font, TEXT_ALIGN_LEFT, colour, line);
+        text += fit;
+        y += pitch;
+    }
+}
+
+void tall_progress(int y, unsigned percent, color_t colour)
+{
+    const int w = TALL_RIGHT - TALL_LEFT;
+    gfxFull_rect(TALL_LEFT, y, w, 8, unlit);
+    gfxFull_rect(TALL_LEFT, y, w * (int)(percent > 100 ? 100 : percent) / 100,
+                 8, colour);
 }
 
 /* ---- Signal ---- */

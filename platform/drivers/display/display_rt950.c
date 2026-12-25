@@ -26,6 +26,10 @@ static inline void put(uint32_t byte)
 {
     /* The byte, with WR low; the panel reads it as WR goes high */
     PORT->scr = (byte << 8) | ((~byte & 0xff) << 24) | (WR << 16);
+#if CPU_HZ > 120000000
+    /* Each level at least 15 ns, both together 66 */
+    __asm__ volatile("nop\n nop\n nop\n nop");
+#endif
     PORT->scr = WR;
 }
 

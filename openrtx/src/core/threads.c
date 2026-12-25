@@ -263,8 +263,9 @@ void create_threads()
     static uint8_t rtx_thread_stack[RTX_THREAD_STKSIZE]
         __attribute__((aligned(8)));
     pthread_attr_setstack(&rtx_attr, rtx_thread_stack, RTX_THREAD_STKSIZE);
-    // First of the kernel's priorities; the UI keeps the default, the last
-    struct sched_param rtx_param = { .sched_priority = 0 };
+    // Second of the kernel's priorities, after decoded speech (0); the UI
+    // keeps the default, the last
+    struct sched_param rtx_param = { .sched_priority = 1 };
     pthread_attr_setschedparam(&rtx_attr, &rtx_param);
     #elif !defined(__ZEPHYR__)
     pthread_attr_setstacksize(&rtx_attr, RTX_THREAD_STKSIZE);

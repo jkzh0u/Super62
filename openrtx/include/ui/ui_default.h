@@ -900,11 +900,9 @@ typedef struct ui_state_t
     uint32_t selftest_keys_last;
     bool selftest_keys_long;
 #endif
-#ifdef CONFIG_TETRA_CALLREC
+#ifdef CONFIG_TETRA
     // A saved call's delete waiting for a second long press
     bool saved_delete_armed;
-#endif
-#ifdef CONFIG_TETRA
     // The calls list was opened from the menu (Menu > Saved calls), not
     // with 0 on the main screen: red goes back there
     bool calls_from_menu;

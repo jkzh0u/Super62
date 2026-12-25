@@ -16,7 +16,7 @@
 #include "interfaces/delays.h"
 #include "kernel.h"
 
-#define MAX_THREADS 4 /* Main, rtx, UI and the idle one */
+#define MAX_THREADS 5 /* Main, rtx, UI, TETRA's speech and the idle one */
 #define STACK_FILL 0x5AFE5AFEu
 
 enum { READY, SLEEPING, ON_MUTEX, ON_COND };

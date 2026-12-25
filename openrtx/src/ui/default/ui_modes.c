@@ -1616,6 +1616,60 @@ static void _ui_drawFastCopyReading(uint32_t hz, uint8_t mode, point_t l1,
               ids.codeKnown ? mdGroup : mdMuted, "%s", diag);
 }
 
+#ifdef CONFIG_UI_TALL
+void _ui_drawFastCopy(ui_state_t *ui_state)
+{
+    struct fastCopyResult r;
+    char tone[24] = "";
+    const char *state, *line1, *line2;
+    color_t colour = mdMuted;
+    (void)ui_state;
+
+    fastCopy_get(&r);
+    const bool found = r.state == FAST_COPY_FOUND;
+    gfx_clearScreen();
+    tall_title(color_white, "Fast copy");
+    tall_footer(found ? "Copy" : NULL, found ? "Cancel" : "Stop");
+
+    if (r.state == FAST_COPY_FREQ || r.state == FAST_COPY_OFF) {
+        state = "Listening";
+        line1 = "Hold the other radio close";
+        line2 = "and transmit with it";
+        gfxFull_text(TALL_LEFT, 111, FULL_24PT, TEXT_ALIGN_LEFT, mdMuted,
+                     "---.---");
+        if (r.timedOut)
+            snprintf(tone, sizeof(tone), "Nothing heard yet");
+    } else {
+        colour = found ? mdVoice : color_white;
+        tall_freq(6, 111, FULL_24PT, fastCopy_channel(r.hz), colour);
+        if (!found) {
+            state = "Frequency found";
+            snprintf(tone, sizeof(tone), "Reading the tone");
+            line1 = "Keep transmitting with the";
+            line2 = "other radio";
+        } else {
+            state = "Found";
+            line1 = "Copy puts the frequency and";
+            line2 = "the tone in the VFO";
+            if (!r.toneFound)
+                snprintf(tone, sizeof(tone), "No tone");
+            else if (r.tone & RTX_TONE_DCS)
+                snprintf(tone, sizeof(tone), "DCS D%03o%c", r.tone & 0x1ff,
+                         (r.tone & RTX_TONE_DCS_INV) ? 'I' : 'N');
+            else
+                snprintf(tone, sizeof(tone), "CTCSS %u.%u", r.tone / 10,
+                         r.tone % 10);
+        }
+    }
+    gfxFull_text(TALL_LEFT, 60, FULL_10PT, TEXT_ALIGN_LEFT, colour, state);
+    gfxFull_text(TALL_LEFT, 146, FULL_12PT, TEXT_ALIGN_LEFT,
+                 r.timedOut ? mdTx
+                 : found && r.toneFound ? mdGroup : mdMuted, tone);
+    tall_rule(236);
+    gfxFull_text(TALL_LEFT, 257, FULL_8PT, TEXT_ALIGN_LEFT, mdMuted, line1);
+    gfxFull_text(TALL_LEFT, 276, FULL_8PT, TEXT_ALIGN_LEFT, mdMuted, line2);
+}
+#else
 void _ui_drawFastCopy(ui_state_t *ui_state)
 {
     (void)ui_state;
@@ -1720,6 +1774,7 @@ void _ui_drawFastCopy(ui_state_t *ui_state)
     gfx_print(small, FONT_SIZE_6PT, TEXT_ALIGN_CENTER, mdMuted,
               "green copies, red cancels");
 }
+#endif
 
 #endif
 

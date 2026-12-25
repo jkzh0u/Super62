@@ -63,10 +63,11 @@ static const struct {
 
 void platform_init()
 {
-    /* Ports A to E, pin remapping, ADC1, TMR8; TMR2, TMR6, SPI2, DAC; DMA2 */
+    /* Ports A to E, pin remapping, ADC1, TMR8; TMR2, TMR4, TMR6, SPI2, DAC;
+     * DMA1 and 2 */
     CRM_APB2EN |= (0x1fu << 2) | (1u << 0) | (1u << 9) | (1u << 13);
-    CRM_APB1EN |= (1u << 0) | (1u << 4) | (1u << 14) | (1u << 29);
-    CRM_AHBEN |= 1u << 1;
+    CRM_APB1EN |= (1u << 0) | (1u << 2) | (1u << 4) | (1u << 14) | (1u << 29);
+    CRM_AHBEN |= 3u;
     /* The debug port keeps SWD only: PA15, PB3 and PB4 are used. TMR2
      * channel 2 on PB3 */
     IOMUX_REMAP = (2u << 24) | (1u << 8);
@@ -89,9 +90,13 @@ void platform_init()
     gpioPin_setMode(&knobA, INPUT_PULL_UP);
     gpioPin_setMode(&knobB, INPUT_PULL_UP);
 
-    /* Battery on PA1, ADC1 channel 1, converted by software */
+    /*
+     * Battery on PA1, ADC1 channel 1: the preempted group, started by
+     * software, so that it can be read in between while the ordinary one
+     * samples the received audio (audio_rt950.c)
+     */
     gpioDev_setMode(&GpioA, 1, ANALOG);
-    ADC1_CTRL2 = (1u << 0) | (7u << 17) | (1u << 20);
+    ADC1_CTRL2 = (1u << 0) | (7u << 12) | (1u << 15);
     delayUs(10);
     ADC1_CTRL2 |= 1u << 3; /* Reset the calibration, then calibrate */
     while (ADC1_CTRL2 & (1u << 3))
@@ -100,8 +105,7 @@ void platform_init()
     while (ADC1_CTRL2 & (1u << 2))
         ;
     ADC1_SPT2 = 7u << 3; /* Longest sampling */
-    ADC1_OSQ1 = 0;
-    ADC1_OSQ3 = 1;
+    ADC1_PSQ = 1u << 15;
 
     rt950Flash_init();
     nvm_init();
@@ -127,11 +131,12 @@ void platform_terminate()
 
 uint16_t platform_getVbat()
 {
-    ADC1_CTRL2 |= 1u << 22;
-    while (!(ADC1_STS & (1u << 1)))
+    ADC1_STS = ~(1u << 2);
+    ADC1_CTRL2 |= 1u << 21;
+    while (!(ADC1_STS & (1u << 2)))
         ;
     /* 16 counts are 48.2 mV of battery */
-    return (uint16_t)((ADC1_ODT & 0xfff) * 482u / 160u);
+    return (uint16_t)((ADC1_PDT1 & 0xfff) * 482u / 160u);
 }
 
 bool platform_pwrButtonStatus()

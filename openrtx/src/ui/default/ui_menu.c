@@ -1413,6 +1413,107 @@ void _ui_drawTonePick(ui_state_t *ui_state)
  * Tone scan: the frequency and signal, then what it is doing or found, and
  * once green asks for it, what to set.
  */
+#ifdef CONFIG_UI_TALL
+void _ui_drawToneScan(ui_state_t *ui_state)
+{
+    static const char *const sets[] = { "TX and RX", "TX only", "RX only" };
+    const struct toneScanResult *r = &ui_state->tone_scan_res;
+    const int width = TALL_RIGHT - TALL_LEFT;
+    char tone[24], more[32] = "", t[16];
+
+    gfx_clearScreen();
+    tall_title(color_white, "Tone scan");
+
+    if (ui_state->tone_scan_why != NULL) {
+        tall_wrap(60, FULL_9PT, 20, color_white, ui_state->tone_scan_why);
+        tall_footer(NULL, "Back");
+        return;
+    }
+
+    /* Where, and how strong */
+    tall_freq(TALL_LEFT, 58, FULL_12PT, ui_state->tone_scan_hz, color_white);
+    const bool heard = r->phase != TONE_SCAN_NO_SIGNAL && r->rssi > -127;
+    if (heard) {
+        snprintf(t, sizeof(t), "%d dBm", (int)r->rssi);
+        gfxFull_text(TALL_RIGHT, 58, FULL_8PT, TEXT_ALIGN_RIGHT, tallMuted, t);
+    }
+    tall_meter(74, r->rssi, 0, heard ? tallGreen : tallMuted, heard);
+    tall_rule(98);
+
+    /* What was found, in words */
+    const char *what = "No signal", *green = "Again", *red = "Leave";
+    color_t colour = color_white;
+    switch (r->phase) {
+        case TONE_SCAN_WAITING:
+            what = "Waiting";
+            colour = tallMuted;
+            snprintf(more, sizeof(more), "For a signal");
+            green = NULL;
+            red = "Stop";
+            break;
+        case TONE_SCAN_LISTENING:
+            what = "Listening";
+            colour = yellow_fab413;
+            tall_progress(160, r->percent, yellow_fab413);
+            green = NULL;
+            red = "Stop";
+            break;
+        case TONE_SCAN_CTCSS: {
+            const uint16_t c = ctcss_tone[r->index % CTCSS_FREQ_NUM];
+            snprintf(tone, sizeof(tone), "CTCSS %u.%u", c / 10, c % 10);
+            snprintf(more, sizeof(more), "Measured %u.%u Hz", r->tone / 10,
+                     r->tone % 10);
+            what = tone;
+            colour = tallGreen;
+            green = "Use it";
+            break;
+        }
+        case TONE_SCAN_DCS: {
+            const uint16_t code = dcs_code[r->index % DCS_CODE_NUM];
+            const int alias = toneScan_dcsAlias(code);
+            snprintf(tone, sizeof(tone), "DCS %03o N", code);
+            if (alias >= 0)
+                snprintf(more, sizeof(more), "Same as DCS %03o I",
+                         (unsigned)alias);
+            what = tone;
+            colour = tallGreen;
+            green = "Use it";
+            break;
+        }
+        case TONE_SCAN_ODD:
+            snprintf(tone, sizeof(tone), "%u.%u Hz", r->tone / 10,
+                     r->tone % 10);
+            snprintf(more, sizeof(more), "Not a standard tone");
+            what = tone;
+            colour = yellow_fab413;
+            break;
+        case TONE_SCAN_NO_TONE:
+            what = "No tone";
+            snprintf(more, sizeof(more), "Carrier squelch");
+            break;
+        default:
+            break;
+    }
+    gfxFull_text(TALL_LEFT, 138, tall_largest(what, FULL_18PT, width),
+                 TEXT_ALIGN_LEFT, colour, what);
+    gfxFull_text(TALL_LEFT, 162, FULL_8PT, TEXT_ALIGN_LEFT, tallMuted, more);
+
+    if (ui_state->tone_scan_choose) {
+        /* Green asked for it: what to set */
+        for (uint8_t i = 0; i < 3; i++) {
+            const int y = 184 + i * 26;
+            const bool sel = i == ui_state->tone_scan_sel;
+            if (sel)
+                gfxFull_rect(0, y, TALL_W, 26, color_white);
+            gfxFull_text(TALL_LEFT, y + 18, FULL_9PT, TEXT_ALIGN_LEFT,
+                         sel ? color_black : color_white, sets[i]);
+        }
+        green = "Set it";
+        red = "Back";
+    }
+    tall_footer(green, red);
+}
+#else
 void _ui_drawToneScan(ui_state_t *ui_state)
 {
     static const color_t muted = { 150, 150, 150, 255 };
@@ -1529,6 +1630,7 @@ void _ui_drawToneScan(ui_state_t *ui_state)
     }
     _ui_keysHint(hint, muted, green, red);
 }
+#endif
 #endif
 
 #ifdef CONFIG_SELFTEST
@@ -4430,6 +4532,48 @@ void _ui_drawMicTest(ui_state_t* ui_state)
 }
 #endif
 
+#ifdef CONFIG_UI_TALL
+void _ui_drawMenuAbout(ui_state_t* ui_state)
+{
+    /* As the start screen: the name, version, author and website; under a
+     * rule the credits, which up and down scroll */
+    static const color_t red = { 240, 64, 56, 255 };
+    static const color_t site = { 255, 150, 140, 255 };
+    static const char *const head[] = { "C62 & TETRA", "SP5WWP", "OpenRTX" };
+    const uint8_t first = 6; /* Of authors[] */
+    const uint8_t total = 3 + (author_num - first), rows = 7;
+    char ver[32] = "";
+
+    gfx_clearScreen();
+    tall_title(color_white, "About");
+    gfxFull_text(TALL_LEFT, 74, FULL_18PT, TEXT_ALIGN_LEFT, red, "Super");
+    gfxFull_text(TALL_LEFT + gfxFull_width(FULL_18PT, "Super"), 74, FULL_18PT,
+                 TEXT_ALIGN_LEFT, color_white, CONFIG_SPLASH_NUMBER);
+#ifdef GIT_VERSION
+    snprintf(ver, sizeof(ver), "%s", GIT_VERSION);
+    tall_fit(ver, FULL_8PT, TALL_RIGHT - TALL_LEFT);
+#endif
+    gfxFull_text(TALL_LEFT, 96, FULL_8PT, TEXT_ALIGN_LEFT, tallMuted, ver);
+    gfxFull_text(TALL_LEFT, 122, FULL_9PT, TEXT_ALIGN_LEFT, color_white,
+                 "Jackson Zhou");
+    gfxFull_text(TALL_RIGHT, 122, FULL_9PT, TEXT_ALIGN_RIGHT, site,
+                 "jkzhou.ca");
+    tall_rule(136);
+
+    uint8_t top = ui_state->menu_selected;
+    if (top + rows > total)
+        top = total - rows;
+    ui_state->menu_selected = top;
+    for (uint8_t r = 0; r < rows; r++) {
+        const uint8_t i = top + r;
+        gfxFull_text(TALL_LEFT, 158 + r * 20, FULL_8PT, TEXT_ALIGN_LEFT,
+                     (i == 0 || i == 2) ? tallMuted : color_white,
+                     (i < 3) ? head[i] : authors[first + i - 3]);
+    }
+    tall_footer(NULL, "Back");
+    tall_footerCentre((top + rows < total) ? "Down: more" : "Up");
+}
+#else
 void _ui_drawMenuAbout(ui_state_t* ui_state)
 {
     gfx_clearScreen();
@@ -4536,6 +4680,7 @@ void _ui_drawMenuAbout(ui_state_t* ui_state)
         pos.y += layout.menu_h;
     }
 }
+#endif
 
 void _ui_drawSettingsDisplay(ui_state_t* ui_state)
 {
@@ -4906,6 +5051,42 @@ static int _ui_getFinderValueName(char *buf, uint8_t max_len, uint8_t index)
 /** The finder's rows, as _ui_drawMenuListValue() but for the frequencies
  * (their last digits small, one being typed in an outline) and the last
  * place, left for the line */
+#ifdef CONFIG_UI_TALL
+/* The finder being drawn: the limit typed */
+static const ui_state_t *finderUi;
+
+static int _ui_getFinderTallValue(char *buf, uint8_t max_len, uint8_t index)
+{
+    if (index == 0 || finderUi->tf_typing != index)
+        return _ui_getFinderValueName(buf, max_len, index);
+    const char *d = finderUi->tf_digits;
+    if (strlen(d) > 3)
+        snprintf(buf, max_len, "%.3s.%s_", d, d + 3);
+    else
+        snprintf(buf, max_len, "%s_", d);
+    return 0;
+}
+
+static void _ui_drawFinderRows(const ui_state_t *ui_state, point_t *pos,
+                               uint16_t rowH)
+{
+    char name[MAX_ENTRY_LEN] = "", value[MAX_ENTRY_LEN] = "";
+    const uint8_t sel = ui_state->menu_selected;
+    const bool typing = ui_state->tf_typing != 0;
+
+    (void)pos;
+    (void)rowH;
+    finderUi = ui_state;
+    tall_list(sel, _ui_getFinderEntryName, _ui_getFinderTallValue,
+              typing && ui_state->tf_typing == sel);
+    if (!typing) {
+        _ui_getFinderEntryName(name, sizeof(name), sel);
+        _ui_getFinderValueName(value, sizeof(value), sel);
+        announceMenuItemIfNeeded(name, value, false);
+    }
+    tall_footer(typing ? "Set" : "Select", typing ? "Cancel" : "Back");
+}
+#else
 static void _ui_drawFinderRows(const ui_state_t *ui_state, point_t *pos,
                                uint16_t rowH)
 {
@@ -4960,6 +5141,7 @@ static void _ui_drawFinderRows(const ui_state_t *ui_state, point_t *pos,
         _ui_drawFooter("Select", "Back");
 #endif
 }
+#endif
 
 void _ui_drawTetraFinder(ui_state_t* ui_state)
 {
@@ -5022,6 +5204,12 @@ void _ui_drawTetraFinder(ui_state_t* ui_state)
         snprintf(help, sizeof(help), "%s", ui_state->tf_status);
         ok = false;
     }
+#ifdef CONFIG_UI_TALL
+    (void)fit;
+    tall_rule(236);
+    tall_wrap(256, FULL_8PT, 18, ok ? muted : warn, help);
+    return;
+#endif
     if (fit <= FINDER_ROWS_SHOWN)
         return;
     pos.x = layout.horizontal_pad;
@@ -5034,6 +5222,125 @@ void _ui_drawTetraFinder(ui_state_t* ui_state)
  * A hunt running: what it does (sweeping, checking the peaks, trying one),
  * the frequency, the span and a bar. Ended: what it found.
  */
+#ifdef CONFIG_UI_TALL
+void _ui_drawTetraHunt(ui_state_t* ui_state)
+{
+    static const color_t bad = { 240, 60, 50, 255 };
+    struct tetraStatus ts;
+    char t[48], mhz[16], mhz2[16];
+
+    tetra_getStatus(&ts);
+    const struct tetraStatusHunt *h = &ts.hunt;
+
+    gfx_clearScreen();
+    tall_title(color_white, ts.huntRange ? "Scan range"
+                            : ts.huntAny ? "Scan all bands"
+                                         : "Find nearby cell");
+
+    if (ts.searching && ts.huntPercent <= 100) {
+        const char *what = "Starting";
+        if (h->phase == TETRA_HUNT_SWEEP) {
+            what = "Sweeping";
+        } else if (h->phase == TETRA_HUNT_REFINE) {
+            what = "Checking peaks";
+        } else if (h->phase == TETRA_HUNT_TRY) {
+            snprintf(t, sizeof(t), "Trying %u of %u",
+                     (unsigned)h->tryIndex + 1, (unsigned)h->tries);
+            what = t;
+        }
+        gfxFull_text(TALL_LEFT, 62, FULL_10PT, TEXT_ALIGN_LEFT, yellow_fab413,
+                     what);
+        if (h->hz != 0)
+            tall_freq(6, 111, FULL_24PT, h->hz, color_white);
+        if (h->hi > h->lo) {
+            _ui_huntShortMhz(mhz, sizeof(mhz), h->lo);
+            _ui_huntShortMhz(mhz2, sizeof(mhz2), h->hi);
+            snprintf(t, sizeof(t), "%s to %s MHz", mhz, mhz2);
+            gfxFull_text(TALL_LEFT, 142, FULL_8PT, TEXT_ALIGN_LEFT, tallMuted,
+                         t);
+        }
+        snprintf(t, sizeof(t), "%u%%", (unsigned)ts.huntPercent);
+        gfxFull_text(TALL_RIGHT, 142, FULL_8PT, TEXT_ALIGN_RIGHT, color_white,
+                     t);
+        tall_progress(152, ts.huntPercent, yellow_fab413);
+        if (ts.huntAny && ts.nNets != 0) {
+            snprintf(t, sizeof(t), "%u cell%s so far", (unsigned)ts.nNets,
+                     ts.nNets == 1 ? "" : "s");
+            gfxFull_text(TALL_LEFT, 190, FULL_9PT, TEXT_ALIGN_LEFT, tallGreen,
+                         t);
+        }
+        tall_footer(NULL, "Stop");
+        return;
+    }
+
+    const char *what = "Starting";
+    color_t colour = yellow_fab413;
+    const unsigned nets = _ui_huntNetworks(&ts);
+    if (h->result == TETRA_STATUS_HUNT_CELL
+        || h->result == TETRA_STATUS_HUNT_NETS) {
+        if (nets == 1)
+            snprintf(t, sizeof(t), "Found %u-%u", (unsigned)ts.net[0].mcc,
+                     (unsigned)ts.net[0].mnc);
+        else if (nets > 1)
+            snprintf(t, sizeof(t), "%u networks", nets);
+        else
+            snprintf(t, sizeof(t), "Found a cell");
+        what = t;
+        colour = tallGreen;
+    } else if (h->result == TETRA_STATUS_HUNT_NOTHING) {
+        what = "Nothing found";
+        colour = bad;
+    } else if (h->result == TETRA_STATUS_HUNT_STOPPED) {
+        what = "Stopped";
+        colour = tallMuted;
+    }
+    gfxFull_text(TALL_LEFT, 58, FULL_12PT, TEXT_ALIGN_LEFT, colour, what);
+    if (h->result == TETRA_STATUS_HUNT_NONE) {
+        tall_footer(NULL, "Back");
+        return;
+    }
+
+    /* The country of the network; back where, if nothing was found */
+    const char *country = (nets == 1) ? tetraHunt_country(ts.net[0].mcc)
+                                      : NULL;
+    t[0] = '\0';
+    if (country != NULL) {
+        snprintf(t, sizeof(t), "%s", country);
+    } else if (ts.nNets == 0 && h->resultHz != 0) {
+        _ui_huntMhz(mhz, sizeof(mhz), h->resultHz);
+        snprintf(t, sizeof(t), "Back on %s", mhz);
+    }
+    gfxFull_text(TALL_LEFT, 80, FULL_8PT, TEXT_ALIGN_LEFT, tallMuted, t);
+
+    /* The cells found, then Hunt again: green tunes the one picked */
+    const uint8_t rows = (uint8_t)(ts.nNets + 1);
+    if (ui_state->menu_selected >= rows)
+        ui_state->menu_selected = rows - 1;
+    const uint8_t sel = ui_state->menu_selected;
+    int y = 90;
+    for (unsigned r = _ui_listFirst(sel, TALL_ROWS(y), rows);
+         r < rows && y + TALL_ROW_H <= TALL_FOOT_Y; r++, y += TALL_ROW_H) {
+        struct tallRow row = {
+            .left = "Hunt again", .leftColour = color_white,
+            .sub = "", .subColour = tallMuted,
+        };
+        char name[24], level[12];
+        if (r < ts.nNets) {
+            _ui_huntCellName(name, sizeof(name), &ts, r);
+            _ui_huntMhz(mhz, sizeof(mhz), ts.net[r].freq);
+            snprintf(level, sizeof(level), "%d dBm", (int)ts.net[r].rssi);
+            row.left = mhz;
+            row.sub = name;
+            row.right = level;
+            row.rightColour = tallMuted;
+        } else {
+            row.sub = "Start over";
+        }
+        tall_row(y, r == sel, &row);
+    }
+    tall_footer(sel < ts.nNets ? "Tune" : "Hunt", "Back");
+}
+#else
 void _ui_drawTetraHunt(ui_state_t* ui_state)
 {
     static const color_t muted = { 150, 150, 150, 255 };
@@ -5214,6 +5521,7 @@ void _ui_drawTetraHunt(ui_state_t* ui_state)
               sel < ts.nNets ? "OK: tune  Back: finder"
                              : "OK: hunt  Back: finder");
 }
+#endif
 
 /** How long ago, short: "now", "40s", "12m", "3h", "2d" */
 static void _ui_huntAgo(char *buf, size_t len, long long ms)
@@ -5236,6 +5544,52 @@ static void _ui_huntAgo(char *buf, size_t len, long long ms)
  * lines each: the network and its country, how long ago; the location
  * area, frequency and level.
  */
+#ifdef CONFIG_UI_TALL
+void _ui_drawTetraHistory(ui_state_t* ui_state)
+{
+    struct tetraHuntSeen seen[TETRA_HUNT_HISTORY];
+    struct tetraStatus ts;
+    const unsigned n = tetraStatus_history(seen);
+    const long long now = getTick();
+    int y = TALL_LIST_Y;
+
+    tetra_getStatus(&ts);
+    const bool hunting = ts.searching && ts.huntPercent <= 100;
+    gfx_clearScreen();
+    tall_title(color_white, "Hunt history");
+    tall_footer((n != 0 && !hunting) ? "Tune" : NULL, "Back");
+    if (hunting)
+        tall_footerCentre("Hunt running");
+    if (n == 0) {
+        tall_wrap(60, FULL_9PT, 20, tallMuted,
+                  "Cells the hunts find come here, newest first");
+        return;
+    }
+    if (ui_state->menu_selected >= n)
+        ui_state->menu_selected = (uint8_t)(n - 1);
+    const uint8_t sel = ui_state->menu_selected;
+    for (unsigned r = _ui_listFirst(sel, TALL_ROWS(y), (uint16_t)n);
+         r < n && y + TALL_ROW_H <= TALL_FOOT_Y; r++, y += TALL_ROW_H) {
+        const struct tetraHuntSeen *e = &seen[r];
+        const char *country = tetraHunt_country(e->mcc);
+        char name[40], where[32], mhz[16], ago[16];
+        snprintf(name, sizeof(name), "%u-%u%s%s", (unsigned)e->mcc,
+                 (unsigned)e->mnc, country ? " " : "", country ? country : "");
+        _ui_huntAgo(ago, sizeof(ago), now - e->when);
+        _ui_huntMhz(mhz, sizeof(mhz), e->freq);
+        if (e->la != 0)
+            snprintf(where, sizeof(where), "LA %u  %s", (unsigned)e->la, mhz);
+        else
+            snprintf(where, sizeof(where), "%s", mhz);
+        const struct tallRow row = {
+            .left = name, .leftColour = color_white,
+            .right = ago, .rightColour = tallMuted,
+            .sub = where, .subColour = tallMuted,
+        };
+        tall_row(y, r == sel, &row);
+    }
+}
+#else
 void _ui_drawTetraHistory(ui_state_t* ui_state)
 {
     static const color_t muted = { 150, 150, 150, 255 };
@@ -5307,6 +5661,7 @@ void _ui_drawTetraHistory(ui_state_t* ui_state)
               hunting ? "Hunt running  Back: finder"
                       : "OK: tune  Back: finder");
 }
+#endif
 
 void _ui_drawSettingsTetra(ui_state_t* ui_state)
 {
@@ -6318,6 +6673,32 @@ uint8_t _ui_keyMapLines(void)
     return _ui_keyMap(l);
 }
 
+#ifdef CONFIG_UI_TALL
+void _ui_drawKeyMap(ui_state_t *ui_state)
+{
+    static const color_t keyColor = { 255, 200, 90, 255 };
+    struct keyMapLine l[KEY_MAP_MAX];
+    const uint8_t n = _ui_keyMap(l);
+    const int pitch = 19;
+    const uint8_t rows = (TALL_FOOT_Y - TALL_LIST_Y) / pitch;
+    uint8_t first = ui_state->picker_sel;
+
+    gfx_clearScreen();
+    tall_title(color_white, "Key map");
+    if (n <= rows)
+        first = 0;
+    else if (first > n - rows)
+        first = n - rows;
+    for (uint8_t r = 0; r < rows && first + r < n; r++) {
+        const int y = TALL_LIST_Y + 15 + r * pitch;
+        gfxFull_text(TALL_LEFT, y, FULL_8PT, TEXT_ALIGN_LEFT, keyColor,
+                     l[first + r].key);
+        gfxFull_text(92, y, FULL_8PT, TEXT_ALIGN_LEFT, color_white,
+                     l[first + r].does);
+    }
+    tall_footer(NULL, "Back");
+}
+#else
 void _ui_drawKeyMap(ui_state_t *ui_state)
 {
     static const color_t keyColor = { 255, 200, 90, 255 };
@@ -6358,3 +6739,4 @@ void _ui_drawKeyMap(ui_state_t *ui_state)
     _ui_drawFooter(NULL, "Back");
 #endif
 }
+#endif

@@ -6,12 +6,16 @@
 #
 #   make -C platform/targets/rt950 -j
 #
-# Needs arm-none-eabi-gcc with newlib and python3.
+# Needs arm-none-eabi-gcc with newlib and python3. The TETRA libraries are
+# fetched from GitHub the first time (scripts/rt950/fetch_tetra.sh); TETRA=0
+# builds without them.
 
 ROOT := $(abspath $(dir $(lastword $(MAKEFILE_LIST)))/../../..)
 OUT ?= $(ROOT)/build_rt950
 CROSS ?= arm-none-eabi-
 VERSION ?= $(shell git -C $(ROOT) describe --always --dirty 2>/dev/null || echo unknown)
+
+TETRA ?= 1
 
 SRC := $(addprefix openrtx/src/core/, \
     audio_path.cpp audio_stream.c battery.c chlist.c cps.c crc.c datetime.c \
@@ -31,11 +35,30 @@ SRC := $(addprefix openrtx/src/core/, \
   $(addprefix platform/targets/rt950/, \
     main.c platform.c audio_rt950.c rt950_flash.c stubs.c)
 
+ifeq ($(TETRA),1)
+TETRA_DIR := $(OUT)/tetra
+SRC += openrtx/src/rtx/OpMode_TETRA.cpp \
+  $(addprefix openrtx/src/protocols/TETRA/, \
+    TetraActivity.c TetraCalls.c TetraConfig.c TetraDemod.c TetraFilter.c \
+    TetraFocus.c TetraFollow.c TetraHunt.c TetraIds.c TetraRestore.c \
+    TetraRoam.c TetraSpeech.c TetraStatus.c)
+# Without the files for direct mode, the uplink and decryption
+TETRA_LIB := $(addprefix libtetra/src/, \
+    common.c tmo_rx.c l1/burst.c l1/l1.c l2/coding.c l2/conv.c l2/lmac.c \
+    l2/speech.c l2/tmo_mac.c l3/lip.c l3/sds.c l3/tmo_l3.c l3/tmo_mle.c \
+    util/bits.c) \
+  $(addprefix openacelp/src/, oa_bits.c oa_dec.c oa_dsp.c oa_tables_tetra.c)
+# Here, not in hwconfig.h: the demodulator is built without that
+TETRA_DEFS := -DCONFIG_TETRA -DTETRA_DEMOD_CTX_SIZE=64
+TETRA_INCS := -isystem $(TETRA_DIR)/config -isystem $(TETRA_DIR)/libtetra/include \
+    -isystem $(TETRA_DIR)/openacelp/include
+endif
+
 CPU := -mcpu=cortex-m4 -mthumb -mfpu=fpv4-sp-d16 -mfloat-abi=hard
 # newlib's own thread types give way to those of our pthread.h
-DEFS := -D_SYS__PTHREADTYPES_H_ -DPLATFORM_RT950 -DFONT_UBUNTU_REGULAR -DCONFIG_CHLIST -DGIT_VERSION='"$(VERSION)"'
+DEFS := -D_SYS__PTHREADTYPES_H_ -DPLATFORM_RT950 -DFONT_UBUNTU_REGULAR -DCONFIG_CHLIST -DGIT_VERSION='"$(VERSION)"' $(TETRA_DEFS)
 INCS := $(addprefix -I$(ROOT)/, platform/targets/rt950 platform/mcu/AT32F403A \
-    openrtx/include platform lib/QRCode/include lib/minmea/include)
+    openrtx/include platform lib/QRCode/include lib/minmea/include) $(TETRA_INCS)
 FLAGS := $(CPU) -Os -g -ffunction-sections -fdata-sections -fno-common \
     -Wall -Wno-format-truncation $(DEFS) $(INCS) -MMD -MP
 CFLAGS := $(FLAGS) -std=gnu17
@@ -45,9 +68,20 @@ LDFLAGS := $(CPU) -T$(ROOT)/platform/targets/rt950/rt950.ld -nostartfiles \
     --specs=nosys.specs -Wl,--gc-sections \
     -Wl,-Map=$(OUT)/super950.map -Wl,--no-warn-rwx-segments
 
-OBJ := $(addprefix $(OUT)/, $(addsuffix .o, $(SRC)))
+OBJ := $(addprefix $(OUT)/, $(addsuffix .o, $(SRC))) \
+    $(addprefix $(TETRA_DIR)/, $(addsuffix .o, $(TETRA_LIB)))
 
 all: $(OUT)/super950.BTF
+
+ifeq ($(TETRA),1)
+$(TETRA_DIR)/fetched: $(ROOT)/scripts/rt950/fetch_tetra.sh
+	sh $< $(TETRA_DIR)
+
+$(OBJ): | $(TETRA_DIR)/fetched
+
+$(TETRA_DIR)/%.c.o: $(OUT)/flags $(TETRA_DIR)/fetched
+	$(CROSS)gcc $(CFLAGS) -w -I$(TETRA_DIR)/libtetra/src -c $(TETRA_DIR)/$*.c -o $@
+endif
 
 $(OUT)/%.c.o: $(ROOT)/%.c $(OUT)/flags
 	@mkdir -p $(@D)

@@ -34,6 +34,8 @@
 #define RTX_THREAD_STKSIZE    6144
 #elif defined(PLATFORM_C62)
 #define RTX_THREAD_STKSIZE    1024
+#elif defined(PLATFORM_RT950) && defined(CONFIG_TETRA)
+#define RTX_THREAD_STKSIZE    6144
 #elif defined(PLATFORM_RT950)
 #define RTX_THREAD_STKSIZE    2048
 #else

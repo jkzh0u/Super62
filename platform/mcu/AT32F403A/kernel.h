@@ -11,9 +11,10 @@
 #include <stdint.h>
 
 /** Priorities: the lowest number runs first */
-#define KERNEL_PRIO_RTX 0
-#define KERNEL_PRIO_MAIN 1
-#define KERNEL_PRIO_UI 2
+#define KERNEL_PRIO_SPEECH 0 /* A little each 8 ms, or the speaker stutters */
+#define KERNEL_PRIO_RTX 1
+#define KERNEL_PRIO_MAIN 2
+#define KERNEL_PRIO_UI 3
 
 /** Start the 1 ms tick: delays work from here on */
 void kernel_startTick(void);

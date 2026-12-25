@@ -32,6 +32,15 @@
 #define SDA (1u << 11)
 #define SDA_PIN 11
 
+/* About 50 ns: the BK4829 takes up to 8 MHz */
+static inline void busWait(void)
+{
+    __asm__ volatile("nop\n nop\n nop\n nop\n nop\n nop");
+#if CPU_HZ > 120000000
+    __asm__ volatile("nop\n nop\n nop\n nop\n nop\n nop");
+#endif
+}
+
 static int busTransfer(const struct spiDevice *dev, const void *txBuf,
                        void *rxBuf, const size_t size)
 {
@@ -46,9 +55,9 @@ static int busTransfer(const struct spiDevice *dev, const void *txBuf,
         for (int bit = 7; bit >= 0; bit--) {
             if (tx != nullptr)
                 BUS->scr = (tx[i] >> bit & 1) ? SDA : SDA << 16;
-            __asm__ volatile("nop\n nop\n nop\n nop\n nop\n nop");
+            busWait();
             BUS->scr = SCK;
-            __asm__ volatile("nop\n nop\n nop\n nop\n nop\n nop");
+            busWait();
             in = (uint8_t)(in << 1 | ((BUS->idt & SDA) ? 1 : 0));
             BUS->scr = SCK << 16;
         }
@@ -131,6 +140,7 @@ static const struct {
 #define FREQ_SCAN_ON 0x8245
 
 static const rtxStatus_t *config;
+static enum opmode opmode;
 static enum opstatus radioStatus;
 static const struct BK4819 *chip = &rt950_vhf; /* The one receiving */
 
@@ -215,7 +225,7 @@ void radio_terminate()
 
 void radio_setOpmode(const enum opmode mode)
 {
-    (void)mode; /* FM and AM only */
+    opmode = mode; /* From the next radio_enableRx() */
 }
 
 bool radio_checkRxDigitalSquelch()
@@ -230,11 +240,19 @@ bool radio_checkRxDigitalSquelch()
     return bk4819_get_ctcss(chip) != 0;
 }
 
-static bool nowAm; /* What the demodulator is set to */
+static bool nowAm;  /* What the demodulator is set to */
+static bool nowRaw; /* For a digital mode: the discriminator as it is */
+
+/* TETRA's 18 kHz of symbol rate needs the widest filter, and none of the
+ * audio filters after the discriminator */
+#define RAW_REG43 0x7e28
+#define RAW_REG2B 0x0700
+#define RAW_AF 9
 
 void radio_enableAfOutput()
 {
-    BK4819_SetAF(chip, 1); /* The demodulator's audio, FM or AM */
+    /* The demodulator's audio, FM or AM, or before the audio filters */
+    BK4819_SetAF(chip, nowRaw ? RAW_AF : 1);
 }
 
 void radio_disableAfOutput()
@@ -245,10 +263,21 @@ void radio_disableAfOutput()
 void radio_enableRx()
 {
     select(config->rxFrequency);
-    nowAm = config->am;
+    const bool wasRaw = nowRaw;
+    nowRaw = (opmode == OPMODE_TETRA);
+    nowAm = config->am && !nowRaw;
     setDemodulator(chip, nowAm);
-    setBandwidth(chip, config->bandwidth == BW_25);
-    if (config->rxToneEn)
+    if (nowRaw) {
+        BK4819_writeReg(chip, REG(0x2b), RAW_REG2B);
+        BK4819_writeReg(chip, REG(0x43), RAW_REG43);
+        /* This chip may just have been picked, or the output opened first */
+        BK4819_SetAF(chip, RAW_AF);
+    } else {
+        if (wasRaw)
+            BK4819_SetAF(chip, 0);
+        setBandwidth(chip, config->bandwidth == BW_25);
+    }
+    if (config->rxToneEn && !nowRaw)
         setRxTone(config->rxTone);
     tune(chip, config->rxFrequency);
     radioStatus = RX;
@@ -271,8 +300,15 @@ void radio_disableRtx()
 
 void radio_updateConfiguration()
 {
-    if (radioStatus == RX)
-        radio_enableRx();
+    if (radioStatus != RX)
+        return;
+    /* TETRA goes to another carrier and back within a timeslot */
+    if (nowRaw && opmode == OPMODE_TETRA
+        && chipFor(config->rxFrequency) == chip) {
+        tune(chip, config->rxFrequency);
+        return;
+    }
+    radio_enableRx();
 }
 
 rssi_t radio_getRssi()

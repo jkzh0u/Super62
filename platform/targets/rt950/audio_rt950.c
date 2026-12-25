@@ -4,7 +4,9 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+#include <errno.h>
 #include "interfaces/audio.h"
+#include "interfaces/delays.h"
 #include "interfaces/platform.h"
 #include "interfaces/radio.h"
 #include "core/audio_path.h"
@@ -13,21 +15,33 @@
 
 /*
  * Received audio goes from the BK4829s to the speaker amplifier by itself:
- * connecting them is turning on the chip's audio output and the amplifier. Beeps come from the DAC on
- * PA4, into the same amplifier.
+ * connecting them is turning on the chip's audio output and the amplifier.
+ * Beeps and decoded speech come from the DAC on PA4, into the same amplifier.
+ *
+ * The same audio is on PA2, ADC1 channel 2, for the digital modes: TMR4 paces
+ * the samples and DMA1 channel 1 stores them. While decoded speech plays, the
+ * amplifier has that raw audio on its input too; whether the board can keep
+ * it off the speaker has not been worked out on a radio.
+ *
+ * Streams are followed by the DMAs' half and full flags, looked at each
+ * millisecond: no interrupts.
  */
 
 static const struct gpioPin amp1 = { &GpioB, 8 };
 static const struct gpioPin amp2 = { &GpioE, 4 };
 
-/* No audio streams on this radio yet */
+extern const struct audioDriver adcDriver, dacDriver;
+
+/* As many as audio_stream.c goes through */
 const struct audioDevice outputDevices[] = {
-    { NULL, 0, 0, SINK_SPK },
+    { &dacDriver, 0, 0, SINK_SPK },
     { NULL, 0, 0, SINK_RTX },
+    { NULL, 0, 0, SINK_MCU },
 };
 const struct audioDevice inputDevices[] = {
+    { &adcDriver, 0, 0, SOURCE_RTX },
     { NULL, 0, 0, SOURCE_MIC },
-    { NULL, 0, 0, SOURCE_RTX },
+    { NULL, 0, 0, SOURCE_MCU },
 };
 
 void rt950_amplifier(bool rx, bool beep)
@@ -41,14 +55,53 @@ void rt950_amplifier(bool rx, bool beep)
     }
 }
 
-static bool rxOn, beepOn;
+static bool rxOn, beepOn, speechOn;
+
+static void amplifier(void)
+{
+    rt950_amplifier(rxOn, beepOn || speechOn);
+}
+
+/* DAC channel 1 on, without its output buffer; and a sample from DMA at each
+ * overflow of TMR6 */
+#define DAC_ON 3u
+#define DAC_PACED (DAC_ON | (1u << 2) | (1u << 12))
+
+/** Play a buffer of 12 bit samples round and round, TMR6 at `reload` */
+static void dacRun(const uint16_t *samples, uint32_t n, uint32_t reload)
+{
+    DMA2_C3CTRL = 0;
+    DMA2_CLR = 0xFu << 8;
+    DMA2_C3PADDR = (uint32_t)&DAC_D1DTH12R;
+    DMA2_C3MADDR = (uint32_t)samples;
+    DMA2_C3DTCNT = n;
+    /* From memory, round and round, 16 bits each side */
+    DMA2_C3CTRL = (1u << 4) | (1u << 5) | (1u << 7) | (1u << 8) | (1u << 10)
+                | 1u;
+    DAC_CTRL = DAC_PACED;
+    TMR6->ctrl1 = 0;
+    TMR6->div = 0;
+    TMR6->pr = reload - 1;
+    TMR6->ctrl2 = 2u << 4; /* Its overflow triggers the DAC */
+    TMR6->swevt = 1;
+    TMR6->ctrl1 = 1;
+}
+
+static void dacHalt(void)
+{
+    TMR6->ctrl1 = 0;
+    DMA2_C3CTRL = 0;
+    DAC_CTRL = DAC_ON;
+    DAC_D1DTH12R = 2048;
+}
 
 void audio_init()
 {
     /* DAC channel 1 at half scale, so that a beep starts without a click */
     gpioDev_setMode(&GpioA, 4, ANALOG);
-    DAC_CTRL = 1u;
+    DAC_CTRL = DAC_ON;
     DAC_D1DTH12R = 2048;
+    gpioDev_setMode(&GpioA, 2, ANALOG);
 }
 
 void audio_terminate()
@@ -62,7 +115,9 @@ void audio_connect(const enum AudioSource source, const enum AudioSink sink)
         rxOn = true;
         platform_beepStop();
         radio_enableAfOutput();
-        rt950_amplifier(rxOn, beepOn);
+        amplifier();
+    } else if (source == SOURCE_RTX && sink == SINK_MCU) {
+        radio_enableAfOutput();
     }
 }
 
@@ -70,7 +125,9 @@ void audio_disconnect(const enum AudioSource source, const enum AudioSink sink)
 {
     if (source == SOURCE_RTX && sink == SINK_SPK) {
         rxOn = false;
-        rt950_amplifier(rxOn, beepOn);
+        amplifier();
+        radio_disableAfOutput();
+    } else if (source == SOURCE_RTX && sink == SINK_MCU) {
         radio_disableAfOutput();
     }
 }
@@ -80,11 +137,10 @@ bool audio_checkPathCompatibility(const enum AudioSource p1Source,
                                   const enum AudioSource p2Source,
                                   const enum AudioSink p2Sink)
 {
-    (void)p1Source;
-    (void)p1Sink;
-    (void)p2Source;
-    (void)p2Sink;
-    return false;
+    /* Decoding what is received, and playing it */
+    return (p1Source != p2Source) && (p1Sink != p2Sink)
+        && (p1Source == SOURCE_RTX || p2Source == SOURCE_RTX)
+        && (p1Sink == SINK_MCU || p2Sink == SINK_MCU);
 }
 
 /* ---- Beeps: a sine that DMA2 channel 3 feeds the DAC, paced by TMR6 ---- */
@@ -105,37 +161,236 @@ void platform_beepStart(uint16_t freq, bool loud)
         return;
     }
     /* A beep never covers what is received */
-    if (rxOn)
+    if (rxOn || speechOn)
         return;
     int level = loud ? 1200 : 300;
     for (int i = 0; i < SINE_LEN; i++)
         wave[i] = (uint16_t)(2048 + sine[i] * level / 1000);
-    TMR6->div = 0;
-    TMR6->pr = TIMER_HZ / ((uint32_t)freq * SINE_LEN) - 1;
-    if (beepOn)
+    const uint32_t reload = TIMER_HZ / ((uint32_t)freq * SINE_LEN);
+    if (beepOn) {
+        TMR6->pr = reload - 1;
         return;
+    }
 
     beepOn = true;
-    rt950_amplifier(rxOn, beepOn);
-    DMA2_C3CTRL = 0;
-    DMA2_C3PADDR = (uint32_t)&DAC_D1DTH12R;
-    DMA2_C3MADDR = (uint32_t)wave;
-    DMA2_C3DTCNT = SINE_LEN;
-    /* From memory, round and round, 16 bits each side */
-    DMA2_C3CTRL = (1u << 4) | (1u << 5) | (1u << 7) | (1u << 8) | (1u << 10)
-                | 1u;
-    TMR6->iden = 1u << 8; /* A DMA request each period */
-    TMR6->ctrl1 = 1;
+    amplifier();
+    dacRun(wave, SINE_LEN, reload);
 }
 
 void platform_beepStop()
 {
     if (!beepOn)
         return;
-    TMR6->ctrl1 = 0;
-    TMR6->iden = 0;
-    DMA2_C3CTRL = 0;
-    DAC_D1DTH12R = 2048;
+    dacHalt();
     beepOn = false;
-    rt950_amplifier(rxOn, beepOn);
+    amplifier();
 }
+
+/* ---- Streams ---- */
+
+/*
+ * A buffer that a DMA goes round: which half it is in, from its half and full
+ * flags (bits 2 and 1 of its channel's four).
+ */
+struct ring {
+    volatile uint32_t *sts, *clr;
+    uint8_t shift;
+    bool second; /* The half that ends next is the second */
+    bool lost;   /* The last sync came too late */
+};
+
+/** Until the DMA leaves the half it is in. @return false if that was missed. */
+static bool ringSync(struct ring *r)
+{
+    const uint32_t ends = (r->second ? 2u : 4u) << r->shift;
+    const uint32_t other = (r->second ? 4u : 2u) << r->shift;
+    if (*r->sts & ends && *r->sts & other) {
+        /* Both halves went by: from here on, whichever is next */
+        *r->clr = 0xFu << r->shift;
+        r->lost = true;
+        return false;
+    }
+    while (!(*r->sts & ends)) {
+        if (r->lost && (*r->sts & other)) {
+            r->second = !r->second;
+            break;
+        }
+        sleepFor(0, 1);
+    }
+    r->lost = false;
+    *r->clr = ((r->second ? 2u : 4u) | 1u) << r->shift;
+    r->second = !r->second;
+    return true;
+}
+
+static struct ring in = { &DMA1_STS, &DMA1_CLR, 0, false, false };
+static struct ring out = { &DMA2_STS, &DMA2_CLR, 8, false, false };
+
+static int adcStart(const uint8_t instance, const void *config,
+                    struct streamCtx *ctx)
+{
+    (void)instance;
+    (void)config;
+    if (ctx->running || ctx->bufMode != BUF_CIRC_DOUBLE)
+        return -EINVAL;
+    ctx->running = 1;
+
+    /* Channel 2 sampled for 28.5 cycles, at each edge of TMR4's channel 4;
+     * channel 1, the battery, as it was */
+    ADC1_SPT2 = (7u << 3) | (3u << 6);
+    ADC1_OSQ1 = 0;
+    ADC1_OSQ3 = 2;
+    ADC1_CTRL2 = (ADC1_CTRL2 & ~(7u << 17)) | (5u << 17) | (1u << 20)
+               | (1u << 8);
+
+    DMA1_C1CTRL = 0;
+    DMA1_CLR = 0xF;
+    DMA1_C1PADDR = (uint32_t)&ADC1_ODT;
+    DMA1_C1MADDR = (uint32_t)ctx->buffer;
+    DMA1_C1DTCNT = ctx->bufSize;
+    /* To memory, round and round, 16 bits each side, high priority */
+    DMA1_C1CTRL = (1u << 5) | (1u << 7) | (1u << 8) | (1u << 10) | (2u << 12)
+                | 1u;
+    in.second = false;
+    in.lost = false;
+
+    TMR4->ctrl1 = 0;
+    TMR4->div = 0;
+    TMR4->pr = TIMER_HZ / ctx->sampleRate - 1;
+    TMR4->c4dt = TIMER_HZ / ctx->sampleRate / 2;
+    TMR4->cm2 = 6u << 12; /* PWM */
+    TMR4->cctrl = 1u << 12;
+    TMR4->swevt = 1;
+    TMR4->ctrl1 = 1;
+    return 0;
+}
+
+static int adcData(struct streamCtx *ctx, stream_sample_t **buf)
+{
+    /* The half just stored: the one before the one that ends next */
+    const size_t half = ctx->bufSize / 2;
+    stream_sample_t *p = ctx->buffer + (in.second ? 0 : half);
+    /* 12 bits to 16, about the middle */
+    for (size_t i = 0; i < half; i++)
+        p[i] = (stream_sample_t)(((int)(uint16_t)p[i] - 2048) * 16);
+    *buf = p;
+    return (int)half;
+}
+
+static int adcSync(struct streamCtx *ctx, uint8_t dirty)
+{
+    (void)dirty;
+    if (!ctx->running)
+        return -1;
+    return ringSync(&in) ? 0 : -1;
+}
+
+static void adcStop(struct streamCtx *ctx)
+{
+    TMR4->ctrl1 = 0;
+    DMA1_C1CTRL = 0;
+    ADC1_CTRL2 &= ~((1u << 20) | (1u << 8));
+    ctx->running = 0;
+}
+
+const struct audioDriver adcDriver = {
+    .start = adcStart,
+    .data = adcData,
+    .sync = adcSync,
+    .stop = adcStop,
+    .terminate = adcStop,
+};
+
+/*
+ * The DAC's stream. A buffer of signed samples at 8 kHz, as decoders give
+ * them; the DAC takes 12 bits about the middle, at 48 kHz so that what is
+ * left of the 8 kHz steps is above hearing. DMA goes round a buffer of its
+ * own, OUT_HALF samples a half, filled from the stream's as it goes.
+ */
+#define OUT_UP 6
+#define OUT_HALF 384 /* 8 ms */
+static uint16_t dacBuf[2 * OUT_HALF];
+static struct {
+    struct streamCtx *ctx;
+    size_t pos;    /* In the stream's buffer, in samples */
+    int32_t last;  /* The sample before, to go from in a line */
+} play;
+
+/** Fill a half of the DAC's buffer. @return true past the stream's half. */
+static bool dacFill(uint16_t *to)
+{
+    const size_t half = play.ctx->bufSize / 2;
+    const size_t before = play.pos / half;
+    for (size_t i = 0; i < OUT_HALF; i += OUT_UP) {
+        const int32_t next = play.ctx->buffer[play.pos];
+        if (++play.pos == play.ctx->bufSize)
+            play.pos = 0;
+        for (int k = 1; k <= OUT_UP; k++) {
+            const int32_t v = play.last + (next - play.last) * k / OUT_UP;
+            *to++ = (uint16_t)(2048 + v / 16);
+        }
+        play.last = next;
+    }
+    return play.pos / half != before;
+}
+
+static int dacStart(const uint8_t instance, const void *config,
+                    struct streamCtx *ctx)
+{
+    (void)instance;
+    (void)config;
+    if (ctx->running || ctx->bufMode != BUF_CIRC_DOUBLE
+        || ctx->sampleRate * OUT_UP != 48000)
+        return -EINVAL;
+    platform_beepStop();
+    ctx->running = 1;
+    play.ctx = ctx;
+    play.pos = 0;
+    play.last = 0;
+    dacFill(dacBuf);
+    dacFill(dacBuf + OUT_HALF);
+
+    out.second = false;
+    out.lost = false;
+    dacRun(dacBuf, 2 * OUT_HALF, TIMER_HZ / 48000);
+    speechOn = true;
+    amplifier();
+    return 0;
+}
+
+static int dacData(struct streamCtx *ctx, stream_sample_t **buf)
+{
+    /* The half not being read */
+    const size_t half = ctx->bufSize / 2;
+    *buf = ctx->buffer + ((play.pos < half) ? half : 0);
+    return (int)half;
+}
+
+static int dacSync(struct streamCtx *ctx, uint8_t dirty)
+{
+    (void)dirty;
+    if (!ctx->running)
+        return -1;
+    /* Until the reading moves on to the stream's other half */
+    for (;;) {
+        ringSync(&out);
+        if (dacFill(dacBuf + (out.second ? 0 : OUT_HALF)))
+            return 0;
+    }
+}
+
+static void dacStop(struct streamCtx *ctx)
+{
+    dacHalt();
+    ctx->running = 0;
+    speechOn = false;
+    amplifier();
+}
+
+const struct audioDriver dacDriver = {
+    .start = dacStart,
+    .data = dacData,
+    .sync = dacSync,
+    .stop = dacStop,
+    .terminate = dacStop,
+};

@@ -52,12 +52,24 @@ struct gpioPort {
 #define ADC1_OSQ1 REG32(0x4001242C)
 #define ADC1_OSQ3 REG32(0x40012434)
 #define ADC1_ODT REG32(0x4001244C)
+#define ADC1_PSQ REG32(0x40012438)  /* The preempted group's channels */
+#define ADC1_PDT1 REG32(0x4001243C) /* ... and its first result */
+
+/* DMA1: its flags and channel 1 */
+#define DMA1_STS REG32(0x40020000)
+#define DMA1_CLR REG32(0x40020004)
+#define DMA1_C1CTRL REG32(0x40020008)
+#define DMA1_C1DTCNT REG32(0x4002000C)
+#define DMA1_C1PADDR REG32(0x40020010)
+#define DMA1_C1MADDR REG32(0x40020014)
 
 /* DAC, channel 1 */
 #define DAC_CTRL REG32(0x40007400)
 #define DAC_D1DTH12R REG32(0x40007408)
 
-/* DMA2 channel 3 */
+/* DMA2: its flags and channel 3 */
+#define DMA2_STS REG32(0x40020400)
+#define DMA2_CLR REG32(0x40020404)
 #define DMA2_C3CTRL REG32(0x40020430)
 #define DMA2_C3DTCNT REG32(0x40020434)
 #define DMA2_C3PADDR REG32(0x40020438)
@@ -85,6 +97,7 @@ struct timer {
     volatile uint32_t brk;
 };
 #define TMR2 ((struct timer *)0x40000000)
+#define TMR4 ((struct timer *)0x40000800)
 #define TMR6 ((struct timer *)0x40001000)
 #define TMR8 ((struct timer *)0x40013400)
 
@@ -104,7 +117,16 @@ struct timer {
 #define NVIC_ICER(n) REG32(0xE000E180 + 4 * (n))
 #define NVIC_ICPR(n) REG32(0xE000E280 + 4 * (n))
 
+/*
+ * 240 MHz, the most this chip does: the TETRA receiver takes about half of
+ * it. The peripheral buses run at 60 MHz whichever it is, and the timers at
+ * twice that.
+ */
+#ifdef CONFIG_TETRA
+#define CPU_HZ 240000000u
+#else
 #define CPU_HZ 120000000u
+#endif
 #define TIMER_HZ 120000000u
 
 #endif /* AT32F403A_H */

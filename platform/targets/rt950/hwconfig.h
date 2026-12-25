@@ -45,6 +45,20 @@
 #define CONFIG_SPECTRUM
 #define CONFIG_FAST_COPY
 
+#ifdef CONFIG_TETRA
+/*
+ * TETRA receive (make TETRA=0 leaves it out): Super62's receiver, less
+ * what the 96 KB of RAM have no room for. No direct mode, saved calls or
+ * decryption.
+ */
+#define CONFIG_TETRA_SPEECH
+#define CONFIG_TETRA_FOLLOW
+#define CONFIG_TETRA_ROAM
+#define CONFIG_TETRA_NO_DMO
+/* The board and the chip take the lows and highs off what is received */
+#define CONFIG_TETRA_RESTORE
+#endif
+
 /* Settings and channels saved on the radio */
 #define CONFIG_MEMCH
 #define CONFIG_MEMCH_MENU

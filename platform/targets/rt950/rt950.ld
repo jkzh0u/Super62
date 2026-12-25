@@ -30,7 +30,24 @@ SECTIONS
     } > FLASH
 
     .text : {
-        *(.text .text.*)
+        /*
+         * The first 256 KB of the flash run at full speed, the rest waits:
+         * first what the receivers and the screen need, at the end of
+         * .text the words of the voice prompts.
+         */
+        *kernel.c.o(.text .text.* .rodata .rodata.*)
+        *audio_rt950.c.o(.text .text.*)
+        *TetraDemod.c.o(.text .text.* .rodata .rodata.*)
+        *TetraRestore.c.o(.text .text.* .rodata .rodata.*)
+        *OpMode_TETRA.cpp.o(.text .text.* .rodata .rodata.*)
+        *libtetra/src/*.o(.text .text.* .rodata .rodata.*)
+        *openacelp/src/*.o(.text .text.* .rodata .rodata.*)
+        *libm.a:*(.text .text.* .rodata .rodata.*)
+        *libgcc.a:*(.text .text.* .rodata .rodata.*)
+        *libc*.a:*mem*(.text .text.*)
+        *graphics_scaled.c.o(.text .text.*)
+        *display_rt950.c.o(.text .text.*)
+        *(EXCLUDE_FILE(*voicePromptData.S.o) .text EXCLUDE_FILE(*voicePromptData.S.o) .text.*)
         *(.rodata .rodata.*)
         . = ALIGN(4);
         __init_array_start = .;

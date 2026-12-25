@@ -10563,7 +10563,9 @@ void ui_updateFSM(bool *sync_rtx)
 #endif
 #ifdef CONFIG_TETRA
     _ui_tetraVfoFilter();
+#ifdef CONFIG_DMR_RX
     _ui_vfoCodesRestore();
+#endif
 #endif
 #ifdef CONFIG_NXDN_RX
     _ui_nxdnVfoRate(sync_rtx);

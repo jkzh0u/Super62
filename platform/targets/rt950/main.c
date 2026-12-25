@@ -22,9 +22,13 @@ static void clockInit(void)
     CRM_CTRL |= 1u << 16; /* HEXT, the 8 MHz crystal */
     while (!(CRM_CTRL & (1u << 17)))
         ;
-    /* PLL: HEXT x 15 = 120 MHz; both peripheral buses at half; ADC at a
+    /* PLL: HEXT x 30 or x 15; both peripheral buses at 60 MHz, the ADC at a
      * quarter of that */
+#if CPU_HZ == 240000000u
+    CRM_CFG = 0xA0350000u | (5u << 8) | (5u << 11) | (1u << 14);
+#else
     CRM_CFG = 0x80350000u | (4u << 8) | (4u << 11) | (1u << 14);
+#endif
     CRM_CTRL |= 1u << 24;
     while (!(CRM_CTRL & (1u << 25)))
         ;
