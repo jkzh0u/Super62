@@ -15,6 +15,9 @@
 #include "core/vox.h"
 #include "core/bcast.h"
 #include "core/dtmf.h"
+#ifdef CONFIG_FM_DATA
+#include "core/fm_data.h"
+#endif
 #ifdef CONFIG_REMOTE_AUDIO
 #include "interfaces/remote_audio.h"
 #endif
@@ -162,6 +165,9 @@ void OpMode_FM::disable()
     #ifdef CONFIG_FAST_COPY
     fastCopy_halt();
     #endif
+    #ifdef CONFIG_FM_DATA
+    fmData_stop();
+    #endif
     audioPath_release(rxAudioPath);
     audioPath_release(txAudioPath);
     audioOpen = false;
@@ -221,6 +227,9 @@ void OpMode_FM::update(rtxStatus_t *const status, const bool newCfg)
     #endif
     if(borrow)
     {
+        #ifdef CONFIG_FM_DATA
+        fmData_run(true);
+        #endif
         if(audioOpen)
         {
             audioPath_release(rxAudioPath);
@@ -302,7 +311,12 @@ void OpMode_FM::update(rtxStatus_t *const status, const bool newCfg)
     // Audio control
     if(status->opStatus == RX)
     {
-        bool want = chanOpen || bcastPlay;
+        bool silent = false;
+        #ifdef CONFIG_FM_DATA
+        // Alerts and packets are received without the speaker too
+        silent = fmData_silent();
+        #endif
+        bool want = (chanOpen && !silent) || bcastPlay;
         if(!audioOpen && want)
         {
             rxAudioPath = audioPath_request(SOURCE_RTX, SINK_SPK, PRIO_RX);
@@ -334,7 +348,7 @@ void OpMode_FM::update(rtxStatus_t *const status, const bool newCfg)
         }
         #endif
 
-        sqlOpen = chanOpen && audioOpen;
+        sqlOpen = chanOpen && (audioOpen || silent);
     }
 
     #ifdef CONFIG_REPLAY
@@ -487,6 +501,12 @@ void OpMode_FM::update(rtxStatus_t *const status, const bool newCfg)
             platform_ledOff(RED);
             break;
     }
+
+    #ifdef CONFIG_FM_DATA
+    // The receiver's audio for data; with it the update rate is the same
+    if(fmData_run((status->opStatus != RX) || bcastPlay))
+        return;
+    #endif
 
     // Sleep thread for 30ms for 33Hz update rate
     sleepFor(0u, 30u);

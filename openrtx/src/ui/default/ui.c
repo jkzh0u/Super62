@@ -198,6 +198,13 @@ extern void _ui_drawKeyMap(ui_state_t *ui_state);
 extern uint8_t _ui_keyMapLines(void);
 #ifdef CONFIG_WEATHER
 extern void _ui_drawWeather(ui_state_t *ui_state);
+#ifdef CONFIG_FM_DATA
+#include "core/fm_data.h"
+extern void _ui_drawAprsList(ui_state_t *ui_state);
+extern void _ui_drawAprsDetail(ui_state_t *ui_state);
+extern uint8_t _ui_aprsIndex(const ui_state_t *ui_state);
+static bool _ui_exitStandby(long long now);
+#endif
 #endif
 extern bool _ui_drawMacroMenu(ui_state_t* ui_state);
 extern void _ui_reset_menu_anouncement_tracking();
@@ -226,6 +233,9 @@ const char *menu_items[] =
 #endif
 #ifdef CONFIG_WEATHER
     "Weather",
+#endif
+#ifdef CONFIG_FM_DATA
+    "APRS",
 #endif
 #ifdef CONFIG_TETRA
     "TETRA finder",
@@ -5046,6 +5056,31 @@ static void _ui_weatherOpen(void)
 /** On each status update */
 static void _ui_weatherTick(long long now, bool *sync_rtx)
 {
+#ifdef CONFIG_FM_DATA
+    const bool aprs = state.ui_screen == APRS_LIST
+                   || state.ui_screen == APRS_DETAIL;
+    fmData_want(aprs                           ? FM_DATA_APRS
+                : state.ui_screen != WEATHER
+                      || ui_state.weather_finding ? FM_DATA_NONE
+                                               : FM_DATA_SAME);
+    fmData_setQuiet(aprs ? !ui_state.aprs_sound : ui_state.weather_quiet);
+    if (fmData_news() != ui_state.data_news) {
+        ui_state.data_news = fmData_news();
+        /* An alert lights the screen; packets come all the time */
+        if (state.ui_screen == WEATHER)
+            _ui_exitStandby(now);
+    }
+    if (aprs) {
+        const uint32_t on = aprs_hz(state.settings.aprsArea);
+        if (!state.weather || state.watchHz != on || state.watchTxOk) {
+            state.weather = true;
+            state.watchHz = on;
+            state.watchTxOk = false;
+            *sync_rtx = true;
+        }
+        return;
+    }
+#endif
     if (state.ui_screen != WEATHER) {
         if (state.weather) {
             state.weather = false; /* Dual-Watch's tick sets watchHz */
@@ -5093,6 +5128,16 @@ static void _ui_weatherKey(kbd_msg_t msg)
         _ui_weatherFind();
         return;
     }
+#ifdef CONFIG_FM_DATA
+    if (msg.keys & KEY_HASH) {
+        ui_state.weather_quiet = !ui_state.weather_quiet;
+        return;
+    }
+    if (msg.keys & KEY_STAR) {
+        fmData_dismiss();
+        return;
+    }
+#endif
     if (msg.keys & (KEY_DOWN | KEY_RIGHT | KNOB_RIGHT))
         ch = (uint8_t)((ch + 1) % WEATHER_CHANNELS);
     else if (msg.keys & (KEY_UP | KEY_LEFT | KNOB_LEFT))
@@ -5106,6 +5151,58 @@ static void _ui_weatherKey(kbd_msg_t msg)
     ui_state.weather_finding = false;
     ui_state.weather_ch = ch;
 }
+
+#ifdef CONFIG_FM_DATA
+/*
+ * Menu > APRS: the stations heard on APRS's frequency, the last one first.
+ * The radio is there as it is on a weather channel.
+ */
+static void _ui_aprsOpen(void)
+{
+#ifdef CONFIG_SCAN
+    if (ui_state.scan_on)
+        _ui_scanStop();
+#endif
+    ui_state.aprs_call[0] = '\0';
+    state.ui_screen = APRS_LIST;
+}
+
+/** Up and down pick a station, left and right the frequency, # the speaker */
+static void _ui_aprsKey(kbd_msg_t msg)
+{
+    const bool detail = state.ui_screen == APRS_DETAIL;
+    uint8_t at = _ui_aprsIndex(&ui_state);
+    struct aprsPacket p;
+
+    if (msg.long_press || msg.keys == 0)
+        return;
+    if (msg.keys & KEY_ESC) {
+        state.ui_screen = detail ? APRS_LIST : ui_state.last_main_state;
+    } else if (msg.keys & KEY_ENTER) {
+        if (!detail && fmData_station(at, &p, NULL)) {
+            strcpy(ui_state.aprs_call, p.call);
+            state.ui_screen = APRS_DETAIL;
+        }
+    } else if (msg.keys & KEY_HASH) {
+        ui_state.aprs_sound = !ui_state.aprs_sound;
+    } else if (msg.keys & (KEY_UP | KNOB_LEFT | KEY_DOWN | KNOB_RIGHT)) {
+        if (msg.keys & (KEY_DOWN | KNOB_RIGHT))
+            at++;
+        else if (at > 0)
+            at--;
+        /* At the top it stays on whichever was heard last */
+        if (at == 0 && !detail)
+            ui_state.aprs_call[0] = '\0';
+        else if (fmData_station(at, &p, NULL))
+            strcpy(ui_state.aprs_call, p.call);
+    } else if (!detail && (msg.keys & (KEY_LEFT | KEY_RIGHT))) {
+        const uint8_t step = (msg.keys & KEY_RIGHT) ? 1 : APRS_AREAS - 1;
+        state.settings.aprsArea =
+            (uint8_t)((state.settings.aprsArea + step) % APRS_AREAS);
+        ui_state.aprs_call[0] = '\0';
+    }
+}
+#endif
 #endif
 
 /**
@@ -5147,7 +5244,8 @@ static void _ui_dualWatchTick(long long now, bool *sync_rtx)
         return; /* _ui_spectrumTick() has the radio */
 #endif
 #ifdef CONFIG_WEATHER
-    if(state.ui_screen == WEATHER)
+    if(state.ui_screen == WEATHER || state.ui_screen == APRS_LIST
+       || state.ui_screen == APRS_DETAIL)
         return; /* _ui_weatherTick() has it */
 #endif
     if((want != state.watchHz) || (txOk != state.watchTxOk))
@@ -11792,6 +11890,11 @@ void ui_updateFSM(bool *sync_rtx)
                             _ui_weatherOpen();
                             break;
 #endif
+#ifdef CONFIG_FM_DATA
+                        case M_APRS:
+                            _ui_aprsOpen();
+                            break;
+#endif
 #ifdef CONFIG_TETRA
                         case M_FINDER:
                             _ui_tetraFinderOpen(true);
@@ -12864,8 +12967,13 @@ void ui_updateFSM(bool *sync_rtx)
             case WEATHER:
                 _ui_weatherKey(msg);
                 break;
+            #ifdef CONFIG_FM_DATA
+            case APRS_LIST:
+            case APRS_DETAIL:
+                _ui_aprsKey(msg);
+                break;
             #endif
-
+            #endif
 
             #ifdef CONFIG_TETRA
             // Messages: up / down select, green opens one, red goes back
@@ -13481,6 +13589,14 @@ bool ui_updateGUI()
 #ifdef CONFIG_WEATHER
         case WEATHER:
             _ui_drawWeather(&ui_state);
+            break;
+#endif
+#ifdef CONFIG_FM_DATA
+        case APRS_LIST:
+            _ui_drawAprsList(&ui_state);
+            break;
+        case APRS_DETAIL:
+            _ui_drawAprsDetail(&ui_state);
             break;
 #endif
 #ifdef CONFIG_TETRA

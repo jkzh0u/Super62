@@ -54,6 +54,8 @@
 
 /* Menu > Weather: the weather channels of the US and Canada */
 #define CONFIG_WEATHER
+/* Its alerts, and Menu > APRS: data heard in FM (core/fm_data.h) */
+#define CONFIG_FM_DATA
 
 /* Settings > Custom Keys: A/B/C (P1), the lower side key (P2) and V/M */
 #define CONFIG_PROG_KEYS

@@ -10,6 +10,7 @@
 #include "interfaces/platform.h"
 #include "interfaces/radio.h"
 #include "core/audio_path.h"
+#include "core/fm_data.h"
 #include "at32f403a.h"
 #include "hwconfig.h"
 #include "../c62/pclink_c62.h"
@@ -56,8 +57,11 @@ void rt950_amplifier(bool rx, bool beep)
     }
 }
 
-static bool rxOn, beepOn, speechOn;
+/* Received audio to the speaker, a beep or speech to it, and received audio
+ * to the ADC alone or as well */
+static bool rxOn, beepOn, speechOn, adcOn;
 static void tapStop(void);
+static void tapSamples(const uint16_t *p, size_t n);
 
 static void amplifier(void)
 {
@@ -119,6 +123,7 @@ void audio_connect(const enum AudioSource source, const enum AudioSink sink)
         radio_enableAfOutput();
         amplifier();
     } else if (source == SOURCE_RTX && sink == SINK_MCU) {
+        adcOn = true;
         radio_enableAfOutput();
     }
 }
@@ -129,9 +134,12 @@ void audio_disconnect(const enum AudioSource source, const enum AudioSink sink)
         rxOn = false;
         tapStop();
         amplifier();
-        radio_disableAfOutput();
+        if (!adcOn)
+            radio_disableAfOutput();
     } else if (source == SOURCE_RTX && sink == SINK_MCU) {
-        radio_disableAfOutput();
+        adcOn = false;
+        if (!rxOn)
+            radio_disableAfOutput();
     }
 }
 
@@ -140,6 +148,9 @@ bool audio_checkPathCompatibility(const enum AudioSource p1Source,
                                   const enum AudioSource p2Source,
                                   const enum AudioSink p2Sink)
 {
+    /* What is received, to the speaker and to be decoded */
+    if (p1Source == SOURCE_RTX && p2Source == SOURCE_RTX)
+        return p1Sink != p2Sink;
     /* Decoding what is received, and playing it */
     return (p1Source != p2Source) && (p1Sink != p2Sink)
         && (p1Source == SOURCE_RTX || p2Source == SOURCE_RTX)
@@ -176,6 +187,9 @@ void platform_beepStart(uint16_t freq, bool loud)
     }
 
     beepOn = true;
+    /* FM's noise is only for the data receiver: not into the beep */
+    if (adcOn && !rxOn && fmData_running())
+        radio_disableAfOutput();
     amplifier();
     dacRun(wave, SINE_LEN, reload);
 }
@@ -187,6 +201,8 @@ void platform_beepStop()
     dacHalt();
     beepOn = false;
     amplifier();
+    if (adcOn && !rxOn && fmData_running())
+        radio_enableAfOutput();
 }
 
 /* ---- Streams ---- */
@@ -226,7 +242,12 @@ static bool ringSync(struct ring *r)
     return true;
 }
 
+#define TAP_RATE 48000
+
 static struct ring in = { &DMA1_STS, &DMA1_CLR, 0, false, false };
+/* A receiver has the ADC: not to be taken for the computer */
+static volatile bool adcBusy;
+
 static struct ring out = { &DMA2_STS, &DMA2_CLR, 8, false, false };
 
 /** Store samples of the receivers' audio in a buffer, round and round */
@@ -275,6 +296,7 @@ static int adcStart(const uint8_t instance, const void *config,
         return -EINVAL;
     ctx->running = 1;
 
+    adcBusy = true;
     tapStop();
     adcRun(ctx->buffer, ctx->bufSize, ctx->sampleRate);
     in.second = false;
@@ -287,6 +309,9 @@ static int adcData(struct streamCtx *ctx, stream_sample_t **buf)
     /* The half just stored: the one before the one that ends next */
     const size_t half = ctx->bufSize / 2;
     stream_sample_t *p = ctx->buffer + (in.second ? 0 : half);
+    /* Weather and APRS decode what the speaker has: the computer hears it too */
+    if (rxOn && fmData_running() && ctx->sampleRate == TAP_RATE)
+        tapSamples((const uint16_t *)p, half);
     /* 12 bits to 16, about the middle */
     for (size_t i = 0; i < half; i++)
         p[i] = (stream_sample_t)(((int)(uint16_t)p[i] - 2048) * 16);
@@ -305,6 +330,7 @@ static int adcSync(struct streamCtx *ctx, uint8_t dirty)
 static void adcStop(struct streamCtx *ctx)
 {
     adcHalt();
+    adcBusy = false;
     ctx->running = 0;
 }
 
@@ -321,12 +347,14 @@ const struct audioDriver adcDriver = {
  * through the processor, so it is sampled on its way, as for the digital
  * modes. In the RAM their receivers use: while the speaker has a receiver's
  * audio none of them runs, and audio_disconnect() stops this before one can.
+ * Weather and APRS have the ADC while the speaker plays: adcData() then gives
+ * the computer their samples, and this stays off.
  */
 #define TAP_DOWN 6    /* 48 kHz to 8 kHz, each the mean of six */
 #define TAP_HALF 768  /* 16 ms */
 static uint16_t tapBuf[2 * TAP_HALF] CONFIG_MODE_SECTION("fm");
 static volatile bool tapOn;
-static int32_t tapMiddle; /* The level without a signal, x 1024 */
+static int32_t tapMiddle = 2048 * 1024; /* The level without a signal, x 1024 */
 
 static void tapStop(void)
 {
@@ -335,9 +363,9 @@ static void tapStop(void)
     tapOn = false;
 }
 
-static void tapHalf(const uint16_t *p)
+static void tapSamples(const uint16_t *p, size_t n)
 {
-    for (int i = 0; i < TAP_HALF; i += TAP_DOWN) {
+    for (size_t i = 0; i + TAP_DOWN <= n; i += TAP_DOWN) {
         int32_t sum = 0;
         for (int k = 0; k < TAP_DOWN; k++)
             sum += p[i + k];
@@ -356,9 +384,9 @@ void rt950_tapPoll(bool wanted)
     __asm__ volatile("mrs %0, primask\n cpsid i" : "=r"(primask)::"memory");
     if (!wanted) {
         tapStop();
-    } else if (rxOn && !tapOn) {
+    } else if (rxOn && !tapOn && !adcBusy) {
         tapMiddle = 2048 * 1024;
-        adcRun(tapBuf, 2 * TAP_HALF, 48000);
+        adcRun(tapBuf, 2 * TAP_HALF, TAP_RATE);
         tapOn = true;
     }
     const uint32_t done = tapOn ? DMA1_STS & 6u : 0;
@@ -366,9 +394,9 @@ void rt950_tapPoll(bool wanted)
         DMA1_CLR = done | 1u;
     __asm__ volatile("msr primask, %0" ::"r"(primask) : "memory");
     if (done & 4u)
-        tapHalf(tapBuf);
+        tapSamples(tapBuf, TAP_HALF);
     if (done & 2u)
-        tapHalf(tapBuf + TAP_HALF);
+        tapSamples(tapBuf + TAP_HALF, TAP_HALF);
 }
 
 /*

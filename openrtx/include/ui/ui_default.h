@@ -114,7 +114,9 @@ enum uiScreen
     TETRA_HISTORY_VIEW, /* The cells the hunts found, newest first */
     SETTINGS_CHLIST,  /* Menu > Channel list: the list edited on the radio */
     TONE_SCAN,        /* FM: the tone or code a station sends */
-    WEATHER           /* The weather channels */
+    WEATHER,          /* The weather channels */
+    APRS_LIST,        /* APRS stations heard, and one of them */
+    APRS_DETAIL
 };
 
 /*
@@ -155,6 +157,17 @@ enum radioGroup
 static inline uint32_t weather_hz(uint8_t channel)
 {
     return 162400000u + channel * 25000u;
+}
+
+/* APRS's frequency, by where in the world (settings.aprsArea) */
+#define APRS_AREAS 10
+static inline uint32_t aprs_hz(uint8_t area)
+{
+    static const uint32_t hz[APRS_AREAS] = {
+        144390000, 144800000, 144640000, 144660000, 144575000,
+        144930000, 145175000, 145570000, 145825000, 432500000,
+    };
+    return hz[area < APRS_AREAS ? area : 0];
 }
 
 /* What a screen fills in and reads within one go: with
@@ -212,6 +225,9 @@ enum menuItems
 #endif
 #ifdef CONFIG_WEATHER
     M_WEATHER,
+#endif
+#ifdef CONFIG_FM_DATA
+    M_APRS,
 #endif
 #ifdef CONFIG_TETRA
     M_FINDER,
@@ -984,6 +1000,12 @@ typedef struct ui_state_t
     bool weather_finding;     /* Measuring them, for the strongest */
     long long weather_tick;   /* When it went to this one */
     int16_t weather_rssi[WEATHER_CHANNELS]; /* Heard on each, 0 not yet */
+#endif
+#ifdef CONFIG_FM_DATA
+    bool weather_quiet;  /* Silent until an alert */
+    bool aprs_sound;     /* APRS's packets heard too */
+    char aprs_call[10];  /* The station chosen, empty for the last one */
+    uint32_t data_news;  /* fmData_news() when last looked at */
 #endif
 #ifdef CONFIG_SPECTRUM
     // Spectrum view: the frequency in the middle and the zoom

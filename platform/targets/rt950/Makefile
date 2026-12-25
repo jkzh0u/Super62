@@ -19,7 +19,7 @@ TETRA ?= 1
 
 SRC := $(addprefix openrtx/src/core/, \
     audio_path.cpp audio_stream.c battery.c bcast.c chlist.c cps.c crc.c datetime.c \
-    fast_copy.c gps.c graphics.c graphics_scaled.c heard.c input.c nvmem_access.c \
+    fast_copy.c fm_data.c gps.c graphics.c graphics_scaled.c heard.c input.c nvmem_access.c \
     openrtx.c roger_beep.c scan_skip.c spectrum.c \
     state.c threads.c tone_scan.c utils.c voicePrompts.c \
     voicePromptUtils.c voicePromptData.S) \
@@ -54,6 +54,9 @@ SRC += $(addprefix openrtx/src/rtx/, \
     P25/P25Trunk.c conv.c DSTAR/DstarRx.c YSF/YsfDemod.c YSF/YsfLink.c \
     DV/DvStatus.c DPMR/DpmrCoding.c DPMR/DpmrLink.c DPMR/DpmrStatus.c \
     DPMR/DpmrVoice.c TETRA/TetraRoam.c)
+
+# Weather alerts and APRS
+SRC += $(addprefix openrtx/src/protocols/AFSK/, Afsk.c Aprs.c Same.c)
 
 # mbelib-neo's decoders, as the C62's CMakeLists.txt builds them: PFFFT and
 # the allocator in the precision they are written in, the rest in single

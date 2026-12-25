@@ -940,13 +940,249 @@ uint32_t _ui_dwFreq(const state_t *s, uint8_t side)
 #endif
 
 #ifdef CONFIG_WEATHER
+#ifdef CONFIG_FM_DATA
+#include "core/fm_data.h"
+static void _ui_mdAge(char *buf, size_t len, long long ms);
+#endif
 /** Menu > Weather (_ui_weatherTick() in ui.c) */
+#ifdef CONFIG_FM_DATA
+/** An alert, in the place of the channels: what, where, for how long */
+static void _ui_weatherAlert(const struct sameAlert *a)
+{
+    const int width = TALL_RIGHT - TALL_LEFT;
+    const char *event = same_event(a->event);
+    char t[28];
+
+    tall_block(134, 159, false);
+    gfxFull_text(TALL_LEFT, 151, FULL_8PT, TEXT_ALIGN_LEFT, mdMuted,
+                 same_origin(a));
+    snprintf(t, sizeof(t), "%02u:%02u UTC", a->hour, a->minute);
+    gfxFull_text(TALL_RIGHT, 151, FULL_8PT, TEXT_ALIGN_RIGHT, mdMuted, t);
+
+    snprintf(t, sizeof(t), "%s", event != NULL ? event : a->event);
+    const enum fullFont f = tall_largest(t, FULL_16PT, width);
+    tall_fit(t, f, width);
+    gfxFull_text(TALL_LEFT, 180, f, TEXT_ALIGN_LEFT,
+                 same_isTest(a->event) ? color_white : mdWarn, t);
+
+    if (a->minutes < 120)
+        snprintf(t, sizeof(t), "For %u min", a->minutes);
+    else
+        snprintf(t, sizeof(t), "For %u h", (a->minutes + 30) / 60);
+    gfxFull_text(TALL_LEFT, 199, FULL_9PT, TEXT_ALIGN_LEFT, color_white, t);
+    if (a->unsure)
+        gfxFull_text(TALL_RIGHT, 199, FULL_8PT, TEXT_ALIGN_RIGHT, mdMuted,
+                     "Heard once");
+
+    /* Nine places for the areas, the last one for how many more */
+    for (uint8_t i = 0; i < a->areas && i < 9; i++) {
+        if (i == 8 && a->areas > 9)
+            snprintf(t, sizeof(t), "+ %u more", a->areas - i);
+        else
+            same_area(t, sizeof(t), a, i);
+        gfxFull_text(TALL_LEFT + i % 3 * 76, 222 + i / 3 * 18, FULL_9PT,
+                     TEXT_ALIGN_LEFT, color_white, t);
+    }
+    gfxFull_text(TALL_LEFT, 286, FULL_8PT, TEXT_ALIGN_LEFT, mdMuted,
+                 "*  Clear it");
+}
+
+/* ---- Menu > APRS ---- */
+
+/** Where the station chosen is in the list, 0 if it is not there */
+uint8_t _ui_aprsIndex(const ui_state_t *ui_state)
+{
+    struct aprsPacket p;
+    if (ui_state->aprs_call[0] != '\0')
+        for (uint8_t i = 0; fmData_station(i, &p, NULL); i++)
+            if (strcmp(p.call, ui_state->aprs_call) == 0)
+                return i;
+    return 0;
+}
+
+/** Its distance and direction. @return false if either place is unknown. */
+static bool _ui_aprsWhere(char *buf, size_t len, const struct aprsPacket *p)
+{
+    static const char points[8][3] = { "N", "NE", "E", "SE",
+                                       "S", "SW", "W", "NW" };
+    const gps_t *g = &last_state.gps_data;
+    if (!p->located || !last_state.settings.gps_enabled || g->fix_quality == 0)
+        return false;
+    uint16_t deg;
+    const uint32_t m = aprs_distance(g->latitude, g->longitude, p->latitude,
+                                     p->longitude, &deg);
+    const char *point = points[(deg + 22) / 45 % 8];
+    if (m < 1000)
+        snprintf(buf, len, "%lu m %s", (unsigned long)m, point);
+    else if (m < 100000)
+        snprintf(buf, len, "%lu.%lu km %s", (unsigned long)(m / 1000),
+                 (unsigned long)(m % 1000 / 100), point);
+    else
+        snprintf(buf, len, "%lu km %s", (unsigned long)(m / 1000), point);
+    return true;
+}
+
+/** What it is, in a word or two */
+static const char *_ui_aprsWhat(const struct aprsPacket *p)
+{
+    const char *name = p->located ? aprs_symbol(p->symbol) : NULL;
+    return p->kind == APRS_MESSAGE    ? "Message"
+           : p->kind == APRS_WEATHER  ? "Weather"
+           : name != NULL             ? name
+           : p->kind == APRS_OBJECT   ? "Object"
+           : p->kind == APRS_STATUS   ? "Status"
+           : p->kind == APRS_POSITION ? "Position"
+                                      : "Other data";
+}
+
+void _ui_drawAprsList(ui_state_t *ui_state)
+{
+    const uint8_t n = fmData_stations();
+    const uint8_t on = _ui_aprsIndex(ui_state);
+    const uint8_t rows = TALL_ROWS(60);
+    const uint8_t first = on < rows ? 0 : (uint8_t)(on - rows + 1);
+    const uint32_t hz = aprs_hz(last_state.settings.aprsArea);
+    char t[24];
+
+    gfx_clearScreen();
+    _ui_frameMode("APRS");
+    _ui_frameKeys(n > 0 ? "Details" : NULL, "Back");
+
+    snprintf(t, sizeof(t), "%lu.%03lu MHz", (unsigned long)(hz / 1000000),
+             (unsigned long)(hz % 1000000 / 1000));
+    gfxFull_text(TALL_LEFT, 48, FULL_10PT, TEXT_ALIGN_LEFT, color_white, t);
+    gfxFull_text(TALL_RIGHT, 48, FULL_8PT, TEXT_ALIGN_RIGHT, mdMuted,
+                 ui_state->aprs_sound ? "#  Speaker on" : "#  Speaker off");
+    if (n == 0) {
+        gfxFull_text(TALL_LEFT, 92, FULL_10PT, TEXT_ALIGN_LEFT, color_white,
+                     "Listening");
+        gfxFull_text(TALL_LEFT, 116, FULL_8PT, TEXT_ALIGN_LEFT, mdMuted,
+                     "Stations show up as they send.");
+        gfxFull_text(TALL_LEFT, 134, FULL_8PT, TEXT_ALIGN_LEFT, mdMuted,
+                     "Left, right: other frequencies.");
+    }
+    for (uint8_t i = 0; i < rows; i++) {
+        struct aprsPacket p;
+        uint32_t age;
+        char where[20], sub[96];
+        if (!fmData_station((uint8_t)(first + i), &p, &age))
+            break;
+        const char *what = _ui_aprsWhat(&p);
+        if (p.kind == APRS_MESSAGE)
+            snprintf(sub, sizeof(sub), "To %s: %s", p.to, p.text);
+        else if (p.kind == APRS_WEATHER && p.measured)
+            snprintf(sub, sizeof(sub), "Weather  %d C", p.celsius);
+        else if (!p.located || p.kind == APRS_STATUS)
+            snprintf(sub, sizeof(sub), "%s", p.text);
+        else if (_ui_aprsWhere(where, sizeof(where), &p))
+            snprintf(sub, sizeof(sub), "%s  %s", what, where);
+        else
+            snprintf(sub, sizeof(sub), "%s  %s", what, p.text);
+        tall_fit(sub, FULL_8PT, TALL_RIGHT - TALL_LEFT - 8);
+        _ui_mdAge(t, sizeof(t), (long long)age * 1000);
+        const struct tallRow row = {
+            .left = p.call, .leftColour = color_white,
+            .right = t,     .rightColour = mdMuted,
+            .sub = sub,     .subColour = mdMuted,
+        };
+        tall_row(60 + i * TALL_ROW_H, first + i == on, &row);
+    }
+    _ui_frameDraw(ui_state);
+}
+
+/** Degrees and the hemisphere, from millionths */
+static void _ui_aprsDegrees(char *buf, size_t len, int32_t v, char plus,
+                            char minus)
+{
+    const unsigned long a = (unsigned long)(v < 0 ? -v : v);
+    snprintf(buf, len, "%lu.%04lu %c", a / 1000000, a % 1000000 / 100,
+             v < 0 ? minus : plus);
+}
+
+void _ui_drawAprsDetail(ui_state_t *ui_state)
+{
+    struct aprsPacket p;
+    uint32_t age;
+    char t[40], lat[16], lon[16];
+
+    gfx_clearScreen();
+    _ui_frameMode("APRS");
+    _ui_frameKeys(NULL, "Back");
+    if (!fmData_station(_ui_aprsIndex(ui_state), &p, &age)) {
+        _ui_frameDraw(ui_state);
+        return;
+    }
+
+    tall_block(29, 86, false);
+    gfxFull_text(TALL_LEFT, 46, FULL_8PT, TEXT_ALIGN_LEFT, mdMuted,
+                 _ui_aprsWhat(&p));
+    _ui_mdAge(t, sizeof(t), (long long)age * 1000);
+    gfxFull_text(TALL_RIGHT, 46, FULL_8PT, TEXT_ALIGN_RIGHT, mdMuted, t);
+    gfxFull_text(TALL_LEFT, 79,
+                 tall_largest(p.call, FULL_18PT, TALL_RIGHT - TALL_LEFT),
+                 TEXT_ALIGN_LEFT, color_white, p.call);
+    if (p.via[0] != '\0')
+        snprintf(t, sizeof(t), "via %s", p.via);
+    else
+        snprintf(t, sizeof(t), "heard directly");
+    gfxFull_text(TALL_LEFT, 104, FULL_8PT, TEXT_ALIGN_LEFT, mdMuted, t);
+
+    int y = 119;
+    if (p.located) {
+        char where[20] = "-", speed[16] = "-", third[16] = "-";
+        char away[12] = "Away";
+        const bool far = _ui_aprsWhere(where, sizeof(where), &p);
+        char *point = strrchr(where, ' ');
+        if (far && point != NULL) {
+            /* The direction by the label: both don't fit below it */
+            snprintf(away, sizeof(away), "Away %.2s", point + 1);
+            *point = '\0';
+        }
+        const bool wind = p.kind == APRS_WEATHER;
+        if (p.moving || wind)
+            snprintf(speed, sizeof(speed), "%u km/h", p.speed);
+        if (p.moving && p.speed > 0)
+            snprintf(third, sizeof(third), "%u deg", p.course);
+        if (p.measured)
+            snprintf(third, sizeof(third), "%d C", p.celsius);
+        const struct tallDetail details[] = {
+            { away, where, far ? color_white : mdMuted },
+            { wind ? "Wind" : "Speed", speed,
+              p.moving || wind ? color_white : mdMuted },
+            { wind ? "Outside" : "Heading", third,
+              third[0] != '-' || p.measured ? color_white : mdMuted },
+        };
+        tall_details(y, details, 3);
+        y += TALL_DETAIL_H + 4 + 18;
+        _ui_aprsDegrees(lat, sizeof(lat), p.latitude, 'N', 'S');
+        _ui_aprsDegrees(lon, sizeof(lon), p.longitude, 'E', 'W');
+        gfxFull_text(TALL_LEFT, y, FULL_9PT, TEXT_ALIGN_LEFT, mdMuted, lat);
+        gfxFull_text(TALL_RIGHT, y, FULL_9PT, TEXT_ALIGN_RIGHT, mdMuted, lon);
+        y += 6;
+    }
+    if (p.kind == APRS_MESSAGE)
+        snprintf(t, sizeof(t), "To %s", p.to);
+    else
+        snprintf(t, sizeof(t), "It says");
+    if (p.text[0] != '\0') {
+        tall_section(y + 18, mdMuted, t);
+        tall_wrap(y + 40, FULL_10PT, 20, color_white, p.text);
+    }
+    _ui_frameDraw(ui_state);
+}
+#endif
+
 void _ui_drawWeather(ui_state_t *ui_state)
 {
     const bool finding = ui_state->weather_finding;
     const bool rx = !finding && rtx_rxSquelchOpen();
     const uint8_t on = ui_state->weather_ch;
     const int16_t rssi = ui_state->weather_rssi[on];
+#ifdef CONFIG_FM_DATA
+    const bool quiet = ui_state->weather_quiet;
+#else
+    const bool quiet = false;
+#endif
     char t[12];
 
     gfx_clearScreen();
@@ -962,6 +1198,7 @@ void _ui_drawWeather(ui_state_t *ui_state)
     gfxFull_text(TALL_RIGHT, 46, FULL_8PT, TEXT_ALIGN_RIGHT,
                  finding ? yellow_fab413 : rx ? mdVoice : mdMuted,
                  finding ? "Finding"
+                 : quiet ? "Alerts only"
                  : rx    ? "Receiving"
                          : "Nothing heard");
     tall_freq(6, 95, FULL_24PT, weather_hz(on),
@@ -969,6 +1206,14 @@ void _ui_drawWeather(ui_state_t *ui_state)
     tall_meter(112, rssi, last_state.settings.sqlLevel,
                rx ? mdVoice : mdMuted, rssi != 0);
 
+#ifdef CONFIG_FM_DATA
+    struct sameAlert alert;
+    if (!finding && fmData_alert(&alert, NULL)) {
+        _ui_weatherAlert(&alert);
+        _ui_frameDraw(ui_state);
+        return;
+    }
+#endif
     /* All of them, and how strong each was when last looked at */
     for (uint8_t i = 0; i < WEATHER_CHANNELS; i++) {
         const int y = 156 + i * 22;

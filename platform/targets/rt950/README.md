@@ -34,7 +34,10 @@ settings code, with drivers for this radio beside those of the C62.
 - Broadcast radio through the SI4732: FM, AM and short wave, with presets and
   seek
 - Weather: the seven weather channels of the US and Canada; it opens on the
-  strongest. No alerts yet
+  strongest. Alerts (SAME) are shown with their areas and how long they hold;
+  \# keeps the speaker off until one comes, \* clears it
+- APRS: the stations heard, where they are and how far, their messages and
+  weather. Left and right pick the region's frequency, \# the speaker
 - Custom keys: what A/B/C, the lower side key and V/M do, pressed and held
 - GPS: position, locator, height, speed, time and satellites
 - The self test: the radio's chips, live readings, keys and registers
@@ -50,7 +53,7 @@ Not there yet:
 - M17, hearing a call again, and TETRA's direct mode, saved calls and
   automatic frequency correction
 - Loading a channel list from a computer
-- Weather alerts, APRS, single sideband
+- Single sideband
 
 Only a radio can show whether these work:
 
@@ -61,6 +64,7 @@ Only a radio can show whether these work:
 - Whether the raw signal is heard under the decoded speech: both reach the same
   amplifier
 - Turning the extra memory on and off
+- Weather alerts and APRS: the level of the chip's audio with the speaker off
 - The processor's load and the battery use at 240 MHz
 - The console: whether the cable's and the Bluetooth module's pins, rates and
   pauses are as described by others, and how FM sounds on it
