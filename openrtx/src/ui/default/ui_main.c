@@ -1451,57 +1451,64 @@ static void _ui_tallTetraIdle(const struct tetraStatus *ts, bool memory)
     tall_fit(big, font, width);
     gfxFull_text(6, 95, font, TEXT_ALIGN_LEFT, colour, big);
 
-    /* The frequency, the colour code, the load and the neighbours */
-    int x = tall_freq(TALL_LEFT, 120, FULL_9PT, hz, tetraMuted) + 10;
-    if (ts->sync && ts->cell) {
-        static const char *const load[] = { "", "low", "medium", "high" };
-        snprintf(t, sizeof(t), "CC %u", ts->colourCode);
-        gfxFull_text(x, 120, FULL_8PT, TEXT_ALIGN_LEFT, tetraMuted, t);
-        if (ts->load > 0 && ts->load < 4) {
-            snprintf(t, sizeof(t), "%s load", load[ts->load]);
-            gfxFull_text(TALL_RIGHT, 120, FULL_8PT, TEXT_ALIGN_RIGHT,
-                         tetraMuted, t);
-        }
-    }
-    tall_meter(136, last_state.rssi, 0, ts->sync ? tetraVoice : tetraMuted,
+    tall_freq(TALL_LEFT, 120, FULL_9PT, hz, tetraMuted);
+    tall_meter(132, last_state.rssi, 0, ts->sync ? tetraVoice : tetraMuted,
                true);
 
-    /* A message just in, else what is listened to, or how well it decodes
-     * (switched on the keypad) */
-    tall_rule(158);
+    /* A message just in, how well it decodes (switched on the keypad), else
+     * what is listened to and what the cell says of itself */
     if (_ui_tetraSdsShown(ts, now)) {
+        tall_rule(156);
         _ui_tetraSsiName(t, sizeof(t), ts->sdsSrc, false);
-        tall_fit(t, FULL_9PT, 90);
-        gfxFull_text(TALL_LEFT, 179, FULL_9PT, TEXT_ALIGN_LEFT, color_white,
+        tall_fit(t, FULL_8PT, width - 60);
+        gfxFull_text(TALL_LEFT, 173, FULL_8PT, TEXT_ALIGN_LEFT, tetraMuted,
+                     "Message");
+        gfxFull_text(TALL_RIGHT, 173, FULL_8PT, TEXT_ALIGN_RIGHT, tetraMuted,
                      t);
-        x = TALL_LEFT + gfxFull_width(FULL_9PT, t) + 8;
         snprintf(t, sizeof(t), "%s", ts->sds);
-        tall_fit(t, FULL_9PT, TALL_RIGHT - x);
-        gfxFull_text(x, 179, FULL_9PT, TEXT_ALIGN_LEFT, tetraText, t);
+        tall_fit(t, FULL_10PT, width);
+        gfxFull_text(TALL_LEFT, 191, FULL_10PT, TEXT_ALIGN_LEFT, tetraText, t);
+    } else if (tetraShowSignal) {
+        char error[8], off[16], lost[8];
+        snprintf(error, sizeof(error), "%u%%", ts->phaseErr);
+        snprintf(off, sizeof(off), "%+d Hz", ts->carrierHz);
+        snprintf(lost, sizeof(lost), "%u", ts->overruns);
+        const struct tallDetail d[] = {
+            { "Phase error", error, color_white },
+            { "Off by", off, color_white },
+            { "Lost", lost, color_white },
+        };
+        tall_details(156, d, 3);
     } else {
-        colour = tetraMuted;
+        static const char *const loads[] = { "-", "Low", "Medium", "High" };
+        const bool cell = ts->sync && ts->cell;
+        const uint8_t load = (cell && ts->load < 4) ? ts->load : 0;
         const size_t f = tetraIds_selectedFilter();
-        if (tetraShowSignal) {
-            snprintf(t, sizeof(t), "Error %u%%, off %+d Hz, lost %u",
-                     ts->phaseErr, ts->carrierHz, ts->overruns);
-        } else if (tetraIds_held() != 0) {
-            _ui_tetraSsiName(big, sizeof(big), tetraIds_held(),
+        const char *label = "Group";
+        char group[32] = "All", code[8] = "-";
+        color_t groupColour = tetraMuted;
+        if (tetraIds_held() != 0) {
+            label = "Held";
+            _ui_tetraSsiName(group, sizeof(group), tetraIds_held(),
                              _ui_tetraIsGroup(tetraIds_held()));
-            snprintf(t, sizeof(t), "Hold %s", big);
-            colour = tetraHeld;
+            groupColour = tetraHeld;
             _ui_frameDropHeld();
         } else if (f != 0 && f < tetraIds_filterCount()
                    && tetraIds_filterApplies(f)) {
-            snprintf(t, sizeof(t), "TG %s", tetraIds_filterName(f));
-            colour = tetraTalk;
-        } else {
-            snprintf(t, sizeof(t), "All talkgroups");
+            snprintf(group, sizeof(group), "%s", tetraIds_filterName(f));
+            groupColour = tetraTalk;
         }
-        tall_fit(t, FULL_9PT, width);
-        gfxFull_text(TALL_LEFT, 179, FULL_9PT, TEXT_ALIGN_LEFT, colour, t);
+        if (cell)
+            snprintf(code, sizeof(code), "%u", ts->colourCode);
+        const struct tallDetail d[] = {
+            { label, group, groupColour },
+            { "Colour", code, cell ? color_white : tetraMuted },
+            { "Load", loads[load], load != 0 ? color_white : tetraMuted },
+        };
+        tall_details(156, d, 3);
     }
     if (!last_state.settings.tetraLastCallOff)
-        _ui_tallCalls(190, ts);
+        _ui_tallCalls(200, ts);
 }
 #endif
 
@@ -2123,7 +2130,7 @@ void _ui_drawTetraMessage(ui_state_t *ui_state)
 static struct uiCall callList[UI_CALLS_MAX]
     __attribute__((section(CONFIG_UI_CALLS_SECTION)));
 #else
-static struct uiCall callList[UI_CALLS_MAX];
+static struct uiCall callList[UI_CALLS_MAX] UI_SCRATCH(calls);
 #endif
 
 /* The mode whose calls are listed */
@@ -3030,7 +3037,7 @@ struct fieldTestRow {
     color_t color;
 };
 
-static struct fieldTestRow fieldTest[FIELD_TEST_ROWS];
+static struct fieldTestRow fieldTest[FIELD_TEST_ROWS] UI_SCRATCH(test);
 static uint8_t fieldTestRows;
 
 /** Add a line to the field test screen */

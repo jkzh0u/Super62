@@ -62,6 +62,17 @@
 /* Menu > Self test (selftest_rt950.c) */
 #define CONFIG_SELFTEST
 
+/* DMR receive: who is calling. No speech, for want of RAM */
+#define CONFIG_DMR_RX
+/* The board takes the lows off what is received */
+#define CONFIG_DMR_RESTORE
+/* One digital mode runs at a time: their receivers share the same RAM, and
+ * so do lists only the UI fills in and reads at once (rt950.ld) */
+#define CONFIG_MODE_SECTION(mode) \
+    __attribute__((section(".bss.mode." mode)))
+#define CONFIG_UI_SCRATCH_SECTION(name) \
+    __attribute__((section(".bss.scratch." name)))
+
 #ifdef CONFIG_TETRA
 /*
  * TETRA receive (make TETRA=0 leaves it out): Super62's receiver, less

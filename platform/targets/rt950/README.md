@@ -24,6 +24,11 @@ settings code, with drivers for this radio beside those of the C62.
   (Settings > Scan > Watch; * picks A, # B and C)
 - TETRA receive: calls in clear speech, who is calling, messages, talkgroup
   activity, the cell finder and the field test
+- DMR receive, without sound: who is calling and which talkgroup, the timeslot,
+  colour code and kind of station, the calls heard last, talkgroup hold, and
+  fast copy. TETRA and DMR share their memory: one runs at a time.
+- The main screen says what the channel is set to: tone, shift, step, width,
+  power and squelch; in DMR and TETRA the colour code, timeslot or load
 - Broadcast radio through the SI4732: FM, AM and short wave, with presets and
   seek
 - Weather: the seven weather channels of the US and Canada; it opens on the
@@ -39,7 +44,8 @@ Not there yet:
 - **Transmit.** PTT does nothing and the power amplifiers are never switched
   on, although the settings still list power, offset and TX tones. Settings
   and menus this radio doesn't have yet are greyed out and marked "later".
-- DMR, M17 and the other digital modes, and TETRA's direct mode, saved calls and
+- The sound of DMR calls
+- M17 and the other digital modes, and TETRA's direct mode, saved calls and
   automatic frequency correction
 - Loading a channel list from a computer
 - Weather alerts, APRS, single sideband, Bluetooth
@@ -48,6 +54,8 @@ Only a radio can show whether these work:
 
 - TETRA: whether the receiver chip's audio is clean enough to decode, and how
   the speech sounds. The chip's audio pin also feeds the speaker amplifier.
+- DMR: whether the receiver chip's audio decodes. The filter in front of it is
+  chosen from simulation.
 - The processor's load and the battery use at 240 MHz
 - The broadcast receiver's antenna and audio path, and the GPS
 

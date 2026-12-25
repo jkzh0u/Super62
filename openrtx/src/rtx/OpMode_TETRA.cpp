@@ -79,11 +79,18 @@
 #define SETTLE_SAMPLES (TETRA_DEMOD_IN_RATE / 2)
 #endif
 
-/* Large state: static, there is only one TETRA mode */
-static int16_t baseband[2 * HALF_SAMPLES];
-static int8_t soft[TETRA_BURST_SOFT_MAX(HALF_SAMPLES)];
-static struct tetraDemod demod;
-static struct tetra_tmo_rx tmo;
+/* Large state: static, there is only one TETRA mode. With
+ * CONFIG_MODE_SECTION in the same RAM as another mode's: reset() sets it up
+ * at every start */
+#ifdef CONFIG_MODE_SECTION
+#define MODE_RAM CONFIG_MODE_SECTION("tetra")
+#else
+#define MODE_RAM
+#endif
+static int16_t baseband[2 * HALF_SAMPLES] MODE_RAM;
+static int8_t soft[TETRA_BURST_SOFT_MAX(HALF_SAMPLES)] MODE_RAM;
+static struct tetraDemod demod MODE_RAM;
+static struct tetra_tmo_rx tmo MODE_RAM;
 #if TETRA_ENABLE_CRYPTO
 /*
  * The base key for a cell, from the descrambler keyring (C62_KEYS). Known

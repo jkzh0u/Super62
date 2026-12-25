@@ -154,6 +154,15 @@ static inline uint32_t weather_hz(uint8_t channel)
     return 162400000u + channel * 25000u;
 }
 
+/* What a screen fills in and reads within one go: with
+ * CONFIG_UI_SCRATCH_SECTION such buffers of different names lie over each
+ * other. On the UI thread only. */
+#ifdef CONFIG_UI_SCRATCH_SECTION
+#define UI_SCRATCH(name) CONFIG_UI_SCRATCH_SECTION(#name)
+#else
+#define UI_SCRATCH(name)
+#endif
+
 /* The call history (0 on the main screens): the calls saved on the radio,
  * a page a mode (protocols/TETRA/TetraCallStore.h) */
 #if defined(CONFIG_REPLAY) && defined(CONFIG_DMR_RX) \

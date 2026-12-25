@@ -36,6 +36,12 @@ SRC := $(addprefix openrtx/src/core/, \
     main.c platform.c audio_rt950.c gps_rt950.c rt950_flash.c \
     selftest_rt950.c stubs.c)
 
+SRC += openrtx/src/rtx/OpMode_DMR.cpp \
+  $(addprefix openrtx/src/protocols/DMR/, \
+    DmrAlias.c DmrCrypt.c DmrDemod.c DmrFec.c DmrLink.c DmrSpeech.c \
+    DmrStatus.c DmrVoice.c) \
+  $(addprefix openrtx/src/core/, aes.c keyring.c)
+
 ifeq ($(TETRA),1)
 TETRA_DIR := $(OUT)/tetra
 SRC += openrtx/src/rtx/OpMode_TETRA.cpp \
@@ -56,8 +62,8 @@ TETRA_INCS := -isystem $(TETRA_DIR)/config -isystem $(TETRA_DIR)/libtetra/includ
 endif
 
 CPU := -mcpu=cortex-m4 -mthumb -mfpu=fpv4-sp-d16 -mfloat-abi=hard
-# newlib's own thread types give way to those of our pthread.h
-DEFS := -D_SYS__PTHREADTYPES_H_ -DPLATFORM_RT950 -DFONT_UBUNTU_REGULAR -DCONFIG_CHLIST -DGIT_VERSION='"$(VERSION)"' $(TETRA_DEFS)
+# No speech to decrypt: 4 keys, not 32. newlib's own thread types give way to those of our pthread.h
+DEFS := -D_SYS__PTHREADTYPES_H_ -DPLATFORM_RT950 -DFONT_UBUNTU_REGULAR -DCONFIG_CHLIST -DKEYRING_MAX_ENTRIES=4 -DGIT_VERSION='"$(VERSION)"' $(TETRA_DEFS)
 INCS := $(addprefix -I$(ROOT)/, platform/targets/rt950 platform/mcu/AT32F403A \
     openrtx/include platform lib/QRCode/include lib/minmea/include) $(TETRA_INCS)
 FLAGS := $(CPU) -Os -g -ffunction-sections -fdata-sections -fno-common \

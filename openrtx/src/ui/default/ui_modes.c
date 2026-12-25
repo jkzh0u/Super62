@@ -1007,6 +1007,74 @@ void _ui_tallPieces(int y, const channel_t *ch, const color_t *colour)
     }
 }
 
+/** The step as text */
+static void _ui_tallStep(char *text, size_t len)
+{
+    char k[12];
+    freq_stepKhz(k, sizeof(k), freq_steps[last_state.step_index]);
+    /* 12.50 is 12.5 */
+    size_t n = strlen(k);
+    if (strchr(k, '.') != NULL && n > 0 && k[n - 1] == '0')
+        k[n - 1] = '\0';
+    snprintf(text, len, "%sk", k);
+}
+
+/** What an FM or AM channel is set to: the first three matter the most */
+static void _ui_tallFmDetails(int y, const channel_t *ch, unsigned count)
+{
+    char tone[24] = "Off", t[10], r[10], shift[12] = "None", step[16];
+    char power[12];
+    const char *toneLabel = "Tone";
+
+    _ui_toneName(t, sizeof(t), ch->fm.txTone, ch->txDcs, ch->txDcsInv);
+    _ui_toneName(r, sizeof(r), ch->fm.rxTone, ch->rxDcs, ch->rxDcsInv);
+    const bool sends = ch->fm.txToneEn && !ch->am;
+    const bool needs = ch->fm.rxToneEn && !ch->am;
+    if (sends && needs) {
+        if (strcmp(t, r) == 0)
+            snprintf(tone, sizeof(tone), "%s", t);
+        else
+            snprintf(tone, sizeof(tone), "%s/%s", t, r);
+    } else if (sends) {
+        toneLabel = "TX tone";
+        snprintf(tone, sizeof(tone), "%s", t);
+    } else if (needs) {
+        toneLabel = "RX tone";
+        snprintf(tone, sizeof(tone), "%s", r);
+    }
+
+    const int32_t d = (int32_t)(ch->tx_frequency - ch->rx_frequency);
+    const unsigned long a = (unsigned long)(d < 0 ? -d : d);
+    if (a >= 1000000)
+        snprintf(shift, sizeof(shift), "%c%lu.%luM", d < 0 ? '-' : '+',
+                 a / 1000000, a % 1000000 / 100000);
+    else if (a != 0)
+        snprintf(shift, sizeof(shift), "%c%luk", d < 0 ? '-' : '+', a / 1000);
+    _ui_tallStep(step, sizeof(step));
+
+    const unsigned long mw = ch->power;
+    if (ch->rx_only || ch->am)
+        snprintf(power, sizeof(power), "RX only");
+    else if (mw % 1000 == 0)
+        snprintf(power, sizeof(power), "%lu W", mw / 1000);
+    else
+        snprintf(power, sizeof(power), "%lu.%lu W", mw / 1000,
+                 mw % 1000 / 100);
+
+    char squelch[8];
+    snprintf(squelch, sizeof(squelch), "%u", last_state.settings.sqlLevel);
+    const struct tallDetail all[] = {
+        { toneLabel, tone, (sends || needs) ? color_white : mdMuted },
+        { "Shift", shift, a != 0 ? color_white : mdMuted },
+        { "Step", step, color_white },
+        { "Width", ch->am ? "AM" : ch->bandwidth == BW_12_5 ? "12.5k" : "25k",
+          color_white },
+        { "Power", power, color_white },
+        { "Squelch", squelch, color_white },
+    };
+    tall_details(y, all, count);
+}
+
 /** The main screen of FM on a tall screen (ui/ui_tall.h) */
 static void _ui_drawFmTall(const ui_state_t *ui_state, bool memory, bool tx,
                            bool rx)
@@ -1061,18 +1129,18 @@ static void _ui_drawFmTall(const ui_state_t *ui_state, bool memory, bool tx,
     } else {
         tall_freq(6, 95, FULL_24PT, hz, colourA);
     }
-    _ui_tallPieces(118, ch, NULL);
-    tall_meter(136, last_state.rssi, sql, (rx || tx) && !away ? live : mdMuted,
-               !away);
+    tall_meter(memory ? 112 : 108, last_state.rssi, sql,
+               (rx || tx) && !away ? live : mdMuted, !away);
     if (sides < 2) {
-        tall_heard(158);
+        _ui_tallFmDetails(132, ch, 6);
+        tall_heard(132 + 2 * TALL_DETAIL_H + 4);
         return;
     }
 
     /* B and C: the frequencies watched */
     static const char *const letters[] = { "A", "B", "C" };
     for (uint8_t side = 1; side < sides; side++) {
-        const int y = 158 + (side - 1) * 62;
+        const int y = 132 + (side - 1) * 60;
         const bool here = (side == tuned);
         tall_rule(y);
         tall_bold(TALL_LEFT, y + 20, FULL_9PT,
@@ -1089,8 +1157,8 @@ static void _ui_drawFmTall(const ui_state_t *ui_state, bool memory, bool tx,
         tall_freq(TALL_LEFT, y + 47, FULL_16PT, _ui_dwFreq(&last_state, side),
                   here ? live : color_white);
     }
-    if (sides == 2)
-        tall_heard(214);
+    /* A's: both rows, or the first under three frequencies */
+    _ui_tallFmDetails(132 + (sides - 1) * 60, ch, sides == 2 ? 6 : 3);
 }
 #endif
 
@@ -1180,8 +1248,11 @@ void _ui_drawFmMain(ui_state_t *ui_state, bool memory)
     (void)freq;
     if (last_state.settings.dwEnabled && (last_state.settings.dwFreq != 0))
         _ui_frameNote(last_state.settings.dwEnabled > 1 ? "TW" : "DW", true);
-    snprintf(text, sizeof(text), "SQL %u", last_state.settings.sqlLevel);
-    _ui_frameCentre(text);
+    if (last_state.settings.dwEnabled > 1) {
+        /* No room for it among the details of three frequencies */
+        snprintf(text, sizeof(text), "SQL %u", last_state.settings.sqlLevel);
+        _ui_frameCentre(text);
+    }
     _ui_drawFmTall(ui_state, memory, tx, rx);
     return;
 #endif
@@ -1560,7 +1631,7 @@ void _ui_fastCopyReadIds(uint32_t hz, uint8_t mode, struct fastCopyIds *ids)
     switch (mode) {
 #ifdef CONFIG_DMR_RX
         case OPMODE_DMR: {
-            static struct dmrStatus st;
+            static struct dmrStatus st UI_SCRATCH(dmr1);
             dmr_getStatus(&st);
             fastCopyIds_dmr(&st, hz, ids);
             /* The colour code voted over several bursts, not the last */
@@ -1591,6 +1662,7 @@ void _ui_fastCopyReadIds(uint32_t hz, uint8_t mode, struct fastCopyIds *ids)
     }
 }
 
+#ifndef CONFIG_UI_TALL
 /**
  * A digital copy reading on the frequency found: the colour code, RAN or
  * NAC, the call and the talking radio, as they come.
@@ -1648,7 +1720,7 @@ static void _ui_drawFastCopyReading(uint32_t hz, uint8_t mode, point_t l1,
     bool trying = _ui_fastCopyTrying(&tryN, &tryOf);
 #ifdef CONFIG_DMR_RX
     if (mode == OPMODE_DMR && d > 0 && (size_t)d < sizeof(diag)) {
-        static struct dmrStatus ds;
+        static struct dmrStatus ds UI_SCRATCH(dmr2);
         dmr_getStatus(&ds);
         if (ds.tunedHz != hz || !ds.locked)
             snprintf(diag + d, sizeof(diag) - d, ", no sync");
@@ -1673,33 +1745,121 @@ static void _ui_drawFastCopyReading(uint32_t hz, uint8_t mode, point_t l1,
     gfx_print(layout.bottom_pos, FONT_SIZE_6PT, TEXT_ALIGN_CENTER,
               ids.codeKnown ? mdGroup : mdMuted, "%s", diag);
 }
+#endif
 
 #ifdef CONFIG_UI_TALL
+/** The parts of the fast copy screen under its title */
+static void _ui_fastCopyTall(color_t colour, const char *state, uint32_t hz,
+                             const char *info, color_t infoColour,
+                             const char *more, const char *line1,
+                             const char *line2)
+{
+    gfxFull_text(TALL_LEFT, 60, FULL_10PT, TEXT_ALIGN_LEFT, colour, state);
+    if (hz != 0)
+        tall_freq(6, 111, FULL_24PT, hz, colour);
+    else
+        gfxFull_text(TALL_LEFT, 111, FULL_24PT, TEXT_ALIGN_LEFT, mdMuted,
+                     "---.---");
+    gfxFull_text(TALL_LEFT, 146, FULL_12PT, TEXT_ALIGN_LEFT, infoColour, info);
+    gfxFull_text(TALL_LEFT, 172, FULL_9PT, TEXT_ALIGN_LEFT, mdMuted, more);
+    tall_rule(236);
+    gfxFull_text(TALL_LEFT, 257, FULL_8PT, TEXT_ALIGN_LEFT, mdMuted, line1);
+    gfxFull_text(TALL_LEFT, 276, FULL_8PT, TEXT_ALIGN_LEFT, mdMuted, line2);
+}
+
+#ifdef CONFIG_DMR_RX
+/** DMR: reading the colour code and the call on the frequency found */
+static void _ui_fastCopyTallRead(uint32_t hz, uint8_t mode)
+{
+    struct fastCopyIds ids;
+    char info[32], more[32];
+    uint8_t tryN, tryOf;
+
+    _ui_fastCopyReadIds(hz, mode, &ids);
+    if (ids.codeKnown || ids.codeHeard)
+        snprintf(info, sizeof(info), "Colour code %u%s", ids.code,
+                 ids.codeKnown ? "" : "?");
+    else
+        snprintf(info, sizeof(info), "Reading");
+
+    more[0] = '\0';
+    if (_ui_fastCopyTrying(&tryN, &tryOf))
+        snprintf(more, sizeof(more), "Trying %u of %u", tryN, tryOf);
+    else if (ids.dstKnown && ids.srcKnown)
+        snprintf(more, sizeof(more), "%s %lu from %lu",
+                 ids.group ? "TG" : "To", (unsigned long)ids.dst,
+                 (unsigned long)ids.src);
+    else if (ids.dstKnown)
+        snprintf(more, sizeof(more), "%s %lu", ids.group ? "TG" : "To",
+                 (unsigned long)ids.dst);
+
+    /* Copied now, only the frequency would be kept */
+    const bool wait = !ids.codeKnown;
+    tall_footer("Copy", "Cancel");
+    _ui_fastCopyTall(mdVoice, "Found", hz, info,
+                     ids.codeKnown ? mdGroup : mdMuted, more,
+                     wait ? "Wait for the colour code, or"
+                          : "Copy puts the frequency and",
+                     wait ? "copy the frequency alone"
+                          : "the colour code in the VFO");
+}
+#endif
+
+/** DMR: searching the band for the other radio's bursts */
+static void _ui_fastCopyTallSweep(const struct fastCopyResult *r)
+{
+    char info[24], more[32] = "";
+    snprintf(info, sizeof(info), "%u%% of the band", r->percent);
+    if (r->bestRssi > -200)
+        snprintf(more, sizeof(more), "Strongest %lu.%03lu",
+                 (unsigned long)(r->bestHz / 1000000u),
+                 (unsigned long)((r->bestHz / 1000u) % 1000u));
+    tall_footer(NULL, "Stop");
+    _ui_fastCopyTall(mdMuted,
+                     r->fine       ? "Narrowing down"
+                     : r->known    ? "Your channels first"
+                     : r->timedOut ? "Nothing heard yet"
+                                   : "Searching",
+                     r->sweepHz, info, mdMuted, more,
+                     "Hold the other radio close", "and keep transmitting");
+}
+
 void _ui_drawFastCopy(ui_state_t *ui_state)
 {
     struct fastCopyResult r;
     char tone[24] = "";
     const char *state, *line1, *line2;
     color_t colour = mdMuted;
+    uint32_t hz = 0;
     (void)ui_state;
 
     fastCopy_get(&r);
     const bool found = r.state == FAST_COPY_FOUND;
     gfx_clearScreen();
     tall_title(color_white, "Fast copy");
+#ifdef CONFIG_DMR_RX
+    uint32_t readHz;
+    uint8_t readMode;
+    if (_ui_fastCopyReading(&readHz, &readMode)) {
+        _ui_fastCopyTallRead(readHz, readMode);
+        return;
+    }
+#endif
+    if (r.state == FAST_COPY_FREQ && r.sweepHz != 0) {
+        _ui_fastCopyTallSweep(&r);
+        return;
+    }
     tall_footer(found ? "Copy" : NULL, found ? "Cancel" : "Stop");
 
     if (r.state == FAST_COPY_FREQ || r.state == FAST_COPY_OFF) {
         state = "Listening";
         line1 = "Hold the other radio close";
         line2 = "and transmit with it";
-        gfxFull_text(TALL_LEFT, 111, FULL_24PT, TEXT_ALIGN_LEFT, mdMuted,
-                     "---.---");
         if (r.timedOut)
             snprintf(tone, sizeof(tone), "Nothing heard yet");
     } else {
         colour = found ? mdVoice : color_white;
-        tall_freq(6, 111, FULL_24PT, fastCopy_channel(r.hz), colour);
+        hz = fastCopy_channel(r.hz);
         if (!found) {
             state = "Frequency found";
             snprintf(tone, sizeof(tone), "Reading the tone");
@@ -1719,13 +1879,10 @@ void _ui_drawFastCopy(ui_state_t *ui_state)
                          r.tone % 10);
         }
     }
-    gfxFull_text(TALL_LEFT, 60, FULL_10PT, TEXT_ALIGN_LEFT, colour, state);
-    gfxFull_text(TALL_LEFT, 146, FULL_12PT, TEXT_ALIGN_LEFT,
-                 r.timedOut ? mdTx
-                 : found && r.toneFound ? mdGroup : mdMuted, tone);
-    tall_rule(236);
-    gfxFull_text(TALL_LEFT, 257, FULL_8PT, TEXT_ALIGN_LEFT, mdMuted, line1);
-    gfxFull_text(TALL_LEFT, 276, FULL_8PT, TEXT_ALIGN_LEFT, mdMuted, line2);
+    _ui_fastCopyTall(colour, state, hz, tone,
+                     r.timedOut ? mdTx
+                     : found && r.toneFound ? mdGroup : mdMuted, "", line1,
+                     line2);
 }
 #else
 void _ui_drawFastCopy(ui_state_t *ui_state)
@@ -1739,15 +1896,8 @@ void _ui_drawFastCopy(ui_state_t *ui_state)
 
     fastCopy_get(&r);
     gfx_clearScreen();
-#ifdef CONFIG_UI_TALL
-    tall_title(color_white, "Fast copy");
-    tall_footer((r.state == FAST_COPY_FOUND) ? "Copy" : NULL,
-                (r.state == FAST_COPY_FOUND) ? "Cancel" : "Stop");
-    ui_left = false; /* In the middle, not from the left */
-#else
     gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER, color_white,
               "Fast copy");
-#endif
     _ui_mdLines(&big, &small);
     point_t l1 = layout.line1_pos;
 #if CONFIG_SCREEN_HEIGHT > 127
@@ -3025,6 +3175,138 @@ static void _ui_drawDmrTx(bool memory, long long since)
 }
 #endif
 
+#ifdef CONFIG_UI_TALL
+/** The DMR calls heard last, from a row down to the footer */
+static void _ui_dmrTallCalls(int y, const struct dmrStatus *ds)
+{
+    const long long now = getTick();
+
+    tall_rule(y);
+    gfxFull_text(TALL_LEFT, y + 18, FULL_8PT, TEXT_ALIGN_LEFT, mdMuted,
+                 "Last calls");
+    y += 38;
+    if (ds->nRecent == 0)
+        gfxFull_text(TALL_LEFT, y, FULL_8PT, TEXT_ALIGN_LEFT, tallOff,
+                     "Nothing yet");
+    for (unsigned i = 0; i < ds->nRecent && y < TALL_FOOT_Y - 3;
+         i++, y += 20) {
+        const struct dmrStatusCall *r = &ds->recent[i];
+        char t[32];
+        _ui_mdCallDst(t, sizeof(t), &r->call);
+        tall_fit(t, FULL_8PT, 104);
+        gfxFull_text(TALL_LEFT, y, FULL_8PT, TEXT_ALIGN_LEFT, color_white, t);
+        if (r->call.encrypted)
+            snprintf(t, sizeof(t), "encrypted");
+        else if (r->call.ids)
+            _ui_mdId(t, sizeof(t), r->call.src);
+        else
+            t[0] = '\0';
+        tall_fit(t, FULL_8PT, 72);
+        gfxFull_text(118, y, FULL_8PT, TEXT_ALIGN_LEFT,
+                     r->call.encrypted ? mdWarn : mdMuted, t);
+        _ui_mdAge(t, sizeof(t), now - r->last);
+        gfxFull_text(TALL_RIGHT, y, FULL_8PT, TEXT_ALIGN_RIGHT, mdMuted, t);
+    }
+}
+
+/** What the signal is: Tier I direct, II a repeater, III trunked */
+static const char *_ui_dmrTier(const struct dmrStatus *ds)
+{
+    return (ds->sync != DMR_SYNC_BS) ? "Tier I  direct"
+         : ds->tier3                 ? "Tier III  trunked"
+                                     : "Tier II  repeater";
+}
+
+/** Below a call's card: the signal, its frequency, more calls */
+static void _ui_dmrTallMore(const struct dmrStatus *ds, bool active)
+{
+    char t[24];
+    tall_meter(140, _ui_dmrRssi(), 0, active ? mdVoice : mdMuted, true);
+    _ui_mdFreq(t, sizeof(t), _ui_tunedHz(ds->tunedHz));
+    gfxFull_text(TALL_RIGHT, 181, FULL_8PT, TEXT_ALIGN_RIGHT, mdMuted, t);
+    gfxFull_text(TALL_LEFT, 203, FULL_8PT, TEXT_ALIGN_LEFT, mdMuted,
+                 _ui_dmrTier(ds));
+    _ui_dmrTallCalls(214, ds);
+}
+
+/** The main screen with no call on a tall screen (ui/ui_tall.h) */
+static void _ui_dmrTallIdle(ui_state_t *ui_state, const struct dmrStatus *ds,
+                            bool memory)
+{
+    const uint32_t hz = _ui_tunedHz(ds->tunedHz);
+    const bool station = ds->locked && ds->sync == DMR_SYNC_BS;
+    char t[40];
+
+    if (memory)
+        snprintf(t, sizeof(t), "Ch %u", last_state.channel_number);
+    else
+        snprintf(t, sizeof(t), "VFO");
+    gfxFull_text(TALL_LEFT, 46, FULL_8PT, TEXT_ALIGN_LEFT, mdMuted, t);
+    if (_ui_mdScanText(ui_state, memory, t, sizeof(t))) {
+        tall_fit(t, FULL_8PT, 150);
+        gfxFull_text(TALL_RIGHT, 46, FULL_8PT, TEXT_ALIGN_RIGHT, yellow_fab413,
+                     t);
+    } else {
+        gfxFull_text(TALL_RIGHT, 46, FULL_8PT, TEXT_ALIGN_RIGHT,
+                     ds->locked ? mdVoice : mdMuted,
+                     station        ? "On a repeater"
+                     : ds->locked   ? "Radio heard"
+                                    : "Listening");
+    }
+
+    if (memory) {
+        snprintf(t, sizeof(t), "%s", last_state.channel.name);
+        const int width = TALL_RIGHT - TALL_LEFT;
+        const enum fullFont f = tall_largest(t, FULL_18PT, width);
+        tall_fit(t, f, width);
+        gfxFull_text(TALL_LEFT, 77, f, TEXT_ALIGN_LEFT, color_white, t);
+        _ui_mdFreq(t, sizeof(t), hz);
+        gfxFull_text(TALL_LEFT, 99, FULL_10PT, TEXT_ALIGN_LEFT, mdMuted, t);
+    } else {
+        tall_freq(6, 95, FULL_24PT, hz, color_white);
+    }
+
+    tall_meter(memory ? 112 : 108, _ui_dmrRssi(), 0,
+               ds->locked ? mdVoice : mdMuted, true);
+
+    /* What is let through is amber: a talkgroup held, one timeslot, one
+     * colour code. The colour code is else the one heard. */
+    char code[8] = "Any", slot[8] = "Both", held[12] = "All", step[16];
+    const uint8_t cc = last_state.settings.dmrColourCode;
+    const uint8_t slots = last_state.settings.dmrSlotFilter;
+    if (cc != 0)
+        snprintf(code, sizeof(code), "%u", cc - 1);
+    else if (ds->locked && ds->ccKnown)
+        snprintf(code, sizeof(code), "%u", ds->colourCode);
+    if (slots != 0)
+        snprintf(slot, sizeof(slot), "TS%u", slots);
+    const uint32_t hold = dmrStatus_hold();
+    if (hold != 0) {
+        snprintf(held, sizeof(held), "%lu", (unsigned long)hold);
+        _ui_frameDropHeld();
+    }
+    _ui_tallStep(step, sizeof(step));
+    const struct tallDetail details[] = {
+        { "Colour", code,
+          cc != 0                       ? mdTalk
+          : (ds->locked && ds->ccKnown) ? color_white
+                                        : mdMuted },
+        { "Timeslot", slot, slots != 0 ? mdTalk : mdMuted },
+        { "Step", step, color_white },
+        { hold != 0 ? "Held" : "Calls", held, hold != 0 ? mdTalk : mdMuted },
+        { "Signal",
+          !ds->locked                  ? "None"
+          : ds->sync != DMR_SYNC_BS    ? "Direct"
+          : ds->tier3                  ? "Trunked"
+                                       : "Repeater",
+          ds->locked ? color_white : mdMuted },
+        { "Width", "12.5k", color_white },
+    };
+    tall_details(132, details, 6);
+    _ui_dmrTallCalls(132 + 2 * TALL_DETAIL_H + 4, ds);
+}
+#endif
+
 void _ui_drawDmrMain(ui_state_t *ui_state, bool memory)
 {
     (void)ui_state;
@@ -3083,15 +3365,21 @@ void _ui_drawDmrMain(ui_state_t *ui_state, bool memory)
                 .name = name,
                 .src = c->ids ? src : NULL,
                 .place = place,
+#ifndef CONFIG_UI_TALL /* There with the signal, below */
                 .info = (ds.sync != DMR_SYNC_BS) ? "Tier I  direct"
                         : ds.tier3 ? "Tier III  trunked"
                                    : "Tier II  repeater",
+#endif
             };
             _ui_mdCardState(&card, state, sizeof(state),
                             c->encrypted ? "Encrypted" : NULL, sc->active,
                             now - sc->start);
             _ui_drawCallCard(&card);
+#ifdef CONFIG_UI_TALL
+            _ui_dmrTallMore(&ds, sc->active);
+#else
             _ui_drawDmrMeter(&ds);
+#endif
             return;
         }
 #endif
@@ -3153,6 +3441,11 @@ void _ui_drawDmrMain(ui_state_t *ui_state, bool memory)
         _ui_drawDmrMeter(&ds);
         return;
     }
+
+#ifdef CONFIG_UI_TALL
+    _ui_dmrTallIdle(ui_state, &ds, memory);
+    return;
+#endif
 
     /*
      * No call. Line 1: the last call heard, or the state of the signal, and
@@ -4367,6 +4660,38 @@ void _ui_drawDmrRecent(ui_state_t *ui_state)
     gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER, color_white,
               "%s", title);
     const uint16_t bottom = CONFIG_SCREEN_HEIGHT;
+#endif
+
+#ifdef CONFIG_UI_TALL
+    if (ds.nRecent == 0)
+        tall_wrap(60, FULL_9PT, 20, mdMuted, "Calls heard come here");
+    int y = TALL_BAR_H + 6;
+    if (ui_state->menu_selected >= ds.nRecent)
+        ui_state->menu_selected = (ds.nRecent > 0) ? ds.nRecent - 1 : 0;
+    for (unsigned n = _ui_listFirst(ui_state->menu_selected, TALL_ROWS(y),
+                                    ds.nRecent);
+         n < ds.nRecent && y + TALL_ROW_H <= TALL_FOOT_Y;
+         n++, y += TALL_ROW_H) {
+        const struct dmrStatusCall *r = &ds.recent[n];
+        char dst[32], src[24], age[16], line[56];
+        _ui_mdCallDst(dst, sizeof(dst), &r->call);
+        _ui_mdAge(age, sizeof(age), now - r->last);
+        if (r->call.ids)
+            _ui_mdId(src, sizeof(src), r->call.src);
+        else
+            snprintf(src, sizeof(src), "unknown");
+        snprintf(line, sizeof(line), "%s  %s  CC %u", src,
+                 _ui_mdSlotName(r->call.slot), r->call.colourCode);
+        const struct tallRow row = {
+            .left = dst, .leftColour = color_white,
+            .right = age, .rightColour = mdMuted,
+            .sub = line, .subColour = mdMuted,
+            .lock = r->call.encrypted,
+        };
+        tall_row(y, n == ui_state->menu_selected, &row);
+    }
+    _ui_frameDraw(ui_state);
+    return;
 #endif
 
     if (ds.nRecent == 0) {

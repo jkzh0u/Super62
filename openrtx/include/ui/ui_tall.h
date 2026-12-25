@@ -153,6 +153,17 @@ void tall_wrap(int y, enum fullFont font, int pitch, color_t colour,
 /** A bar filled to a percentage */
 void tall_progress(int y, unsigned percent, color_t colour);
 
+/** One detail of a channel: a small label and its value below */
+struct tallDetail {
+    const char *label;
+    const char *value;
+    color_t colour; /**< Of the value: grey for what is off */
+};
+#define TALL_DETAIL_H 42 /**< Height of a row of three */
+
+/** Details in rows of three, under a rule */
+void tall_details(int y, const struct tallDetail *d, unsigned count);
+
 /** The stations heard last, from a row down to the footer */
 void tall_heard(int y);
 

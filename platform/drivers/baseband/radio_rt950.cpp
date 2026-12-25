@@ -265,12 +265,16 @@ void radio_enableRx()
 {
     select(config->rxFrequency);
     const bool wasRaw = nowRaw;
-    nowRaw = (opmode == OPMODE_TETRA);
+    const bool dmr = (opmode == OPMODE_DMR);
+    nowRaw = dmr || (opmode == OPMODE_TETRA);
     nowAm = config->am && !nowRaw;
     setDemodulator(chip, nowAm);
     if (nowRaw) {
         BK4819_writeReg(chip, REG(0x2b), RAW_REG2B);
-        BK4819_writeReg(chip, REG(0x43), RAW_REG43);
+        if (dmr)
+            setBandwidth(chip, true); /* A 12.5 kHz channel, with room */
+        else
+            BK4819_writeReg(chip, REG(0x43), RAW_REG43);
         /* This chip may just have been picked, or the output opened first */
         BK4819_SetAF(chip, RAW_AF);
     } else {

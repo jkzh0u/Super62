@@ -1604,6 +1604,11 @@ static void fmScenes(void)
     scene("fm-1g-dual-watch-b", false);
     dwOnB = false;
     last_state.watchHz = 0;
+#ifdef CONFIG_UI_TALL
+    last_state.settings.dwEnabled = 2;
+    last_state.settings.twFreq = 446000000;
+    scene("fm-1j-triple-watch", false);
+#endif
     last_state.settings.dwEnabled = 0;
     last_state.settings.dwFreq = 0;
     last_state.channel.rx_frequency = 146520000;

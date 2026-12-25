@@ -6,13 +6,13 @@
 
 #include <math.h>
 #include <string.h>
+#include "core/lows_restore.h"
 #include "protocols/TETRA/TetraRestore.h"
 #include "TetraRestoreFilters.h"
 
 _Static_assert(FILTERS == TETRA_RESTORE_FILTERS, "as many as in the header");
 
-#define SETTLE_DC 4800     /* Samples the resting level is measured over */
-#define SETTLE 9600        /* ... and until the corrections have settled */
+#define SETTLE 4800        /* Samples until the corrections have settled */
 #define TRY_SAMPLES 24000  /* A filter's turn, 0.5 s */
 #define WAIT_SAMPLES 240000 /* With a signal in sight, until it is given up */
 /* Phase error, %: a signal is below GOOD; next to none is a demodulator
@@ -24,9 +24,9 @@ _Static_assert(FILTERS == TETRA_RESTORE_FILTERS, "as many as in the header");
 enum { SEARCH, WAIT, LOCKED };
 
 static struct {
-    uint32_t seen;
-    float dcSum, dc, rms;
-    float x1, y1, x2, y2; /* The lows' two filters */
+    struct lowsRestore lows;
+    uint32_t seen; /* Since the resting level was known */
+    float rms;
     float hist[FIR_TAPS];
     unsigned pos;
     uint32_t since; /* Samples in this state */
@@ -59,24 +59,10 @@ bool tetraRestore_found(void)
     return r.found;
 }
 
-/* The two coupling high-passes undone: their poles moved from 450 and 220 Hz
- * to 15 Hz (bilinear, 48 kHz); then the filter for the highs */
-static float correct(float x)
+/* The lows put back, then the filter for the highs */
+static float correct(int16_t sample)
 {
-    /* (1 - w) / (1 + w), w = pi 15 / 48000 */
-    const float P = 0.9980384f;
-    /* (1 + v) / (1 + w), (v - 1) / (1 + w), v = pi 450 / 48000 */
-    const float A0 = 1.0284432f, A1 = -0.9695952f;
-    /* v = pi 220 / 48000 */
-    const float B0 = 1.0134054f, B1 = -0.9846330f;
-    const float y = A0 * x + A1 * r.x1 + P * r.y1;
-    r.x1 = x;
-    r.y1 = y;
-    const float z = B0 * y + B1 * r.x2 + P * r.y2;
-    r.x2 = y;
-    r.y2 = z;
-
-    r.hist[r.pos] = z;
+    r.hist[r.pos] = lowsRestore_sample(&r.lows, sample);
     if (++r.pos == FIR_TAPS)
         r.pos = 0;
     const float *h = FILTER[r.filter];
@@ -91,26 +77,15 @@ static float correct(float x)
 
 bool tetraRestore_process(int16_t *samples, size_t n)
 {
-    /* The lows' correction lifts a wrong resting level 440 times over: right
-     * from the start, or not started */
-    if (r.seen < SETTLE_DC) {
-        for (size_t i = 0; i < n; i++)
-            r.dcSum += samples[i];
-        r.seen += n;
-        r.dc = r.dcSum / (float)r.seen;
+    if (lowsRestore_measure(&r.lows, samples, n))
         return false;
-    }
 
     const float gain = (r.rms > 1) ? LEVEL / r.rms : 1.0f;
     float power = 0;
     for (size_t i = 0; i < n; i++) {
-        r.dc += ((float)samples[i] - r.dc) * (1.0f / 4096);
-        const float v = correct((float)samples[i] - r.dc);
+        const float v = correct(samples[i]);
         power += v * v;
-        const float out = v * gain;
-        samples[i] = (int16_t)(out > 32767  ? 32767
-                             : out < -32768 ? -32768
-                                            : out);
+        samples[i] = lowsRestore_clip(v * gain);
     }
     const float rms = sqrtf(power / (float)n);
     /* Over some 0.25 s, whatever the blocks' size */

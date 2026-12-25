@@ -202,7 +202,6 @@ static const struct {
     { "Menu", "Contacts", "Activity" },
     { "Settings", "FM", "M17" },
     { "Settings", "FM", "TETRA" },
-    { "Settings", "FM", "DMR" },
     { "Settings", "FM", "NXDN" },
     { "Settings", "FM", "P25" },
     { "Settings", "FM", "dPMR" },
@@ -253,6 +252,7 @@ static const struct {
     { "Settings", "Scan", "Where and how it scans,", "dual and triple watch" },
     { "Settings", "FM", "Squelch, width, power", "and tones" },
     { "Settings", "TETRA", "Calls, cells and what", "the screen shows" },
+    { "Settings", "DMR", "Timeslot and colour code", "received" },
     { "Settings", "GPS", "Turn the receiver on", "" },
     { "Settings", "Default Settings", "Everything back as new", "" },
     { "General", "Callsign", "Yours, for the digital", "modes" },
@@ -662,6 +662,26 @@ void tall_typing(const char *what, const char *digits, uint8_t missing)
     x += gfxFull_width(FULL_18PT, digits);
     for (; missing > 0; missing--, x += wide)
         gfxFull_rect(x + 3, 150, wide - 5, 3, yellow_fab413);
+}
+
+void tall_details(int y, const struct tallDetail *d, unsigned count)
+{
+    const int wide = (TALL_RIGHT - TALL_LEFT + 8) / 3;
+    char t[24];
+
+    tall_rule(y);
+    for (unsigned i = 0; i < count; i++) {
+        const int x = TALL_LEFT + (int)(i % 3) * wide;
+        const int top = y + (int)(i / 3) * TALL_DETAIL_H;
+        gfxFull_text(x, top + 16, FULL_8PT, TEXT_ALIGN_LEFT, tallMuted,
+                     d[i].label);
+        snprintf(t, sizeof(t), "%s", d[i].value);
+        enum fullFont f = FULL_10PT;
+        while (f > FULL_8PT && gfxFull_width(f, t) > wide - 8)
+            f--;
+        tall_fit(t, f, wide - 8);
+        gfxFull_text(x, top + 36, f, TEXT_ALIGN_LEFT, d[i].colour, t);
+    }
 }
 
 void tall_heard(int y)

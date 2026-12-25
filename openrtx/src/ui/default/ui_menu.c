@@ -5104,7 +5104,7 @@ void _ui_drawSettingsAccessibility(ui_state_t* ui_state)
  * The TETRA finder: the two hunts (with how far the one running has got),
  * their settings, then the networks the last hunt found
  */
-static struct tetraStatus finderStatus;
+static struct tetraStatus finderStatus UI_SCRATCH(finder);
 
 /** Networks among the cells a hunt found */
 static unsigned _ui_huntNetworks(const struct tetraStatus *ts)

@@ -5942,7 +5942,7 @@ static void _ui_tgHoldKey(void)
     switch (state.channel.mode) {
 #ifdef CONFIG_DMR_RX
         case OPMODE_DMR: {
-            static struct dmrStatus st;
+            static struct dmrStatus st UI_SCRATCH(dmr1);
             held = dmrStatus_hold();
             dmr_getStatus(&st);
             have = st.heardKnown && st.heard.group;

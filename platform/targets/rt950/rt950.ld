@@ -85,6 +85,20 @@ SECTIONS
     } > RAM AT > FLASH
     _sidata = LOADADDR(.data);
 
+    /* One digital mode at a time: their receivers in the same place. Not
+     * cleared at the start: each sets its own up. The names are those of
+     * CONFIG_MODE_SECTION and CONFIG_UI_SCRATCH_SECTION (hwconfig.h). */
+    OVERLAY : {
+        .mode_tetra { *(.bss.mode.tetra) }
+        .mode_dmr { *(.bss.mode.dmr) }
+    } > RAM
+    OVERLAY : {
+        .scratch_calls { *(.bss.scratch.calls) }
+        .scratch_test { *(.bss.scratch.test) }
+        .scratch_finder { *(.bss.scratch.finder) }
+        .scratch_dmr { *(.bss.scratch.dmr1) *(.bss.scratch.dmr2) }
+    } > RAM
+
     .bss (NOLOAD) : {
         . = ALIGN(4);
         _sbss = .;
