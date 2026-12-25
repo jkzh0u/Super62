@@ -2168,7 +2168,6 @@ uint32_t _ui_spectrumMarkerHz(const ui_state_t *ui_state)
 
 static void _ui_tallSpecPaint(void)
 {
-    static const color_t quiet = { 16, 16, 16, 255 };
     const int h = TS_BOTTOM - TS_TOP;
     const int mx = ts.marker * TS_BAR;
 
@@ -2197,7 +2196,7 @@ static void _ui_tallSpecPaint(void)
         const uint8_t *row =
             specWf[(specWfHead + SPEC_WF_ROWS - r) % SPEC_WF_ROWS];
         const int y = TS_WF + r * TS_WF_PX;
-        gfxFull_fill(0, y, TALL_W, TS_WF_PX, quiet);
+        gfxFull_fill(0, y, TALL_W, TS_WF_PX, tallBlock);
         for (int i = 0; i < SPECTRUM_BINS; i++)
             if (row[i] != 0)
                 gfxFull_fill(i * TS_BAR, y, TS_BAR, TS_WF_PX,

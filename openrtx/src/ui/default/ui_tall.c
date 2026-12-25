@@ -15,6 +15,8 @@
 #include "core/utils.h"
 #include "interfaces/delays.h"
 
+const color_t tallBack = { GFX_SCALED_BACK, GFX_SCALED_BACK, GFX_SCALED_BACK,
+                           255 };
 const color_t tallMuted = { 150, 150, 150, 255 };
 const color_t tallOff = { 88, 88, 88, 255 };
 const color_t tallRule = { 70, 70, 70, 255 };
@@ -22,9 +24,10 @@ const color_t tallGreen = { 60, 255, 120, 255 };
 const color_t tallBlue = { 90, 200, 255, 255 };
 const color_t tallTone = { 255, 215, 120, 255 };
 
-const color_t tallBlock = { 16, 16, 16, 255 };
+const color_t tallBlock = { 24, 24, 24, 255 };
 
-static const color_t bar = { 24, 24, 24, 255 };
+static const color_t bar = { 32, 32, 32, 255 };
+static const color_t foot = { 24, 24, 24, 255 };
 static const color_t barText = { 200, 200, 200, 255 };
 static const color_t unlit = { 48, 48, 48, 255 };
 static const color_t red = { 255, 82, 82, 255 };
@@ -58,7 +61,7 @@ void tall_box(int x, int y, int w, int h, int radius, color_t colour)
 void tall_frame(int x, int y, int w, int h, color_t colour)
 {
     tall_box(x, y, w, h, 4, colour);
-    tall_box(x + 2, y + 2, w - 4, h - 4, 2, color_black);
+    tall_box(x + 2, y + 2, w - 4, h - 4, 2, tallBack);
 }
 
 void tall_block(int y, int h, bool picked)
@@ -73,12 +76,16 @@ void tall_block(int y, int h, bool picked)
 
 void tall_badge(int baseline, const char *letter, bool picked)
 {
+    static const color_t lavender = { 200, 150, 255, 255 };
+    const color_t own = letter[0] == 'A' ? yellow_fab413
+                      : letter[0] == 'B' ? tallBlue
+                                         : lavender;
     const int size = 16, y = baseline - 13;
-    tall_box(TALL_LEFT, y, size, size, 4, picked ? color_white : tallBlue);
+    tall_box(TALL_LEFT, y, size, size, 4, own);
     if (!picked)
         tall_box(TALL_LEFT + 1, y + 1, size - 2, size - 2, 3, tallBlock);
     tall_bold(TALL_LEFT + (size - gfxFull_width(FULL_8PT, letter)) / 2,
-              baseline, FULL_8PT, picked ? color_black : tallBlue, letter);
+              baseline, FULL_8PT, picked ? color_black : own, letter);
 }
 
 void tall_section(int baseline, color_t colour, const char *title)
@@ -188,7 +195,7 @@ void tall_status(const struct tallStatus *s)
 void tall_footer(const char *green, const char *redText)
 {
     const int y = middle(TALL_FOOT_Y, TALL_H - TALL_FOOT_Y, FULL_8PT);
-    gfxFull_rect(0, TALL_FOOT_Y, TALL_W, TALL_H - TALL_FOOT_Y, bar);
+    gfxFull_rect(0, TALL_FOOT_Y, TALL_W, TALL_H - TALL_FOOT_Y, foot);
     if (green != NULL) {
         gfxFull_rect(7, TALL_FOOT_Y + 9, 6, 6, tallGreen);
         gfxFull_text(18, y, FULL_8PT, TEXT_ALIGN_LEFT, barText, green);
@@ -485,7 +492,7 @@ void tall_row(int y, bool selected, const struct tallRow *r)
     char text[48];
     /* As in the channel list: a line below, none around the selected row */
     if (selected) {
-        gfxFull_rect(TALL_LEFT, y - 1, TALL_RIGHT - TALL_LEFT, 1, color_black);
+        gfxFull_rect(TALL_LEFT, y - 1, TALL_RIGHT - TALL_LEFT, 1, tallBack);
         tall_selected(y, TALL_ROW_H, false);
     } else {
         gfxFull_rect(TALL_LEFT, y + TALL_ROW_H - 1, TALL_RIGHT - TALL_LEFT, 1,
@@ -691,7 +698,7 @@ int tall_freq(int x, int y, enum fullFont font, uint32_t hz, color_t colour)
 
 void tall_typing(const char *what, const char *digits, uint8_t missing)
 {
-    gfxFull_rect(0, TALL_BAR_H, TALL_W, TALL_FOOT_Y - TALL_BAR_H, color_black);
+    gfxFull_rect(0, TALL_BAR_H, TALL_W, TALL_FOOT_Y - TALL_BAR_H, tallBack);
     gfxFull_text(TALL_W / 2, 90, FULL_9PT, TEXT_ALIGN_CENTER, tallMuted, what);
     const int wide = gfxFull_width(FULL_18PT, "0");
     int x = (TALL_W - gfxFull_width(FULL_18PT, digits) - missing * wide) / 2;

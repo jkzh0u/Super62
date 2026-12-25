@@ -32,6 +32,7 @@ extern "C" {
 #define TALL_LEFT 8                   /**< Text's margins */
 #define TALL_RIGHT (TALL_W - 8)
 
+extern const color_t tallBack;  /**< Behind everything */
 extern const color_t tallMuted; /**< Grey text */
 extern const color_t tallOff;   /**< Text of what can't be used */
 extern const color_t tallRule;  /**< Lines between parts */
@@ -162,7 +163,8 @@ extern const color_t tallBlock; /**< Behind what belongs together */
  */
 void tall_block(int y, int h, bool picked);
 
-/** The letter of a frequency watched: filled for the one picked */
+/** The letter of a frequency watched, each in its own colour: filled for the
+ * one picked, else its outline */
 void tall_badge(int baseline, const char *letter, bool picked);
 
 /** The title of a part without a block, a thin line after it */

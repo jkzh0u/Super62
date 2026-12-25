@@ -31,6 +31,12 @@ extern "C" {
 #define GFX_SCALED_WIDTH (CONFIG_SCREEN_WIDTH * 3 / 2)
 #define GFX_SCALED_HEIGHT ((CONFIG_SCREEN_HEIGHT * 3 + 1) / 2)
 
+/**
+ * What is behind everything the UI draws: a grey near black, as the panel's
+ * black is not perfectly black either
+ */
+#define GFX_SCALED_BACK 8
+
 /** Rows of a band: a buffer of this many rows is all the RAM drawing takes */
 #ifndef GFX_BAND_ROWS
 #define GFX_BAND_ROWS 16

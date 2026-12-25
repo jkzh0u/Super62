@@ -321,7 +321,10 @@ void gfxScaled_render(const uint8_t *list, size_t len)
         bandEnd = (int16_t)(bandTop + GFX_BAND_ROWS);
         if (bandEnd > H)
             bandEnd = H;
-        memset(band, 0, sizeof(band));
+        const uint16_t back = to565((color_t){ GFX_SCALED_BACK, GFX_SCALED_BACK,
+                                               GFX_SCALED_BACK, 255 });
+        for (size_t i = 0; i < sizeof(band) / sizeof(band[0]); i++)
+            band[i] = back;
 
         item_t it;
         size_t n;
