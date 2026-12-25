@@ -315,26 +315,6 @@ static uint32_t hash(const uint16_t *p, size_t n)
     return h != 0 ? h : 1;
 }
 
-/* The band in the background's colour, two pixels at a time: this runs for
- * every band of every frame */
-static void clearBand(void)
-{
-    const uint32_t v =
-        to565((color_t){ UI_BACK_R, UI_BACK_G, UI_BACK_B, 255 }) * 0x10001u;
-    uint32_t *p = (uint32_t *)(void *)band;
-    for (size_t i = 0; i < sizeof(band) / sizeof(*p); i += 8) {
-        p[i] = v;
-        p[i + 1] = v;
-        p[i + 2] = v;
-        p[i + 3] = v;
-        p[i + 4] = v;
-        p[i + 5] = v;
-        p[i + 6] = v;
-        p[i + 7] = v;
-    }
-}
-_Static_assert(sizeof(band) % 32 == 0, "clearBand() clears 32 bytes at once");
-
 void gfxScaled_render(const uint8_t *list, size_t len)
 {
     for (int b = 0; b < BANDS; b++) {
@@ -342,7 +322,8 @@ void gfxScaled_render(const uint8_t *list, size_t len)
         bandEnd = (int16_t)(bandTop + GFX_BAND_ROWS);
         if (bandEnd > H)
             bandEnd = H;
-        clearBand();
+        fill(0, bandTop, W, bandEnd,
+             (color_t){ UI_BACK_R, UI_BACK_G, UI_BACK_B, 255 });
 
         item_t it;
         size_t n;
