@@ -274,8 +274,6 @@ static void _ui_printNameValue(point_t pos, color_t color, char *name,
  */
 #define LIST_FIRST_Y 33
 #define LIST_ROW_H 15
-/* The selected row: white, black text, as before the status bar */
-static const color_t listSelected = { 255, 255, 255, 255 };
 #endif
 
 /** Where the rows of a menu list start, how tall each is, how many fit */
@@ -339,11 +337,11 @@ void _ui_drawMenuList(uint8_t selected, int (*getCurrentEntry)(char *buf, uint8_
                 // Draw rectangle under selected item, compensating for text height
                 point_t rect_pos = {0, pos.y - row_h + 3};
                 #ifdef CONFIG_UI_STATUS_BAR
-                text_color = color_black;
-                gfx_drawRect(rect_pos, CONFIG_SCREEN_WIDTH, row_h, listSelected, true);
+                text_color = color_ink;
+                gfx_drawRect(rect_pos, CONFIG_SCREEN_WIDTH, row_h, color_select, true);
                 #else
-                text_color = color_black;
-                gfx_drawRect(rect_pos, CONFIG_SCREEN_WIDTH, row_h, color_white, true);
+                text_color = color_ink;
+                gfx_drawRect(rect_pos, CONFIG_SCREEN_WIDTH, row_h, color_select, true);
                 #endif
                 announceMenuItemIfNeeded(entry_buf, NULL, false);
             }
@@ -401,11 +399,11 @@ void _ui_drawMenuListValue(ui_state_t* ui_state, uint8_t selected,
                 bool full_rect = true;
                 #ifdef CONFIG_UI_STATUS_BAR
                 // White, black text; editing: a white outline
-                color_t rect_color = listSelected;
-                text_color = color_black;
+                color_t rect_color = color_select;
+                text_color = color_ink;
                 #else
-                color_t rect_color = color_white;
-                text_color = color_black;
+                color_t rect_color = color_select;
+                text_color = color_ink;
                 #endif
                 if(ui_state->edit_mode)
                 {
@@ -1255,10 +1253,10 @@ static void _ui_tonePickRow(point_t *pos, bool selected, const char *name,
 
     if (selected) {
         point_t r = { 0, (uint16_t)(pos->y - layout.menu_h + 3) };
-        gfx_drawRect(r, CONFIG_SCREEN_WIDTH, layout.menu_h, color_white,
+        gfx_drawRect(r, CONFIG_SCREEN_WIDTH, layout.menu_h, color_select,
                      true);
-        text = color_black;
-        side = color_black;
+        text = color_ink;
+        side = color_ink;
     }
     gfx_print(*pos, layout.menu_font, TEXT_ALIGN_LEFT, text, "%s", name);
     point_t at = { pos->x, (uint16_t)(pos->y - 1) };
@@ -1270,7 +1268,7 @@ static void _ui_tonePickRow(point_t *pos, bool selected, const char *name,
 /** The kinds side by side, and the tones or codes of one as a wheel */
 static void _ui_tallTonePick(const ui_state_t *ui_state, uint16_t inUse)
 {
-    static const color_t tab = { 33, 37, 43, 255 };
+    static const color_t tab = UI_COLOUR(BAR, 33, 37, 43);
     const uint8_t kind = ui_state->tone_pick_kind;
     const uint8_t kinds = _ui_tonePickKinds();
     const bool list = ui_state->tone_pick_list;
@@ -1310,7 +1308,7 @@ static void _ui_tallTonePick(const ui_state_t *ui_state, uint16_t inUse)
                      color_white, "No tone");
     } else {
         if (list)
-            gfxFull_rect(0, 132, TALL_W, 46, color_white);
+            gfxFull_rect(0, 132, TALL_W, 46, color_select);
         for (int d = -2; d <= 2; d++) {
             int p = (int)pos + d;
             if (p < start || p >= end)
@@ -1319,7 +1317,7 @@ static void _ui_tallTonePick(const ui_state_t *ui_state, uint16_t inUse)
             enum fullFont f = (d == 0) ? FULL_18PT :
                               (d == -1 || d == 1) ? FULL_12PT : FULL_9PT;
             gfxFull_text(TALL_W / 2, rowY[d + 2], f, TEXT_ALIGN_CENTER,
-                         (d == 0) ? (list ? color_black : color_white) :
+                         (d == 0) ? (list ? color_ink : color_white) :
                          (d == -1 || d == 1) ? tallMuted : tallOff, name);
         }
     }
@@ -1339,7 +1337,7 @@ static void _ui_tallTonePick(const ui_state_t *ui_state, uint16_t inUse)
 
 void _ui_drawTonePick(ui_state_t *ui_state)
 {
-    static const color_t muted = { 150, 150, 150, 255 };
+    static const color_t muted = UI_COLOUR(MUTED, 150, 150, 150);
     const channel_t *ch = &last_state.channel;
     bool tx = ui_state->tone_pick_tx;
     uint16_t inUse = tx ? _ui_tonePickPos(ch->fm.txToneEn, ch->fm.txTone,
@@ -1504,9 +1502,9 @@ void _ui_drawToneScan(ui_state_t *ui_state)
             const int y = 184 + i * 26;
             const bool sel = i == ui_state->tone_scan_sel;
             if (sel)
-                gfxFull_rect(0, y, TALL_W, 26, color_white);
+                gfxFull_rect(0, y, TALL_W, 26, color_select);
             gfxFull_text(TALL_LEFT, y + 18, FULL_9PT, TEXT_ALIGN_LEFT,
-                         sel ? color_black : color_white, sets[i]);
+                         sel ? color_ink : color_white, sets[i]);
         }
         green = "Set it";
         red = "Back";
@@ -1516,9 +1514,9 @@ void _ui_drawToneScan(ui_state_t *ui_state)
 #else
 void _ui_drawToneScan(ui_state_t *ui_state)
 {
-    static const color_t muted = { 150, 150, 150, 255 };
-    static const color_t busy = { 255, 191, 0, 255 };
-    static const color_t good = { 60, 230, 90, 255 };
+    static const color_t muted = UI_COLOUR(MUTED, 150, 150, 150);
+    static const color_t busy = UI_COLOUR(AMBER, 255, 191, 0);
+    static const color_t good = UI_COLOUR(GREEN, 60, 230, 90);
     static const char *const sets[] = { "TX and RX", "TX only", "RX only" };
     const struct toneScanResult *r = &ui_state->tone_scan_res;
     const uint16_t pad = layout.horizontal_pad;
@@ -1650,7 +1648,7 @@ static void _ui_selfTestLine(int y, const char *name, color_t c,
 
 static void _ui_drawSelfTestParts(ui_state_t *ui_state)
 {
-    static const color_t bad = { 255, 82, 82, 255 };
+    static const color_t bad = UI_COLOUR(RED, 255, 82, 82);
     ui_state->selftest_scroll = 0;
     for (int i = 0; i < ui_state->selftest_count && i < 10; i++) {
         const struct selftestItem *it = &ui_state->selftest_items[i];
@@ -1762,10 +1760,10 @@ void _ui_drawSelfTest(ui_state_t *ui_state)
         _ui_drawSelfTestRegs(ui_state);
 }
 #else
-static const color_t stMuted = { 150, 150, 150, 255 };
-static const color_t stPass = { 60, 230, 90, 255 };
-static const color_t stFail = { 240, 60, 50, 255 };
-static const color_t stLast = { 255, 191, 0, 255 };
+static const color_t stMuted = UI_COLOUR(MUTED, 150, 150, 150);
+static const color_t stPass = UI_COLOUR(GREEN, 60, 230, 90);
+static const color_t stFail = UI_COLOUR(RED, 240, 60, 50);
+static const color_t stLast = UI_COLOUR(AMBER, 255, 191, 0);
 
 /* PTT is not a key of the keyboard: its own bit among the keys seen */
 #define SELFTEST_PTT (1UL << 31)
@@ -2092,7 +2090,7 @@ int _ui_getFMValueName(char* buf, uint8_t max_len, uint8_t index)
 static bool _ui_typingSpot(const ui_state_t *ui_state, const char *buf,
                            char line[64], size_t *at, color_t *col)
 {
-    static const color_t cycleCol = { 255, 214, 90, 255 };
+    static const color_t cycleCol = UI_COLOUR(AMBER, 255, 214, 90);
     const long long now = getTick();
     const bool typed = (ui_state->last_keypress != 0);
     const bool cycling = typed && ((now - ui_state->last_keypress)
@@ -2503,7 +2501,7 @@ void _ui_drawSettingsMemory(ui_state_t *ui_state)
                       TEXT_ALIGN_CENTER, color_white, ui_state->new_name);
         _ui_drawTypingCursor(ui_state, layout.menu_font, ui_state->new_name);
         /* How to type: any arrow is the backspace */
-        static const color_t hintGrey = { 150, 150, 150, 255 };
+        static const color_t hintGrey = UI_COLOUR(MUTED, 150, 150, 150);
         point_t hint = { layout.horizontal_pad,
                          (uint16_t)(rect_origin.y + rect_height + 16) };
         gfx_print(hint, FONT_SIZE_6PT, TEXT_ALIGN_CENTER, hintGrey,
@@ -2870,11 +2868,11 @@ static void _ui_chlRows(uint16_t sel, uint16_t count, bool edit,
         if (i == sel) {
             bool full = !edit;
 #ifdef CONFIG_UI_STATUS_BAR
-            color_t rect = listSelected;
+            color_t rect = color_select;
 #else
-            color_t rect = color_white;
+            color_t rect = color_select;
 #endif
-            col = edit ? color_white : color_black;
+            col = edit ? color_white : color_ink;
             point_t rp = { 0, (uint16_t)(pos.y - row_h + 3) };
             gfx_drawRect(rp, CONFIG_SCREEN_WIDTH, row_h, rect, full);
         }
@@ -3449,7 +3447,7 @@ static void _ui_chlFormValue(char *buf, size_t max_len, uint16_t i)
 /** The typed text, in lines of 16 under a title (names are shorter) */
 static void _ui_chlDrawText(const ui_state_t *u)
 {
-    static const color_t hintGrey = { 150, 150, 150, 255 };
+    static const color_t hintGrey = UI_COLOUR(MUTED, 150, 150, 150);
     static const char *const titles[] = { "Name", "Key (hex)", "New zone",
                                           "Zone name", "Contact name" };
     const char *buf = u->chl.buf;
@@ -4201,7 +4199,7 @@ void _ui_drawMenuBank(ui_state_t* ui_state)
 /** The channels of a mode, two lines each */
 static void _ui_tallChannels(uint8_t selected)
 {
-    static const color_t dark = { 80, 80, 80, 255 };
+    static const color_t dark = UI_COLOUR(INK, 80, 80, 80);
     const int top = 36, rowH = 43, rows = 6;
     const uint16_t count = _ui_channelCountOfMode(listedMode);
     const uint16_t first = _ui_listFirst(selected, rows, count);
@@ -4216,9 +4214,9 @@ static void _ui_tallChannels(uint8_t selected)
             break;
         const bool sel = (first + r == selected);
         const int y = top + r * rowH;
-        const color_t c = sel ? color_black : color_white;
+        const color_t c = sel ? color_ink : color_white;
         if (sel)
-            gfxFull_rect(0, y, TALL_W, rowH, color_white);
+            gfxFull_rect(0, y, TALL_W, rowH, color_select);
         else if (r > 0 && first + r != selected + 1)
             gfxFull_rect(TALL_LEFT, y, TALL_RIGHT - TALL_LEFT, 1, tallRule);
         snprintf(text, sizeof(text), "%lu.%05lu",
@@ -4666,10 +4664,10 @@ void _ui_drawMenuInfo(ui_state_t* ui_state)
 #define CONFIG_MIC_GAIN 1
 #endif
 
-static const color_t micMuted = { 150, 150, 150, 255 };
-static const color_t micPass = { 60, 230, 90, 255 };
-static const color_t micFail = { 240, 60, 50, 255 };
-static const color_t micMark = { 255, 191, 0, 255 };
+static const color_t micMuted = UI_COLOUR(MUTED, 150, 150, 150);
+static const color_t micPass = UI_COLOUR(GREEN, 60, 230, 90);
+static const color_t micFail = UI_COLOUR(RED, 240, 60, 50);
+static const color_t micMark = UI_COLOUR(AMBER, 255, 191, 0);
 
 static uint8_t micTestPeak;      /* The highest level since the reset */
 static uint32_t micTestPeakAt;   /* When it was reached, ms */
@@ -4771,7 +4769,7 @@ void _ui_drawMenuAbout(ui_state_t* ui_state)
 {
     /* As the start screen: the name, version, author and website; under a
      * rule the credits, which up and down scroll */
-    static const color_t red = { 240, 64, 56, 255 };
+    static const color_t red = UI_COLOUR(RED, 240, 64, 56);
     static const color_t site = { 255, 150, 140, 255 };
     static const char *const head[] = { "C62 & TETRA", "SP5WWP", "OpenRTX" };
     const uint8_t first = 6; /* Of authors[] */
@@ -4816,9 +4814,9 @@ void _ui_drawMenuAbout(ui_state_t* ui_state)
     {
         /* As the splash: the badge, the name, version, website and author;
          * under a rule, the credits, which up and down scroll */
-        static const color_t red = { 240, 64, 56, 255 };
+        static const color_t red = UI_COLOUR(RED, 240, 64, 56);
         static const color_t site = { 255, 150, 140, 255 };
-        static const color_t grey = { 130, 130, 140, 255 };
+        static const color_t grey = UI_COLOUR(MUTED, 130, 130, 140);
         const uint16_t pad = layout.horizontal_pad;
         const uint16_t left = pad;
         uint16_t y = 24;
@@ -5339,8 +5337,8 @@ static void _ui_drawFinderRows(const ui_state_t *ui_state, point_t *pos,
         if (row == sel) {
             point_t box = { 0, (uint16_t)(pos->y - rowH + 3) };
             if (!typing)
-                color = color_black;
-            gfx_drawRect(box, CONFIG_SCREEN_WIDTH, rowH, color_white, !typing);
+                color = color_ink;
+            gfx_drawRect(box, CONFIG_SCREEN_WIDTH, rowH, color_select, !typing);
             if (!typing)
                 announceMenuItemIfNeeded(name, value, false);
         }
@@ -5379,8 +5377,8 @@ static void _ui_drawFinderRows(const ui_state_t *ui_state, point_t *pos,
 
 void _ui_drawTetraFinder(ui_state_t* ui_state)
 {
-    static const color_t muted = { 150, 150, 150, 255 };
-    static const color_t warn = { 255, 191, 0, 255 };
+    static const color_t muted = UI_COLOUR(MUTED, 150, 150, 150);
+    static const color_t warn = UI_COLOUR(AMBER, 255, 191, 0);
     char help[48];
     bool ok = true;
 
@@ -5459,7 +5457,7 @@ void _ui_drawTetraFinder(ui_state_t* ui_state)
 #ifdef CONFIG_UI_TALL
 void _ui_drawTetraHunt(ui_state_t* ui_state)
 {
-    static const color_t bad = { 240, 60, 50, 255 };
+    static const color_t bad = UI_COLOUR(RED, 240, 60, 50);
     struct tetraStatus ts;
     char t[48], mhz[16], mhz2[16];
 
@@ -5577,10 +5575,10 @@ void _ui_drawTetraHunt(ui_state_t* ui_state)
 #else
 void _ui_drawTetraHunt(ui_state_t* ui_state)
 {
-    static const color_t muted = { 150, 150, 150, 255 };
-    static const color_t busy = { 255, 191, 0, 255 };
-    static const color_t good = { 60, 230, 90, 255 };
-    static const color_t bad = { 240, 60, 50, 255 };
+    static const color_t muted = UI_COLOUR(MUTED, 150, 150, 150);
+    static const color_t busy = UI_COLOUR(AMBER, 255, 191, 0);
+    static const color_t good = UI_COLOUR(GREEN, 60, 230, 90);
+    static const color_t bad = UI_COLOUR(RED, 240, 60, 50);
     struct tetraStatus ts;
     char text[40], mhz[16], mhz2[16];
 
@@ -5722,7 +5720,7 @@ void _ui_drawTetraHunt(ui_state_t* ui_state)
     uint8_t sel = ui_state->menu_selected;
     const uint8_t shown = 4;
     uint8_t first = (sel >= shown) ? (uint8_t)(sel - shown + 1) : 0;
-    static const color_t selBg = { 70, 70, 70, 255 };
+    static const color_t selBg = UI_COLOUR(LINE, 70, 70, 70);
     p.y += 8;
     for (uint8_t r = first; r < rows && r < first + shown; r++) {
         point_t box = { pad, p.y };
@@ -5826,8 +5824,8 @@ void _ui_drawTetraHistory(ui_state_t* ui_state)
 #else
 void _ui_drawTetraHistory(ui_state_t* ui_state)
 {
-    static const color_t muted = { 150, 150, 150, 255 };
-    static const color_t selBg = { 70, 70, 70, 255 };
+    static const color_t muted = UI_COLOUR(MUTED, 150, 150, 150);
+    static const color_t selBg = UI_COLOUR(LINE, 70, 70, 70);
     struct tetraHuntSeen seen[TETRA_HUNT_HISTORY];
     struct tetraStatus ts;
     char mhz[16], ago[16];
@@ -6290,8 +6288,8 @@ void _ui_drawMacroTop()
 #define MACRO_ROWS 4
 #define MACRO_COLS 3
 
-static const color_t macro_line  = {45, 45, 45, 255};
-static const color_t macro_label = {150, 150, 150, 255};
+static const color_t macro_line  = UI_COLOUR(LINE, 45, 45, 45);
+static const color_t macro_label = UI_COLOUR(MUTED, 150, 150, 150);
 
 typedef struct
 {
@@ -6910,7 +6908,7 @@ uint8_t _ui_keyMapLines(void)
 #ifdef CONFIG_UI_TALL
 void _ui_drawKeyMap(ui_state_t *ui_state)
 {
-    static const color_t keyColor = { 255, 200, 90, 255 };
+    static const color_t keyColor = UI_COLOUR(AMBER, 255, 200, 90);
     struct keyMapLine l[KEY_MAP_MAX];
     const uint8_t n = _ui_keyMap(l);
     const int pitch = 19;
@@ -6935,7 +6933,7 @@ void _ui_drawKeyMap(ui_state_t *ui_state)
 #else
 void _ui_drawKeyMap(ui_state_t *ui_state)
 {
-    static const color_t keyColor = { 255, 200, 90, 255 };
+    static const color_t keyColor = UI_COLOUR(AMBER, 255, 200, 90);
     struct keyMapLine l[KEY_MAP_MAX];
     uint8_t n = _ui_keyMap(l);
 

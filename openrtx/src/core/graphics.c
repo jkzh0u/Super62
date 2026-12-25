@@ -9,6 +9,7 @@
  * It is suitable for both color, grayscale and B/W display
  */
 
+#include "ui/ui_palette.h"
 #include "interfaces/display.h"
 #include "hwconfig.h"
 #include "core/graphics.h"
@@ -382,7 +383,7 @@ void gfx_clearRows(uint8_t startRow, uint8_t endRow)
         return;
 
 #ifdef CONFIG_GFX_SCALED
-    static const color_t black = { 0, 0, 0, 255 };
+    static const color_t black = UI_COLOUR(BACK, 0, 0, 0);
     point_t first = { 0, startRow };
     gfx_drawRect(first, CONFIG_SCREEN_WIDTH, endRow - startRow, black, true);
 #else

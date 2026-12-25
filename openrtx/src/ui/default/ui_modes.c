@@ -79,24 +79,24 @@ extern bool _ui_fastCopyTrying(uint8_t *n, uint8_t *of);
 #endif
 
 /* Colours, as on the TETRA screens */
-static const color_t mdGroup = { 90, 200, 255, 255 };  /* Sky blue */
-static const color_t mdPlace = { 110, 220, 110, 255 }; /* Green */
-static const color_t mdVoice = { 60, 255, 120, 255 };  /* Bright green */
-static const color_t mdTalk = { 255, 191, 0, 255 };    /* Amber */
-static const color_t mdMuted = { 150, 150, 150, 255 }; /* Grey */
-static const color_t mdWarn = { 255, 150, 30, 255 };   /* Orange */
-static const color_t mdTx = { 240, 60, 50, 255 };      /* Red */
-static const color_t mdTrack = { 45, 45, 45, 255 };
-static const color_t mdGood = { 60, 230, 90, 255 };
-static const color_t mdFair = { 250, 200, 40, 255 };
-static const color_t mdPoor = { 240, 60, 50, 255 };
+static const color_t mdGroup = UI_COLOUR(BLUE, 90, 200, 255);  /* Sky blue */
+static const color_t mdPlace = UI_COLOUR(GREEN, 110, 220, 110); /* Green */
+static const color_t mdVoice = UI_COLOUR(GREEN, 60, 255, 120);  /* Bright green */
+static const color_t mdTalk = UI_COLOUR(AMBER, 255, 191, 0);    /* Amber */
+static const color_t mdMuted = UI_COLOUR(MUTED, 150, 150, 150); /* Grey */
+static const color_t mdWarn = UI_COLOUR(AMBER, 255, 150, 30);   /* Orange */
+static const color_t mdTx = UI_COLOUR(RED, 240, 60, 50);      /* Red */
+static const color_t mdTrack = UI_COLOUR(LINE, 45, 45, 45);
+static const color_t mdGood = UI_COLOUR(GREEN, 60, 230, 90);
+static const color_t mdFair = UI_COLOUR(AMBER, 250, 200, 40);
+static const color_t mdPoor = UI_COLOUR(RED, 240, 60, 50);
 #ifdef CONFIG_UI_STATUS_BAR
 /* Not all in blue: blue is a group call; the last caller lavender, the
  * talkgroup itself white, details (tones, M17 destination) light yellow */
-static const color_t mdHeard = { 200, 150, 255, 255 };   /* Lavender */
-static const color_t mdPrivate = { 200, 150, 255, 255 }; /* Lavender */
-static const color_t mdCalled = { 255, 255, 255, 255 };  /* White */
-static const color_t mdDetail = { 255, 230, 140, 255 };  /* Light yellow */
+static const color_t mdHeard = UI_COLOUR(VIOLET, 200, 150, 255);   /* Lavender */
+static const color_t mdPrivate = UI_COLOUR(VIOLET, 200, 150, 255); /* Lavender */
+static const color_t mdCalled = UI_COLOUR(TEXT, 255, 255, 255);  /* White */
+static const color_t mdDetail = UI_COLOUR(AMBER, 255, 230, 140);  /* Light yellow */
 #else
 #define mdHeard mdGroup
 #define mdPrivate mdGroup
@@ -145,7 +145,7 @@ bool ui_headerHeld = false;
 uint16_t _ui_numChip(point_t pos, fontSize_t big, const char *num)
 {
     /* Small and grey, on the big line's baseline */
-    static const color_t numGrey = { 115, 115, 120, 255 };
+    static const color_t numGrey = UI_COLOUR(MUTED, 115, 115, 120);
     (void)big;
     gfx_print(pos, FONT_SIZE_6PT, TEXT_ALIGN_LEFT, numGrey, "%s", num);
     return _ui_mdTextWidth(FONT_SIZE_6PT, num) + 4;
@@ -2501,7 +2501,7 @@ long long replayNothingUntil;
 const char *keyNoteText;
 long long keyNoteUntil;
 /* The banner's background: near white, black text on it */
-static const color_t noteBanner = { 235, 235, 235, 255 };
+static const color_t noteBanner = UI_COLOUR(TEXT, 235, 235, 235);
 
 void _ui_drawReplay(void)
 {
@@ -2684,9 +2684,9 @@ void _ui_mdHeader(const char *mode, const char *filter)
 {
     ui_keyedShown = false;
     ui_zonePlaceShown[0] = '\0';
-    static const color_t zoneCyan = { 90, 200, 255, 255 };
-    static const color_t filterAmber = { 245, 181, 36, 255 };
-    static const color_t heldPink = { 255, 80, 170, 255 };
+    static const color_t zoneCyan = UI_COLOUR(BLUE, 90, 200, 255);
+    static const color_t filterAmber = UI_COLOUR(AMBER, 245, 181, 36);
+    static const color_t heldPink = UI_COLOUR(VIOLET, 255, 80, 170);
     bool held = ui_headerHeld;
     ui_headerHeld = false;
     ui_headerShown = false;

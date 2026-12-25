@@ -49,6 +49,9 @@
 #define CONFIG_BCAST_FM
 #define CONFIG_BCAST_AM
 
+/* The colours in ui_palette.h */
+#define CONFIG_UI_PALETTE
+
 /* The GPS module on USART3 (gps_rt950.c) */
 #define CONFIG_GPS
 

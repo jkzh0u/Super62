@@ -8,6 +8,7 @@
 #define UI_DEFAULT_H
 
 #include <stdbool.h>
+#include "ui/ui_palette.h"
 #include "core/state.h"
 #include "core/graphics.h"
 #include "interfaces/keyboard.h"
@@ -1213,6 +1214,8 @@ extern const uint8_t author_num;
 extern const color_t color_black;
 extern const color_t color_grey;
 extern const color_t color_white;
+extern const color_t color_select; /* Behind the row chosen in a list */
+extern const color_t color_ink;    /* Text on that row */
 extern const color_t yellow_fab413;
 
 #ifdef CONFIG_UI_STATUS_BAR
