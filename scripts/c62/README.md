@@ -29,15 +29,15 @@ This firmware:
   tested on air): conventional calls with the RAN and
   names, and calls followed on NEXEDGE trunked systems, roaming between
   their sites. Its voice uses the same codec as DMR, and it can transmit
-  too, not yet tested on air (section 12);
+  too (section 12);
 - receives **P25** ("P" mode): Phase 1 conventional channels and trunked
   systems, following calls to their voice channels, Phase 2 (TDMA) ones
   too, with talkgroup names, priorities and roaming between sites. Its
   speech decoder comes with DMR's, so it is in the releases since 0.4.1
-  (section 13). It can transmit too, not yet tested on air;
+  (section 13). It can transmit too;
 - receives **D-STAR** ("S" mode) and **Yaesu System Fusion** ("Y" mode):
   callsigns, the repeater, the D-STAR message and the YSF DG-ID, with the
-  speech (section 14). Not yet tested on air;
+  speech (section 14);
 - receives **dPMR** ("R" mode): the dPMR446 licence-free radios of Europe
   and conventional Mode 1 and Mode 2 channels, with the IDs, the channel
   code and the speech (section 16). It can transmit clear speech too. Not
@@ -63,7 +63,8 @@ This firmware:
   computer (section 7).
 
 T mode is receive only. D, N, P, S, Y and R modes transmit too (sections 11
-to 14 and 16); N, P, S, Y and R transmit is not yet tested on air.
+to 14 and 16); N, P, S and Y transmit was checked with
+an SDR; R transmit is not yet tested on air.
 
 ## Quick start
 
@@ -235,8 +236,9 @@ list images of
 Flash them as in section 2, or with the
 [flashing guide](https://jkzhou.ca/projects/c62/flashing). Your own channel
 list is built and flashed apart (section 6). The releases since 0.4.1 have DMR, NXDN and P25 voice and DMR and NXDN
-transmit (sections 11 and 12); P25 transmit comes after 0.4.1 (section 13).
-Transmit works on any frequency: staying within your licence is up to you.
+transmit (sections 11 and 12); P25 transmit is in from 0.5.0 (section 13).
+Transmit works in the rated bands, 137 to 174 and 400 to 480 MHz: staying
+within your licence is up to you.
 DMR transmit uses radio ID 1 until you set Settings > DMR > Radio ID.
 
 Every push also builds the firmware in GitHub Actions (the "Build C62"
@@ -320,7 +322,7 @@ docker run --rm -it --user "$(id -u):$(id -g)" \
 | `C62_P25_TX_SRC` | `1` | With `C62_P25_TX`: the radio ID sent until Settings > P25 > Radio ID is set |
 | `C62_P25_TX_NAC` | `0x293` | With `C62_P25_TX`: the NAC sent when none is heard on the channel |
 | `C62_DV` | `ON` | D-STAR and YSF receive modes "S" and "Y" (section 14). Needs `C62_DMR`; speech with `C62_DMR_VOICE` |
-| `C62_DV_TX` | `ON` | D-STAR and YSF transmit (section 14), not yet tested on air. Needs `C62_DV` and `C62_DMR_TX` |
+| `C62_DV_TX` | `ON` | D-STAR and YSF transmit (section 14). Needs `C62_DV` and `C62_DMR_TX` |
 | `C62_DPMR` | `ON` | dPMR receive mode "R" (section 16). Needs `C62_DMR`; speech with `C62_DMR_VOICE` |
 | `C62_DPMR_TX` | `ON` | dPMR transmit: PTT in R mode calls an ID or talkgroup, clear speech only. Needs `C62_DPMR` and `C62_DMR_TX`; add `C62_DMR_VOICE=ON`, or it sends silence (section 16) |
 | `C62_CHANNELS` | empty | Also build the channel list image `channels.bin` from this list (section 6). The firmware itself holds no channels |
@@ -928,12 +930,12 @@ Menu > Settings is grouped:
 
 | Page | What is on it |
 |---|---|
-| General | Callsign, Boot message (a line under the splash, up to 16 characters), Step, Mode change, Low battery (a beep and a note at that charge, 0 off), the modes on/off |
+| General | Callsign, D-STAR repeater, D-STAR to, Boot message (a line under the splash, up to 16 characters), Step, Mode change, Low battery (a beep and a note at that charge, 0 off), the modes on/off |
 | Display | Brightness, contrast, timers, Keypad light (Auto: dims with the screen; Full; Off) |
 | Sound | Speaker boost, Boot sound, Key beep, Talk permit, Roger beep, Scrambler, Voice squelch, Voice, Phonetic |
 | Custom Keys | Key map (what each key does on the main screen), P1 short, P1 long, P2 short, P2 long, Macro latch, Auto lock (seconds without a key before the keys lock, 0 off) |
-| Transmit | Transmit (On, or Off: no transmitting in any mode), Offset (opens a list of the standard repeater shifts: none, 100 kHz for 10 m, 600 kHz for 2 m, 1.6 MHz for 1.25 m, 1.7 MHz for 6 m, 5 MHz for 70 cm in the US, 7.6 MHz for 70 cm in Europe, or your own typed in; Direction picks + or -), Direction, Talk permit, Roger beep, VOX, VOX delay, TX timeout |
-| Scan | Resume, Modes, Scan from / to / step, Dual-Watch, Watch freq |
+| Transmit | Transmit (On, or Off: no transmitting in any mode), Offset (opens a list of the standard repeater shifts: none, 100 kHz for 10 m, 600 kHz for 2 m, 1.6 MHz for 1.25 m, 1.7 MHz for 6 m, 5 MHz for 70 cm in the US, 7.6 MHz for 70 cm in Europe, or your own typed in; Direction picks + or -), Direction, Mic gain, Talk permit, Roger beep, VOX, VOX delay, TX timeout |
+| Scan | Resume, Modes, Scan from / to / step, Skipped channels, Dual-Watch, Watch freq |
 | The modes | TETRA, M17, FM, DMR, NXDN, P25, dPMR |
 | System | Time and date, GPS, Default settings |
 
@@ -951,7 +953,8 @@ choice under the cursor, quietly. Each page opens on the row it was left on.
   and P25: hear only the talkgroup of the call, until pressed again; pink
   `Hold` in the header), DW A/B (the Dual-Watch side to transmit on), Step
   size (the next VFO step), Zones (the zone list, to pick one), Keep freq
-  (Mode change on or off), Chan/VFO (VFO or memory mode) or Nothing.
+  (Mode change on or off), Chan/VFO (VFO or memory mode), Skip in scan (scan
+  passes over this channel, or not) or Nothing.
   Scan in T mode is the search for the best signal. New or reset
   settings: P1 short Zones, P1 long Torch, P2 short Replay, P2 long TG
   hold, Red short Chan/VFO, Red long Scan. In DMR, NXDN, P25, dPMR and T mode
@@ -959,8 +962,12 @@ choice under the cursor, quietly. Each page opens on the row it was left on.
   press acts when let go; Monitor or Reverse as a short press starts at
   once and leaves no long press. Torch and TG hold work on any screen, the
   others on the main screens.
-- **TX timeout**: Off, 30 s, 1, 2, 3 or 5 min. The transmitter stops with
-  a beep; let go of PTT to key up again.
+- **TX timeout**: Off, 30 s, 1, 2, 3 or 5 min. The transmitter stops; let
+  go of PTT to key up again. On a PTT transmission it also sounds the alarm
+  (a VOX transmission stops without it).
+- **Mic gain**: Normal, or -12 to +12 dB in 3 dB steps, for your voice in
+  the digital modes (not FM). Turn it up if others hear you too quietly,
+  down if you sound distorted.
 - **Mode change**: Mode's own (each mode goes back to the VFO frequency it
   had) or Keep freq (the VFO stays on its frequency as you go through the
   modes, to find which one a signal is). Memory mode is not affected.
@@ -1318,7 +1325,7 @@ The main screen shows, from the top:
   channel or the tuning step; `Receiving S7` while a signal opens the
   squelch, `Transmitting` or the transmit frequency while transmitting;
 - then `Simplex`, `TX 451.000` or `RX only`. The digital modes show what
-  they send here: DMR `TS1  TG 37270  ID 11629`, NXDN `RAN 1  TG 1  ID 1`,
+  they send here: DMR `TS1  TG 9  ID 1234567`, NXDN `RAN 1  TG 1  ID 1`,
   P25 the talkgroup and ID, dPMR `CC 48  TG 000000*`, TETRA the network, colour code and cell load.
   A padlock by the mode on the top bar marks a channel with a privacy key.
   NXDN and dPMR keys are only for receiving: transmitting on such a channel
@@ -1348,6 +1355,8 @@ direction:
 | Setting | Values |
 |---|---|
 | Callsign | Your callsign, up to 9 characters, typed on the keypad as a text message. M17, D-STAR and YSF send it; empty sends `N0CALL` in D-STAR and YSF. Saved |
+| D-STAR repeater | The repeater your D-STAR calls go through, as `VE3YYZ B`: its callsign, a space and its module letter (section 14). Empty: direct. A channel with its own `RPT(...)` uses that instead. Saved |
+| D-STAR to | Who your D-STAR calls are for: a callsign, or a repeater command, such as `E` (echo), `U` (unlink) or `REF001CL` (link to reflector 1, module C), 8 characters at most. Empty: `CQCQCQ`, everyone. Saved |
 | Speaker boost | 1 (at first), 2 or 3: louder at the speaker when full volume is not enough. 2 raises the codec's speaker gain 6 dB, 3 also doubles the audio (about +12 dB; loud parts clip). Every mode but broadcast FM, which goes to the speaker without the codec. Saved |
 | P1 short, P1 long | What **P1** does pressed and held: any key action (Settings menu above). **TG hold**: in T mode, hold the talkgroup of the call heard or the last one, as long **#**, and again to release; the torch in the other modes. At first: torch, nothing. Saved |
 | Talk permit | A tone in the radio's own speaker when you press PTT, telling you to talk, as on Motorola radios: Off (at first), Beep, Double, Motorola (Motorola's trunking talk permit: four 910 Hz bursts, getting longer), Triple (three short 1000 Hz beeps), Melody (four quick notes, G C G E) or Chime. Not transmitted; the transmitter keys up just after it, 0.1 to 0.2 s later. Saved |
@@ -1534,9 +1543,17 @@ D047N, and so on), which works the same.
 
 Hold **0** in FM to scan. In memory mode it goes through the memory
 channels, the list's FM channels and the saved ones (TETRA channels, and
-NXDN channels marked `CC` or `TRUNK`, are skipped); in VFO mode it steps the frequency by the VFO step through the
-band it is in (137 to 174 or 400 to 480 MHz), wrapping round at the ends.
+NXDN channels marked `CC` or `TRUNK`, are skipped); in VFO mode it steps
+the frequency by the VFO step through the band it is in (18 to 137, 137 to
+174, 174 to 400, 400 to 480 or 480 to 600 MHz), wrapping round at the ends.
 In VFO mode **0** must be the first key you press.
+
+To leave a channel out, press **#** when a memory scan stops on it: the scan
+goes on and passes over it from then on, after turning the radio off too.
+The key action `Skip in scan` (Settings > Custom Keys) does the same on any
+memory channel, and pressed again puts it back. Settings > Scan > Skipped
+channels shows how many there are (48 at most); **green** there clears them
+all.
 
 It tries about 10 channels a second, and stops where the squelch opens:
 set the squelch above Off first, or it stops on the first channel. On a
@@ -1569,7 +1586,8 @@ Setting a frequency: **green** on the row, then
 - or **Up** / **Down**: from Not set it takes the frequency in use, then
   moves one VFO step at a time.
 
-Both ends must be in the same band (137 to 174 or 400 to 480 MHz), or the
+Both ends must be in the same band (18 to 137, 137 to 174, 174 to 400,
+400 to 480 or 480 to 600 MHz), or the
 scan goes through the whole band as before. Only one end set: from it to
 the band's end, or from the band's start to it.
 
@@ -2009,7 +2027,7 @@ networks: NXDN48 (6.25 kHz, 4800 bps) and NXDN96 (12.5 kHz, 9600 bps).
 |---|---|---|
 | Who calls whom, RAN, names; trunked calls followed | Yes | Yes |
 | Voice | Yes (0.4.1 and later) | On by default; `-DC62_DMR_VOICE=OFF` to leave it out |
-| Transmit | Yes (0.4.1 and later), not tested on air | On by default; `-DC62_NXDN_TX=OFF` to leave it out |
+| Transmit | Yes (0.4.1 and later); NXDN96 not tested on air | On by default; `-DC62_NXDN_TX=OFF` to leave it out |
 
 Select N with a long **5**, or put the frequency in the channel list.
 `NXDN_ID` names talkgroups and units:
@@ -2113,7 +2131,7 @@ the voice channels of trunked systems.
 |---|---|---|
 | Who calls whom, NAC, talkgroup names; trunked calls followed, Phase 1 and Phase 2 | Yes | Yes |
 | Voice | Yes (0.4.1 and later) | On by default |
-| Transmit | After 0.4.1, not yet tested on air | On by default (needs `C62_DMR_TX`; without `C62_DMR_VOICE` it sends silence) |
+| Transmit | Yes (0.5.0 and later) | On by default (needs `C62_DMR_TX`; without `C62_DMR_VOICE` it sends silence) |
 
 Select P with a long **5**, or put the frequency in the channel list.
 `P25_TG` names talkgroups:
@@ -2173,8 +2191,8 @@ firmware without P mode.
 
 ### Transmitting P25
 
-In the releases after 0.4.1 and in your own builds by default (not yet
-tested on air), PTT in P mode sends a conventional Phase 1 group call, simplex, on a channel
+In releases from 0.5.0 and in your own builds by default (checked with an
+SDR), PTT in P mode sends a conventional Phase 1 group call, simplex, on a channel
 that transmits or in VFO:
 - to the talkgroup and from the radio ID in **Settings > P25** (Talkgroup,
   Radio ID; type the number or step it with Up / Down). Until you set them
@@ -2186,7 +2204,7 @@ that transmits or in VFO:
 
   ```c
   P25_CHANNEL("Home", 462700000, TX)                  /* Settings > P25 */
-  P25_CHANNEL("Home Channel", 462700000, TX, 37270, 11629) /* TG, ID */
+  P25_CHANNEL("Home 2", 462700000, TX, 1024, 55) /* TG, ID */
   P25_CHANNEL("Rptr", 453100000, TX(458100000), NAC(0x293), 1024, 55)
   ```
   `TX(hz)` in place of `TX` transmits on another frequency (a repeater's
@@ -2205,7 +2223,7 @@ licence is not. Staying within your licence is up to you.
 
 ## 14. D-STAR and YSF modes
 
-Not yet tested on air. Two more modes, after P on long **5**:
+Two more modes, after P on long **5**:
 
 - **S, D-STAR** (ICOM's digital voice, GMSK at 4800 bit/s). A call shows
   who it is for (`CQCQCQ`, everyone) large, the caller's callsign with its
@@ -2227,19 +2245,24 @@ them as `DSTAR_CHANNEL("Name", frequency_hz)` and
 on one. A `YSF_CHANNEL` may take `, TX(hz)` instead, for a repeater's input
 frequency (as P25_CHANNEL's): `YSF_CHANNEL("Repeater", 438950000,
 TX(431350000))` listens on 438.95 and transmits on 431.35. Without it a
-channel is simplex. D-STAR has no `TX(hz)` for now: it transmits on its
-receive frequency only (direct, not through repeaters yet). Menu > Programming > Channels adds them on the radio. The receive log has `dstar` and
+channel is simplex. A `DSTAR_CHANNEL` takes `, TX(hz)` too, and
+`, RPT("VE3YYZ B")`, the repeater to go through (it needs `TX` or `TX(hz)`):
+`DSTAR_CHANNEL("VE3YYZ", 442050000, TX(447050000), RPT("VE3YYZ B"))`.
+Menu > Programming > Channels adds them on the radio. The receive log has `dstar` and
 `ysf` lines: each call, its end, and a signal summary every 10 s.
 `-DC62_DV=OFF` builds without them.
 
-**Transmit** (`C62_DV_TX`, on by default, not yet tested on air). PTT (or
-VOX) in VFO, or on a channel with `TX`, sends a direct (simplex) call from
-the callsign in Settings > General (Callsign, the same one M17 sends):
+**Transmit** (`C62_DV_TX`, on by default; checked with an SDR, except
+through a repeater). PTT (or
+VOX) in VFO, or on a channel with `TX`, sends a call from the callsign in
+Settings > General (Callsign, the same one M17 sends):
 
-- **S:** the header to `CQCQCQ` through `DIRECT`, the slow data carrying
+- **S:** the header to `CQCQCQ` (or Settings > General > D-STAR to) through
+  `DIRECT`, or through the channel's repeater, else the one in D-STAR
+  repeater. RPT1 is the repeater, RPT2 its gateway (module `G`). With no
+  module letter typed it is C below 300 MHz and B above. The slow data carries
   the message `Super62` and the header again (for a radio that tunes in
-  late), then the end pattern. GMSK at +-1.2 kHz. Not through a repeater
-  yet: there is no setting for its callsign (RPT1/RPT2).
+  late), then the end pattern. GMSK at +-1.2 kHz.
 - **Y:** a V/D mode 2 ("DN") call to `ALL`, DG-ID 0. C4FM with its outer
   symbols at +-2.7 kHz, a figure not yet measured against a Yaesu radio.
 

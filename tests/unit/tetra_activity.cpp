@@ -174,3 +174,21 @@ TEST_CASE("TETRA activity tells who a followed call is for", "[tetra][activity]"
     tetraActivity_note(&a, TETRA_ACTIVITY_RELEASE, 12, 0, false, T0 + 900);
     REQUIRE_FALSE(tetraActivity_openDst(&a, 12, &dst, &group));
 }
+
+TEST_CASE("TETRA activity: an identifier used again, its release missed",
+          "[tetra][activity]")
+{
+    static tetraActivity a;
+    uint32_t dst = 0;
+    bool group = false;
+    tetraActivity_init(&a, T0);
+
+    tetraActivity_note(&a, TETRA_ACTIVITY_SETUP, 5, 101162, true, T0);
+    tetraActivity_note(&a, TETRA_ACTIVITY_SETUP, 5, 101167, true, T0 + 2000);
+
+    // Speech of call 5 is the new group's now
+    REQUIRE(tetraActivity_openDst(&a, 5, &dst, &group));
+    REQUIRE(dst == 101167);
+    REQUIRE(group);
+    REQUIRE(a.count == 2);
+}

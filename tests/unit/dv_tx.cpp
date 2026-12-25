@@ -6,12 +6,16 @@
 
 #include <catch2/catch_test_macros.hpp>
 #include <algorithm>
+#include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <random>
 #include <string>
 #include <vector>
+#include "core/chlist.h"
 #include "protocols/DSTAR/DstarRx.h"
 #include "protocols/DV/DvTx.h"
+#include "protocols/M17/DSP.hpp"
 #include "protocols/YSF/YsfDemod.h"
 #include "protocols/YSF/YsfLink.h"
 
@@ -261,4 +265,86 @@ TEST_CASE("YSF transmit: silence is an AMBE+2 tone frame at the lowest level",
         REQUIRE(a[i] == 1);
     for (int i = 6; i < 12; i++)
         REQUIRE(a[i] == 0);
+}
+
+TEST_CASE("YSF transmit: the samples do not clip", "[ysf][dvtx]")
+{
+    /* As txBegin() in OpMode_DV.cpp makes its level */
+    float dc = 0;
+    for (size_t i = 0; i < M17::rrc_taps_48k.size(); i += 10)
+        dc += M17::rrc_taps_48k[i];
+    const float outer = 3.0f * 23000.0f * dc / 2400.0f * YSF_MOD_OUTER_HZ;
+
+    static struct ysfMod m;
+    for (float sign : { 1.0f, -1.0f }) {
+        ysfMod_init(&m, sign * outer);
+
+        /* The largest sample any symbols can give: all outer, in phase */
+        float worst = 0;
+        for (int p = 0; p < YSF_MOD_SPS; p++) {
+            float sum = 0;
+            for (int i = p; i < YSF_MOD_TAPS; i += YSF_MOD_SPS)
+                sum += std::fabs(m.h[i]);
+            worst = std::max(worst, 3 * sum * std::fabs(m.gain));
+        }
+        CHECK(worst < 32767.0f);
+
+        std::mt19937 rng(1);
+        std::vector<uint8_t> bits(2 * YSF_MOD_SYMBOLS);
+        std::vector<int16_t> out(YSF_MOD_SAMPLES);
+        int peak = 0;
+        for (int n = 0; n < 400; n++) {
+            for (auto &b : bits)
+                b = rng() & 1;
+            ysfMod_period(&m, bits.data(), out.data());
+            for (int v : out)
+                peak = std::max(peak, std::abs(v));
+        }
+        CHECK(peak < 32767);
+        CHECK(peak > 28000); /* Nor wasted */
+    }
+}
+
+TEST_CASE("D-STAR callsigns and repeaters as the header has them")
+{
+    auto norm = [](const char *in, unsigned n) {
+        char out[9];
+        dstarTx_callsign(in, n, out);
+        return std::string(out);
+    };
+    REQUIRE(norm("ve3yyz b", 8) == "VE3YYZ B");
+    REQUIRE(norm("W1AW B", 8) == "W1AW   B");
+    REQUIRE(norm("VE3ABCDC", 8) == "VE3ABCDC");
+    REQUIRE(norm("CQCQCQ", 8) == "CQCQCQ  ");
+    REQUIRE(norm("  VE3KSR  ", 10) == "VE3KSR  ");
+    REQUIRE(norm("", 8) == "");
+    REQUIRE(norm("e", 8) == "       E"); /* echo */
+    REQUIRE(norm("       U", 8) == "       U");
+    REQUIRE(norm("REF001CL", 8) == "REF001CL");
+    REQUIRE(norm("   ", 8 - 5) == "");
+
+    /* As scripts/chlist.py packs RPT("VE3YYZ B") */
+    const char *chars = " ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+    uint64_t v = 0;
+    for (char c : std::string("VE3YYZ "))
+        v = v * 37 + (uint64_t)(strchr(chars, c) - chars);
+    v = v * 8 + 1;
+    REQUIRE((v >> 40) == 0);
+    char out[9];
+    uint64_t word = chlist_dstarWord(v & 0xff, (v >> 8) & 0xff,
+                                     (v >> 16) & 0xff, (uint16_t)(v >> 24));
+    REQUIRE(word == v);
+    REQUIRE(chlist_dstarRpt(word, out));
+    REQUIRE(std::string(out) == "VE3YYZ B");
+    REQUIRE_FALSE(chlist_dstarRpt(0, out));
+}
+
+TEST_CASE("A D-STAR call through a repeater has its flag and callsigns")
+{
+    struct dstarTxCall c;
+    dstarTx_init(&c, "VA3XYZ", "", "CQCQCQ", "VE3YYZ B", "VE3YYZ G", "hi");
+    REQUIRE(c.header[0] == 0x40);
+    REQUIRE(memcmp(&c.header[3], "VE3YYZ G", 8) == 0);
+    REQUIRE(memcmp(&c.header[11], "VE3YYZ B", 8) == 0);
+    REQUIRE(memcmp(&c.header[19], "CQCQCQ  ", 8) == 0);
 }

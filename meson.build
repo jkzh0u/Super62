@@ -35,6 +35,7 @@ openrtx_def += {'FONT_UBUNTU_REGULAR': ''}
 
 openrtx_src = ['openrtx/src/core/state.c',
                'openrtx/src/core/threads.c',
+               'openrtx/src/core/scan_skip.c',
                'openrtx/src/core/battery.c',
                'openrtx/src/core/graphics.c',
                'openrtx/src/core/input.c',
@@ -453,6 +454,13 @@ cps_builtin_image_test = executable('cps_builtin_image_test',
                                         'c_args'   : chlist_c_args,
                                         'cpp_args' : cps_image_args})
 
+# TETRA demodulators on flat audio: no hang, and locked afterwards
+tetra_demod_test = executable('tetra_demod_test',
+                              sources : ['openrtx/src/protocols/TETRA/TetraDemod.c',
+                                         'openrtx/src/protocols/TETRA/TetraBurst.c',
+                                         'tests/unit/tetra_demod.cpp'],
+                              kwargs  : unit_test_opts)
+
 tetra_calls_test = executable('tetra_calls_test',
                               sources : ['openrtx/src/protocols/TETRA/TetraCalls.c',
                                          'tests/unit/tetra_calls.cpp'],
@@ -500,6 +508,7 @@ dmr_rx_test = executable('dmr_rx_test',
                                     'openrtx/src/protocols/DMR/DmrTx.c',
                                     'openrtx/src/protocols/DMR/DmrMod.c',
                                     'openrtx/src/protocols/DMR/DmrCrypt.c',
+                                    'tests/unit/dmr_hold.cpp',
                                     'tests/unit/dmr_rx.cpp'],
                          kwargs  : unit_test_opts)
 
@@ -594,6 +603,25 @@ codec2_pool_test = executable('codec2_pool_test',
 pa_curve_test = executable('pa_curve_test',
                           sources : ['tests/unit/pa_curve.cpp'],
                           kwargs  : unit_test_opts)
+
+bk4819_ctcss_test = executable('bk4819_ctcss_test',
+                               sources : ['openrtx/src/core/cps.c',
+                                          'platform/drivers/baseband/BK4819.c',
+                                          'tests/unit/bk4819_ctcss.cpp'],
+                               kwargs  : unit_test_opts)
+
+# The C62's radio driver, included by its test
+radio_c62_args = linux_cpp_args + ['-DCONFIG_DMR_TX', '-DCONFIG_NXDN_TX',
+                                   '-DCONFIG_P25_TX', '-DCONFIG_DV_TX',
+                                   '-DCONFIG_DPMR_TX']
+radio_c62_test = executable('radio_c62_test',
+                            sources : ['openrtx/src/core/cps.c',
+                                       'platform/drivers/baseband/BK4819.c',
+                                       'tests/unit/radio_c62.cpp'],
+                            kwargs  : unit_test_opts + {
+                                'include_directories' :
+                                    ['tests/unit/c62_stub'] + linux_inc,
+                                'cpp_args' : radio_c62_args})
 
 vsc_test = executable('vsc_test',
                       sources : ['openrtx/src/core/vsc.c',
@@ -831,6 +859,12 @@ dstar_ref_test = executable('dstar_ref_test',
                                        'tests/unit/dstar_ref.cpp'],
                             kwargs  : unit_test_opts)
 
+# Channels the scan passes over
+scan_skip_test = executable('scan_skip_test',
+                            sources : ['openrtx/src/core/scan_skip.c',
+                                       'tests/unit/scan_skip.cpp'],
+                            kwargs  : unit_test_opts)
+
 # Range scan and Dual-Watch
 scan_watch_test = executable('scan_watch_test',
                              sources : ['tests/unit/scan_watch.cpp'],
@@ -887,6 +921,7 @@ test('TETRA Filter Image Test', tetra_filter_image_test,
      depends : tetra_ids_image)
 test('CPS Builtin Image Test', cps_builtin_image_test,
      depends : cps_builtin_image)
+test('TETRA Demodulator Test', tetra_demod_test, timeout : 120)
 test('TETRA Calls Test',     tetra_calls_test)
 test('TETRA Activity Test',  tetra_activity_test)
 test('TETRA Roam Test',      tetra_roam_test)
@@ -905,6 +940,7 @@ test('Fast Copy IDs Test',  fast_copy_ids_test)
 test('Fast Copy Sweep Test', fast_copy_sweep_test)
 test('Fast Copy CC Test',   fast_copy_cc_test)
 test('Tone Scan Test',      tone_scan_test)
+test('Scan Skip', scan_skip_test)
 test('Scan Watch Test', scan_watch_test)
 test('DMR Talker Alias Test', dmr_alias_test)
 test('D-STAR Receiver Test', dstar_rx_test)
@@ -933,6 +969,8 @@ test('Crypt TX Test', crypt_tx_test)
 test('Voice Squelch Test', vsc_test)
 test('Codec2 Pool Test', codec2_pool_test)
 test('C62 PA Curve Test', pa_curve_test)
+test('BK4819 CTCSS Test', bk4819_ctcss_test)
+test('C62 Radio Test',    radio_c62_test)
 test('M17 Baseband Replay Test', m17_replay_test, timeout : 120) # ~40 s in CI with coverage
 
 # TETRA receive chain on a synthetic cell: libtetra's signal generator,

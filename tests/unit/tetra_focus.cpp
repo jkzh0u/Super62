@@ -91,3 +91,17 @@ TEST_CASE("TETRA focus held by speech heard on a followed carrier",
     tetraFocus_hold(&f, 99999);
     REQUIRE(tetraFocus_offer(&f, 10, 5, false, 100000));
 }
+
+TEST_CASE("TETRA focus on a direct mode call, which has no identifiers",
+          "[tetra][focus]")
+{
+    tetraFocus f;
+    tetraFocus_init(&f);
+
+    // Every slot of it is played, not only one each hang time
+    for (long long t = 0; t < 10000; t += 60)
+        REQUIRE(tetraFocus_offer(&f, 0, 0, false, t));
+
+    // A call with identifiers is another one
+    REQUIRE_FALSE(tetraFocus_offer(&f, 9, 4, false, 10000));
+}

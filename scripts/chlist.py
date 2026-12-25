@@ -41,7 +41,11 @@ openrtx/include/protocols/TETRA/TetraIds.h:
                                                    # input, NAC(0x293) for
                                                    # its NAC
     DSTAR_CHANNEL("Name", frequency_hz)            # D-STAR, receive only;
-                                                   # then TX to transmit
+                                                   # then TX to transmit, or
+                                                   # TX(hz) for a repeater's
+                                                   # input, RPT("VE3YYZ B")
+                                                   # for its callsign and
+                                                   # module
     YSF_CHANNEL("Name", frequency_hz)              # Yaesu System Fusion,
                                                    # receive only; then TX
                                                    # to transmit, or TX(hz)
@@ -100,9 +104,11 @@ channel (a conventional one, or a trunked system's control channel),
 then a talkgroup (1 to 65535) and radio ID (1 to 16777215) are the ones
 its transmissions use, in place of Settings > P25's. DSTAR_CHANNEL and YSF_CHANNEL
 are D-STAR and Yaesu System Fusion channels, for S and Y mode, receive
-only unless TX follows (firmware with C62_DV_TX); on a YSF_CHANNEL TX(hz) in its place sets a
-separate transmit frequency, for a repeater's input (D-STAR sends on its
-receive frequency only for now). DPMR_CHANNEL is a dPMR channel (dPMR446,
+only unless TX follows (firmware with C62_DV_TX); TX(hz) in its place sets a
+separate transmit frequency, for a repeater's input. RPT("VE3YYZ B") on a
+DSTAR_CHANNEL is the repeater its calls go through: the callsign, at most 7
+characters, a space and the module, A to H; without it Settings > General >
+D-STAR rptr. DPMR_CHANNEL is a dPMR channel (dPMR446,
 or a conventional one of 6.25 kHz), for R mode, receive only unless TX follows
 (firmware with C62_DPMR_TX; the others only receive there); CC(n), 0 to 63,
 after the frequency is its channel code: received only on it, and sent, in
@@ -449,6 +455,31 @@ def ssi(arg, line):
     return v
 
 
+DSTAR_CHARS = " ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+
+
+def dstar_word(text, line):
+    """A D-STAR repeater as chlist_dstarRpt() (core/chlist.h) reads it."""
+    m = re.fullmatch(r"([A-Z0-9]{1,7}) +([A-H])", text.strip().upper())
+    if not m:
+        raise ListError(f"line {line}: D-STAR repeater {text!r}: a callsign "
+                        "of at most 7 characters, a space and the module, "
+                        "A to H")
+    v = 0
+    for c in m.group(1).ljust(7):
+        v = v * 37 + DSTAR_CHARS.index(c)
+    return v * 8 + ord(m.group(2)) - ord("A")
+
+
+def dstar_text(word):
+    """The text of dstar_word()."""
+    v, call = word >> 3, ""
+    for _ in range(7):
+        v, d = divmod(v, 37)
+        call = DSTAR_CHARS[d] + call
+    return f"{call.strip()} {chr(ord('A') + (word & 7))}"
+
+
 def dpmr_id(text, line):
     """A dPMR ID (ETSI TS 102 490 A.2.1.1.6, 8.1.1) as its 24 bits: up to
     seven digits, zeros put in front, up to four * at the end; "n******" or
@@ -597,8 +628,9 @@ def parse(text):
         p25_tx = None
         p25_nac = None
         p25_txhz = 0
+        dstar_rpt = 0
         if name in ("P25_CHANNEL", "DSTAR_CHANNEL", "YSF_CHANNEL"):
-            # NAC(0x293) (P25 only) and TX(hz) (not D-STAR) may come anywhere
+            # NAC(0x293) (P25), RPT("...") (D-STAR) and TX(hz) may come anywhere
             # after the frequency
             rest = []
             for a in args[want:]:
@@ -612,9 +644,12 @@ def parse(text):
                                         "0xFFE")
                     continue
                 m = re.fullmatch(r"TX\((.+)\)", w)
-                if m and name == "DSTAR_CHANNEL":
-                    raise ListError(f"line {line}: DSTAR_CHANNEL: no TX(hz) "
-                                    "yet, it sends on its receive frequency")
+                r = re.fullmatch(r"RPT\((.+)\)", w) \
+                    if name == "DSTAR_CHANNEL" else None
+                if r:
+                    dstar_rpt = dstar_word(string(r.group(1), line).decode(),
+                                           line)
+                    continue
                 if m:
                     p25_txhz = number(m.group(1), line)
                     if not 1 <= p25_txhz < 1 << 32:
@@ -765,6 +800,11 @@ def parse(text):
                 tg, ident = p25_tx
                 rxt, txt = tg & 0xFF, tg >> 8
                 tflags, ext = ident & 0xFF, ident >> 8
+            if dstar_rpt:
+                if flags & RX_ONLY:
+                    raise ListError(f"line {line}: RPT(\"...\") needs TX")
+                rxt, txt = dstar_rpt & 0xFF, dstar_rpt >> 8 & 0xFF
+                tflags, ext = dstar_rpt >> 16 & 0xFF, dstar_rpt >> 24
             channels.append((freq, p25_txhz or freq, string(args[0], line),
                              OPMODES[mode], bw, flags, rxt, txt, tflags,
                              ext))
@@ -1141,7 +1181,12 @@ def show(data):
                     extra += f" NAC {v - 1:03X}"
                 if tx != rx:
                     extra += f" TX {tx / 1e6:.5f}"
-            if mode == OPMODES["OPMODE_YSF"] and tx != rx:
+            if mode == OPMODES["OPMODE_DSTAR"]:
+                w = rxt | txt << 8 | tflags << 16 | ext << 24
+                if w >> 3:
+                    extra += f" RPT {dstar_text(w)}"
+            if mode in (OPMODES["OPMODE_YSF"], OPMODES["OPMODE_DSTAR"]) \
+                    and tx != rx:
                 extra += f" TX {tx / 1e6:.5f}"
         print(f"  {i + 1:3}. {s(name):16} {rx / 1e6:11.5f} "
               f"{MODE_NAMES.get(mode, mode)}{extra}")

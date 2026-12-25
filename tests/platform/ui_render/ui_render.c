@@ -73,6 +73,24 @@ state_t last_state;
 /* _ui_calculateLayout(), copied from ui.c by scripts/c62/ui_render.sh */
 #include "ui_layout.inc"
 
+/* Of state.c, not built here: no channel of a list, one repeater */
+int state_listChannel(uint8_t mode)
+{
+    (void)mode;
+    return -1;
+}
+
+uint8_t scanSkip_count(void)
+{
+    return 3;
+}
+
+void state_dstarRoute(char rpt[9], char ur[9])
+{
+    strcpy(rpt, last_state.settings.dstarRpt[0] ? "VE3TWR B" : "");
+    strcpy(ur, "CQCQCQ  ");
+}
+
 /* The start screen the radio draws: the sprite file wins over the badge, as
  * in ui_drawSplashScreen() of ui.c */
 #if __has_include("splash_image.h")
@@ -1494,6 +1512,9 @@ static void m17Scenes(void)
     m17Call = false;
     fmRxOpen = false;
     last_state.rssi = -127;
+    pttStatus = true;
+    scene("m17-3-tx", false);
+    pttStatus = false;
     last_state.channel = saved;
 }
 
@@ -2073,6 +2094,9 @@ static void dvScenes(void)
     last_state.channel.mode = OPMODE_DSTAR;
     strcpy(last_state.channel.name, "VE3TWR B");
     scene("dstar-4-tx", true);
+    memcpy(last_state.settings.dstarRpt, "VE3TWR B", 8);
+    scene("dstar-4b-tx-repeater", true);
+    memset(last_state.settings.dstarRpt, 0, 8);
     pttStatus = false;
 
     dvStatus_reset(0, 0);
@@ -3026,6 +3050,8 @@ const uint8_t n_offset_presets = 7;
 
 uint8_t _ui_radioChoices(uint8_t item)
 {
+    if (item == R_MIC_GAIN)
+        return 2 * MIC_GAIN_MAX + 1;
     return (item == R_OFFSET) ? (uint8_t)(n_offset_presets + 1) : 6;
 }
 
@@ -3037,6 +3063,18 @@ static void pickerOffset(ui_state_t *ui)
 {
     uint8_t row = 0;
     while (row < 30 && _ui_radioItemAt(SETTINGS_RADIO, row) != R_OFFSET)
+        row++;
+    ui->menu_selected = row;
+    ui->picker = true;
+    ui->picker_sel = 6;
+    _ui_drawSettingsRadio(ui);
+}
+
+/* Transmit > Mic gain's list open */
+static void pickerMicGain(ui_state_t *ui)
+{
+    uint8_t row = 0;
+    while (row < 30 && _ui_radioItemAt(SETTINGS_RADIO, row) != R_MIC_GAIN)
         row++;
     ui->menu_selected = row;
     ui->picker = true;
@@ -3123,6 +3161,7 @@ static void menuScenes(void)
 #endif
         _ui_radioGroup = RG_TRANSMIT;
         menu("menu-08o-offset-picker", pickerOffset, 1);
+        menu("menu-08g-mic-gain", pickerMicGain, 1);
         _ui_radioGroup = RG_KEYS;
         menu("menu-08k-key-map", _ui_drawKeyMap, 0);
         _ui_radioGroup = RG_GENERAL;

@@ -87,3 +87,19 @@ TEST_CASE("TETRA recent calls without a called party", "[tetra][calls]")
     REQUIRE(c.entry[0].src == 100112);
     REQUIRE(c.entry[0].time == 3);
 }
+
+TEST_CASE("TETRA recent calls: joined late, found to be a group call",
+          "[tetra][calls]")
+{
+    tetraCalls c;
+    tetraCalls_init(&c);
+
+    tetraCalls_note(&c, 100010, 100112, false, true, false, 1000);
+    REQUIRE_FALSE(c.entry[0].group);
+    tetraCalls_note(&c, 100010, 0, true, false, false, 2000);
+    REQUIRE(c.entry[0].group);
+    // And stays one
+    tetraCalls_note(&c, 100010, 100112, false, true, false, 3000);
+    REQUIRE(c.entry[0].group);
+    REQUIRE(c.count == 1);
+}
