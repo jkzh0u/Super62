@@ -1094,12 +1094,12 @@ static void _ui_drawFmTall(const ui_state_t *ui_state, bool memory, bool tx,
 
     /* A: the channel */
     tall_block(29, 100, sides > 1 && use == 0);
-    tall_badge(47, "A", sides < 2 || use == 0);
+    tall_badge(45, "A", sides < 2 || use == 0);
     if (memory)
         snprintf(text, sizeof(text), "Ch %u", last_state.channel_number);
     else
         snprintf(text, sizeof(text), "VFO");
-    gfxFull_text(32, 46, FULL_8PT, TEXT_ALIGN_LEFT, mdMuted, text);
+    gfxFull_text(30, 46, FULL_8PT, TEXT_ALIGN_LEFT, mdMuted, text);
 
     const char *doing = tx ? "Transmitting" : rx ? "Receiving" : "Listening";
     if (ui_state->scan_on && !rx) {
@@ -1142,17 +1142,17 @@ static void _ui_drawFmTall(const ui_state_t *ui_state, bool memory, bool tx,
         const int y = 133 + (side - 1) * 56;
         const bool here = (side == tuned);
         tall_block(y, 52, side == use);
-        tall_badge(y + 19, letters[side], side == use);
-        gfxFull_text(32, y + 18, FULL_8PT, TEXT_ALIGN_LEFT, mdMuted, "Watch");
+        tall_badge(y + 17, letters[side], side == use);
+        gfxFull_text(30, y + 18, FULL_8PT, TEXT_ALIGN_LEFT, mdMuted, "Watch");
         if (here) {
             char s[8];
             tall_sLevel(s, sizeof(s), last_state.rssi);
             gfxFull_text(TALL_RIGHT, y + 18, FULL_8PT, TEXT_ALIGN_RIGHT,
                          (rx || tx) ? live : mdMuted, doing);
-            gfxFull_text(TALL_RIGHT, y + 45, FULL_8PT, TEXT_ALIGN_RIGHT,
+            gfxFull_text(TALL_RIGHT, y + 46, FULL_8PT, TEXT_ALIGN_RIGHT,
                          (rx || tx) ? live : mdMuted, s);
         }
-        tall_freq(TALL_LEFT, y + 45, FULL_16PT, _ui_dwFreq(&last_state, side),
+        tall_freq(TALL_LEFT, y + 46, FULL_16PT, _ui_dwFreq(&last_state, side),
                   here ? live : color_white);
     }
     /* A's: both rows, or the first under three frequencies */

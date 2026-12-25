@@ -73,7 +73,7 @@ void tall_block(int y, int h, bool picked)
 
 void tall_badge(int baseline, const char *letter, bool picked)
 {
-    const int size = 18, y = baseline - 14;
+    const int size = 16, y = baseline - 13;
     tall_box(TALL_LEFT, y, size, size, 4, picked ? color_white : tallBlue);
     if (!picked)
         tall_box(TALL_LEFT + 1, y + 1, size - 2, size - 2, 3, tallBlock);
