@@ -2328,7 +2328,7 @@ void _ui_drawBcast(ui_state_t *ui_state)
     /* Its signal: 60 dBuV fills the dots, 3 dB each */
     const int level = st.rssi > 57 ? 57 : st.rssi;
     tall_meter(112, -127 + level, 0, st.snr >= 5 ? mdVoice : mdMuted, true);
-    gfxFull_rect(202, 108, 38, 18, color_black);
+    gfxFull_rect(186, 108, 54, 18, color_black);
     snprintf(t, sizeof(t), "%u dB", st.snr);
     gfxFull_text(TALL_RIGHT, 121, FULL_8PT, TEXT_ALIGN_RIGHT, mdMuted, t);
 
