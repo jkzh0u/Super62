@@ -2168,7 +2168,7 @@ uint32_t _ui_spectrumMarkerHz(const ui_state_t *ui_state)
 
 static void _ui_tallSpecPaint(void)
 {
-    static const color_t quiet = { 10, 20, 44, 255 };
+    static const color_t quiet = { 16, 16, 16, 255 };
     const int h = TS_BOTTOM - TS_TOP;
     const int mx = ts.marker * TS_BAR;
 

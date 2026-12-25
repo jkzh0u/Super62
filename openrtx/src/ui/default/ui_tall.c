@@ -22,10 +22,10 @@ const color_t tallGreen = { 60, 255, 120, 255 };
 const color_t tallBlue = { 90, 200, 255, 255 };
 const color_t tallTone = { 255, 215, 120, 255 };
 
-const color_t tallBlock = { 24, 28, 32, 255 };
+const color_t tallBlock = { 16, 16, 16, 255 };
 
-static const color_t bar = { 33, 37, 43, 255 };
-static const color_t barText = { 200, 204, 210, 255 };
+static const color_t bar = { 24, 24, 24, 255 };
+static const color_t barText = { 200, 200, 200, 255 };
 static const color_t unlit = { 48, 48, 48, 255 };
 static const color_t red = { 255, 82, 82, 255 };
 

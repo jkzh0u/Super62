@@ -1292,7 +1292,7 @@ static void _ui_tonePickRow(point_t *pos, bool selected, const char *name,
 /** The kinds side by side, and the tones or codes of one as a wheel */
 static void _ui_tallTonePick(const ui_state_t *ui_state, uint16_t inUse)
 {
-    static const color_t tab = { 33, 37, 43, 255 };
+    static const color_t tab = { 32, 32, 32, 255 };
     const uint8_t kind = ui_state->tone_pick_kind;
     const uint8_t kinds = _ui_tonePickKinds();
     const bool list = ui_state->tone_pick_list;
