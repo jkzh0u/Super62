@@ -243,11 +243,29 @@ static void toPcm(struct gainState *g, float *a, stream_sample_t *out)
     }
 }
 
+#ifdef CONFIG_REPLAY_COMPACT
+/*
+ * The calls kept to be played again (core/replay.h): the bits the vocoder is
+ * given, corrected and descrambled. Played by this thread, in place of what
+ * is received.
+ */
+static void keepBits(enum replayKind kind, const char *bits, unsigned n)
+{
+    uint8_t bytes[REPLAY_FRAME_BYTES] = { 0 };
+    for (unsigned i = 0; i < n; i++)
+        bytes[i / 8] |= (uint8_t)((bits[i] & 1) << (i % 8));
+    replay_frame(recMode, kind, bytes);
+}
+#endif
+
 /** Decode one frame into 160 samples */
 static void decode(struct frame *fr, stream_sample_t *out)
 {
     mbe_process_result result;
     char ambeD[49];
+#ifdef CONFIG_REPLAY_COMPACT
+    char imbeKept[88];
+#endif
 
     /* The 49 bit path (YSF) reads the error counts and does not set them */
     memset(&result, 0, sizeof(result));
@@ -273,6 +291,9 @@ static void decode(struct frame *fr, stream_sample_t *out)
         char imbeD[88];
         errs = mbe_processImbe7200x4400SoftFramef(
             aout, &result, fr->p25, imbeD, &curMp, &prevMp, &prevMpEnhanced);
+#ifdef CONFIG_REPLAY_COMPACT
+        memcpy(imbeKept, imbeD, sizeof(imbeKept));
+#endif
     } else if (fr->algo != FRAME_ALG_NONE) {
         /* The FEC first, then the 49 bits descrambled, then the speech */
         memset(&result, 0, sizeof(result));
@@ -320,8 +341,21 @@ static void decode(struct frame *fr, stream_sample_t *out)
      * sent (DTMF) decodes without errors on a usable signal; on a C62
      * recording the beeps were tone frames with 3 and 5 errors. Muted.
      */
-    if ((result.flags & MBE_PROCESS_FLAG_TONE) && result.total_errors >= 2)
+    const bool garbled = (result.flags & MBE_PROCESS_FLAG_TONE)
+                      && result.total_errors >= 2;
+    if (garbled)
         memset(aout, 0, sizeof(aout));
+#ifdef CONFIG_REPLAY_COMPACT
+    /* A frame the decoder made up for is not one to give it again */
+    if (garbled
+        || (result.flags & (MBE_PROCESS_FLAG_MUTE | MBE_PROCESS_FLAG_REPEAT
+                            | MBE_PROCESS_FLAG_ERASURE)))
+        replay_frame(recMode, REPLAY_SILENCE, NULL);
+    else if (fr->isImbe)
+        keepBits(REPLAY_IMBE, imbeKept, 88);
+    else
+        keepBits(fr->isDstar ? REPLAY_DSTAR : REPLAY_AMBE, ambeD, 49);
+#endif
     toPcm(&live, aout, out);
 }
 
@@ -403,6 +437,58 @@ static unsigned fifoCount(void)
     return fifoHead - fifoTail;
 }
 
+#ifdef CONFIG_REPLAY_COMPACT
+static void decodeKept(enum replayKind kind, const uint8_t *bytes,
+                       stream_sample_t *out)
+{
+    mbe_process_result result;
+    char bits[88];
+
+    memset(&result, 0, sizeof(result));
+    for (unsigned i = 0; i < sizeof(bits); i++)
+        bits[i] = (char)((bytes[i / 8] >> (i % 8)) & 1);
+    switch (kind) {
+        case REPLAY_AMBE:
+            mbe_processAmbe2450Dataf(aout, &result, bits, &curMp, &prevMp,
+                                     &prevMpEnhanced);
+            break;
+#ifdef CONFIG_DSTAR
+        case REPLAY_DSTAR:
+            mbe_processAmbe2400Dataf(aout, &result, bits, &curMp, &prevMp,
+                                     &prevMpEnhanced);
+            break;
+#endif
+#ifdef CONFIG_P25_RX
+        case REPLAY_IMBE:
+            mbe_processImbe4400Dataf(aout, &result, bits, &curMp, &prevMp,
+                                     &prevMpEnhanced);
+            break;
+#endif
+        default:
+            memset(aout, 0, sizeof(aout));
+            break;
+    }
+    toPcm(&live, aout, out);
+}
+
+/** The next frame of the call played again. @return false: none, or no room */
+static bool replayOne(bool *over)
+{
+    enum replayKind kind;
+    uint8_t bytes[REPLAY_FRAME_BYTES];
+    if (fifoCount() >= PCM_FIFO)
+        return false;
+    if (*over || !replay_next(&kind, bytes)) {
+        *over = true;
+        return false;
+    }
+    decodeKept(kind, bytes, pcmFifo[fifoHead % PCM_FIFO]);
+    __asm__ volatile("" ::: "memory"); /* The samples before the count */
+    fifoHead++;
+    return true;
+}
+#endif
+
 /** Decode one queued frame into the FIFO */
 static bool decodeOne(void)
 {
@@ -414,7 +500,7 @@ static bool decodeOne(void)
         statDelayMs = waited;
     stream_sample_t *out = pcmFifo[fifoHead % PCM_FIFO];
     decode(&f, out);
-#ifdef CONFIG_REPLAY
+#if defined(CONFIG_REPLAY) && !defined(CONFIG_REPLAY_COMPACT)
     replay_record(recMode, out, FRAME_SAMPLES);
 #endif
     __asm__ volatile("" ::: "memory"); /* The samples before the count */
@@ -567,6 +653,10 @@ static void playBurst(void)
     /* Decode as frames come, until a second without speech or alarm */
     long long lastSound = getTick();
     while (!stopRequest && audioPath_getStatus(path) == PATH_OPEN) {
+#ifdef CONFIG_REPLAY_COMPACT
+        if (replay_asked())
+            break;
+#endif
         if (dropRequest) {
             dropRequest = false;
             flush();
@@ -593,6 +683,46 @@ static void playBurst(void)
     platform_ledOff(GREEN);
 }
 
+#ifdef CONFIG_REPLAY_COMPACT
+/** Play the call asked for, whatever is received meanwhile */
+static void playKept(void)
+{
+    if (!replay_begin())
+        return;
+    const pathId path = audioPath_request(SOURCE_MCU, SINK_SPK, PRIO_PROMPT);
+    if (audioPath_getStatus(path) != PATH_OPEN) {
+        audioPath_release(path);
+        replay_end();
+        return;
+    }
+
+    mbe_initMbeParms(&curMp, &prevMp, &prevMpEnhanced);
+    memset(&live, 0, sizeof(live));
+    live.gain = GAIN_START;
+    fifoHead = fifoTail = 0;
+    bool over = false;
+    for (int i = 0; i < PCM_PREFILL; i++)
+        replayOne(&over);
+
+    writerPath = path;
+    writerStop = false;
+    writerStart();
+    while (!stopRequest && audioPath_getStatus(path) == PATH_OPEN) {
+        flush(); /* What is received is only shown */
+        if (replayOne(&over))
+            continue;
+        /* To the end of what is decoded, unless told to stop */
+        if (over && (fifoCount() == 0 || !replay_asked()))
+            break;
+        sleepFor(0, 2);
+    }
+    writerStop = true;
+    writerJoin();
+    audioPath_release(path);
+    replay_end();
+}
+#endif
+
 static void *playback(void *arg)
 {
     (void)arg;
@@ -608,6 +738,12 @@ static void *playback(void *arg)
     k_thread_priority_set(k_current_get(), DMR_SPEECH_PRIORITY);
 #endif
     while (!stopRequest) {
+#ifdef CONFIG_REPLAY_COMPACT
+        if (replay_asked()) {
+            playKept();
+            continue;
+        }
+#endif
         if (queued() >= PREBUFFER_FRAMES || alertFrames != 0)
             playBurst();
         else

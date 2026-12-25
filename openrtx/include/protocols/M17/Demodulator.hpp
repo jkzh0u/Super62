@@ -26,6 +26,10 @@
 #include "protocols/M17/Synchronizer.hpp"
 #include "protocols/M17/DevEstimator.hpp"
 #include "protocols/M17/ClockRecovery.hpp"
+#include "hwconfig.h"
+#ifdef CONFIG_DMR_RESTORE
+#include "core/lows_restore.h"
+#endif
 
 namespace M17
 {
@@ -211,6 +215,9 @@ private:
     uint32_t                       initCount;       ///< Downcounter for initialization
     float                          corrThreshold;   ///< Correlation threshold
     struct dcBlock                 dcBlock;         ///< State of the DC removal filter
+    #ifdef CONFIG_DMR_RESTORE
+    struct lowsRestore             lows;            ///< The board's high-passes undone
+    #endif
 
     Correlator   < SYNCWORD_SYMBOLS, SAMPLES_PER_SYMBOL > correlator;
     Synchronizer < SYNCWORD_SYMBOLS, SAMPLES_PER_SYMBOL > lsfSync   {{ +3, +3, +3, +3, -3, -3, +3, -3 }};

@@ -29,6 +29,12 @@ settings code, with drivers for this radio beside those of the C62.
   fast copy. TETRA and DMR share their memory: one runs at a time.
 - With the extra memory on (below): the sound of DMR calls, and NXDN, P25,
   D-STAR, YSF and dPMR receive with who is calling and their speech
+- M17 receive: who is calling whom, the text sent with a call and the calls
+  heard last; its speech with the extra memory on
+- Menu > Replay, with the extra memory on: the last calls heard, up to eight,
+  to hear again. Only those of the mode in use: about 25 seconds of FM or
+  TETRA, 17 of NXDN, P25 or YSF, and 25 to 100 of the others. A custom key can
+  play the last one.
 - The main screen says what the channel is set to: tone, shift, step, width,
   power and squelch; in DMR and TETRA the colour code, timeslot or load
 - Broadcast radio through the SI4732: FM, AM and short wave, with presets and
@@ -49,7 +55,7 @@ Not there yet:
 - **Transmit.** PTT does nothing and the power amplifiers are never switched
   on, although the settings still list power, offset and TX tones. Settings
   and menus this radio doesn't have yet are greyed out and marked "later".
-- M17, hearing a call again, and TETRA's direct mode, saved calls and
+- TETRA's direct mode, saved calls and
   automatic frequency correction
 - Loading a channel list from a computer
 - Single sideband, Bluetooth
@@ -71,8 +77,8 @@ Only a radio can show whether these work:
 
 The processor starts with 96 KB of memory and 256 KB of flash at full speed. A
 setting inside it, which stays when the radio is off, makes that 224 KB and
-128 KB. NXDN, P25, D-STAR, YSF, dPMR and the sound of DMR need the extra 128 KB;
-everything else works without, in the same firmware.
+128 KB. NXDN, P25, D-STAR, YSF, dPMR, the sound of DMR and M17, and replay need the extra
+128 KB; everything else works without, in the same firmware.
 
 Only **Settings > Extra memory** changes it: it says what it does and wants 950
 typed. Neither flashing nor starting this firmware does. The radio restarts, and

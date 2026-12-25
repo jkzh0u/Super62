@@ -9,11 +9,15 @@
 #include "interfaces/radio.h"
 #include "hwconfig.h"
 #include <string.h>
+#include <new>
 #include "interfaces/delays.h"
 #include "rtx/rtx.h"
 #include "core/audio_codec.h"
 #ifdef CONFIG_DMR_TX_VOICE
 #include "protocols/DMR/DmrTxVoice.h"
+#endif
+#ifdef CONFIG_REPLAY_COMPACT
+#include "core/replay.h"
 #endif
 #include "rtx/OpMode_FM.hpp"
 #include "rtx/OpMode_M17.hpp"
@@ -46,7 +50,13 @@ static OpMode  *currMode;               // Pointer to currently active opMode ha
 static OpMode     noMode;               // Empty opMode handler for opmode::NONE
 static OpMode_FM  fmMode;               // FM mode handler
 #ifdef CONFIG_M17
+#ifdef CONFIG_MODE_SECTION
+// In the RAM the digital modes share: made anew each time M17 is chosen
+alignas(OpMode_M17) static uint8_t m17Room[sizeof(OpMode_M17)]
+    CONFIG_MODE_SECTION("m17");
+#else
 static OpMode_M17 m17Mode;              // M17 mode handler
+#endif
 #endif
 #ifdef CONFIG_TETRA
 static OpMode_TETRA tetraMode;          // TETRA mode handler
@@ -237,7 +247,11 @@ void rtx_task()
                 case OPMODE_NONE: currMode = &noMode;  break;
                 case OPMODE_FM:   currMode = &fmMode;  break;
                 #ifdef CONFIG_M17
+                #ifdef CONFIG_MODE_SECTION
+                case OPMODE_M17:  currMode = new(m17Room) OpMode_M17(); break;
+                #else
                 case OPMODE_M17:  currMode = &m17Mode; break;
+                #endif
                 #endif
                 #ifdef CONFIG_TETRA
                 case OPMODE_TETRA: currMode = &tetraMode; break;
@@ -263,6 +277,10 @@ void rtx_task()
                 default:   currMode = &noMode;
             }
 
+            #ifdef CONFIG_REPLAY_COMPACT
+            // The calls kept are the mode's own, in memory it leaves free
+            replay_setMode(mode);
+            #endif
             currMode->enable();
         }
 

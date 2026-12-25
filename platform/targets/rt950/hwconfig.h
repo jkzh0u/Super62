@@ -73,6 +73,9 @@
  */
 #define CONFIG_EXTRA_RAM
 #define CONFIG_DMR_SECTION ".bss.extra"
+#define CONFIG_CODEC2_STACK_SECTION ".bss.extra.codec"
+#define CONFIG_CODEC2_STACK_SIZE 17408 /* 15.7 KB used, seen in the emulator */
+#define CONFIG_CODEC2_POOL_SECTION ".bss.extra.codec"
 #define CONFIG_NXDN_RX
 #define CONFIG_NXDN_ROAM
 #define CONFIG_P25_RX
@@ -80,6 +83,14 @@
 #define CONFIG_DSTAR
 #define CONFIG_YSF
 #define CONFIG_DPMR
+/* M17 receive: as DMR, who is calling; the speech with the extra memory */
+#define CONFIG_M17
+#define CONFIG_M17_CALLS
+/* The calls heard played again, with the extra memory */
+#define CONFIG_REPLAY
+#define CONFIG_REPLAY_COMPACT
+#define CONFIG_REPLAY_SECTION ".bss.extra"
+#define CONFIG_REPLAY_PLAYER_SECTION ".bss.extra.player"
 /* The board takes the lows off what is received */
 #define CONFIG_DMR_RESTORE
 /* One digital mode runs at a time: their receivers share the same RAM, and

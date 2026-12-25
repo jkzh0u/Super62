@@ -7,6 +7,7 @@
 #ifndef THREADS_H
 #define THREADS_H
 
+#include "hwconfig.h"
 #include <stddef.h>
 
 /**
@@ -41,7 +42,11 @@
 #else
 #define RTX_THREAD_STKSIZE    512
 #endif
+#ifdef CONFIG_CODEC2_STACK_SIZE
+#define CODEC2_THREAD_STKSIZE CONFIG_CODEC2_STACK_SIZE
+#else
 #define CODEC2_THREAD_STKSIZE 16384
+#endif
 #define AUDIO_THREAD_STKSIZE  512
 
 /**

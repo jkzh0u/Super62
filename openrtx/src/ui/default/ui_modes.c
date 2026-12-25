@@ -74,6 +74,9 @@ extern bool _ui_fastCopyTrying(uint8_t *n, uint8_t *of);
 #include "protocols/NXDN/NxdnStatus.h"
 #endif
 #endif
+#ifdef CONFIG_M17_CALLS
+#include "protocols/M17/M17Calls.h"
+#endif
 #ifdef UI_CALL_HISTORY
 #include "protocols/TETRA/TetraCallStore.h"
 #endif
@@ -1705,7 +1708,7 @@ meter:
                     sql, 15, yellow_fab413);
 }
 
-#ifdef CONFIG_M17
+#if defined(CONFIG_M17) && !(defined(CONFIG_UI_TALL) && defined(CONFIG_M17_CALLS))
 /**
  * M17 main screen, laid out as the FM one: the settings in effect (CAN,
  * destination, power), then large the frequency or channel name, or while
@@ -2993,7 +2996,10 @@ void _ui_drawReplay(void)
         gfx_drawRect(origin, CONFIG_SCREEN_WIDTH, h, noteBanner, true);
         point_t pos = { 0, (uint16_t)(layout.top_pos.y) };
         gfx_print(pos, layout.top_font, TEXT_ALIGN_CENTER, color_black,
-                  "Nothing to replay yet");
+#ifdef CONFIG_REPLAY_COMPACT
+                  !replay_possible() ? "Needs the extra memory" :
+#endif
+                                       "Nothing to replay yet");
         return;
     }
     if (!r.playing)
@@ -5118,6 +5124,15 @@ static color_t _ui_dpmrRecent(const struct dpmrStatusCall *r, char *dst,
 }
 #endif
 
+#if defined(CONFIG_UI_TALL) && defined(CONFIG_M17_CALLS)
+/** Who a call is to, in words where it is no callsign */
+static const char *_ui_m17Dst(const struct m17Call *c)
+{
+    return (c->dst[0] == '\0' || strcmp(c->dst, "ALL") == 0) ? "Everyone"
+                                                             : c->dst;
+}
+#endif
+
 /**
  * Recent DMR calls (in R mode dPMR's), newest first: who was called, the
  * talking radio, the timeslot and how long ago. Up and Down scroll.
@@ -5129,6 +5144,14 @@ void _ui_drawDmrRecent(ui_state_t *ui_state)
     const char *title = "DMR calls";
 
     dmr_getStatus(&ds);
+#ifdef CONFIG_M17_CALLS
+    struct m17Call m17[M17_CALLS];
+    const bool isM17 = (last_state.channel.mode == OPMODE_M17);
+    if (isM17) {
+        ds.nRecent = (uint8_t)m17Calls_get(m17, M17_CALLS);
+        title = "M17 calls";
+    }
+#endif
 #ifdef CONFIG_DPMR
     struct dpmrStatus ps;
     const bool dpmr = (last_state.channel.mode == OPMODE_DPMR);
@@ -5160,21 +5183,42 @@ void _ui_drawDmrRecent(ui_state_t *ui_state)
                                     ds.nRecent);
          n < ds.nRecent && y + TALL_ROW_H <= TALL_FOOT_Y;
          n++, y += TALL_ROW_H) {
-        const struct dmrStatusCall *r = &ds.recent[n];
-        char dst[32], src[24], age[16], line[56];
-        _ui_mdCallDst(dst, sizeof(dst), &r->call);
-        _ui_mdAge(age, sizeof(age), now - r->last);
-        if (r->call.ids)
-            _ui_mdId(src, sizeof(src), r->call.src);
-        else
-            snprintf(src, sizeof(src), "unknown");
-        snprintf(line, sizeof(line), "from %s   %s   CC %u", src,
-                 _ui_mdSlotName(r->call.slot), r->call.colourCode);
+        char dst[32], age[16], line[64];
+        long long last;
+        bool lock = false;
+#ifdef CONFIG_M17_CALLS
+        if (isM17) {
+            snprintf(dst, sizeof(dst), "%s", _ui_m17Dst(&m17[n]));
+            snprintf(line, sizeof(line), "from %s   %s", m17[n].src,
+                     m17[n].text);
+            last = m17[n].last;
+        } else
+#endif
+#ifdef CONFIG_DPMR
+        if (dpmr) {
+            _ui_dpmrRecent(&ps.recent[n], dst, sizeof(dst), line,
+                           sizeof(line));
+            last = ps.recent[n].last;
+        } else
+#endif
+        {
+            const struct dmrStatusCall *r = &ds.recent[n];
+            char src[24] = "unknown";
+            _ui_mdCallDst(dst, sizeof(dst), &r->call);
+            if (r->call.ids)
+                _ui_mdId(src, sizeof(src), r->call.src);
+            snprintf(line, sizeof(line), "from %s   %s   CC %u", src,
+                     _ui_mdSlotName(r->call.slot), r->call.colourCode);
+            last = r->last;
+            lock = r->call.encrypted;
+        }
+        _ui_mdAge(age, sizeof(age), now - last);
+        tall_fit(line, FULL_8PT, TALL_RIGHT - TALL_LEFT - 8);
         const struct tallRow row = {
             .left = dst, .leftColour = color_white,
             .right = age, .rightColour = mdMuted,
             .sub = line, .subColour = mdMuted,
-            .lock = r->call.encrypted,
+            .lock = lock,
         };
         tall_row(y, n == ui_state->menu_selected, &row);
     }
@@ -5471,5 +5515,180 @@ void _ui_drawDvMain(ui_state_t *ui_state, bool memory)
     _ui_mdMeter("SIG", slevel, 11, _ui_mdTraffic(slevel, 7, 4), 0, "DEC",
                 dv.locked ? 255 : 0, 255, dv.locked ? mdVoice : mdMuted);
 #endif
+}
+#endif
+
+#if defined(CONFIG_UI_TALL) && defined(CONFIG_M17_CALLS)
+/**
+ * M17's main screen, as the other digital modes'. During a call: who it is to
+ * large, who talks, the relay it came through and the text sent with it. Else
+ * the channel, its access number and the calls heard last.
+ */
+void _ui_drawM17Main(ui_state_t *ui_state, bool memory)
+{
+    const long long now = getTick();
+    const rtxStatus_t rtx = rtx_getCurrentStatus();
+    const uint32_t hz = last_state.channel.rx_frequency;
+    struct m17Call heard[TALL_CALLS];
+    const unsigned n = (unsigned)m17Calls_get(heard, TALL_CALLS);
+    struct tallCall calls[TALL_CALLS];
+    for (unsigned i = 0; i < n; i++) {
+        snprintf(calls[i].dst, sizeof(calls[i].dst), "%s",
+                 _ui_m17Dst(&heard[i]));
+        snprintf(calls[i].src, sizeof(calls[i].src), "%s", heard[i].src);
+        calls[i].encrypted = false;
+        calls[i].last = heard[i].last;
+    }
+
+    const struct m17Call *c = &heard[0];
+    if (n > 0 && (c->active || now - c->last < M17_CALL_HANG_MS)) {
+        char place[32], state[24];
+        snprintf(place, sizeof(place), "CAN %u%s%s", c->can,
+                 c->via[0] != '\0' ? "   via " : "", c->via);
+        _ui_framePill(UI_PILL_CALL);
+        struct uiCallCard card = {
+            .label = (c->text[0] != '\0') ? c->text : "VOICE",
+            .labelColor = mdGroup,
+            .dst = _ui_m17Dst(c),
+            .dstColor = mdCalled,
+            .name = NULL,
+            .src = c->src,
+            .place = place,
+        };
+        _ui_mdCardState(&card, state, sizeof(state), NULL, c->active,
+                        now - c->start);
+        _ui_drawCallCard(&card);
+        _ui_tallMore(_ui_tunedHz(hz), last_state.rssi, "M17", c->active, calls,
+                     n);
+        return;
+    }
+
+    char can[8];
+    snprintf(can, sizeof(can), "%u", last_state.settings.m17_can);
+    const struct tallDigital screen = {
+        .hz = _ui_tunedHz(hz),
+        .locked = rtx.lsfOk,
+        .codeName = "CAN",
+        .code = last_state.settings.m17_can_rx ? can : NULL,
+        .codeSet = last_state.settings.m17_can_rx,
+        .signal = rtx.lsfOk ? "Heard" : NULL,
+        .lastName = "Rate",
+        .lastValue = "9600",
+        .width = "12.5k",
+    };
+    _ui_tallDigitalIdle(ui_state, memory, &screen, calls, n);
+}
+#endif
+
+#if defined(CONFIG_UI_TALL) && defined(CONFIG_REPLAY_COMPACT)
+static const char *_ui_replayMode(uint8_t mode)
+{
+    switch (mode) {
+        case OPMODE_FM:
+            return "FM";
+        case OPMODE_TETRA:
+            return "TETRA";
+        case OPMODE_M17:
+            return "M17";
+        case OPMODE_DMR:
+            return "DMR";
+        case OPMODE_NXDN:
+            return "NXDN";
+        case OPMODE_P25:
+            return "P25";
+        case OPMODE_DSTAR:
+            return "D-STAR";
+        case OPMODE_YSF:
+            return "YSF";
+        case OPMODE_DPMR:
+            return "dPMR";
+        default:
+            return "";
+    }
+}
+
+/** A transmission kept: who or where it was, and a line of details */
+static void _ui_replayTexts(const struct replayInfo *info, char *who,
+                            size_t whoLen, char *sub, size_t subLen)
+{
+    const struct replayTag *g = &info->tag;
+    const char *mode = _ui_replayMode(g->mode);
+    char from[24] = "";
+
+    if (g->ids && g->dst != 0 && g->group) {
+        char id[24];
+        _ui_mdId(id, sizeof(id), g->dst);
+        snprintf(who, whoLen, "TG %s", id);
+    } else if (g->ids && g->dst != 0) {
+        _ui_mdSrc(who, whoLen, g->dst);
+    } else if (g->from[0] != '\0') {
+        snprintf(who, whoLen, "%s", g->from);
+    } else if (g->channel[0] != '\0') {
+        snprintf(who, whoLen, "%.16s", g->channel);
+    } else if (g->hz != 0) {
+        _ui_mdFreq(who, whoLen, g->hz);
+    } else {
+        snprintf(who, whoLen, "%s", mode);
+    }
+
+    if (g->ids && g->src != 0)
+        _ui_mdId(from, sizeof(from), g->src);
+    const char *to = (strcmp(g->to, "ALL") == 0) ? "everyone" : g->to;
+    snprintf(sub, subLen, "%s   %u s%s%s%s", mode, info->seconds,
+             from[0] != '\0'    ? "   from "
+             : g->to[0] != '\0' ? "   to "
+                                : "",
+             from[0] != '\0' ? from : to, info->whole ? "" : "   cut");
+}
+
+/** Menu > Replay: the calls kept, the last one first */
+void _ui_drawReplayList(ui_state_t *ui_state)
+{
+    const long long now = getTick();
+    struct replayStatus r;
+
+    replay_get(&r);
+    if (ui_state->menu_selected >= r.count)
+        ui_state->menu_selected = (r.count > 0) ? r.count - 1 : 0;
+    const uint8_t on = ui_state->menu_selected;
+
+    gfx_clearScreen();
+    _ui_frameMode("Replay");
+    _ui_frameKeys(r.count == 0                       ? NULL
+                  : (r.playing && r.index == on + 1) ? "Stop"
+                                                     : "Play",
+                  r.playing ? "Stop" : "Back");
+    if (!replay_possible())
+        tall_wrap(60, FULL_9PT, 20, mdMuted,
+                  "Calls are kept in the extra memory. Turn it on in "
+                  "Settings > Extra memory.");
+    else if (r.count == 0)
+        tall_wrap(60, FULL_9PT, 20, mdMuted,
+                  "What you hear is kept here to play again, until you "
+                  "change mode.");
+
+    int y = TALL_BAR_H + 6;
+    for (unsigned i = _ui_listFirst(on, TALL_ROWS(y), r.count);
+         i < r.count && y + TALL_ROW_H <= TALL_FOOT_Y; i++, y += TALL_ROW_H) {
+        const bool plays = r.playing && r.index == i + 1;
+        struct replayInfo info;
+        char who[32], sub[72], t[16];
+        if (!replay_info((uint8_t)(i + 1), &info))
+            break;
+        _ui_replayTexts(&info, who, sizeof(who), sub, sizeof(sub));
+        if (plays)
+            snprintf(t, sizeof(t), "%u / %u s", r.played, r.length);
+        else
+            _ui_mdAge(t, sizeof(t), now - info.start);
+        tall_fit(who, FULL_10PT, 140);
+        tall_fit(sub, FULL_8PT, TALL_RIGHT - TALL_LEFT - 8);
+        const struct tallRow row = {
+            .left = who, .leftColour = color_white,
+            .right = t, .rightColour = plays ? mdTalk : mdMuted,
+            .sub = sub, .subColour = mdMuted,
+        };
+        tall_row(y, i == on, &row);
+    }
+    _ui_frameDraw(ui_state);
 }
 #endif

@@ -133,6 +133,17 @@ static inline void pushLog(const log_entry_t& e)
 #endif
 
 
+#ifdef CONFIG_DMR_RESTORE
+/*
+ * Sampled as the other digital modes (OpMode_DMR.cpp), 30 ms at 48 kHz at a
+ * time: the lows the board takes off are put back at that rate, then two
+ * samples make one.
+ */
+static constexpr size_t RAW_HALF = 1440;
+static constexpr uint32_t RAW_RATE = 48000;
+extern int16_t dmrBaseband[2 * RAW_HALF];
+#endif
+
 Demodulator::Demodulator() : basebandId(-1), basebandPath(-1),
                              noSamples(false)
 {
@@ -152,7 +163,10 @@ void Demodulator::init()
      * placement new.
      */
 
-    #ifdef CONFIG_M17_SECTION
+    #ifdef CONFIG_DMR_RESTORE
+    // DMR's, one mode runs at a time
+    baseband_buffer = dmrBaseband;
+    #elif defined(CONFIG_M17_SECTION)
     // One demodulator in the firmware: a fixed buffer, the heap has no room
     static int16_t samples[2 * SAMPLE_BUF_SIZE]
         __attribute__((section(CONFIG_M17_SECTION), aligned(8)));
@@ -183,7 +197,7 @@ void Demodulator::terminate()
     stopBasebandSampling();
 
     // Delete the buffers and deallocate memory.
-    #ifndef CONFIG_M17_SECTION
+    #if !defined(CONFIG_M17_SECTION) && !defined(CONFIG_DMR_RESTORE)
     delete[] baseband_buffer;
     #endif
     baseband_buffer = nullptr;
@@ -198,9 +212,15 @@ void Demodulator::terminate()
 void Demodulator::startBasebandSampling()
 {
     basebandPath = audioPath_request(SOURCE_RTX, SINK_MCU, PRIO_RX);
+    #ifdef CONFIG_DMR_RESTORE
+    basebandId = audioStream_start(basebandPath, baseband_buffer,
+                                   2 * RAW_HALF, RAW_RATE,
+                                   STREAM_INPUT | BUF_CIRC_DOUBLE);
+    #else
     basebandId = audioStream_start(basebandPath, baseband_buffer,
                                    2 * SAMPLE_BUF_SIZE, RX_SAMPLE_RATE,
                                    STREAM_INPUT | BUF_CIRC_DOUBLE);
+    #endif
 
     reset();
 }
@@ -305,6 +325,14 @@ bool Demodulator::update(const bool invertPhase)
         return false;
     noSamples = false;
 
+    #ifdef CONFIG_DMR_RESTORE
+    if(!lowsRestore_block(&lows, baseband.data, baseband.len))
+        return false;
+    baseband.len /= 2;
+    for(size_t i = 0; i < baseband.len; i++)
+        baseband.data[i] = (baseband.data[2 * i] + baseband.data[2 * i + 1]) / 2;
+    #endif
+
     // Process samples
     for(size_t i = 0; i < baseband.len; i++)
         sample(baseband.data[i], invertPhase);
@@ -355,6 +383,9 @@ void Demodulator::reset()
     initCount       = RX_SAMPLE_RATE / 50;  // 50ms of init time
 
     dsp_resetState(dcBlock);
+    #ifdef CONFIG_DMR_RESTORE
+    lows = {};
+    #endif
     rrc_24k.reset();
     correlator.reset();
     lsfSync.reset();

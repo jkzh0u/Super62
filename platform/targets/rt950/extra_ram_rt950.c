@@ -19,7 +19,9 @@
 #include <stdint.h>
 #include "at32f403a.h"
 #include "interfaces/delays.h"
+#include "core/replay.h"
 #include "interfaces/platform.h"
+#include "rtx/rtx.h"
 
 #define USD_BASE 0x1FFFF800u
 #define USD_WORDS 24 /* 48 bytes: each has its complement beside it */
@@ -53,6 +55,41 @@ bool platform_extraRam(void)
 {
     /* The byte and its complement: never taken for on by mistake */
     return usd[USD_EOPB0] == (uint16_t)(RAM_224K | (0xFFu ^ RAM_224K) << 8);
+}
+
+void *platform_replayMemory(uint8_t mode, size_t *size)
+{
+    /* rt950.ld */
+    extern uint8_t _mode_free[], _mode_end[], _extra_ambe[], _extra_speech[],
+        _extra_player[];
+    uint8_t *const extra = (uint8_t *)0x20018000;
+    uint8_t *from, *to;
+
+    if (!platform_extraRam())
+        return NULL;
+    switch (mode) {
+        case OPMODE_FM:
+        case OPMODE_TETRA:
+            from = extra; /* No speech decoder in there */
+            to = _extra_player;
+            break;
+        case OPMODE_M17:
+            from = _extra_speech;
+            to = _extra_player;
+            break;
+        case OPMODE_DMR:
+            from = extra; /* Its receiver is in the other RAM */
+            to = _extra_ambe;
+            break;
+        case OPMODE_NONE:
+            return NULL;
+        default:
+            from = _mode_free;
+            to = _mode_end;
+            break;
+    }
+    *size = (size_t)(to - from);
+    return from;
 }
 
 enum extraRamBlock platform_extraRamBlock(void)
