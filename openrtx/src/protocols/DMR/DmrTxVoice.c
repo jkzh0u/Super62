@@ -183,6 +183,7 @@ static volatile float statGain;
 static float agcPeaks[AGC_PEAKS];
 static unsigned agcPos;
 static float agcGain;
+static volatile float micTrim = 1.0f; /* Settings > Transmit > Mic gain */
 
 #ifdef __ZEPHYR__
 static uint8_t threadStack[THREAD_STACK] LARGE __attribute__((aligned(8)));
@@ -350,7 +351,7 @@ static void encode(void)
     statGain = agcGain;
 
     for (unsigned i = 0; i < FRAME_SAMPLES; i++)
-        in[i] = softLimit(in[i] * agcGain);
+        in[i] = softLimit(in[i] * agcGain * micTrim);
 
     encodeRaw(false);
 }
@@ -658,6 +659,13 @@ static bool start(enum codec want)
     return running;
 }
 
+void dmrTxVoice_setMicGain(int8_t steps)
+{
+    static const float trim[9] = { 0.25f, 0.354f, 0.5f, 0.708f, 1.0f,
+                                   1.413f, 2.0f, 2.825f, 4.0f };
+    micTrim = (steps >= -4 && steps <= 4) ? trim[steps + 4] : 1.0f;
+}
+
 bool dmrTxVoice_start(void)
 {
     return start(CODEC_AMBE2);
@@ -926,6 +934,11 @@ void dmrTxVoice_finish(const uint16_t *tones, size_t n)
 bool dmrTxVoice_drained(void)
 {
     return true;
+}
+
+void dmrTxVoice_setMicGain(int8_t steps)
+{
+    (void)steps;
 }
 
 bool dmrTxVoice_start(void)

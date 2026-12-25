@@ -367,6 +367,14 @@ void OpMode_FM::update(rtxStatus_t *const status, const bool newCfg)
     // must not leave FM transmitting
     bool txBlocked = (status->txDisable != 0)
                      || rtx_txBlocked(status->opStatus == TX);
+    #ifdef CONFIG_VOX
+    // Stopped by the TX timeout: not again until it is quiet
+    if(txBlocked && voxKeyed)
+    {
+        voxKeyed = false;
+        voxWaitQuiet = true;
+    }
+    #endif
 
     if(keyed && (status->opStatus != TX) && !txBlocked)
     {
@@ -404,10 +412,12 @@ void OpMode_FM::update(rtxStatus_t *const status, const bool newCfg)
 
     #ifdef CONFIG_DTMF
     // A keypad key held while transmitting: its DTMF tones
-    if(keyed && (status->opStatus == TX) && (dtmf_current() != dtmfSending))
+    // or 1750 Hz (DTMF_KEY_1750)
+    char sending = dtmf_current();
+    if(keyed && (status->opStatus == TX) && (sending != dtmfSending))
     {
         uint16_t low = 0, high = 0;
-        dtmfSending = dtmf_current();
+        dtmfSending = sending;
         if(dtmfSending != 0)
             dtmf_tones(dtmfSending, &low, &high);
         radio_setTxDtmf(low, high);

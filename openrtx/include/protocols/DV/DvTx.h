@@ -65,6 +65,16 @@ void dstarTx_init(struct dstarTxCall *c, const char *my, const char *sfx,
                   const char *text);
 
 /**
+ * A callsign as the D-STAR header has it: capitals, 8 characters filled up
+ * with spaces. A single letter after a space ("W1AW B") is the module: it
+ * goes in the last place, as does a letter alone (a repeater's command).
+ *
+ * @param in: at most n characters, not necessarily ended by a zero.
+ * @param out: 8 characters and a zero; empty if in holds nothing.
+ */
+void dstarTx_callsign(const char *in, unsigned n, char out[9]);
+
+/**
  * Preamble, frame sync and the coded header.
  *
  * @param bits: DSTAR_TX_HEADER_BITS bits, one per byte.
@@ -167,6 +177,13 @@ void ysfTx_silence(uint8_t *ambe);
 #define YSF_MOD_TAPS 81
 #define YSF_MOD_SYMBOLS 240 /**< Each period: half a frame, 50 ms */
 #define YSF_MOD_SAMPLES (YSF_MOD_SYMBOLS * YSF_MOD_SPS)
+/**
+ * Outer symbols of the samples, Hz, in the scale of the other modes. The
+ * filter's peaks are 1.83 times the outer level: above 1980 Hz they clip in
+ * 16 bits. YSF's +-2700 Hz on air comes from the BK4819's own TX deviation
+ * (C62_YSF_TX_REG40, radio_C62.cpp).
+ */
+#define YSF_MOD_OUTER_HZ 1944.0f
 
 struct ysfMod {
     float h[YSF_MOD_TAPS];

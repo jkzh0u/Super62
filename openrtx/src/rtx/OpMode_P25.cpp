@@ -725,9 +725,15 @@ static void roamInit(uint32_t home)
 #endif
 #define TX_FINISH_MAX_MS 3000
 /* Outer deviation 1800 Hz (C4FM: +-600 and +-1800 Hz), as M17's 2400 Hz is
- * reached (OpMode_DMR.cpp), scaled */
+ * reached (OpMode_DMR.cpp), scaled. The samples are 1500 Hz's: the filter's
+ * peaks go over twice the outer level and clipped at 1800; the BK4819's TX
+ * deviation makes up for it (C62_P25_TX_REG40, radio_C62.cpp) */
 #define M17_RRC_GAIN 23000.0f
+#ifdef PLATFORM_C62
+#define P25_OVER_M17 (1500.0f / 2400.0f)
+#else
 #define P25_OVER_M17 (1800.0f / 2400.0f)
+#endif
 
 /* DMR's transmit buffer (OpMode_DMR.cpp): two periods of 60 ms fit */
 extern int16_t dmrTxBuffer[2 * DMR_MOD_PERIOD_SAMPLES];
@@ -773,8 +779,12 @@ static bool txByPtt; /* Keyed with PTT, not VOX */
 static bool txKeyed(const rtxStatus_t *rtx)
 {
     /* Transmit Off, or the TX timeout run out */
-    if (rtx_txBlocked(rtx->opStatus == TX))
+    if (rtx_txBlocked(rtx->opStatus == TX)) {
+#ifdef CONFIG_VOX
+        dmrTxVoxBlocked();
+#endif
         return false;
+    }
     bool ptt = platform_getPttStatus();
     bool vox = false;
 #ifdef CONFIG_VOX
@@ -835,8 +845,7 @@ static bool txBegin(const rtxStatus_t *rtx)
     /* A channel with an AES-256 key (KEY(P25, AES256, keyId, 64 hex)):
      * encrypt this transmission with it, from a fresh random MI */
     {
-        int ch = chlist_find(state.channel.name, sizeof(state.channel.name),
-                             OPMODE_P25);
+        int ch = state_listChannel(OPMODE_P25);
         size_t ci = (ch >= 0) ? (size_t)ch : CHLIST_KEY_EVERY;
         uint8_t alg, keyId, key[32];
         if (chlist_channelKey(ci, KEYRING_PROTO_P25, &alg, &keyId, key)
@@ -1115,6 +1124,15 @@ void OpMode_P25::enable()
 void OpMode_P25::disable()
 {
     startRx = false;
+    startTx = false;
+#ifdef CONFIG_P25_TX
+    /* The mode changed while transmitting: let the audio path go, or no
+     * mode could transmit again */
+    if (txStream >= 0 || txPath >= 0) {
+        txEnd();
+        platform_ledOff(RED);
+    }
+#endif
 #ifdef __ZEPHYR__
     if (rxPrioRaised) {
         k_thread_priority_set(k_current_get(), rxPrio);

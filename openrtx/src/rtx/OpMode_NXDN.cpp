@@ -365,6 +365,16 @@ static void playFullRate(const struct nxdnEvent *ev)
 #endif
 }
 
+/** Whether a scrambled call can be heard: its key is held */
+static bool keyHeld(const struct nxdnCall *c)
+{
+    if (c->cipher != NXDN_CIPHER_SCRAMBLER)
+        return false;
+    const struct keyringEntry *e = keyring_find(
+        KEYRING_PROTO_NXDN, c->keyId, state_listChannel(OPMODE_NXDN));
+    return e != NULL && e->alg == KEYRING_ALG_NXDN_SCRAMBLER;
+}
+
 static void onEvent(void *user, const struct nxdnEvent *ev)
 {
     (void)user;
@@ -396,7 +406,8 @@ static void onEvent(void *user, const struct nxdnEvent *ev)
                 if (trying && a == NXDN_TRUNK_STAY && trunk.learnt)
                     NLOG("nxdn learnt channel %u = %s (%u known)",
                          trunk.call.channel, mhz(trunk.trafficHz), trunk.nMap);
-                if (a == NXDN_TRUNK_STAY && c->cipher != NXDN_CIPHER_NONE)
+                if (a == NXDN_TRUNK_STAY && c->cipher != NXDN_CIPHER_NONE
+                    && !keyHeld(c))
                     leaveRequest = true;
             } else {
                 named = *ev;
@@ -443,8 +454,7 @@ static void onEvent(void *user, const struct nxdnEvent *ev)
             if (ev->u.voice.cipher == NXDN_CIPHER_SCRAMBLER) {
                 /* Scrambler (not encryption): descramble with the channel's
                  * key or the keyring's, or play unmodified if the key ID is unknown */
-                int ch = chlist_find(state.channel.name,
-                                     sizeof(state.channel.name), OPMODE_NXDN);
+                int ch = state_listChannel(OPMODE_NXDN);
                 const struct keyringEntry *e =
                     keyring_find(KEYRING_PROTO_NXDN, ev->u.voice.keyId, ch);
                 if (e != NULL && e->alg == KEYRING_ALG_NXDN_SCRAMBLER
@@ -548,8 +558,12 @@ static bool txByPtt; /* Keyed with PTT, not VOX */
 static bool txKeyed(const rtxStatus_t *rtx)
 {
     /* Transmit Off, or the TX timeout run out */
-    if (rtx_txBlocked(rtx->opStatus == TX))
+    if (rtx_txBlocked(rtx->opStatus == TX)) {
+#ifdef CONFIG_VOX
+        dmrTxVoxBlocked();
+#endif
         return false;
+    }
     bool ptt = platform_getPttStatus();
     bool vox = false;
 #ifdef CONFIG_VOX
@@ -869,6 +883,7 @@ void OpMode_NXDN::reset()
         tableLocation = 0;
 #if defined(CONFIG_CHLIST) && defined(CONFIG_TETRA)
     nxdnStatus_setTgFilter(tgPasses);
+    nxdnStatus_setKeyTest(keyHeld);
 #endif
 #ifdef CONFIG_CHLIST
     /* Those at the rate received. With channels marked CC or TRUNK, only
@@ -981,6 +996,15 @@ void OpMode_NXDN::enable()
 void OpMode_NXDN::disable()
 {
     startRx = false;
+    startTx = false;
+#ifdef CONFIG_NXDN_TX
+    /* The mode changed while transmitting: let the audio path go, or no
+     * mode could transmit again */
+    if (txStream >= 0 || txPath >= 0) {
+        txEnd();
+        platform_ledOff(RED);
+    }
+#endif
 #ifdef __ZEPHYR__
     if (rxPrioRaised) {
         k_thread_priority_set(k_current_get(), rxPrio);

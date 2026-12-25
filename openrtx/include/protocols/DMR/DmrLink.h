@@ -154,6 +154,7 @@ struct dmrLinkSlot {
     uint8_t alg;         /**< PI header algorithm */
     uint8_t keyId;       /**< PI header key ID */
     uint32_t mi;
+    uint32_t miAt;       /**< Sample count of the superframe mi is for */
     struct dmrAlias alias; /**< Talker alias of the call, so far */
     bool active;         /**< A call is on */
     uint32_t lastActive; /**< Burst index of the call's last burst */

@@ -129,8 +129,7 @@ static void callSeen(const struct dpmrCall *c)
 static uint16_t channelKey(void)
 {
 #ifdef CONFIG_CHLIST
-    int ch = chlist_find(state.channel.name, sizeof(state.channel.name),
-                         OPMODE_DPMR);
+    int ch = state_listChannel(OPMODE_DPMR);
     const struct keyringEntry *e = keyring_find(KEYRING_PROTO_DPMR, 0, ch);
     if (e != NULL && e->alg == KEYRING_ALG_NXDN_SCRAMBLER)
         return (uint16_t)(e->key[0] | ((uint16_t)e->key[1] << 8));
@@ -261,8 +260,12 @@ static bool txByPtt; /* Keyed with PTT, not VOX */
 static bool txKeyed(const rtxStatus_t *rtx)
 {
     /* Transmit Off, or the TX timeout run out */
-    if (rtx_txBlocked(rtx->opStatus == TX))
+    if (rtx_txBlocked(rtx->opStatus == TX)) {
+#ifdef CONFIG_VOX
+        dmrTxVoxBlocked();
+#endif
         return false;
+    }
     bool ptt = platform_getPttStatus();
     bool vox = false;
 #ifdef CONFIG_VOX
@@ -499,6 +502,15 @@ void OpMode_DPMR::enable()
 void OpMode_DPMR::disable()
 {
     startRx = false;
+    startTx = false;
+#ifdef CONFIG_DPMR_TX
+    /* The mode changed while transmitting: let the audio path go, or no
+     * mode could transmit again */
+    if (txStream >= 0 || txPath >= 0) {
+        txEnd();
+        platform_ledOff(RED);
+    }
+#endif
 #ifdef __ZEPHYR__
     if (rxPrioRaised) {
         k_thread_priority_set(k_current_get(), rxPrio);

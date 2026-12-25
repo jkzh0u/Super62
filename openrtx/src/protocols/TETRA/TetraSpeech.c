@@ -139,13 +139,14 @@ static bool pop(struct frame *f)
  * Play queued speech until a second of silence, then release the speaker.
  */
 #ifdef CONFIG_REPLAY
+static bool tagged; /* This playback has been named */
+
 /**
  * The call speaking, for the call history: told to the replay when its
  * talkgroup or talker changes. From the playback thread only.
  */
 static void tagCall(void)
 {
-    static bool tagged;
     static uint32_t lastDst, lastTalker;
     uint16_t callId, la;
     uint32_t dst, talker;
@@ -271,6 +272,9 @@ void tetraSpeech_start(void)
     pthread_mutex_unlock(&queueMutex);
     followTn = 0;
     stopRequest = false;
+#ifdef CONFIG_REPLAY
+    tagged = false;
+#endif
 
     pthread_attr_init(&attr);
 #ifdef __ZEPHYR__

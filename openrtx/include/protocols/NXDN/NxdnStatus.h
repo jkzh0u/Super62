@@ -167,6 +167,13 @@ bool nxdnStatus_tgPasses(uint32_t tg);
 bool nxdnStatus_wanted(const struct nxdnCall *c);
 
 /**
+ * Tell which scrambled calls can be heard: "Hide encrypted" keeps them.
+ *
+ * @param held: true if the call's key is held, NULL for none.
+ */
+void nxdnStatus_setKeyTest(bool (*held)(const struct nxdnCall *c));
+
+/**
  * Talkgroup hold (a programmable key): only group calls to this talkgroup
  * pass, until released. 0 releases it.
  */

@@ -107,6 +107,16 @@ static bool m17Keyed(const rtxStatus_t *status, bool busy, bool transmitting)
     (void)status;
     (void)busy;
 #endif
+    // Transmit Off, or the TX timeout run out (VOX: then not until quiet)
+    if (rtx_txBlocked(transmitting)) {
+#ifdef CONFIG_VOX
+        if (vox.keyed) {
+            vox.keyed = false;
+            vox.waitQuiet = true;
+        }
+#endif
+        return false;
+    }
     if (!transmitting && (ptt || voice))
         txByPtt = ptt;
     return ptt || voice;
@@ -258,16 +268,18 @@ void OpMode_M17::offState(rtxStatus_t *const status)
     codec_stop(txAudioPath);
     audioPath_release(txAudioPath);
 
-    if(startRx)
-    {
-        status->opStatus = RX;
-        return;
-    }
-
+    // Transmit first: rxState() asks for both, so that a PTT let go before
+    // this point goes back to receiving
     if(m17Keyed(status, false, false) && (status->txDisable == 0))
     {
         startTx = true;
         status->opStatus = TX;
+        return;
+    }
+
+    if(startRx)
+    {
+        status->opStatus = RX;
         return;
     }
 
@@ -423,6 +435,7 @@ void OpMode_M17::rxState(rtxStatus_t *const status)
     {
         demodulator.stopBasebandSampling();
         locked = false;
+        startRx = true;
         status->opStatus = OFF;
     }
 
@@ -470,7 +483,7 @@ void OpMode_M17::txState(rtxStatus_t *const status)
         if(!dst.isEmpty())
             lsf.setDestination(dst);
 
-        streamType_t type;
+        streamType_t type = {};
         type.fields.dataMode = DATAMODE_STREAM;     // Stream
         type.fields.dataType = DATATYPE_VOICE;      // Voice data
         type.fields.CAN      = status->can;             // Channel access number

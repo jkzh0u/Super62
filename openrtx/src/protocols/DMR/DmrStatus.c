@@ -54,6 +54,14 @@ const struct dmrStatusCall *dmr_shownCall(const struct dmrStatus *s,
  * hidden and silent until it ends */
 static bool stopped[3];
 
+/* The call on each timeslot is not the talkgroup held: its voice bursts,
+ * which carry no talkgroup, are silent too */
+static struct {
+    bool known;
+    bool group;
+    uint32_t dst;
+} onSlot[3];
+
 void dmrStatus_reset(uint32_t freq)
 {
     pthread_mutex_lock(&statusMutex);
@@ -66,6 +74,7 @@ void dmrStatus_reset(uint32_t freq)
     status.nRecent = nRecent;
     status.tunedHz = freq;
     memset(stopped, 0, sizeof(stopped));
+    memset(onSlot, 0, sizeof(onSlot));
     pthread_mutex_unlock(&statusMutex);
 }
 
@@ -152,8 +161,10 @@ bool dmrStatus_onEvent(const struct dmrEvent *ev, long long now)
         case DMR_EV_LOCK:
             status.locked = ev->u.lock.locked;
             status.sync = ev->u.lock.sync;
-            if (!status.locked)
+            if (!status.locked) {
                 status.ccKnown = false;
+                memset(onSlot, 0, sizeof(onSlot));
+            }
             if (status.sync != DMR_SYNC_BS)
                 status.tier3 = false;
             break;
@@ -170,6 +181,13 @@ bool dmrStatus_onEvent(const struct dmrEvent *ev, long long now)
             wanted = dmrStatus_wanted(c);
             /* Stopped on the keypad: until it ends, or another starts */
             uint8_t si = (c->slot <= 2) ? c->slot : 0;
+            if (ev->u.call.what == DMR_CALL_END) {
+                onSlot[si].known = false;
+            } else if (c->ids || ev->u.call.what == DMR_CALL_START) {
+                onSlot[si].known = c->ids;
+                onSlot[si].group = c->group;
+                onSlot[si].dst = c->dst;
+            }
             if (ev->u.call.what == DMR_CALL_START)
                 status.alias[si][0] = '\0';
             if (stopped[si]) {
@@ -226,7 +244,12 @@ bool dmrStatus_onEvent(const struct dmrEvent *ev, long long now)
                 wanted = false;
             if (cc != 0 && vcc != 0xff && vcc != cc - 1)
                 wanted = false;
-            if (stopped[(slot <= 2) ? slot : 0])
+            uint8_t si = (slot <= 2) ? slot : 0;
+            if (stopped[si])
+                wanted = false;
+            uint32_t hold = holdTg;
+            if (hold != 0 && onSlot[si].known
+                && (!onSlot[si].group || onSlot[si].dst != hold))
                 wanted = false;
             break;
         }

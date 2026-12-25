@@ -295,8 +295,12 @@ static void onCall(const struct tetra_call *c)
     if (!tetraFocus_offer(&focus, c->call_id, c->usage_marker, alarm, now))
         return;
 
-    /* A new call identifier replaces the shown call */
-    if (!status.call || c->call_id != status.callId) {
+    /* A new call identifier replaces the shown call; the same one for another
+     * called party is a new call too (the release was missed) */
+    if (!status.call || c->call_id != status.callId
+        || (c->dst_ssi != 0 && status.callDst != 0
+            && c->dst_ssi != status.callDst)) {
+        status.callKindKnown = false;
         status.callDst = 0;
         status.talker = 0;
         status.lastTalker = 0;
@@ -314,6 +318,7 @@ static void onCall(const struct tetra_call *c)
     if (c->dst_ssi != 0) {
         status.callDst = c->dst_ssi;
         status.callGroup = c->group;
+        status.callKindKnown |= c->group || c->what == TETRA_CALL_SETUP;
     }
     status.callEncrypted |= c->encrypted;
     lastCall = now;
@@ -370,6 +375,7 @@ static bool onTraffic(const struct tetra_traffic *t)
         bool group;
 
         status.callDst = 0;
+        status.callKindKnown = false;
         status.callGroup = false;
         status.talker = 0;
         status.lastTalker = 0;
@@ -379,6 +385,7 @@ static bool onTraffic(const struct tetra_traffic *t)
         if (tetraActivity_openDst(&activity, id, &dst, &group)) {
             status.callDst = dst;
             status.callGroup = group;
+            status.callKindKnown = group;
         }
     }
 

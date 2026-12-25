@@ -40,6 +40,8 @@ void tetraCalls_note(struct tetraCalls *c, uint32_t dst, uint32_t src,
         i = c->count - 1;
     }
 
+    /* Joined late, the kind comes with a later message */
+    e.group |= group;
     if (src != 0)
         e.src = src;
     if (voice && (e.heard == 0 || now - e.lastVoice >= TETRA_CALLS_PAUSE_MS))

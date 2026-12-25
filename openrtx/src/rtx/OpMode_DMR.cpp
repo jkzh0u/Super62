@@ -257,34 +257,23 @@ static void logCall(const struct dmrEvent *ev)
 }
 
 /**
- * The Enhanced Privacy key of the channel in use: the channel list's DMR
- * channel of this name and frequency, if it has one (a VFO has no name, and
- * no key).
+ * The Enhanced Privacy key of the channel in use, if it is one of the channel
+ * list with a key (a VFO has none).
  *
- * @param hz: the channel's frequency.
  * @param key: destination, 5 bytes.
  * @param keyId: destination.
  * @return true if the channel has a key.
  */
-static bool channelKey(uint32_t hz, uint8_t key[DMR_CRYPT_KEY_BYTES],
-                       uint8_t *keyId)
+static bool channelKey(uint8_t key[DMR_CRYPT_KEY_BYTES], uint8_t *keyId)
 {
 #ifdef CONFIG_CHLIST
-    if (state.channel.name[0] == '\0')
-        return false;
-    for (size_t i = 0; i < chlist_channelCount(); i++) {
-        struct chlistChannel c;
-        if (chlist_channel(i, &c) && c.mode == OPMODE_DMR && c.rxHz == hz
-            && strncmp(c.name, state.channel.name, sizeof(state.channel.name))
-                   == 0)
-            return chlist_dmrKey(i, key, keyId);
-    }
+    int ch = state_listChannel(OPMODE_DMR);
+    return ch >= 0 && chlist_dmrKey((size_t)ch, key, keyId);
 #else
-    (void)hz;
     (void)key;
     (void)keyId;
-#endif
     return false;
+#endif
 }
 
 /*
@@ -299,10 +288,8 @@ static bool channelKey(uint32_t hz, uint8_t key[DMR_CRYPT_KEY_BYTES],
 static uint8_t channelBpKey(void)
 {
 #ifdef CONFIG_CHLIST
-    if (state.channel.name[0] == '\0')
-        return 0;
-    int ch = chlist_find(state.channel.name, sizeof(state.channel.name),
-                         OPMODE_DMR);
+    int ch = state_listChannel(OPMODE_DMR);
+    /* The VFO too: a key without a channel is for everything */
     const struct keyringEntry *e = keyring_find(KEYRING_PROTO_DMR, 0, ch);
     if (e != NULL && e->alg == KEYRING_ALG_MOTO_BP)
         return e->key[0];
@@ -319,10 +306,8 @@ static uint8_t channelBpKey(void)
 static uint8_t channelHbpKey(uint8_t key[DMR_CRYPT_HBP_MAX_BYTES])
 {
 #ifdef CONFIG_CHLIST
-    if (state.channel.name[0] == '\0')
-        return 0;
-    int ch = chlist_find(state.channel.name, sizeof(state.channel.name),
-                         OPMODE_DMR);
+    int ch = state_listChannel(OPMODE_DMR);
+    /* The VFO too: a key without a channel is for everything */
     const struct keyringEntry *e = keyring_find(KEYRING_PROTO_DMR, 0, ch);
     if (e != NULL && e->alg == KEYRING_ALG_HYTERA_BP
         && dmrCrypt_hbpKeyLen(e->keyLen)) {
@@ -481,7 +466,7 @@ static void onEvent(void *user, const struct dmrEvent *ev)
              * header. A call flagged private with no PI header and no
              * channel BP key stays silent (unknown scrambler). */
             uint8_t key[DMR_CRYPT_KEY_BYTES], keyId;
-            bool keyed = channelKey(rxHz, key, &keyId);
+            bool keyed = channelKey(key, &keyId);
             logPrivacy(ev, keyed);
             if (ev->u.voice.miKnown && (ev->u.voice.alg & 0x07) == 0x01
                 && keyed) {
@@ -678,8 +663,12 @@ static bool voxUpdate(const rtxStatus_t *rtx, bool busy)
 static bool txKeyed(const rtxStatus_t *rtx)
 {
     /* Transmit Off, or the TX timeout run out */
-    if (rtx_txBlocked(rtx->opStatus == TX))
+    if (rtx_txBlocked(rtx->opStatus == TX)) {
+#ifdef CONFIG_VOX
+        dmrTxVoxBlocked();
+#endif
         return false;
+    }
     bool ptt = platform_getPttStatus();
     bool vox = false;
 #ifdef CONFIG_VOX
@@ -694,6 +683,14 @@ static bool txKeyed(const rtxStatus_t *rtx)
 bool dmrTxVox(const rtxStatus_t *rtx, bool busy)
 {
     return voxUpdate(rtx, busy);
+}
+
+void dmrTxVoxBlocked(void)
+{
+    if (voxKeyed) {
+        voxKeyed = false;
+        voxWaitQuiet = true;
+    }
 }
 
 void dmrTxVoxOff(void)
@@ -848,7 +845,7 @@ static bool txBegin(const rtxStatus_t *rtx)
     txSlots = dmrTx_slot(state.settings.dmrTxSlot ? 2 : 1);
     txCall.slot = txSlots;
     /* A channel with a key: encrypted, from a new MI, never 0 */
-    txEncrypted = channelKey(rtx->txFrequency, txKey, &txKeyId);
+    txEncrypted = channelKey(txKey, &txKeyId);
     /* Else an AES-256 key (KEY(DMR, AES256, ...)), or the channel's Basic
      * Privacy key (KEY(DMR, BP, ...)), as received with: a scrambler, sent
      * with no PI header */
@@ -856,13 +853,11 @@ static bool txBegin(const rtxStatus_t *rtx)
     txBp = 0;
     txHbpLen = 0;
     if (!txEncrypted) {
-        int ch = chlist_find(state.channel.name, sizeof(state.channel.name),
-                             OPMODE_DMR);
+        int ch = state_listChannel(OPMODE_DMR);
 #ifdef CONFIG_CHLIST
         uint8_t alg, kid, akey[32];
-        if (ch >= 0
-            && chlist_channelKey((size_t)ch, KEYRING_PROTO_DMR, &alg, &kid,
-                                 akey)
+        size_t ci = (ch >= 0) ? (size_t)ch : CHLIST_KEY_EVERY;
+        if (chlist_channelKey(ci, KEYRING_PROTO_DMR, &alg, &kid, akey)
             && alg == KEYRING_ALG_AES256) {
             txAes = true;
             memcpy(txAesKey, akey, sizeof(txAesKey));
@@ -956,7 +951,7 @@ static bool txBegin(const rtxStatus_t *rtx)
         DLOG("dmr tx encrypted: AES-256, key ID %u, MI %08lx", txKeyId,
              (unsigned long)txMi);
     else if (txBp != 0)
-        DLOG("dmr tx scrambled: Basic Privacy, key %u", txBp);
+        DLOG("dmr tx scrambled: Basic Privacy"); /* No key in logs */
     else if (txHbpLen != 0)
         DLOG("dmr tx scrambled: Hytera Basic Privacy, %u-bit key",
              (unsigned)txHbpLen * 8);

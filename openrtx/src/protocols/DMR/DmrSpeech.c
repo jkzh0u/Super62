@@ -236,6 +236,9 @@ static void decode(struct frame *fr, stream_sample_t *out)
     mbe_process_result result;
     char ambeD[49];
 
+    /* The 49 bit path (YSF) reads the error counts and does not set them */
+    memset(&result, 0, sizeof(result));
+
 #ifdef __ZEPHYR__
     uint32_t start = k_cycle_get_32();
 #endif

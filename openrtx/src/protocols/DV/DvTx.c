@@ -60,6 +60,42 @@ void dstarTx_init(struct dstarTxCall *c, const char *my, const char *sfx,
         c->text[i] = ' ';
 }
 
+void dstarTx_callsign(const char *in, unsigned n, char out[9])
+{
+    unsigned len = 0;
+
+    out[0] = '\0';
+    while (n > 0 && *in == ' ') {
+        in++;
+        n--;
+    }
+    while (len < n && in[len] != '\0')
+        len++;
+    while (len > 0 && in[len - 1] == ' ')
+        len--;
+    if (len == 0)
+        return;
+
+    char module = ' ';
+    if (len == 1) {
+        /* A repeater's command, as E for echo: it goes in the last place */
+        module = in[0];
+        len = 0;
+    } else if (len >= 3 && in[len - 2] == ' ') {
+        module = in[len - 1];
+        len -= 2;
+        while (len > 0 && in[len - 1] == ' ')
+            len--;
+    }
+    char call[8];
+    for (unsigned i = 0; i < 8; i++)
+        call[i] = (i < len) ? in[i] : '\0';
+    pad((uint8_t *)out, call, 8);
+    if (module != ' ')
+        pad((uint8_t *)&out[7], &module, 1);
+    out[8] = '\0';
+}
+
 static unsigned putMsb(uint8_t *bits, uint64_t pattern, unsigned n)
 {
     for (unsigned i = 0; i < n; i++)

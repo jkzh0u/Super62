@@ -263,9 +263,6 @@ static void onYsf(void *user, const struct ysfFrame *fr)
 #define TX_FINISH_MAX_MS 3000
 /* As M17's 2400 Hz is reached (OpMode_DMR.cpp), scaled */
 #define M17_RRC_GAIN 23000.0f
-/* YSF: outer symbols at +-2700 Hz, inner at +-900 Hz (a modulation index
- * of about 1, more than P25's 1800 Hz); not measured on a Yaesu radio */
-#define YSF_OUTER_HZ 2700.0f
 /* YSF: 200 ms of preamble before the header, MMDVM's TX delay */
 #define YSF_PREAMBLE_PERIODS 4
 #define DSTAR_PERIOD_BITS 192
@@ -315,8 +312,12 @@ static bool txByPtt; /* Keyed with PTT, not VOX */
 static bool txKeyed(const rtxStatus_t *rtx)
 {
     /* Transmit Off, or the TX timeout run out */
-    if (rtx_txBlocked(rtx->opStatus == TX))
+    if (rtx_txBlocked(rtx->opStatus == TX)) {
+#ifdef CONFIG_VOX
+        dmrTxVoxBlocked();
+#endif
         return false;
+    }
     bool ptt = platform_getPttStatus();
     bool vox = false;
 #ifdef CONFIG_VOX
@@ -364,11 +365,18 @@ static bool txBegin(const rtxStatus_t *rtx)
          * polarity. Our receiver takes both.
          */
         dstarMod_init(&tx.mod.gmsk, perHz);
-        dstarTx_init(&tx.call.dstar, myCall(), "", "CQCQCQ", "", "",
+        /* Through a repeater: its callsign with the module heard as RPT1,
+         * with G (its gateway) as RPT2 */
+        char rpt1[9], rpt2[9], ur[9];
+        state_dstarRoute(rpt1, ur);
+        memcpy(rpt2, rpt1, sizeof(rpt2));
+        if (rpt2[0] != '\0')
+            rpt2[7] = 'G';
+        dstarTx_init(&tx.call.dstar, myCall(), "", ur, rpt1, rpt2,
                      "Super62");
         voice = dmrTxVoice_startDstar();
     } else {
-        ysfMod_init(&tx.mod.ysf, perHz * YSF_OUTER_HZ);
+        ysfMod_init(&tx.mod.ysf, perHz * YSF_MOD_OUTER_HZ);
         ysfTx_init(&tx.call.ysf, "ALL", myCall(), 0);
         voice = dmrTxVoice_start();
     }

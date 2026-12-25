@@ -123,12 +123,21 @@ bool nxdnStatus_tgPasses(uint32_t tg)
     return passes == NULL || passes(tg);
 }
 
+static bool (*volatile keyTest)(const struct nxdnCall *c);
+
+void nxdnStatus_setKeyTest(bool (*held)(const struct nxdnCall *c))
+{
+    keyTest = held;
+}
+
 bool nxdnStatus_wanted(const struct nxdnCall *c)
 {
+    bool (*held)(const struct nxdnCall *) = keyTest;
     uint8_t ran = ranFilter;
     if (ran != 0 && c->ranKnown && c->ran != ran - 1)
         return false;
-    if (hideEncrypted && c->ids && c->cipher != NXDN_CIPHER_NONE)
+    if (hideEncrypted && c->ids && c->cipher != NXDN_CIPHER_NONE
+        && !(held != NULL && held(c)))
         return false;
     if (c->ids && c->group && !nxdnStatus_tgPasses(c->dst))
         return false;

@@ -71,8 +71,19 @@
 
 static int8_t cosTable[256];
 
+/*
+ * Above this many radians wrapf() divides instead of looping, as in
+ * TetraDemod.c: a huge value would loop forever.
+ */
+#define WRAP_LOOP_MAX (16 * PI_F)
+
 static float wrapf(float phi)
 {
+    if (!(fabsf(phi) < WRAP_LOOP_MAX)) {
+        if (!isfinite(phi))
+            return 0;
+        phi = remainderf(phi, 2 * PI_F);
+    }
     while (phi >= PI_F)
         phi -= 2 * PI_F;
     while (phi < -PI_F)

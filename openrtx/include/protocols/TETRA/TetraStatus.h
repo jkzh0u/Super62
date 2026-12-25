@@ -99,6 +99,8 @@ struct tetraStatus {
 
     bool call;             /**< A call is set up or traffic is flowing */
     bool callGroup;        /**< Group call */
+    bool callKindKnown;    /**< callGroup was told by the call's setup: a call
+                                joined later may be either */
     bool callEncrypted;    /**< Call or its traffic is encrypted */
     bool voice;            /**< Traffic seen in the last second */
     uint16_t callId;       /**< Call identifier */

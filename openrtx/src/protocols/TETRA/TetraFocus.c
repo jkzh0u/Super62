@@ -17,6 +17,9 @@ static bool same(const struct tetraFocus *f, uint16_t callId,
 {
     if (callId != 0 && f->callId != 0)
         return callId == f->callId;
+    /* Direct mode has neither: one call without them is the same call */
+    if (callId == 0 && usageMarker == 0)
+        return f->callId == 0 && f->usageMarker == 0;
     return usageMarker != 0 && usageMarker == f->usageMarker;
 }
 

@@ -106,10 +106,13 @@ static bool tetraKeyProvider(void *user,
 {
     (void)user;
     (void)request;
-    /* A TEA key from the channel list (KEY, every channel) wins: it can be
+    /* A TEA key from the channel list (KEY, the channel's own or for every
+     * channel) wins: it can be
      * changed by regenerating the list, no reflash. TETRA carries no key ID,
      * so the list and the keyring both use ID 0. */
-    if (tetraUseKey(keyring_find(KEYRING_PROTO_TETRA, 0, -1), algorithm, ck))
+    if (tetraUseKey(keyring_find(KEYRING_PROTO_TETRA, 0,
+                                 state_listChannel(OPMODE_TETRA)),
+                    algorithm, ck))
         return true;
     /* Otherwise any TETRA key compiled into the keyring. */
     for (size_t i = 0; i < keyring_count(); i++) {

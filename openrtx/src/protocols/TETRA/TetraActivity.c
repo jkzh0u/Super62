@@ -38,8 +38,10 @@ static struct tetraActivityEntry *entryOf(struct tetraActivity *a, uint32_t dst,
     if (dst == 0)
         return NULL;
     for (uint8_t i = 0; i < a->count; i++)
-        if (a->entry[i].dst == dst)
+        if (a->entry[i].dst == dst) {
+            a->entry[i].group |= group;
             return &a->entry[i];
+        }
 
     if (a->count < TETRA_ACTIVITY_MAX) {
         e = &a->entry[a->count++];
@@ -145,6 +147,15 @@ void tetraActivity_note(struct tetraActivity *a, uint8_t what, uint16_t callId,
     o = openOf(a, callId, what != TETRA_ACTIVITY_RELEASE, now);
     if (o == NULL)
         return;
+
+    /* Another called party with the same identifier: the release of the
+     * call before was missed */
+    if (o->dst != 0 && dst != 0 && o->dst != dst) {
+        endTalk(a, o, o->seen);
+        o->dst = 0;
+        o->group = false;
+    }
+    o->group |= (dst != 0) && group;
 
     /* The called party becomes known: a call for it */
     if (o->dst == 0 && dst != 0) {

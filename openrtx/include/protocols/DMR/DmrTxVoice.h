@@ -30,6 +30,14 @@ extern "C" {
 bool dmrTxVoice_start(void);
 
 /**
+ * The level of the microphone's speech in the digital modes with this
+ * encoder: after the automatic gain, so a loud or quiet voice stays even.
+ *
+ * @param steps: of 3 dB, -4 to 4; 0 the usual level.
+ */
+void dmrTxVoice_setMicGain(int8_t steps);
+
+/**
  * Stop: the encoding thread ended, the microphone off.
  */
 void dmrTxVoice_stop(void);

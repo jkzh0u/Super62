@@ -78,6 +78,16 @@
 #define FULL_RESET_AFTER 3
 /* Largest plausible sample clock offset: 200 ppm, in samples per symbol */
 #define RATE_MAX (200e-6f * SPS)
+/*
+ * Limits of the gain, in radians per unit of the integrated signal: that is
+ * the sum of 8 samples of 16 bits, so full scale needs 4e-6 or more, and 1.0
+ * is a signal of a fifth of a bit. Beyond them the audio is flat (muted), not
+ * a signal, and the gain would grow without end.
+ */
+#define GAIN_MIN 1e-7f
+#define GAIN_MAX 1.0f
+/* Mean absolute deviation, and variance, below which the audio is flat */
+#define FLAT_LEVEL 1e-3f
 
 /* Synchronisation training sequence y, 38 bits, first bit in bit 37 */
 static const uint64_t SYNC_SEQ = 0x30673A7067ULL;
@@ -99,13 +109,30 @@ struct tetraDemodParams tetraDemodParams = {
 };
 #define P tetraDemodParams
 
+/*
+ * Above this many radians wrapf() divides instead of looping: a huge value
+ * would loop forever (subtracting 2 pi does not change it, or it is
+ * infinite). Phases of a usable signal are a few turns at most.
+ */
+#define WRAP_LOOP_MAX (16 * PI_F)
+
 static float wrapf(float phi)
 {
+    if (!(fabsf(phi) < WRAP_LOOP_MAX)) {
+        if (!isfinite(phi))
+            return 0;
+        phi = remainderf(phi, 2 * PI_F);
+    }
     while (phi >= PI_F)
         phi -= 2 * PI_F;
     while (phi < -PI_F)
         phi += 2 * PI_F;
     return phi;
+}
+
+static float limitGain(float g)
+{
+    return g > GAIN_MAX ? GAIN_MAX : (g < GAIN_MIN ? GAIN_MIN : g);
 }
 
 /**
@@ -322,9 +349,15 @@ static size_t symbol(struct tetraDemod *dm, float d, int8_t *soft)
         dm->st += a * (fabsf(dev) - dm->st);
         dm->sxx += a * (dev * dev - dm->sxx);
         if (dm->symbols == WARMUP_SYMBOLS) {
+            if (!(dm->st > FLAT_LEVEL)) {
+                /* Flat audio, nothing to measure: warm up again */
+                dm->symbols = 0;
+                dm->sx = dm->sxx = dm->st = dm->sxt = 0;
+                return 0;
+            }
             float v = dm->sxx;
             dm->offset = dm->sx;
-            dm->gain = (PI_F / 2) / dm->st;
+            dm->gain = limitGain((PI_F / 2) / dm->st);
             /* Seed the least-squares moments: t = gain * (d - offset) */
             dm->sxx = dm->sx * dm->sx + v;
             dm->st = 0;
@@ -352,9 +385,9 @@ static size_t symbol(struct tetraDemod *dm, float d, int8_t *soft)
         dm->sxt += P.fitAlpha * (d * t - dm->sxt);
     }
     float var = dm->sxx - dm->sx * dm->sx;
-    if (adaptFit && var > 0) {
+    if (adaptFit && var > FLAT_LEVEL) {
         float g = (dm->sxt - dm->sx * dm->st) / var;
-        if (g > 0) {
+        if (g >= GAIN_MIN && g <= GAIN_MAX) { /* Not for NaN either */
             dm->gain = g;
             dm->offset = dm->sx - dm->st / g;
         }
@@ -451,7 +484,7 @@ static float acquireByEnergy(struct tetraDemod *dm)
     float vertex = best - SPS / 2 + (den < 0 ? 0.5f * (em - ep) / den : 0);
 
     if (e0 > 0) {
-        float g = sqrtf(5.0f) * (PI_F / 4) / sqrtf(e0);
+        float g = limitGain(sqrtf(5.0f) * (PI_F / 4) / sqrtf(e0));
         float var = dm->sxx - dm->sx * dm->sx;
         dm->gain = g;
         dm->st = g * (dm->sx - dm->offset);

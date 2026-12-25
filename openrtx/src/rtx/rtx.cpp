@@ -10,6 +10,10 @@
 #include <string.h>
 #include "interfaces/delays.h"
 #include "rtx/rtx.h"
+#include "core/audio_codec.h"
+#ifdef CONFIG_DMR_TX_VOICE
+#include "protocols/DMR/DmrTxVoice.h"
+#endif
 #include "rtx/OpMode_FM.hpp"
 #include "rtx/OpMode_M17.hpp"
 #ifdef CONFIG_TETRA
@@ -184,6 +188,16 @@ void rtx_task()
         }
 
         pthread_mutex_unlock(cfgMutex);
+    }
+
+    static int8_t micGain = 0;
+    if(state.settings.micGain != micGain)
+    {
+        micGain = state.settings.micGain;
+        codec_setMicGain(micGain);
+#ifdef CONFIG_DMR_TX_VOICE
+        dmrTxVoice_setMicGain(micGain);
+#endif
     }
 
     if(reconfigure)
