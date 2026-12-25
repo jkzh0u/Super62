@@ -791,14 +791,29 @@ if(C62_DSP_FIRMWARE)
   endif()
   configure_file("${c62_dsp_local}" "${C62_DSP_FIRMWARE_OUT}" COPYONLY)
 else()
-  # Skipped when the file is already there with the expected hash
-  file(DOWNLOAD "${C62_DSP_FIRMWARE_URL}" "${C62_DSP_FIRMWARE_OUT}"
-       EXPECTED_HASH SHA256=${C62_DSP_FIRMWARE_SHA256}
-       TLS_VERIFY ON
-       STATUS c62_dsp_status)
-  list(GET c62_dsp_status 0 c62_dsp_error)
-  if(c62_dsp_error)
+  # Skipped when the file is already there with the expected hash. GitHub
+  # refuses a download now and then: some more tries, further and further
+  # apart. The hash is checked here, as a mismatch in file(DOWNLOAD) stops.
+  foreach(c62_dsp_wait 0 5 15 30 60)
+    set(c62_dsp_sha256 "")
+    if(EXISTS "${C62_DSP_FIRMWARE_OUT}")
+      file(SHA256 "${C62_DSP_FIRMWARE_OUT}" c62_dsp_sha256)
+    endif()
+    if("${c62_dsp_sha256}" STREQUAL "${C62_DSP_FIRMWARE_SHA256}")
+      break()
+    endif()
+    if(c62_dsp_wait)
+      message(STATUS "C62 DSP firmware: ${c62_dsp_message}, again in "
+                     "${c62_dsp_wait} s")
+      execute_process(COMMAND ${CMAKE_COMMAND} -E sleep ${c62_dsp_wait})
+    endif()
+    file(DOWNLOAD "${C62_DSP_FIRMWARE_URL}" "${C62_DSP_FIRMWARE_OUT}"
+         TLS_VERIFY ON
+         STATUS c62_dsp_status)
     list(GET c62_dsp_status 1 c62_dsp_message)
+  endforeach()
+  file(SHA256 "${C62_DSP_FIRMWARE_OUT}" c62_dsp_sha256)
+  if(NOT "${c62_dsp_sha256}" STREQUAL "${C62_DSP_FIRMWARE_SHA256}")
     message(FATAL_ERROR "Could not get the C62 DSP firmware from "
                         "${C62_DSP_FIRMWARE_URL} (${c62_dsp_message}). Set "
                         "C62_DSP_FIRMWARE to a local copy with sha256 "
