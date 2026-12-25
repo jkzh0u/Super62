@@ -123,6 +123,8 @@ static int64_t reg43SweepElapsed; // Recorded time on the current value
 static bool reg43SweepStarted;
 #endif
 
+#define C62_FLAT_REG40 0x1582 // REG_40<12:0>, TX deviation: see m17Fields
+
 /*
  * C62 BK4819 fields for M17, on top of bk4819_setFlatAudio(): RX and TX
  * values, and the bits that keep their FM value in TX. M17 RX uses AF bypass,
@@ -138,8 +140,8 @@ static const struct {
     uint16_t txFm;
 } m17Fields[] = {
     // TX deviation on, raw value 0x582 (not Hz) for the TX DAC gain in
-    // hwconfig.h
-    { BK4819_REG_40, 0x1fff, 0x1582, 0x1582, 0x0000 },
+    // hwconfig.h; YSF and P25 transmit with their own (txDeviation())
+    { BK4819_REG_40, 0x1fff, C62_FLAT_REG40, C62_FLAT_REG40, 0x0000 },
     // TX: 4.5 kHz RF / 3.75 kHz weak-signal filter, 12.5 kHz channel.
     // RX: overwritten with c62_rx_reg43 by applyM17Fields()
     { BK4819_REG_43, 0x7ffc, 0x7808, 0x7808, 0x0000 },
@@ -151,6 +153,36 @@ static const struct {
 };
 
 static uint16_t fmFields[ARRAY_SIZE(m17Fields)];
+
+/*
+ * REG_40's TX deviation field for YSF: C4FM's outer symbols are +-2700 Hz on
+ * air, and its samples cannot be larger (YSF_MOD_OUTER_HZ, DvTx.h). Bits 11:0
+ * are a logarithmic gain, 256 counts double the deviation, bit 12 turns it
+ * on. Ultra62's HackRF measured 1965 Hz with the other modes' 0x582 and
+ * 2547 Hz with 0x5f7, so 0x5f7 + 256 * log2(2700 / 2547) = 0x60d. If it
+ * measures d Hz here, add
+ * 256 * log2(2700 / d). An SDR recording of ours has the outer symbols where
+ * the 2700 Hz samples had them with 0x582 (2026-12-24).
+ */
+#define REG40_DEVIATION_MASK 0x1fff
+#define C62_YSF_TX_REG40 0x160d
+/* P25: samples of 1500 Hz for 1800 (OpMode_P25.cpp), 256 * log2(1.2) more */
+#define C62_P25_TX_REG40 0x15c5
+
+static void setTxDeviation(uint16_t field)
+{
+    uint16_t value = BK4819_readReg(&c62_bk4819, BK4819_REG_40);
+    BK4819_writeReg(&c62_bk4819, BK4819_REG_40,
+                    (value & ~REG40_DEVIATION_MASK) | field);
+}
+
+/** The TX deviation field a mode transmits with */
+static uint16_t txDeviation(enum opmode mode)
+{
+    return (mode == OPMODE_YSF) ? C62_YSF_TX_REG40 :
+           (mode == OPMODE_P25) ? C62_P25_TX_REG40 :
+                                  C62_FLAT_REG40;
+}
 
 /* TETRA receive: AF RX gain 2 (REG_48<9:4>), c62_setTetraRxGain() */
 #define REG48_GAIN2_MASK 0x03f0
@@ -191,6 +223,9 @@ static void applyM17Fields(bool transmit)
         value |= transmit ? field.tx | (fmFields[i] & field.txFm) : field.rx;
         BK4819_writeReg(&c62_bk4819, field.reg, value);
     }
+
+    if (transmit && txDeviation(radioMode) != C62_FLAT_REG40)
+        setTxDeviation(txDeviation(radioMode));
 
     if (!transmit)
         BK4819_writeReg(&c62_bk4819, BK4819_REG_43, c62_rx_reg43);
@@ -554,6 +589,10 @@ void radio_disableRtx()
     gpioDev_clear(&c62_bk4819_gpio, GPIO_ALC_TX_LED);
 
     bk4819_rtx_off(&c62_bk4819);
+    /* YSF's and P25's transmit deviation are for their transmissions only */
+    if (radioStatus == TX && flatMode(radioMode)
+        && txDeviation(radioMode) != C62_FLAT_REG40)
+        setTxDeviation(C62_FLAT_REG40);
     /* After a transmission: the speaker back once the PA is off */
     if (radioStatus == TX)
         audio_c62TxMute(false);
@@ -925,9 +964,9 @@ void radio_setTxTone(uint16_t hz)
     }
 
     /* The tone generator, added to the modulation: REG_71 is the frequency
-     * in units of 0.0954 Hz, REG_70 its level */
+     * (bk4819_toneWord()), REG_70 its level */
     BK4819_writeReg(&c62_bk4819, BK4819_REG_71,
-                    (uint16_t)(((uint32_t)hz * 1048576u + 50000u) / 100000u));
+                    bk4819_toneWord(hz));
     BK4819_writeReg(&c62_bk4819, BK4819_REG_70,
                     BK4819_REG_70_MASK_ENABLE_TONE1
                         | (17u << BK4819_REG_70_SHIFT_TONE1_TUNING_GAIN));
@@ -939,28 +978,33 @@ void radio_setTxDtmf(uint16_t low, uint16_t high)
     if (radioStatus != TX)
         return;
 
+    /* The microphone off by its ADC (REG_30 bit 2): REG_50's AF TX mute
+     * silences the tone generators too (Ultra62's finding) */
+    uint16_t power = BK4819_readReg(&c62_bk4819, BK4819_REG_30);
+
     if (low == 0) {
         BK4819_writeReg(&c62_bk4819, BK4819_REG_70, 0);
-        /* Microphone back on */
-        BK4819_writeReg(&c62_bk4819, BK4819_REG_50, 0x3B20);
+        BK4819_writeReg(&c62_bk4819, BK4819_REG_30,
+                        power | BK4819_REG30_MIC_ADC_ENABLE);
 #ifdef CONFIG_FM_SCRAMBLER
         applyScrambler(true);
 #endif
         return;
     }
 
-    /* Both tone generators, in units of 0.0954 Hz, the microphone off as
-     * on the UV-K5 */
-    BK4819_writeReg(&c62_bk4819, BK4819_REG_50, 0xBB20);
+    BK4819_writeReg(&c62_bk4819, BK4819_REG_30,
+                    power & ~BK4819_REG30_MIC_ADC_ENABLE);
+    BK4819_writeReg(&c62_bk4819, BK4819_REG_50, 0x3B20);
     BK4819_writeReg(&c62_bk4819, BK4819_REG_71,
-                    (uint16_t)(((uint32_t)low * 1048576u + 50000u) / 100000u));
-    BK4819_writeReg(&c62_bk4819, BK4819_REG_72,
-                    (uint16_t)(((uint32_t)high * 1048576u + 50000u) / 100000u));
-    BK4819_writeReg(&c62_bk4819, BK4819_REG_70,
-                    BK4819_REG_70_MASK_ENABLE_TONE1
-                        | (83u << BK4819_REG_70_SHIFT_TONE1_TUNING_GAIN)
-                        | BK4819_REG_70_MASK_ENABLE_TONE2
-                        | (83u << BK4819_REG_70_SHIFT_TONE2_TUNING_GAIN));
+                    bk4819_toneWord(low));
+    uint16_t tones = BK4819_REG_70_MASK_ENABLE_TONE1
+                   | (83u << BK4819_REG_70_SHIFT_TONE1_TUNING_GAIN);
+    if (high != 0) {
+        BK4819_writeReg(&c62_bk4819, BK4819_REG_72, bk4819_toneWord(high));
+        tones |= BK4819_REG_70_MASK_ENABLE_TONE2
+               | (83u << BK4819_REG_70_SHIFT_TONE2_TUNING_GAIN);
+    }
+    BK4819_writeReg(&c62_bk4819, BK4819_REG_70, tones);
 }
 #endif
 

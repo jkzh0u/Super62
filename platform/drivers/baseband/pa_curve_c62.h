@@ -24,6 +24,13 @@
  * The points of the tables come from these with the output voltage (the
  * square root of the power) as a straight line between two readings; powers
  * between two points of a table are rare. Battery voltage is not used.
+ *
+ * Again later that day, the radio in its charger: VHF
+ *
+ *   6 %  2.18 W    12 %  3.36 W    20 %  4.47 W
+ *   9 %  2.71 W    14 %  3.75 W    26 %  5.06 W
+ *
+ * and UHF as wanted (1.0, 2.8 and 5.3 to 5.6 W at 435 and 440 MHz).
  */
 struct paPoint {
     uint16_t mW;
@@ -33,9 +40,9 @@ struct paPoint {
 #define PA_CURVE_POINTS 3
 
 static const struct paPoint PA_CURVE_VHF[PA_CURVE_POINTS] = {
-    { 1000, 160 }, /* A guess: nothing measured below 26 % */
-    { 2500, 200 }, /* A guess */
-    { 5000, 260 },
+    { 1000, 20 }, /* A guess: 6 % makes 2.2 W, nothing measured below */
+    { 2500, 78 },
+    { 5000, 255 },
 };
 
 static const struct paPoint PA_CURVE_UHF[PA_CURVE_POINTS] = {

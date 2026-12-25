@@ -811,6 +811,7 @@ static bool statusPacket(long long now)
             if (!tetra.call)
                 break;
             field("g", "%d", tetra.callGroup);
+            field("gk", "%d", tetra.callKindKnown);
             field("enc", "%d", tetra.callEncrypted);
             field("alarm", "%d", tetra.callAlarm);
             field("voice", "%d", tetra.voice);
@@ -995,6 +996,15 @@ static bool statusPacket(long long now)
             field("sl", "%u", rssiToSlevel(rtx_getRssi()));
             field("dec", "%u", dv.locked ? 255u : 0u);
             field("call", "%d", on);
+#ifdef CONFIG_DV_TX
+            if (mode == OPMODE_DSTAR && rtx.opStatus == TX) {
+                /* Transmitting: the repeater and who it is for */
+                char rpt[9], ur[9];
+                state_dstarRoute(rpt, ur);
+                name("trpt", rpt);
+                name("tur", ur);
+            }
+#endif
             if (c == NULL)
                 break;
             field("shw", "1");

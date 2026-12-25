@@ -232,7 +232,7 @@ void radio_bcastSignal(uint8_t *rssi, uint8_t *snr, bool *railed);
  * microphone muted meanwhile.
  *
  * @param low: row tone, Hz, or 0 to stop.
- * @param high: column tone, Hz.
+ * @param high: column tone, Hz, or 0 for the low tone alone (1750 Hz).
  */
 void radio_setTxDtmf(uint16_t low, uint16_t high);
 #endif

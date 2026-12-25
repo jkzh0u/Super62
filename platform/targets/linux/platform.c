@@ -108,8 +108,9 @@ void platform_ledOff(led_t led)
     (void)led;
 }
 
-void platform_beepStart(uint16_t freq)
+void platform_beepStart(uint16_t freq, bool loud)
 {
+    (void)loud;
     toneGen_sdl_start(freq);
 }
 

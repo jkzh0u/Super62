@@ -437,6 +437,8 @@ zephyr_ld_options(-Wl,--wrap=printf)
 
 target_sources(app PRIVATE ${OPENRTX_ROOT}/openrtx/src/core/chedits.c)
 target_compile_definitions(app PRIVATE CONFIG_CHEDITS)
+# Channels the scan passes over (core/scan_skip.h)
+target_sources(app PRIVATE ${OPENRTX_ROOT}/openrtx/src/core/scan_skip.c)
 
 # FM fast copy (CONFIG_FAST_COPY in hwconfig.h)
 target_sources(app PRIVATE ${OPENRTX_ROOT}/openrtx/src/core/fast_copy.c)

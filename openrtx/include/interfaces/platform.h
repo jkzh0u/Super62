@@ -123,10 +123,13 @@ void platform_ledOn(led_t led);
 void platform_ledOff(led_t led);
 
 /**
- * This function emits a tone of the specified frequency from the speaker.
+ * This function emits a tone of the specified frequency from the speaker. With
+ * one sounding already, the new one takes its place.
  * @param freq: desired frequency
+ * @param loud: a warning, to be heard at a distance; else a soft key beep. A
+ * platform with one level ignores it.
  */
-void platform_beepStart(uint16_t freq);
+void platform_beepStart(uint16_t freq, bool loud);
 
 /**
  * This function stops emitting a tone.

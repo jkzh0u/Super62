@@ -35,6 +35,16 @@ extern "C" {
 #define BK4819_REG30_PLL_VCO_ENABLE BITV(0x0F, 4)
 #define BK4819_REG30_PA_GAIN_ENABLE BIT(3)
 #define BK4819_REG30_MIC_ADC_ENABLE BIT(2)
+
+/**
+ * REG_71 / REG_72 word of a tone; 26 MHz XTAL: Hz * 10.32444, the scale of
+ * the CTCSS words (twice this) and of the scrambler's.
+ */
+static inline uint16_t bk4819_toneWord(uint16_t hz)
+{
+    return (uint16_t)(((uint64_t)hz * 1032444u + 50000u) / 100000u);
+}
+
 #define BK4819_REG30_TX_DSP_ENABLE BIT(1)
 #define BK4819_REG30_RX_DSP_ENABLE BIT(0)
 

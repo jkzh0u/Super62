@@ -83,6 +83,8 @@ extern "C" {
 #define CONFIG_CHLIST_EDIT_SECTION ".psram_section"
 /* DTMF from the keypad while transmitting in FM */
 #define CONFIG_DTMF
+/* Beeps on an audio stream of their own (platform_beepStart()) */
+#define CONFIG_BEEP_STREAM
 /* FM voice scrambler (BK4819 frequency inversion) and voice squelch (VSC):
  * Settings > Radio > Transmit / Sound, both off until chosen */
 #define CONFIG_FM_SCRAMBLER

@@ -16,6 +16,9 @@
 #include <zephyr/drivers/pinctrl.h>
 #include <zephyr/kernel.h>
 #include <zephyr/storage/flash_map.h>
+#include <math.h>
+#include "core/audio_path.h"
+#include "core/audio_stream.h"
 #include "core/chlist.h"
 #ifdef CONFIG_CHLIST_EDIT
 #include "drivers/NVM/chlist_store_c62.h"
@@ -274,8 +277,19 @@ uint16_t platform_getVbat()
     return (uint16_t)battery_voltage_mv;
 }
 
+/* Until when a warning's sound may still be in the microphone's level, a
+ * k_uptime_get_32(); its level falls in 0.2 s (csk6_codec.c) */
+#define BEEP_VOX_GUARD_MS 300
+static volatile bool beepLoudOn;
+static volatile uint32_t beepLoudEnd;
+
 uint8_t platform_getMicLevel()
 {
+    /* A loud beep must not key VOX */
+    if (beepLoudOn
+        || (beepLoudEnd != 0
+            && k_uptime_get_32() - beepLoudEnd < BEEP_VOX_GUARD_MS))
+        return 0;
     /* Peak of the microphone, while it is captured: transmitting, or
      * monitored for VOX */
     return csk6codec_getMicLevel();
@@ -352,18 +366,75 @@ void platform_ledOff(led_t led)
     }
 }
 
-void platform_beepStart(uint16_t freq)
+/* 20 ms at 8 kHz: any multiple of 50 Hz fits in whole cycles */
+#define BEEP_RATE 8000
+#define BEEP_SAMPLES 160
+#define BEEP_LEVEL 2500.0f
+/* A warning, about the level of the startup sound: +15 dB, and below full
+ * scale with the samples doubled by speaker boost 3 (csk6_codec.c) */
+#define BEEP_LEVEL_LOUD 14000.0f
+static pathId beepPath = -1;
+static streamId beepStream = -1;
+
+void platform_beepStart(uint16_t freq, bool loud)
 {
     /*
-     * No BK4819 beeps: they come out of its AF output, which the speaker
-     * mux doesn't select, and BK4819_BeepStart() stops RX until the next
-     * retune.
+     * Not from the BK4819: its beeps come out of its AF output, which the
+     * speaker mux doesn't select, and BK4819_BeepStart() stops RX until the
+     * next retune. A tone of whole cycles goes round in a buffer instead,
+     * below a call in priority: with one on the speaker there is no beep,
+     * and one starting ends it.
      */
-    (void)freq;
+    static stream_sample_t tone[BEEP_SAMPLES]
+        __attribute__((section(".psram_section")));
+
+    /* One tone after another goes in the same buffer: closing the path in
+     * between would switch the amplifier off and on */
+    bool playing = freq != 0 && beepPath >= 0
+                && audioPath_getStatus(beepPath) == PATH_OPEN;
+    if (!playing) {
+        platform_beepStop();
+        if (freq == 0)
+            return;
+        beepPath = audioPath_request(SOURCE_MCU, SINK_SPK, PRIO_BEEP);
+        if (audioPath_getStatus(beepPath) != PATH_OPEN) {
+            beepPath = -1;
+            return;
+        }
+    }
+    float level = loud ? BEEP_LEVEL_LOUD : BEEP_LEVEL;
+    unsigned cycles = (freq * BEEP_SAMPLES + BEEP_RATE / 2) / BEEP_RATE;
+    for (unsigned i = 0; i < BEEP_SAMPLES; i++)
+        tone[i] = (stream_sample_t)(level
+                * sinf(6.2831853f * (float)((cycles * i) % BEEP_SAMPLES)
+                       / BEEP_SAMPLES));
+    beepLoudOn = loud;
+    if (playing)
+        return;
+    beepStream = audioStream_start(beepPath, tone, BEEP_SAMPLES, BEEP_RATE,
+                                   STREAM_OUTPUT | BUF_CIRC_DOUBLE);
+    if (beepStream < 0) {
+        audioPath_release(beepPath);
+        beepPath = -1;
+        beepLoudOn = false;
+    }
 }
 
 void platform_beepStop()
 {
+    if (beepPath < 0)
+        return;
+    /* With the path taken by a call its stream is over, and the number may
+     * be the call's by now */
+    if (beepStream >= 0 && audioPath_getStatus(beepPath) == PATH_OPEN)
+        audioStream_terminate(beepStream);
+    audioPath_release(beepPath);
+    beepStream = -1;
+    beepPath = -1;
+    if (beepLoudOn) {
+        beepLoudEnd = k_uptime_get_32();
+        beepLoudOn = false;
+    }
 }
 
 const hwInfo_t *platform_getHwInfo()

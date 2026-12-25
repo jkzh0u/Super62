@@ -715,6 +715,15 @@ size_t pclink_settingsText(char *buf, size_t cap)
     int wb = snprintf(buf + n, cap - n, "\tbmsg=%s", s.bootMsg);
     if (wb > 0 && (size_t)wb < cap - n)
         n += wb;
+    wb = snprintf(buf + n, cap - n, "\tmicg=%d", s.micGain);
+    if (wb > 0 && (size_t)wb < cap - n)
+        n += wb;
+#ifdef CONFIG_DV_TX
+    wb = snprintf(buf + n, cap - n, "\tdsrpt=%.8s\tdsur=%.8s", s.dstarRpt,
+                  s.dstarUr);
+    if (wb > 0 && (size_t)wb < cap - n)
+        n += wb;
+#endif
     return n;
 }
 
@@ -743,6 +752,33 @@ bool pclink_settingsSet(const char *key, const char *value)
         ui_settingsChanged();
         return true;
     }
+    if (!strcmp(key, "micg")) {
+        char *end;
+        long v = strtol(value, &end, 10);
+        if (end == value || *end != '\0' || v < -MIC_GAIN_MAX
+            || v > MIC_GAIN_MAX)
+            return false;
+        pthread_mutex_lock(&state_mutex);
+        state.settings.micGain = (int8_t)v;
+        pthread_mutex_unlock(&state_mutex);
+        ui_settingsChanged();
+        return true;
+    }
+#ifdef CONFIG_DV_TX
+    bool rpt = !strcmp(key, "dsrpt");
+    if (rpt || !strcmp(key, "dsur")) {
+        size_t max = sizeof(state.settings.dstarRpt);
+        if (!textOk(value, max))
+            return false;
+        pthread_mutex_lock(&state_mutex);
+        char *to = rpt ? state.settings.dstarRpt : state.settings.dstarUr;
+        memset(to, 0, max);
+        memcpy(to, value, strlen(value));
+        pthread_mutex_unlock(&state_mutex);
+        ui_settingsChanged();
+        return true;
+    }
+#endif
 #ifdef CONFIG_M17
     bool call = !strcmp(key, "call");
     if (call || !strcmp(key, "meta")) {
