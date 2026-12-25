@@ -449,6 +449,11 @@ enum memFormRows
 uint8_t _ui_memFormRows(const channel_t *ch, uint8_t *out);
 #endif
 
+/* The number after "Super", on the start screen and in About */
+#ifndef CONFIG_SPLASH_NUMBER
+#define CONFIG_SPLASH_NUMBER "62"
+#endif
+
 #ifdef CONFIG_CHLIST_EDIT
 #include "core/chlist_edit.h"
 

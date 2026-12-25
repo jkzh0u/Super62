@@ -39,12 +39,12 @@ extern bool _ui_fastCopyTrying(uint8_t *n, uint8_t *of);
 #ifdef CONFIG_SPECTRUM
 #include "core/spectrum.h"
 #endif
-#ifdef CONFIG_DMR_RX
-#include "protocols/DMR/DmrStatus.h"
 #ifdef CONFIG_CHLIST
 #include "core/chlist.h"
 #include "core/keyring.h"
 #endif
+#ifdef CONFIG_DMR_RX
+#include "protocols/DMR/DmrStatus.h"
 #ifdef CONFIG_DMR_TX
 #include "protocols/DMR/DmrTx.h"
 #endif
@@ -2006,7 +2006,6 @@ void _ui_drawBcast(ui_state_t *ui_state)
 }
 #endif
 
-#ifdef CONFIG_REPLAY
 /**
  * Instant replay playing: an amber banner over the top bar, with which
  * transmission (1 the last) of how many, and how far into it.
@@ -2021,10 +2020,15 @@ static const color_t noteBanner = { 235, 235, 235, 255 };
 
 void _ui_drawReplay(void)
 {
+#ifdef CONFIG_REPLAY
     struct replayStatus r;
 
     replay_get(&r);
-    if (!r.playing && keyNoteText != NULL && getTick() < keyNoteUntil) {
+    const bool playing = r.playing;
+#else
+    const bool playing = false;
+#endif
+    if (!playing && keyNoteText != NULL && getTick() < keyNoteUntil) {
         uint16_t h = layout.top_h;
         point_t origin = { 0, 0 };
         gfx_drawRect(origin, CONFIG_SCREEN_WIDTH, h, noteBanner, true);
@@ -2033,6 +2037,7 @@ void _ui_drawReplay(void)
                   keyNoteText);
         return;
     }
+#ifdef CONFIG_REPLAY
     if (!r.playing && getTick() < replayNothingUntil) {
         uint16_t h = layout.top_h;
         point_t origin = { 0, 0 };
@@ -2051,12 +2056,10 @@ void _ui_drawReplay(void)
     point_t pos = { 0, (uint16_t)(layout.top_pos.y) };
     gfx_print(pos, layout.top_font, TEXT_ALIGN_CENTER, color_black,
               "Replay %u/%u  %us/%us", r.index, r.count, r.played, r.length);
-}
 #endif
+}
 
 #endif /* CONFIG_UI_FM_SCREEN */
-
-#ifdef CONFIG_DMR_RX
 
 /** Length of a time as m:ss, or "now" */
 static void _ui_mdDuration(char *buf, size_t len, long long ms)
@@ -2064,6 +2067,8 @@ static void _ui_mdDuration(char *buf, size_t len, long long ms)
     long long s = ms / 1000;
     snprintf(buf, len, "%lld:%02lld", s / 60, s % 60);
 }
+
+#ifdef CONFIG_DMR_RX
 
 /** How long ago, short: 12s, 4m, 2h */
 static void _ui_mdAge(char *buf, size_t len, long long ms)
@@ -2178,6 +2183,8 @@ static const char *_ui_mdCardLabel(bool emergency, bool ids, bool group)
     return group ? "GROUP CALL" : "PRIVATE CALL";
 }
 #endif
+
+#endif /* CONFIG_DMR_RX */
 
 /**
  * The header under the status bar on a mode's main screen: the mode and
@@ -2294,6 +2301,7 @@ static void _ui_mdHeaderStd(bool memory, const char *filter, point_t *l1,
         small->y += 6;
 }
 
+#ifdef CONFIG_DMR_RX
 /** The DMR receive filters: "RX TS1", "RX TS1 CC3", "CC3"; empty with none */
 static void _ui_dmrFilterText(char *text, size_t len)
 {

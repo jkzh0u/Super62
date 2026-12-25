@@ -92,7 +92,7 @@ static void _ui_drawSplashImage(void)
     const uint16_t W = CONFIG_SCREEN_WIDTH;
     const uint16_t H = CONFIG_SCREEN_HEIGHT;
     const uint16_t scale = 2;
-    const uint16_t ground = 84;
+    const uint16_t ground = H - 44;
     const uint16_t bx = 4;
     const uint16_t by = ground - 35 * scale;
 
@@ -140,11 +140,15 @@ static void _ui_drawSplashImage(void)
                                   / sizeof(splashImageColors[0]); i++)
             {
                 if(splashImageColors[i].c != ch) continue;
+                /* The pixels of a colour beside each other, in one go */
+                uint16_t run = 1;
+                while(splashImageRows[y][x + run] == ch) run++;
                 color_t col = {splashImageColors[i].r, splashImageColors[i].g,
                                splashImageColors[i].b, 255};
                 point_t at = {(uint16_t)(bx + x * scale),
                               (uint16_t)(by + y * scale)};
-                gfx_drawRect(at, scale, scale, col, true);
+                gfx_drawRect(at, (uint16_t)(run * scale), scale, col, true);
+                x += run - 1;
                 break;
             }
         }
@@ -154,7 +158,7 @@ static void _ui_drawSplashImage(void)
     const uint16_t width = W - left - 2;
     const uint16_t cx = left + width / 2;
     fontSize_t big = FONT_SIZE_16PT;
-    while(big > FONT_SIZE_5PT && gfx_getTextWidth(big, "Super62") > width)
+    while(big > FONT_SIZE_5PT && gfx_getTextWidth(big, "Super" CONFIG_SPLASH_NUMBER) > width)
         big--;
     fontSize_t small = FONT_SIZE_8PT;
     while(small > FONT_SIZE_5PT
@@ -163,11 +167,12 @@ static void _ui_drawSplashImage(void)
     const uint16_t hb = gfx_getFontHeight(big);
     const uint16_t hs = gfx_getFontHeight(small);
     uint16_t w1 = gfx_getTextWidth(big, "Super");
-    uint16_t w2 = gfx_getTextWidth(big, "62");
+    uint16_t w2 = gfx_getTextWidth(big, CONFIG_SPLASH_NUMBER);
     uint16_t x = (uint16_t)(cx - (w1 + w2) / 2);
-    uint16_t y = 20 + hb;
+    uint16_t y = (H - 128) / 2 + 20 + hb;
     _ui_splashText((point_t){x, y}, big, red, "Super");
-    _ui_splashText((point_t){(uint16_t)(x + w1), y}, big, color_white, "62");
+    _ui_splashText((point_t){(uint16_t)(x + w1), y}, big, color_white,
+                   CONFIG_SPLASH_NUMBER);
     gfx_drawRect((point_t){(uint16_t)(cx - 22), (uint16_t)(y + 6)}, 44, 2,
                  red, true);
     y += 9;

@@ -1,0 +1,54 @@
+/*
+ * SPDX-FileCopyrightText: Copyright 2020-2026 OpenRTX Contributors
+ *
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+/* What the core asks for and this radio has not got */
+
+#include "core/audio_codec.h"
+#include "core/memory_profiling.h"
+
+/* Codec2, for voice prompts and M17: not built, for want of RAM */
+
+void codec_init()
+{
+}
+
+void codec_setMicGain(int8_t steps)
+{
+    (void)steps;
+}
+
+bool codec_startDecode(const pathId path)
+{
+    (void)path;
+    return false;
+}
+
+void codec_stop(const pathId path)
+{
+    (void)path;
+}
+
+int codec_pushFrame(const uint8_t *frame, const bool blocking)
+{
+    (void)frame;
+    (void)blocking;
+    return -1;
+}
+
+/* The heap is what the linker script leaves; next to nothing uses it */
+
+extern char _heap[], _heap_end[];
+void *_sbrk(int incr);
+
+unsigned int getHeapSize()
+{
+    return (unsigned)(_heap_end - _heap);
+}
+
+unsigned int getCurrentFreeHeap()
+{
+    return (unsigned)(_heap_end - (char *)_sbrk(0));
+}

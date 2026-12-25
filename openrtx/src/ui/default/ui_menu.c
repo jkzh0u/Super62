@@ -4248,7 +4248,8 @@ void _ui_drawMicTest(ui_state_t* ui_state)
 void _ui_drawMenuAbout(ui_state_t* ui_state)
 {
     gfx_clearScreen();
-#if defined(CONFIG_UI_STATUS_BAR) && defined(CONFIG_TETRA)
+#if defined(CONFIG_UI_STATUS_BAR) \
+    && (defined(CONFIG_TETRA) || defined(PLATFORM_RT950))
     {
         /* As the splash: the badge, the name, version, website and author;
          * under a rule, the credits, which up and down scroll */
@@ -4262,7 +4263,7 @@ void _ui_drawMenuAbout(ui_state_t* ui_state)
         gfx_print((point_t){ left, y }, FONT_SIZE_12PT, TEXT_ALIGN_LEFT, red,
                   "Super");
         gfx_print((point_t){ (uint16_t)(left + w1), y }, FONT_SIZE_12PT,
-                  TEXT_ALIGN_LEFT, color_white, "62");
+                  TEXT_ALIGN_LEFT, color_white, CONFIG_SPLASH_NUMBER);
 #ifdef GIT_VERSION
         {
             const char *gv = GIT_VERSION;

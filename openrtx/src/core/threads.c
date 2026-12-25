@@ -259,7 +259,14 @@ void create_threads()
     pthread_attr_t rtx_attr;
     pthread_attr_init(&rtx_attr);
 
-    #ifndef __ZEPHYR__
+    #if defined(CONFIG_STATIC_STACKS)
+    static uint8_t rtx_thread_stack[RTX_THREAD_STKSIZE]
+        __attribute__((aligned(8)));
+    pthread_attr_setstack(&rtx_attr, rtx_thread_stack, RTX_THREAD_STKSIZE);
+    // First of the kernel's priorities; the UI keeps the default, the last
+    struct sched_param rtx_param = { .sched_priority = 0 };
+    pthread_attr_setschedparam(&rtx_attr, &rtx_param);
+    #elif !defined(__ZEPHYR__)
     pthread_attr_setstacksize(&rtx_attr, RTX_THREAD_STKSIZE);
     #else
     void *rtx_thread_stack = malloc(RTX_THREAD_STKSIZE * sizeof(uint8_t));
@@ -280,7 +287,11 @@ void create_threads()
     pthread_attr_t ui_attr;
     pthread_attr_init(&ui_attr);
 
-    #ifndef __ZEPHYR__
+    #if defined(CONFIG_STATIC_STACKS)
+    static uint8_t ui_thread_stack[UI_THREAD_STKSIZE]
+        __attribute__((aligned(8)));
+    pthread_attr_setstack(&ui_attr, ui_thread_stack, UI_THREAD_STKSIZE);
+    #elif !defined(__ZEPHYR__)
     pthread_attr_setstacksize(&ui_attr, UI_THREAD_STKSIZE);
     #elif defined(CONFIG_UI_STACK_SECTION)
     // In that section (on the C62, PSRAM), out of the heap that Codec2 and

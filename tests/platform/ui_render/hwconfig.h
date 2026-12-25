@@ -13,7 +13,17 @@
 #define HWCONFIG_H
 
 #define CONFIG_SCREEN_WIDTH 160
+#ifdef UI_RENDER_RT950
+/* Radtel RT-950 Pro: 240 x 320, from platform/targets/rt950/hwconfig.h */
+#define CONFIG_SCREEN_HEIGHT 213
+#define CONFIG_GFX_SCALED
+#define CONFIG_SPLASH_NUMBER "950"
+#ifndef GFX_DL_MAX
+#define GFX_DL_MAX 5120
+#endif
+#else
 #define CONFIG_SCREEN_HEIGHT 128
+#endif
 #define CONFIG_PIX_FMT_RGB565
 #define CONFIG_GFX_DISPLAY_LIST
 #define CONFIG_SCREEN_BRIGHTNESS

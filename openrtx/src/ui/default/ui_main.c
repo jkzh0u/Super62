@@ -23,6 +23,91 @@
  * right part (signal, battery), set by _ui_drawMainTop() */
 static uint16_t topFreeLeft, topFreeRight = CONFIG_SCREEN_WIDTH;
 
+/**
+ * Width of a text in pixels. gfx_getTextWidth() stops counting at the
+ * screen width, so a text a little too wide would seem to fit: measure it
+ * a few letters at a time.
+ */
+static uint16_t _ui_tetraTextWidth(fontSize_t font, const char *text)
+{
+    char part[5];
+    uint16_t width = 0;
+    size_t len = strlen(text);
+
+    for (size_t i = 0; i < len; i += sizeof(part) - 1) {
+        snprintf(part, sizeof(part), "%s", text + i);
+        width += gfx_getTextWidth(font, part);
+    }
+    return width;
+}
+
+/**
+ * Print "prefix name suffix" into out, shortening the name until the text
+ * fits a width in pixels.
+ */
+static void _ui_tetraFit(char *out, size_t len, fontSize_t font,
+                         uint16_t width, const char *prefix, const char *name,
+                         const char *suffix)
+{
+    int n = (int)strlen(name);
+
+    for (;;) {
+        snprintf(out, len, "%s%.*s%s", prefix, n, name, suffix);
+        if (n == 0 || _ui_tetraTextWidth(font, out) <= width)
+            return;
+        n--;
+        while (n > 0 && name[n - 1] == ' ')
+            n--;
+    }
+}
+
+/* Scrolling of a name too long for its room: still at the start, then a
+ * letter at a time, still at the end, and again */
+#define SCROLL_PAUSE_MS 1500
+#define SCROLL_STEP_MS  300
+
+/**
+ * The first letter of a name to show, scrolled by the time, when only
+ * shown letters of it fit (the rest hidden).
+ */
+static int _ui_scrollStart(int hidden)
+{
+    if (hidden <= 0)
+        return 0;
+    long long period = 2 * SCROLL_PAUSE_MS + (long long)hidden * SCROLL_STEP_MS;
+    long long t = getTick() % period - SCROLL_PAUSE_MS;
+    if (t <= 0)
+        return 0;
+    int start = (int)(t / SCROLL_STEP_MS);
+    return start > hidden ? hidden : start;
+}
+
+/**
+ * As _ui_tetraFit, but a name too long scrolls through instead of being
+ * cut: the part of it shown moves on with the time.
+ */
+static void _ui_scrollFit(char *out, size_t len, fontSize_t font,
+                          uint16_t width, const char *prefix,
+                          const char *name, const char *suffix)
+{
+    int total = (int)strlen(name);
+
+    _ui_tetraFit(out, len, font, width, prefix, name, suffix);
+    int shown = (int)strlen(out) - (int)strlen(prefix) - (int)strlen(suffix);
+    if (shown >= total || shown <= 0)
+        return;
+
+    /* As many letters as fit from where it starts now */
+    int start = _ui_scrollStart(total - shown);
+    int n = total - start;
+    for (;;) {
+        snprintf(out, len, "%s%.*s%s", prefix, n, name + start, suffix);
+        if (n <= 1 || _ui_tetraTextWidth(font, out) <= width)
+            return;
+        n--;
+    }
+}
+
 #ifdef CONFIG_TETRA
 #include "protocols/TETRA/TetraIds.h"
 #include "protocols/TETRA/TetraRoam.h"
@@ -95,24 +180,6 @@ static bool tetraAlarmScreen;
 static color_t _ui_tetraColor(color_t c)
 {
     return tetraAlarmScreen ? color_white : c;
-}
-
-/**
- * Width of a text in pixels. gfx_getTextWidth() stops counting at the
- * screen width, so a text a little too wide would seem to fit: measure it
- * a few letters at a time.
- */
-static uint16_t _ui_tetraTextWidth(fontSize_t font, const char *text)
-{
-    char part[5];
-    uint16_t width = 0;
-    size_t len = strlen(text);
-
-    for (size_t i = 0; i < len; i += sizeof(part) - 1) {
-        snprintf(part, sizeof(part), "%s", text + i);
-        width += gfx_getTextWidth(font, part);
-    }
-    return width;
 }
 
 /**
@@ -308,77 +375,10 @@ static void _ui_tetraAge(char *buf, size_t len, long long ms)
         snprintf(buf, len, "%lldh", s / 3600);
 }
 
-/**
- * Print "prefix name suffix" into out, shortening the name until the text
- * fits a width in pixels.
- */
-static void _ui_tetraFit(char *out, size_t len, fontSize_t font,
-                         uint16_t width, const char *prefix, const char *name,
-                         const char *suffix)
-{
-    int n = (int)strlen(name);
-
-    for (;;) {
-        snprintf(out, len, "%s%.*s%s", prefix, n, name, suffix);
-        if (n == 0 || _ui_tetraTextWidth(font, out) <= width)
-            return;
-        n--;
-        while (n > 0 && name[n - 1] == ' ')
-            n--;
-    }
-}
-
 #ifdef CONFIG_UI_STATUS_BAR
 static void _ui_frameNoteHeld(void);
 static void _ui_frameNoteZone(void);
 #endif
-
-/* Scrolling of a name too long for its room: still at the start, then a
- * letter at a time, still at the end, and again */
-#define SCROLL_PAUSE_MS 1500
-#define SCROLL_STEP_MS  300
-
-/**
- * The first letter of a name to show, scrolled by the time, when only
- * shown letters of it fit (the rest hidden).
- */
-static int _ui_scrollStart(int hidden)
-{
-    if (hidden <= 0)
-        return 0;
-    long long period = 2 * SCROLL_PAUSE_MS + (long long)hidden * SCROLL_STEP_MS;
-    long long t = getTick() % period - SCROLL_PAUSE_MS;
-    if (t <= 0)
-        return 0;
-    int start = (int)(t / SCROLL_STEP_MS);
-    return start > hidden ? hidden : start;
-}
-
-/**
- * As _ui_tetraFit, but a name too long scrolls through instead of being
- * cut: the part of it shown moves on with the time.
- */
-static void _ui_scrollFit(char *out, size_t len, fontSize_t font,
-                          uint16_t width, const char *prefix,
-                          const char *name, const char *suffix)
-{
-    int total = (int)strlen(name);
-
-    _ui_tetraFit(out, len, font, width, prefix, name, suffix);
-    int shown = (int)strlen(out) - (int)strlen(prefix) - (int)strlen(suffix);
-    if (shown >= total || shown <= 0)
-        return;
-
-    /* As many letters as fit from where it starts now */
-    int start = _ui_scrollStart(total - shown);
-    int n = total - start;
-    for (;;) {
-        snprintf(out, len, "%s%.*s%s", prefix, n, name + start, suffix);
-        if (n <= 1 || _ui_tetraTextWidth(font, out) <= width)
-            return;
-        n--;
-    }
-}
 
 /**
  * Print "prefix name" in the top bar, in a small font: centred on the
@@ -3809,7 +3809,8 @@ void _ui_drawSplash(void)
     const uint16_t width = CONFIG_SCREEN_WIDTH - left - 2;
     const uint16_t cx = left + width / 2;
     fontSize_t big = FONT_SIZE_16PT;
-    while (big > FONT_SIZE_5PT && gfx_getTextWidth(big, "Super62") > width)
+    while (big > FONT_SIZE_5PT
+           && gfx_getTextWidth(big, "Super" CONFIG_SPLASH_NUMBER) > width)
         big--;
     fontSize_t small = FONT_SIZE_8PT;
     while (small > FONT_SIZE_5PT
@@ -3817,12 +3818,12 @@ void _ui_drawSplash(void)
         small--;
     const uint16_t hs = gfx_getFontHeight(small);
     uint16_t w1 = gfx_getTextWidth(big, "Super");
-    uint16_t w2 = gfx_getTextWidth(big, "62");
+    uint16_t w2 = gfx_getTextWidth(big, CONFIG_SPLASH_NUMBER);
     uint16_t x = (uint16_t)(cx - (w1 + w2) / 2);
     uint16_t y = by + 30; /* Baseline */
     gfx_print((point_t){ x, y }, big, TEXT_ALIGN_LEFT, red, "Super");
     gfx_print((point_t){ (uint16_t)(x + w1), y }, big, TEXT_ALIGN_LEFT,
-              color_white, "62");
+              color_white, CONFIG_SPLASH_NUMBER);
     gfx_drawRect((point_t){ (uint16_t)(cx - 24), (uint16_t)(y + 6) }, 48, 1,
                  red, true);
     y += 9 + hs + 4;

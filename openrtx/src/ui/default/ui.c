@@ -547,8 +547,8 @@ const char *info_items[] =
     "Band",
     "VHF",
     "UHF",
-#ifndef PLATFORM_C62
-    "Hw Version", /* The C62 has no revision to read */
+#if !defined(PLATFORM_C62) && !defined(PLATFORM_RT950)
+    "Hw Version", /* These have no revision to read */
 #endif
 #ifdef PLATFORM_TTWRPLUS
     "Radio",
@@ -558,8 +558,8 @@ const char *info_items[] =
 
 const char *authors[] =
 {
-#ifdef CONFIG_TETRA
-    "Super62 by:",
+#if defined(CONFIG_TETRA) || defined(PLATFORM_RT950)
+    "Super" CONFIG_SPLASH_NUMBER " by:",
     "Jackson Zhou",
     "jkzhou.ca",
     "C62 & TETRA:",
@@ -4113,8 +4113,10 @@ static void _ui_fastCopyApply(bool *sync_rtx)
         state.channel.rx_only = 0; // The memory channel's
         state.vfo_channel = state.channel;
         state.ui_screen = MAIN_VFO;
+#ifdef CONFIG_DMR_RX
         // The VFO's codes back now: later they would replace the ones read
         _ui_vfoCodesRestore();
+#endif
 #ifdef CONFIG_NXDN_RX
         // NXDN: read at the rate in use, which the VFO takes
         if(state.channel.mode == OPMODE_NXDN)
@@ -13017,8 +13019,8 @@ bool ui_updateGUI()
             break;
     }
 
-#ifdef CONFIG_REPLAY
-    // Instant replay playing: a banner over the top of the main screens
+    // Instant replay playing, or a key's result: a banner over the top of the
+    // main screens
     bool replayHere = (state.ui_screen == MAIN_VFO)
                    || (state.ui_screen == MAIN_MEM);
     #ifdef CONFIG_BCAST_FM
@@ -13026,7 +13028,6 @@ bool ui_updateGUI()
     #endif
     if(replayHere)
         _ui_drawReplay();
-#endif
 
     // If MACRO menu is active draw it
     if(macro_menu)

@@ -37,6 +37,10 @@ static inline bool txBand_rated(uint32_t hz)
  * ~574 MHz nothing was heard (2026-12-06) */
 #define RX_WIDE_MIN_HZ 18000000u
 #define RX_WIDE_MAX_HZ 600000000u
+#elif defined(PLATFORM_RT950)
+/* The same: its BK4829s have a path each for HF, VHF and UHF */
+#define RX_WIDE_MIN_HZ 18000000u
+#define RX_WIDE_MAX_HZ 600000000u
 #endif
 
 #endif /* TX_BAND_H */
