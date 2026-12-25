@@ -281,6 +281,9 @@ const char *settings_items[] =
     "dPMR",
 #endif
     "Accessibility",
+#ifdef CONFIG_EXTRA_RAM
+    "Extra memory",
+#endif
     "Default Settings"
 };
 
@@ -686,6 +689,9 @@ static const uint8_t settingsOtherItems[] = {
 #ifdef CONFIG_GPS
                                               S_GPS,
 #endif
+#ifdef CONFIG_EXTRA_RAM
+                                              S_EXTRA_RAM,
+#endif
                                               S_RESET2DEFAULTS };
 
 uint8_t _ui_settingsItemAt(uint8_t row, uint8_t mode)
@@ -892,6 +898,10 @@ bool _ui_modeOn(uint8_t mode)
 {
     if(mode == OPMODE_FM)
         return true;
+#ifdef CONFIG_EXTRA_RAM
+    if(rtx_needsExtraRam(mode) && !platform_extraRam())
+        return false;
+#endif
     return !settings_modeOff(&state.settings, mode);
 }
 
@@ -3528,6 +3538,10 @@ static void _ui_changeRadioSetting(uint8_t item, int step)
         {
             // A mode on or off; leaving the one in use: _ui_leaveModeOff()
             uint8_t mode = _ui_radioItemMode(item);
+#ifdef CONFIG_EXTRA_RAM
+            if(rtx_needsExtraRam(mode) && !platform_extraRam())
+                break; // Its value says why
+#endif
             if(mode != OPMODE_NONE)
                 settings_setModeOff(&state.settings, mode,
                                     !settings_modeOff(&state.settings, mode));
@@ -5255,6 +5269,7 @@ static void _ui_spectrumOpen(void)
     ui_state.last_main_state = state.ui_screen;
     ui_state.spec_center = state.channel.rx_frequency;
     ui_state.spec_zoom = SPECTRUM_ZOOM_START;
+    _ui_specWfClear();
     ui_state.spec_digits[0] = '\0';
 #ifdef CONFIG_UI_TALL
     ui_state.spec_marker = SPECTRUM_BINS / 2;
@@ -5952,7 +5967,7 @@ static void _ui_tgHoldKey(void)
 #endif
 #ifdef CONFIG_NXDN_RX
         case OPMODE_NXDN: {
-            static struct nxdnStatus st;
+            static struct nxdnStatus st UI_SCRATCH(nxdn);
             held = nxdnStatus_hold();
             nxdn_getStatus(&st);
             have = st.heardKnown && st.heard.group;
@@ -5962,7 +5977,7 @@ static void _ui_tgHoldKey(void)
 #endif
 #ifdef CONFIG_P25_RX
         case OPMODE_P25: {
-            static struct p25Status st;
+            static struct p25Status st UI_SCRATCH(p25);
             held = p25Status_hold();
             p25_getStatus(&st);
             have = st.heardKnown && st.heard.group && st.heard.dstKnown;
@@ -9053,6 +9068,49 @@ static void _ui_leaveModeOff(bool *sync_rtx)
         state.ui_screen = screen;
 }
 
+#ifdef CONFIG_EXTRA_RAM
+/**
+ * Settings > Extra memory: green, then a number typed to the end. Only that
+ * changes the setting; the radio restarts at once.
+ */
+static void _ui_extraRamKey(kbd_msg_t msg)
+{
+    char *digits = ui_state.extra_digits;
+    size_t n = strlen(digits);
+
+    if(msg.repeat)
+        return;
+    if(!ui_state.edit_mode)
+    {
+        if(msg.keys & KEY_ESC)
+            _ui_menuBack(MENU_SETTINGS);
+        else if((msg.keys & KEY_ENTER)
+                && (platform_extraRamBlock() == EXTRA_RAM_FREE))
+        {
+            digits[0] = '\0';
+            ui_state.extra_failed = false;
+            ui_state.edit_mode = true;
+        }
+        return;
+    }
+    if(msg.keys & KEY_ESC)
+        ui_state.edit_mode = false;
+    else if(input_isNumberPressed(msg) && (n < sizeof(ui_state.extra_digits) - 1))
+    {
+        digits[n] = (char)('0' + input_getPressedNumber(msg));
+        digits[n + 1] = '\0';
+        if(n + 2 < sizeof(ui_state.extra_digits))
+            return;
+        ui_state.edit_mode = false;
+        if(strcmp(digits, EXTRA_RAM_CODE) != 0)
+            return;
+        nvm_writeSettings(&state.settings);
+        platform_setExtraRam(!platform_extraRam());
+        ui_state.extra_failed = true; // Still here: nothing was changed
+    }
+}
+#endif
+
 /* Settings changed from outside the UI (ui_settingsChanged()) */
 static volatile bool settingsChanged = false;
 
@@ -12057,6 +12115,13 @@ void ui_updateFSM(bool *sync_rtx)
                         case S_ACCESSIBILITY:
                             state.ui_screen = SETTINGS_ACCESSIBILITY;
                             break;
+#ifdef CONFIG_EXTRA_RAM
+                        case S_EXTRA_RAM:
+                            state.ui_screen = SETTINGS_EXTRA_RAM;
+                            ui_state.edit_mode = false;
+                            ui_state.extra_failed = false;
+                            break;
+#endif
                         case S_RESET2DEFAULTS:
                             state.ui_screen = SETTINGS_RESET2DEFAULTS;
                             break;
@@ -13004,6 +13069,11 @@ void ui_updateFSM(bool *sync_rtx)
                     _ui_menuBack(MENU_SETTINGS);
                 break;
 #endif
+#ifdef CONFIG_EXTRA_RAM
+            case SETTINGS_EXTRA_RAM:
+                _ui_extraRamKey(msg);
+                break;
+#endif
             case SETTINGS_RESET2DEFAULTS:
                 if(! ui_state.edit_mode){
                     //require a confirmation ENTER, then another
@@ -13430,6 +13500,11 @@ bool ui_updateGUI()
         case SETTINGS_ACCESSIBILITY:
             _ui_drawSettingsAccessibility(&ui_state);
             break;
+#ifdef CONFIG_EXTRA_RAM
+        case SETTINGS_EXTRA_RAM:
+            _ui_drawExtraRam(&ui_state);
+            break;
+#endif
         // Screen to support resetting Settings and VFO to defaults
         case SETTINGS_RESET2DEFAULTS:
             _ui_drawSettingsReset2Defaults(&ui_state);

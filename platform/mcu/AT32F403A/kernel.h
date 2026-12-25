@@ -14,6 +14,7 @@
 #define KERNEL_PRIO_SPEECH 0 /* A little each 8 ms, or the speaker stutters */
 #define KERNEL_PRIO_RTX 1
 #define KERNEL_PRIO_MAIN 2
+#define KERNEL_PRIO_DECODER 2 /* DMR's speech: half the time, in turns */
 #define KERNEL_PRIO_UI 3
 
 /** Start the 1 ms tick: delays work from here on */

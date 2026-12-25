@@ -5,6 +5,7 @@
  */
 
 #include "core/state.h"
+#include "interfaces/platform.h"
 #include "interfaces/radio.h"
 #include "hwconfig.h"
 #include <string.h>
@@ -224,7 +225,14 @@ void rtx_task()
             currMode->disable();
             rtxStatus.opStatus = OFF;
 
-            switch(rtxStatus.opMode)
+            uint8_t mode = rtxStatus.opMode;
+            #ifdef CONFIG_EXTRA_RAM
+            // Its memory isn't there: never touch it
+            if(rtx_needsExtraRam(mode) && !platform_extraRam())
+                mode = OPMODE_NONE;
+            #endif
+
+            switch(mode)
             {
                 case OPMODE_NONE: currMode = &noMode;  break;
                 case OPMODE_FM:   currMode = &fmMode;  break;

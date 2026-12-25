@@ -33,7 +33,7 @@ SRC := $(addprefix openrtx/src/core/, \
     keyboard/keyboard_rt950.c) \
   $(addprefix platform/mcu/AT32F403A/, kernel.c startup.c) \
   $(addprefix platform/targets/rt950/, \
-    main.c platform.c audio_rt950.c gps_rt950.c rt950_flash.c \
+    main.c platform.c audio_rt950.c extra_ram_rt950.c gps_rt950.c rt950_flash.c \
     selftest_rt950.c stubs.c)
 
 SRC += openrtx/src/rtx/OpMode_DMR.cpp \
@@ -42,13 +42,44 @@ SRC += openrtx/src/rtx/OpMode_DMR.cpp \
     DmrStatus.c DmrVoice.c) \
   $(addprefix openrtx/src/core/, aes.c keyring.c)
 
+# The modes that need the extra memory (extra_ram_rt950.c), and speech.
+# NXDN and P25 look for sites with TETRA's TetraRoam.c.
+SRC += $(addprefix openrtx/src/rtx/, \
+    OpMode_NXDN.cpp OpMode_P25.cpp OpMode_DV.cpp OpMode_DPMR.cpp) \
+  $(addprefix openrtx/src/protocols/, \
+    NXDN/NxdnCoding.c NXDN/NxdnCrypt.c NXDN/NxdnDemod.c NXDN/NxdnLink.c \
+    NXDN/NxdnStatus.c NXDN/NxdnTrunk.c \
+    P25/P25Coding.c P25/P25Demod.c P25/P25Link.c P25/P25P2.c P25/P25Status.c \
+    P25/P25Trunk.c conv.c DSTAR/DstarRx.c YSF/YsfDemod.c YSF/YsfLink.c \
+    DV/DvStatus.c DPMR/DpmrCoding.c DPMR/DpmrLink.c DPMR/DpmrStatus.c \
+    DPMR/DpmrVoice.c TETRA/TetraRoam.c)
+
+# mbelib-neo's decoders, as the C62's CMakeLists.txt builds them: PFFFT and
+# the allocator in the precision they are written in, the rest in single
+MBE := lib/mbelib-neo
+MBE_FLOAT := $(addprefix $(MBE)/src/, core/mbelib.c core/mbe_voiced.c \
+    core/mbe_pcm_convert.c core/mbe_adaptive.c core/mbe_subframe.c \
+    core/mbe_unvoiced_fft.c core/mbe_cpu.c ambe/ambe3600x2450.c \
+    ambe/ambe3600x2400.c ambe/ambe_common.c ecc/ecc.c ecc/ecc_const.c \
+    ecc/ecc_soft.c ecc/ecc_soft_search.c imbe/imbe7200x4400.c)
+MBE_DOUBLE := $(addprefix $(MBE)/, pffft/src/pffft.c \
+    pffft/src/pffft_common.c openrtx_alloc.c)
+SRC += $(MBE_FLOAT) $(MBE_DOUBLE)
+MBE_FLAGS := -O2 -w -include $(ROOT)/$(MBE)/openrtx_alloc.h \
+    -ffp-contract=fast -fno-math-errno -DMBE_OPENRTX -DMBE_STATIC \
+    -DMBE_OPENRTX_SECTION='".bss.extra"' -DMBE_OPENRTX_POOL=10240 \
+    -DMBE_OPENRTX_IMBE_SECTION='".bss.extra"' \
+    -DPFFFT_STATIC_DEFINE -DPFFFT_SIMD_DISABLE=1 \
+    $(addprefix -I$(ROOT)/$(MBE)/, include src/internal pffft/include \
+    pffft/include/pffft pffft/src)
+
 ifeq ($(TETRA),1)
 TETRA_DIR := $(OUT)/tetra
 SRC += openrtx/src/rtx/OpMode_TETRA.cpp \
   $(addprefix openrtx/src/protocols/TETRA/, \
     TetraActivity.c TetraCalls.c TetraConfig.c TetraDemod.c TetraFilter.c \
     TetraFocus.c TetraFollow.c TetraHunt.c TetraIds.c TetraRestore.c \
-    TetraRoam.c TetraSpeech.c TetraStatus.c)
+    TetraSpeech.c TetraStatus.c)
 # Without the files for direct mode, the uplink and decryption
 TETRA_LIB := $(addprefix libtetra/src/, \
     common.c tmo_rx.c l1/burst.c l1/l1.c l2/coding.c l2/conv.c l2/lmac.c \
@@ -63,9 +94,9 @@ endif
 
 CPU := -mcpu=cortex-m4 -mthumb -mfpu=fpv4-sp-d16 -mfloat-abi=hard
 # No speech to decrypt: 4 keys, not 32. newlib's own thread types give way to those of our pthread.h
-DEFS := -D_SYS__PTHREADTYPES_H_ -DPLATFORM_RT950 -DFONT_UBUNTU_REGULAR -DCONFIG_CHLIST -DKEYRING_MAX_ENTRIES=4 -DGIT_VERSION='"$(VERSION)"' $(TETRA_DEFS)
+DEFS := -D_SYS__PTHREADTYPES_H_ -DPLATFORM_RT950 -DFONT_UBUNTU_REGULAR -DCONFIG_CHLIST -DKEYRING_MAX_ENTRIES=4 -DMBE_STATIC -DGIT_VERSION='"$(VERSION)"' $(TETRA_DEFS)
 INCS := $(addprefix -I$(ROOT)/, platform/targets/rt950 platform/mcu/AT32F403A \
-    openrtx/include platform lib/QRCode/include lib/minmea/include) $(TETRA_INCS)
+    openrtx/include platform lib/mbelib-neo/include lib/QRCode/include lib/minmea/include) $(TETRA_INCS)
 FLAGS := $(CPU) -Os -g -ffunction-sections -fdata-sections -fno-common \
     -Wall -Wno-format-truncation $(DEFS) $(INCS) -MMD -MP
 CFLAGS := $(FLAGS) -std=gnu17
@@ -79,6 +110,11 @@ OBJ := $(addprefix $(OUT)/, $(addsuffix .o, $(SRC))) \
     $(addprefix $(TETRA_DIR)/, $(addsuffix .o, $(TETRA_LIB)))
 
 all: $(OUT)/super950.BTF
+
+$(addprefix $(OUT)/, $(addsuffix .o, $(MBE_FLOAT) $(MBE_DOUBLE))): \
+    CFLAGS := $(CFLAGS) $(MBE_FLAGS)
+$(addprefix $(OUT)/, $(addsuffix .o, $(MBE_FLOAT))): \
+    CFLAGS += -include $(ROOT)/$(MBE)/openrtx_float.h -fsingle-precision-constant
 
 ifeq ($(TETRA),1)
 $(TETRA_DIR)/fetched: $(ROOT)/scripts/rt950/fetch_tetra.sh

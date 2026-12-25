@@ -112,8 +112,9 @@ struct fit {
     float residual; /* RMS misfit / |level| */
 };
 
-/** Least squares fit of the FSW ending at sample end: y = dc + level * u */
-static struct fit fitFsw(const struct ysfDemod *d, uint32_t end)
+/** Least squares fit of the FSW ending at sample end: y = dc + level * u.
+ *  With a correlation below minScore the rest of the fit is left out. */
+static struct fit fitFsw(const struct ysfDemod *d, uint32_t end, float minScore)
 {
     struct fit r = { 0, 0, 0, 1 };
     float y[FSW], sy = 0;
@@ -132,6 +133,8 @@ static struct fit fitFsw(const struct ysfDemod *d, uint32_t end)
         return r;
 
     r.score = suy / sqrtf(syy * fswVar);
+    if (fabsf(r.score) < minScore)
+        return r;
     r.level = suy / fswVar;
     r.dc = my - r.level * fswMean;
     float e = 0;
@@ -230,7 +233,7 @@ static void search(struct ysfDemod *d, uint32_t cur)
     if (cur < (uint32_t)(FSW * SPS + TAPS))
         return;
 
-    struct fit f = fitFsw(d, cur);
+    struct fit f = fitFsw(d, cur, SEARCH_SCORE);
     /* Once a frame decoded, the polarity is the receiver's: noise matching
      * the FSW the other way round is not looked at */
     bool rightSign = !d->polarityKnown || ((f.score < 0) == d->inverted);
@@ -271,7 +274,7 @@ static void track(struct ysfDemod *d, uint32_t cur)
     if (d->decided || after(d->syncAt - WINDOW, cur))
         return;
 
-    struct fit f = fitFsw(d, cur);
+    struct fit f = fitFsw(d, cur, TRACK_SCORE);
     bool rightSign = (f.score < 0) == d->inverted;
     if (rightSign && fabsf(f.score) >= TRACK_SCORE
         && f.residual <= TRACK_RESIDUAL && fabsf(f.score) > d->peakScore) {
@@ -315,9 +318,11 @@ void ysfDemod_process(struct ysfDemod *d, const int16_t *samples, unsigned n)
         d->in[d->inPos + TAPS] = x0;
         d->inPos = (d->inPos + 1) % TAPS;
         const float *x = &d->in[d->inPos];
-        float y = 0;
-        for (int i = 0; i < TAPS; i++)
-            y += rrc[i] * x[i];
+        /* The filter is symmetric: a tap for each pair */
+        const float *last = &x[TAPS - 1];
+        float y = rrc[TAPS / 2] * x[TAPS / 2];
+        for (int i = 0; i < TAPS / 2; i++)
+            y += rrc[i] * (x[i] + last[-i]);
 
         uint32_t cur = d->n++;
         d->ring[cur & MASK] = y;

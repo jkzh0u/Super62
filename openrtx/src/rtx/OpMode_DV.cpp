@@ -14,6 +14,9 @@
 #include "interfaces/delays.h"
 #include "interfaces/platform.h"
 #include "interfaces/radio.h"
+#ifdef CONFIG_DMR_RESTORE
+#include "core/lows_restore.h"
+#endif
 #include "protocols/DMR/DmrSpeech.h"
 #include "protocols/DV/DvStatus.h"
 #ifdef CONFIG_DSTAR
@@ -69,6 +72,9 @@
  * dPMR's is in it too (OpMode_DPMR.cpp)
  */
 extern int16_t dmrBaseband[2 * HALF_SAMPLES];
+#ifdef CONFIG_DMR_RESTORE
+static struct lowsRestore lows;
+#endif
 #define baseband dmrBaseband
 
 union dvReceivers {
@@ -648,6 +654,9 @@ void OpMode_DV::disable()
 
 void OpMode_DV::startSampling()
 {
+#ifdef CONFIG_DMR_RESTORE
+    lows = {};
+#endif
     basebandPath = audioPath_request(SOURCE_RTX, SINK_MCU, PRIO_RX);
     basebandId = audioStream_start(basebandPath, baseband, 2 * HALF_SAMPLES,
                                    IN_RATE, STREAM_INPUT | BUF_CIRC_DOUBLE);
@@ -775,6 +784,10 @@ void OpMode_DV::update(rtxStatus_t *const rtx, const bool newCfg)
         settle -= (block.len < settle) ? block.len : settle;
         return;
     }
+#ifdef CONFIG_DMR_RESTORE
+    if (!lowsRestore_block(&lows, block.data, block.len))
+        return;
+#endif
 
 #ifdef CONFIG_DSTAR
     if (id == OPMODE_DSTAR)

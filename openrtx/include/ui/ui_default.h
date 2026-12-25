@@ -81,6 +81,9 @@ enum uiScreen
     SETTINGS_FM,
     SETTINGS_ACCESSIBILITY,
     SETTINGS_RESET2DEFAULTS,
+#ifdef CONFIG_EXTRA_RAM
+    SETTINGS_EXTRA_RAM, /* Settings > Extra memory */
+#endif
     LOW_BAT,
     TETRA_RECENT,
     TETRA_RECENT_DETAIL,
@@ -264,6 +267,9 @@ enum settingsItems
     S_DPMR,
 #endif
     S_ACCESSIBILITY,
+#ifdef CONFIG_EXTRA_RAM
+    S_EXTRA_RAM,
+#endif
     S_RESET2DEFAULTS,
 };
 
@@ -982,6 +988,11 @@ typedef struct ui_state_t
     uint8_t spec_zoom;
     // A frequency being typed on the keypad, MHz digits then the rest
     char spec_digits[9];
+#ifdef CONFIG_EXTRA_RAM
+    // Settings > Extra memory: the number typed to go on, and what kept it
+    char extra_digits[4];
+    bool extra_failed;
+#endif
 #ifdef CONFIG_UI_TALL
     // The marker's point of the view, and listening on it
     uint8_t spec_marker;
@@ -1016,6 +1027,9 @@ uint32_t _ui_spectrumStep(uint8_t zoom);
 /** @return the marker's frequency, Hz. */
 uint32_t _ui_spectrumMarkerHz(const ui_state_t *ui_state);
 #endif
+
+/** The spectrum view opens: an empty waterfall. */
+void _ui_specWfClear(void);
 
 /** @return the strongest point of a sweep, or -1 before the first. */
 int _ui_spectrumPeak(const struct spectrumSweep *s);
@@ -1243,6 +1257,11 @@ uint8_t _ui_radioItemMode(uint8_t item);
 
 /** @return false for a mode turned off in Settings > Radio (never FM) */
 bool _ui_modeOn(uint8_t mode);
+#ifdef CONFIG_EXTRA_RAM
+/** The number to type in Settings > Extra memory */
+#define EXTRA_RAM_CODE "950"
+void _ui_drawExtraRam(ui_state_t *ui_state);
+#endif
 extern const uint8_t settings_m17_num;
 extern const uint8_t settings_fm_num;
 extern const uint8_t settings_accessibility_num;

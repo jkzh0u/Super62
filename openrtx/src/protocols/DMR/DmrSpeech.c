@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+#include "hwconfig.h" /* CONFIG_DMR_VOICE */
 #include "protocols/DMR/DmrSpeech.h"
 
 #ifdef CONFIG_DMR_VOICE
@@ -28,11 +29,16 @@
 #endif
 #ifdef __ZEPHYR__
 #include <zephyr/kernel.h>
+#elif defined(CONFIG_STATIC_STACKS)
+#include "kernel.h"
 #endif
 
 /* lib/mbelib-neo/README.OpenRTX: its large cache, in memory not cleared at
  * boot, marked empty */
 void mbe_openrtxReset(void);
+#ifdef CONFIG_EXTRA_RAM
+void mbe_openrtxResetImbe(void); /* The same of P25's decoder */
+#endif
 
 #define FRAME_SAMPLES 160  /* 20 ms at 8 kHz */
 #define QUEUE_FRAMES 24    /* 480 ms: four voice bursts */
@@ -44,6 +50,7 @@ void mbe_openrtxReset(void);
  * more); 6 kB overflowed on the first frame. In PSRAM, not from the heap
  */
 #define THREAD_STACK (48 * 1024)
+#define DECODER_STACK (28 * 1024) /* CONFIG_STATIC_STACKS */
 #define FOLLOW_HOLD_MS 1000 /* Keep to a timeslot this long after it */
 /*
  * mbelib-neo's float output is int16 / 7, at the levels of DVSI's decoders:
@@ -114,6 +121,8 @@ static long long followLast;
  */
 #if defined(__ZEPHYR__) && defined(PLATFORM_C62)
 #define FAST __attribute__((section(".dtcm_bss")))
+#elif defined(CONFIG_EXTRA_RAM)
+#define FAST LARGE
 #else
 #define FAST
 #endif
@@ -151,6 +160,10 @@ static uint8_t threadStack[THREAD_STACK] LARGE __attribute__((aligned(8)));
  */
 #define SRAM_STACK (30 * 1024)
 static void *sramStack;
+#endif
+#ifdef CONFIG_STATIC_STACKS
+/* Its deepest path is 25.7 kB, a tone frame and a mute */
+static uint64_t decoderStack[DECODER_STACK / 8] LARGE;
 #endif
 static pthread_t thread;
 static pthread_attr_t attr;
@@ -490,6 +503,9 @@ static void writerJoin(void)
 }
 #else
 static pthread_t writerThread;
+#ifdef CONFIG_STATIC_STACKS
+static uint64_t writerStack[WRITER_STACK / 8] LARGE;
+#endif
 
 static void *writerMain(void *arg)
 {
@@ -504,7 +520,16 @@ static void writerInit(void)
 
 static void writerStart(void)
 {
+#ifdef CONFIG_STATIC_STACKS
+    pthread_attr_t a;
+    struct sched_param first = { .sched_priority = KERNEL_PRIO_SPEECH };
+    pthread_attr_init(&a);
+    pthread_attr_setstack(&a, writerStack, sizeof(writerStack));
+    pthread_attr_setschedparam(&a, &first);
+    pthread_create(&writerThread, &a, writerMain, NULL);
+#else
     pthread_create(&writerThread, NULL, writerMain, NULL);
+#endif
 }
 
 static void writerJoin(void)
@@ -595,12 +620,21 @@ void dmrSpeech_start(void)
 {
     if (running)
         return;
+#ifdef CONFIG_EXTRA_RAM
+    if (!platform_extraRam())
+        return; /* Calls are named without it, not heard */
+#endif
     writerInit();
 
     flush();
     followSlot = 0xff;
     stopRequest = false;
     mbe_openrtxReset();
+#ifdef CONFIG_EXTRA_RAM
+    /* Its table is where D-STAR, YSF and dPMR have their receiver */
+    if (recMode == OPMODE_P25 || recMode == OPMODE_NXDN)
+        mbe_openrtxResetImbe();
+#endif
 
     pthread_attr_init(&attr);
 #ifdef __ZEPHYR__
@@ -609,6 +643,10 @@ void dmrSpeech_start(void)
         pthread_attr_setstack(&attr, sramStack, SRAM_STACK);
     else
         pthread_attr_setstack(&attr, threadStack, THREAD_STACK);
+#elif defined(CONFIG_STATIC_STACKS)
+    struct sched_param prio = { .sched_priority = KERNEL_PRIO_DECODER };
+    pthread_attr_setstack(&attr, decoderStack, sizeof(decoderStack));
+    pthread_attr_setschedparam(&attr, &prio);
 #else
     pthread_attr_setstacksize(&attr, THREAD_STACK);
 #endif
@@ -929,6 +967,7 @@ void dmrSpeech_queueStats(uint32_t *dropped, uint32_t *late, uint32_t *delayMs,
     statDecodeN = 0;
 }
 
+#ifdef CONFIG_TETRA_CALLREC
 /* A saved call played again (TetraCallRec.c): its own decoder state */
 static mbe_parms replayCur LARGE, replayPrev LARGE, replayEnh LARGE;
 static float replayOut[FRAME_SAMPLES] LARGE;
@@ -951,6 +990,7 @@ void dmrSpeech_replayFrame(const char *ambeD, stream_sample_t *out)
                              &replayEnh);
     toPcm(&replayGain, replayOut, out);
 }
+#endif
 
 #else  /* CONFIG_DMR_VOICE */
 

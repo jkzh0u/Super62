@@ -1213,12 +1213,8 @@ void OpMode_DMR::update(rtxStatus_t *const rtx, const bool newCfg)
     }
 
 #ifdef CONFIG_DMR_RESTORE
-    if (lowsRestore_measure(&lows, block.data, block.len))
+    if (!lowsRestore_block(&lows, block.data, block.len))
         return;
-    /* Halved: room for the noise between a mobile's bursts */
-    for (size_t i = 0; i < block.len; i++)
-        block.data[i] =
-            lowsRestore_clip(lowsRestore_sample(&lows, block.data[i]) * 0.5f);
 #endif
 
 #if defined(__ZEPHYR__) && defined(CONFIG_TETRA_LOG)

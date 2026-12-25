@@ -87,6 +87,19 @@ BUILD_ASSERT(MEMCH_BANK0 + 2 * MEMCH_BANK_SIZE <= RT950_STORE_END,
 
 #include "drivers/NVM/memch_flash.h"
 
+#ifdef CONFIG_NXDN_RX
+/* The NXDN trunk table, after them */
+#define NXDN_BANK_SIZE (4 * 1024)
+#define NXDN_BANK0 (MEMCH_BANK0 + 2 * MEMCH_BANK_SIZE)
+#define NXDN_MAGIC 0x4e44584eu /* "NXDN", the C62's */
+#define NXDN_SCRATCH __attribute__((section(CONFIG_DMR_SECTION)))
+
+BUILD_ASSERT(NXDN_BANK0 + 2 * NXDN_BANK_SIZE <= RT950_STORE_END,
+             "NXDN table outside the store");
+
+#include "drivers/NVM/nxdn_flash.h"
+#endif
+
 /* CRCs of what is stored, to skip writes of unchanged data */
 static uint16_t settingsCrc;
 static uint16_t vfoCrc;

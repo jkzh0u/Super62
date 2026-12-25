@@ -50,7 +50,18 @@ struct imbe_dct_cache {
     float idct_cos[11][11][11]; /* [ji][j][k] for ji=1..10, j=1..ji, k=1..ji */
 };
 
+#ifdef MBE_OPENRTX_IMBE_SECTION
+/* OpenRTX: 5.5 kB, in memory other things use when IMBE is not decoded:
+ * mbe_openrtxResetImbe() marks it empty before use */
+static struct imbe_dct_cache imbe_cache __attribute__((section(MBE_OPENRTX_IMBE_SECTION)));
+
+void
+mbe_openrtxResetImbe(void) {
+    imbe_cache.inited = 0;
+}
+#else
 static MBE_THREAD_LOCAL struct imbe_dct_cache imbe_cache = {0};
+#endif
 
 /**
  * @brief Initialize or return the thread-local IMBE DCT cache.

@@ -62,8 +62,22 @@
 /* Menu > Self test (selftest_rt950.c) */
 #define CONFIG_SELFTEST
 
-/* DMR receive: who is calling. No speech, for want of RAM */
+/* DMR receive: who is calling; the speech with the extra memory */
 #define CONFIG_DMR_RX
+#define CONFIG_DMR_VOICE
+/*
+ * Built in, but only there on a radio with the extra memory turned on
+ * (extra_ram_rt950.c): what is in these sections is in it.
+ */
+#define CONFIG_EXTRA_RAM
+#define CONFIG_DMR_SECTION ".bss.extra"
+#define CONFIG_NXDN_RX
+#define CONFIG_NXDN_ROAM
+#define CONFIG_P25_RX
+#define CONFIG_P25_ROAM
+#define CONFIG_DSTAR
+#define CONFIG_YSF
+#define CONFIG_DPMR
 /* The board takes the lows off what is received */
 #define CONFIG_DMR_RESTORE
 /* One digital mode runs at a time: their receivers share the same RAM, and
