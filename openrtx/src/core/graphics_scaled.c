@@ -34,6 +34,7 @@ typedef struct {
     color_t colour;
     uint8_t n;
     const uint8_t *chars;
+    void (*paint)(void);
 } item_t;
 
 static int16_t get16(const uint8_t *p)
@@ -89,6 +90,21 @@ static size_t readItem(const uint8_t *p, size_t left, item_t *it)
             it->n = p[19];
             it->chars = &p[20];
             return 20u + p[19];
+        case GFX_DL_FULL_RECT:
+            it->w = (uint16_t)get16(&p[5]);
+            it->h = (uint16_t)get16(&p[7]);
+            it->colour = getColour(&p[9]);
+            return 13;
+        case GFX_DL_FULL_TEXT:
+            it->colour = getColour(&p[5]);
+            it->font = p[9];
+            it->n = p[10];
+            it->chars = &p[11];
+            return 11u + p[10];
+        case GFX_DL_FULL_PAINT:
+            it->h = (uint16_t)get16(&p[5]);
+            memcpy(&it->paint, &p[7], sizeof(it->paint));
+            return 7u + sizeof(it->paint);
         default:
             return 0;
     }
@@ -212,6 +228,50 @@ static void circle(const item_t *it)
     }
 }
 
+/* A character, its baseline and left edge given, within some rows and up to
+ * a column */
+static void glyph(uint8_t font, uint8_t c, int x, int baseline, color_t colour,
+                  int top, int bottom, int right)
+{
+    const GFXfont *f = scaledFonts[font];
+    if (c < f->first || c > f->last)
+        return;
+    const GFXglyph *g = &f->glyph[c - f->first];
+    const uint8_t *bits = &f->bitmap[g->bitmapOffset];
+    x += g->xOffset;
+    int y = baseline + g->yOffset;
+    int r0 = y < bandTop ? bandTop - y : 0;
+    int r1 = y + g->height > bandEnd ? bandEnd - y : g->height;
+    for (int r = r0; r < r1; r++) {
+        if (y + r < top || y + r >= bottom)
+            continue;
+        unsigned bit = (unsigned)r * g->width;
+        for (int i = 0; i < g->width; i++, bit++) {
+            if ((bits[bit >> 3] & (0x80 >> (bit & 7))) && x + i < right)
+                fill(x + i, y + r, x + i + 1, y + r + 1, colour);
+        }
+    }
+}
+
+static int advanceOf(uint8_t font, uint8_t c)
+{
+    const GFXfont *f = scaledFonts[font];
+    return (c < f->first || c > f->last) ? 0 : f->glyph[c - f->first].xAdvance;
+}
+
+static void fullText(const item_t *it)
+{
+    int x = it->x;
+    if (it->y + 1 + scaledFonts[it->font]->yAdvance / 2 < bandTop
+        || it->y - scaledFonts[it->font]->yAdvance > bandEnd)
+        return;
+    for (int i = 0; i < it->n; i++) {
+        /* The glyphs hang from the row below the baseline */
+        glyph(it->font, it->chars[i], x, it->y - 1, it->colour, 0, H, W);
+        x += advanceOf(it->font, it->chars[i]);
+    }
+}
+
 static void text(const item_t *it)
 {
     if (it->font >= sizeof(scaledFonts) / sizeof(scaledFonts[0]) || it->n == 0)
@@ -227,7 +287,7 @@ static void text(const item_t *it)
      * the text is aligned to, and close the letters up if it is too wide */
     int room = (it->w * 3 + 1) / 2, width = 0;
     for (int i = 0; i < it->n; i++)
-        width += f->glyph[it->chars[i] - f->first].xAdvance;
+        width += advanceOf(it->font, it->chars[i]);
     int excess = width > room ? width - room : 0;
     int x = first(it->x);
     if (it->align == TEXT_ALIGN_CENTER)
@@ -237,21 +297,9 @@ static void text(const item_t *it)
 
     int advance = 0;
     for (int i = 0; i < it->n; i++) {
-        const GFXglyph *g = &f->glyph[it->chars[i] - f->first];
-        const uint8_t *bits = &f->bitmap[g->bitmapOffset];
-        int gx = x + advance - excess * i / it->n + g->xOffset;
-        int gy = baseline + g->yOffset;
-        for (int r = 0; r < g->height; r++) {
-            int y = gy + r;
-            if (y < bandTop || y >= bandEnd || y < top || y >= bottom)
-                continue;
-            unsigned bit = (unsigned)r * g->width;
-            for (int c = 0; c < g->width; c++, bit++) {
-                if ((bits[bit >> 3] & (0x80 >> (bit & 7))) && gx + c < right)
-                    fill(gx + c, y, gx + c + 1, y + 1, it->colour);
-            }
-        }
-        advance += g->xAdvance;
+        glyph(it->font, it->chars[i], x + advance - excess * i / it->n,
+              baseline, it->colour, top, bottom, right);
+        advance += advanceOf(it->font, it->chars[i]);
     }
 }
 
@@ -286,6 +334,16 @@ void gfxScaled_render(const uint8_t *list, size_t len)
                     break;
                 case GFX_DL_LINE:
                     line(&it);
+                    break;
+                case GFX_DL_FULL_RECT:
+                    fill(it.x, it.y, it.x + it.w, it.y + it.h, it.colour);
+                    break;
+                case GFX_DL_FULL_TEXT:
+                    fullText(&it);
+                    break;
+                case GFX_DL_FULL_PAINT:
+                    if (it.y < bandEnd && it.y + it.h > bandTop)
+                        it.paint();
                     break;
                 case GFX_DL_CIRCLE:
                     circle(&it);
@@ -340,6 +398,13 @@ static void bounds(const item_t *it, int *x0, int *y0, int *x1, int *y1)
                 *y1 = it->clipBottom;
             break;
         }
+        case GFX_DL_FULL_RECT:
+        case GFX_DL_FULL_TEXT:
+        case GFX_DL_FULL_PAINT:
+            /* Never under a rectangle: such a screen is drawn on its own */
+            *x0 = *y0 = INT16_MIN;
+            *x1 = *y1 = INT16_MAX;
+            break;
         default:
             *x1 = it->x + it->w - 1;
             *y1 = it->y + it->h - 1;
@@ -370,4 +435,78 @@ size_t gfxScaled_compact(uint8_t *list, size_t len)
         }
     }
     return out;
+}
+
+static uint8_t *put16(uint8_t *p, int v)
+{
+    p[0] = (uint8_t)v;
+    p[1] = (uint8_t)(v >> 8);
+    return p + 2;
+}
+
+static uint8_t *putColour(uint8_t *p, color_t c)
+{
+    p[0] = c.r;
+    p[1] = c.g;
+    p[2] = c.b;
+    p[3] = c.alpha;
+    return p + 4;
+}
+
+void gfxFull_rect(int x, int y, int w, int h, color_t colour)
+{
+    if (w <= 0 || h <= 0)
+        return;
+    uint8_t *p = gfxScaled_item(GFX_DL_FULL_RECT, 12);
+    if (p == NULL)
+        return;
+    putColour(put16(put16(put16(put16(p, x), y), w), h), colour);
+}
+
+int gfxFull_width(enum fullFont font, const char *text)
+{
+    int w = 0;
+    for (; *text != '\0'; text++)
+        w += advanceOf((uint8_t)font, (uint8_t)*text);
+    return w;
+}
+
+int gfxFull_capHeight(enum fullFont font)
+{
+    const GFXfont *f = scaledFonts[font];
+    return f->glyph['0' - f->first].height;
+}
+
+void gfxFull_text(int x, int y, enum fullFont font, textAlign_t align,
+                  color_t colour, const char *text)
+{
+    size_t n = strlen(text);
+    if (n == 0)
+        return;
+    if (n > 60)
+        n = 60;
+    if (align != TEXT_ALIGN_LEFT) {
+        int w = gfxFull_width(font, text);
+        x -= (align == TEXT_ALIGN_CENTER) ? w / 2 : w;
+    }
+    uint8_t *p = gfxScaled_item(GFX_DL_FULL_TEXT, 10 + n);
+    if (p == NULL)
+        return;
+    p = putColour(put16(put16(p, x), y), colour);
+    p[0] = (uint8_t)font;
+    p[1] = (uint8_t)n;
+    memcpy(&p[2], text, n);
+}
+
+void gfxFull_paint(int y, int h, void (*paint)(void))
+{
+    uint8_t *p = gfxScaled_item(GFX_DL_FULL_PAINT, 6 + sizeof(paint));
+    if (p == NULL)
+        return;
+    memcpy(put16(put16(put16(p, 0), y), h), &paint, sizeof(paint));
+}
+
+void gfxFull_fill(int x, int y, int w, int h, color_t colour)
+{
+    fill(x, y, x + w, y + h, colour);
 }

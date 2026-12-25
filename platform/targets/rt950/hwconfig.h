@@ -33,6 +33,10 @@
 #define CONFIG_BATTERY_PERCENT_ICON
 #define CONFIG_VOLUME_NOT_READ
 #define CONFIG_SPLASH_NUMBER "950"
+/* Screens laid out for the panel itself (ui/ui_tall.h) */
+#define CONFIG_UI_TALL
+/* No transmitting yet: its settings can't be chosen */
+#define CONFIG_NO_TX
 
 /* FM */
 #define CONFIG_DCS
@@ -42,6 +46,7 @@
 
 /* Settings and channels saved on the radio */
 #define CONFIG_MEMCH
+#define CONFIG_MEMCH_MENU
 #define CONFIG_NVM_SAVE_ON_CHANGE
 #define CONFIG_SETTINGS_NR_GAP
 

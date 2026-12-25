@@ -12,6 +12,9 @@
 #include <stdio.h>
 #include <stdint.h>
 #include "ui/ui_default.h"
+#ifdef CONFIG_UI_TALL
+#include "ui/ui_tall.h"
+#endif
 #include "ui/splash_badge.h"
 #include <string.h>
 #include "ui/ui_strings.h"
@@ -3348,6 +3351,28 @@ void _ui_drawStatusBar(ui_state_t *ui_state)
     };
     static const char *const pillText[] = { "IDLE", "RX", "CALL", "SCAN",
                                             "TX", "NO TX" };
+#ifdef CONFIG_UI_TALL
+    {
+        static const color_t held = { 255, 80, 170, 255 };
+        struct tallStatus s = {
+            .tag = pillText[frame.pill],
+            .tagBg = pillBg[frame.pill],
+            .tagText = (frame.pill >= UI_PILL_TX) ? color_white : color_black,
+            .mode = (frame.mode != NULL) ? frame.mode
+                  : (last_state.channel.mode == OPMODE_FM
+                     && last_state.channel.am)
+                  ? "AM" : _ui_frameModeName(last_state.channel.mode),
+            .note = frame.note,
+            .noteColour = frame.noteHeld ? held
+                        : frame.noteZone ? tallBlue
+                        : frame.noteActive ? yellow_fab413 : tallMuted,
+            .keyLock = ui_state->input_locked,
+            .privacy = frame.lock,
+        };
+        tall_status(&s);
+        return;
+    }
+#endif
     const fontSize_t font = FONT_SIZE_6PT;
     const uint16_t h = layout.top_h;
 
@@ -3478,6 +3503,10 @@ bool _ui_frameCentreFits(const char *text, const char *green,
 
 void _ui_drawFooter(const char *green, const char *red)
 {
+#ifdef CONFIG_UI_TALL
+    tall_footer(green, red);
+    return;
+#endif
     const fontSize_t font = FONT_SIZE_6PT;
     const uint16_t baseline = CONFIG_SCREEN_HEIGHT - 3;
 
@@ -3605,6 +3634,10 @@ void _ui_frameDraw(ui_state_t *ui_state)
         gfx_drawRect(p, w, h, track, true);
         if (frame.mic > 0)
             gfx_drawRect(p, (uint16_t)(w * frame.mic / 255), h, mic, true);
+#ifdef CONFIG_UI_TALL
+    } else if (frame.centre[0] != '\0') {
+        tall_footerCentre(frame.centre);
+#endif
     } else if (frame.centre[0] != '\0') {
         point_t p = { 0, CONFIG_SCREEN_HEIGHT - 3 };
         gfx_print(p, FONT_SIZE_6PT, TEXT_ALIGN_CENTER, footText, "%s",
@@ -4621,6 +4654,20 @@ static void _ui_drawMainVFOBody(ui_state_t* ui_state)
  */
 static void _ui_drawFreqEntry(const ui_state_t *ui_state)
 {
+#ifdef CONFIG_UI_TALL
+    char typed[FREQ_DIGITS + 2];
+    size_t len = 0;
+    uint32_t digit = 100000000;
+    for (uint8_t i = 1; i <= ui_state->input_position; i++, digit /= 10) {
+        if (i == 4)
+            typed[len++] = '.';
+        typed[len++] = (char)('0' + ui_state->new_rx_frequency / digit % 10);
+    }
+    typed[len] = '\0';
+    tall_typing("Frequency, MHz", typed,
+                (uint8_t)(FREQ_DIGITS - ui_state->input_position));
+    return;
+#endif
     const fontSize_t font = FONT_SIZE_16PT;
     point_t pos = layout.line3_pos;
 #if CONFIG_SCREEN_HEIGHT > 127
@@ -4702,6 +4749,13 @@ static void _ui_drawChannelEntry(const ui_state_t *ui_state)
     if (ui_state->ch_entry_digits == 0)
         return;
 
+#ifdef CONFIG_UI_TALL
+    char typed[8];
+    snprintf(typed, sizeof(typed), "%u", ui_state->ch_entry);
+    tall_typing("Channel", typed, 0);
+    _ui_drawFooter("Go", "Cancel");
+    return;
+#endif
 #ifdef CONFIG_UI_STATUS_BAR
     /* The whole body, as the frequency typed in VFO mode, and its keys */
     point_t body = { 0, (int16_t)layout.top_h };

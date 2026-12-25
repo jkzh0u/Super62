@@ -1,0 +1,51 @@
+/*
+ * SPDX-FileCopyrightText: Copyright 2020-2026 OpenRTX Contributors
+ *
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+#ifndef HEARD_H
+#define HEARD_H
+
+#include <stdbool.h>
+#include <stdint.h>
+#include "core/datatypes.h"
+#include "core/cps.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/*
+ * The FM signals heard last, kept until the radio is switched off: one entry
+ * for each frequency, the newest first. For the UI's thread only.
+ */
+
+/** Entries kept */
+#define HEARD_MAX 8
+
+struct heardEntry {
+    uint32_t hz;
+    char name[16];  /**< The channel's, empty in VFO mode */
+    rssi_t rssi;    /**< The strongest */
+    long long when; /**< When it ended, by getTick() */
+};
+
+/**
+ * Tell what is received. To be called often.
+ *
+ * @param open: the squelch is open.
+ * @param hz: the frequency tuned.
+ * @param name: the channel's name, or an empty string.
+ */
+void heard_update(bool open, uint32_t hz, const char *name, rssi_t rssi,
+                  long long now);
+
+/** @return an entry, 0 the newest; NULL past the last */
+const struct heardEntry *heard_get(unsigned n);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* HEARD_H */

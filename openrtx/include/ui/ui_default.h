@@ -31,6 +31,12 @@
 
 // Maximum menu entry length
 #define MAX_ENTRY_LEN 21
+/* The menu of the saved channel slots (CONFIG_MEMCH_MENU) */
+#ifdef CONFIG_UI_TALL
+#define CHEDIT_NAME "Programming"
+#else
+#define CHEDIT_NAME "Channel edit"
+#endif
 // Frequency digits
 /* Digits of a typed frequency, from the 100 MHz one: 8 reach 10 Hz
  * (420.05625 MHz), 7 stop at 100 Hz */

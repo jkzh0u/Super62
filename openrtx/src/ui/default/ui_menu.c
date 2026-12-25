@@ -4,6 +4,8 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+#include <ctype.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
 #include "core/scan_skip.h"
@@ -11,6 +13,9 @@
 #include <inttypes.h>
 #include "core/utils.h"
 #include "ui/ui_default.h"
+#ifdef CONFIG_UI_TALL
+#include "ui/ui_tall.h"
+#endif
 #include "core/roger_beep.h"
 #include "core/fm_privacy.h"
 #include "core/vox.h"
@@ -173,6 +178,45 @@ static void announceMenuItemIfNeeded(char* name, char* value, bool editMode)
     vp_play();
 }
 
+/** A menu screen's title, at the top */
+static void _ui_title(color_t color, const char *fmt, ...)
+{
+    char text[32];
+    va_list args;
+    va_start(args, fmt);
+    vsnprintf(text, sizeof(text), fmt, args);
+    va_end(args);
+#ifdef CONFIG_UI_TALL
+    tall_title(color, text);
+#else
+    gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER, color, "%s",
+              text);
+#endif
+}
+
+/** What the green (or NULL) and red keys do, at the bottom of a page */
+static void _ui_keysHint(point_t pos, color_t color, const char *green,
+                         const char *red)
+{
+#ifdef CONFIG_UI_TALL
+    (void) pos;
+    (void) color;
+    char left[16] = "", right[16];
+    sniprintf(right, sizeof(right), "%s", red);
+    right[0] = (char) toupper((unsigned char) right[0]);
+    if(green != NULL)
+        sniprintf(left, sizeof(left), "%s", green);
+    left[0] = (char) toupper((unsigned char) left[0]);
+    tall_footer((green != NULL) ? left : NULL, right);
+#else
+    if(green != NULL)
+        gfx_print(pos, FONT_SIZE_6PT, TEXT_ALIGN_LEFT, color,
+                  "Green: %s  Red: %s", green, red);
+    else
+        gfx_print(pos, FONT_SIZE_6PT, TEXT_ALIGN_LEFT, color, "Red: %s", red);
+#endif
+}
+
 /**
  * Width of a text in pixels. gfx_getTextWidth() stops counting at the
  * screen width: measure a few letters at a time.
@@ -267,6 +311,14 @@ uint16_t _ui_listFirst(uint16_t sel, uint16_t rows, uint16_t count)
 
 void _ui_drawMenuList(uint8_t selected, int (*getCurrentEntry)(char *buf, uint8_t max_len, uint8_t index))
 {
+#ifdef CONFIG_UI_TALL
+    char chosen[MAX_ENTRY_LEN] = "";
+    if((*getCurrentEntry)(chosen, sizeof(chosen), selected) != -1)
+        announceMenuItemIfNeeded(chosen, NULL, false);
+    tall_list(selected, getCurrentEntry, NULL, false);
+    _ui_drawFooter("Select", "Back");
+    return;
+#endif
     point_t pos;
     uint16_t row_h;
     // Number of menu entries that fit in the screen height
@@ -308,6 +360,22 @@ void _ui_drawMenuListValue(ui_state_t* ui_state, uint8_t selected,
                            int (*getCurrentEntry)(char *buf, uint8_t max_len, uint8_t index),
                            int (*getCurrentValue)(char *buf, uint8_t max_len, uint8_t index))
 {
+#ifdef CONFIG_UI_TALL
+    char name[MAX_ENTRY_LEN] = "";
+    char value[MAX_ENTRY_LEN] = "";
+    bool changed = priorEditMode != ui_state->edit_mode;
+    priorEditMode = ui_state->edit_mode;
+    if(changed)
+        priorSelectedMenuName[0] = '\0';
+    if((!ui_state->edit_mode || changed)
+       && ((*getCurrentEntry)(name, sizeof(name), selected) != -1)
+       && ((*getCurrentValue)(value, sizeof(value), selected) != -1))
+        announceMenuItemIfNeeded(name, value, ui_state->edit_mode);
+    tall_list(selected, getCurrentEntry, getCurrentValue, ui_state->edit_mode);
+    _ui_drawFooter(ui_state->edit_mode ? "Set" : "Select",
+                   ui_state->edit_mode ? "Cancel" : "Back");
+    return;
+#endif
     point_t pos;
     uint16_t row_h;
     // Number of menu entries that fit in the screen height
@@ -1188,6 +1256,77 @@ static void _ui_tonePickRow(point_t *pos, bool selected, const char *name,
     pos->y += layout.menu_h;
 }
 
+#ifdef CONFIG_UI_TALL
+/** The kinds side by side, and the tones or codes of one as a wheel */
+static void _ui_tallTonePick(const ui_state_t *ui_state, uint16_t inUse)
+{
+    static const color_t tab = { 33, 37, 43, 255 };
+    const uint8_t kind = ui_state->tone_pick_kind;
+    const uint8_t kinds = _ui_tonePickKinds();
+    const bool list = ui_state->tone_pick_list;
+    char name[16];
+
+    gfx_clearScreen();
+    if (list && ui_state->tone_pick_digits[0] != '\0')
+        _ui_title(yellow_fab413, "Go to %s_", ui_state->tone_pick_digits);
+    else
+        _ui_title(color_white, ui_state->tone_pick_tx ? "TX tone" : "RX tone");
+
+    int text = 0;
+    for (uint8_t k = 0; k < kinds; k++)
+        text += gfxFull_width(FULL_8PT, _ui_tonePickKindName(k));
+    const int pad = (TALL_W - text) / (2 * kinds);
+    int x = 0;
+    gfxFull_rect(0, 38, TALL_W, 24, tab);
+    for (uint8_t k = 0; k < kinds; k++) {
+        const char *t = _ui_tonePickKindName(k);
+        int w = gfxFull_width(FULL_8PT, t) + 2 * pad;
+        if (k == kind)
+            gfxFull_rect(x, 38, k + 1 == kinds ? TALL_W - x : w, 24,
+                         yellow_fab413);
+        gfxFull_text(x + pad, 56, FULL_8PT, TEXT_ALIGN_LEFT,
+                     k == kind ? color_black : tallMuted, t);
+        x += w;
+    }
+
+    const uint16_t start = _ui_tonePickStart(kind);
+    const uint16_t end = _ui_tonePickEnd(kind);
+    uint16_t pos = ui_state->tone_pick_pos;
+    if (!list)
+        pos = (_ui_tonePickKind(inUse) == kind) ? inUse : start;
+    static const int16_t rowY[] = { 92, 122, 167, 207, 236 };
+    if (kind == TP_KIND_OFF) {
+        gfxFull_text(TALL_W / 2, 167, FULL_16PT, TEXT_ALIGN_CENTER,
+                     color_white, "No tone");
+    } else {
+        if (list)
+            gfxFull_rect(0, 132, TALL_W, 46, color_white);
+        for (int d = -2; d <= 2; d++) {
+            int p = (int)pos + d;
+            if (p < start || p >= end)
+                continue;
+            _ui_tonePickName((uint16_t)p, name, sizeof(name));
+            enum fullFont f = (d == 0) ? FULL_18PT :
+                              (d == -1 || d == 1) ? FULL_12PT : FULL_9PT;
+            gfxFull_text(TALL_W / 2, rowY[d + 2], f, TEXT_ALIGN_CENTER,
+                         (d == 0) ? (list ? color_black : color_white) :
+                         (d == -1 || d == 1) ? tallMuted : tallOff, name);
+        }
+    }
+    tall_rule(254);
+    if (pos == inUse)
+        gfxFull_text(TALL_LEFT, 281, FULL_8PT, TEXT_ALIGN_LEFT, yellow_fab413,
+                     "In use");
+    else if (kind == TP_KIND_CTCSS)
+        gfxFull_text(TALL_LEFT, 281, FULL_8PT, TEXT_ALIGN_LEFT, tallMuted,
+                     "Or type it: 670 is 67.0 Hz");
+    else if (kind != TP_KIND_OFF)
+        gfxFull_text(TALL_LEFT, 281, FULL_8PT, TEXT_ALIGN_LEFT, tallMuted,
+                     "Or type the code");
+    _ui_drawFooter(list || kind == TP_KIND_OFF ? "Set" : "Select", "Back");
+}
+#endif
+
 void _ui_drawTonePick(ui_state_t *ui_state)
 {
     static const color_t muted = { 150, 150, 150, 255 };
@@ -1197,6 +1336,10 @@ void _ui_drawTonePick(ui_state_t *ui_state)
                                           ch->txDcs, ch->txDcsInv)
                         : _ui_tonePickPos(ch->fm.rxToneEn, ch->fm.rxTone,
                                           ch->rxDcs, ch->rxDcsInv);
+#ifdef CONFIG_UI_TALL
+    _ui_tallTonePick(ui_state, inUse);
+    return;
+#endif
     uint8_t kind = ui_state->tone_pick_kind;
     point_t pos = layout.line1_pos;
     char name[16];
@@ -1206,8 +1349,7 @@ void _ui_drawTonePick(ui_state_t *ui_state)
 
     if (!ui_state->tone_pick_list) {
         // The kinds, the one in use showing its tone
-        gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
-                  color_white, tx ? "TX tone" : "RX tone");
+        _ui_title(color_white, tx ? "TX tone" : "RX tone");
         for (uint8_t k = 0; k < _ui_tonePickKinds(); k++) {
             uint16_t n = _ui_tonePickEnd(k) - _ui_tonePickStart(k);
             color_t side = muted;
@@ -1237,11 +1379,9 @@ void _ui_drawTonePick(ui_state_t *ui_state)
     uint16_t rows = (CONFIG_SCREEN_HEIGHT - 1 - pos.y) / layout.menu_h + 1;
 
     if (ui_state->tone_pick_digits[0] != '\0')
-        gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
-                  yellow_fab413, "Go to %s_", ui_state->tone_pick_digits);
+        _ui_title(yellow_fab413, "Go to %s_", ui_state->tone_pick_digits);
     else
-        gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
-                  color_white, "%s %s", tx ? "TX" : "RX",
+        _ui_title(color_white, "%s %s", tx ? "TX" : "RX",
                   _ui_tonePickKindName(kind));
 
     // The selection in the middle, where it can be
@@ -1277,13 +1417,12 @@ void _ui_drawToneScan(ui_state_t *ui_state)
     char tone[24], more[32];
 
     gfx_clearScreen();
-    gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
-              color_white, "Tone scan");
+    _ui_title(color_white, "Tone scan");
 
     if (ui_state->tone_scan_why != NULL) {
         gfx_print(p, FONT_SIZE_8PT, TEXT_ALIGN_LEFT, color_white, "%s",
                   ui_state->tone_scan_why);
-        gfx_print(hint, FONT_SIZE_6PT, TEXT_ALIGN_LEFT, muted, "Red: back");
+        _ui_keysHint(hint, muted, NULL, "back");
         return;
     }
 
@@ -1313,8 +1452,7 @@ void _ui_drawToneScan(ui_state_t *ui_state)
         for (uint8_t i = 0; i < 3; i++)
             _ui_tonePickRow(&row, i == ui_state->tone_scan_sel, sets[i], "",
                             muted);
-        gfx_print(hint, FONT_SIZE_6PT, TEXT_ALIGN_LEFT, muted,
-                  "Green: set it  Red: back");
+        _ui_keysHint(hint, muted, "set it", "back");
         return;
     }
 
@@ -1327,13 +1465,15 @@ void _ui_drawToneScan(ui_state_t *ui_state)
                   (int)r->rssi);
     p.y += 28;
 
-    const char *keys = "Red: stop";
+    const char *green = NULL, *red = "leave";
     switch (r->phase) {
         case TONE_SCAN_WAITING:
+            red = "stop";
             gfx_print(p, FONT_SIZE_8PT, TEXT_ALIGN_LEFT, muted,
                       "Waiting for a signal");
             break;
         case TONE_SCAN_LISTENING: {
+            red = "stop";
             gfx_print(p, FONT_SIZE_10PT, TEXT_ALIGN_LEFT, busy, "Listening");
             p.y += 8;
             gfx_drawRect(p, width, 7, muted, false);
@@ -1354,14 +1494,14 @@ void _ui_drawToneScan(ui_state_t *ui_state)
                       TEXT_ALIGN_LEFT, good, "%s", tone);
             p.y += 18;
             gfx_print(p, FONT_SIZE_6PT, TEXT_ALIGN_LEFT, muted, "%s", more);
-            keys = "Green: use it  Red: leave";
+            green = "use it";
             break;
         case TONE_SCAN_ODD:
             gfx_print(p, FONT_SIZE_16PT, TEXT_ALIGN_LEFT, busy, "%s", tone);
             p.y += 18;
             gfx_print(p, FONT_SIZE_6PT, TEXT_ALIGN_LEFT, muted,
                       "Not a standard tone");
-            keys = "Green: again  Red: leave";
+            green = "again";
             break;
         case TONE_SCAN_NO_TONE:
             gfx_print(p, FONT_SIZE_16PT, TEXT_ALIGN_LEFT, color_white,
@@ -1369,15 +1509,15 @@ void _ui_drawToneScan(ui_state_t *ui_state)
             p.y += 18;
             gfx_print(p, FONT_SIZE_6PT, TEXT_ALIGN_LEFT, muted,
                       "Carrier squelch");
-            keys = "Green: again  Red: leave";
+            green = "again";
             break;
         default:
             gfx_print(p, FONT_SIZE_10PT, TEXT_ALIGN_LEFT, color_white,
                       "No signal heard");
-            keys = "Green: again  Red: leave";
+            green = "again";
             break;
     }
-    gfx_print(hint, FONT_SIZE_6PT, TEXT_ALIGN_LEFT, muted, "%s", keys);
+    _ui_keysHint(hint, muted, green, red);
 }
 #endif
 
@@ -1593,7 +1733,7 @@ void _ui_drawSelfTest(ui_state_t *ui_state)
     point_t pos = { layout.horizontal_pad, layout.line1_pos.y };
 
     gfx_clearScreen();
-    gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER, color_white,
+    _ui_title(color_white,
               "%s %u/%u", stPageNames[page], page + 1, SELFTEST_PAGES);
 
     switch (page) {
@@ -2115,8 +2255,7 @@ void _ui_drawSettingsMemory(ui_state_t *ui_state)
 
     if (ui_state->mem_naming) {
         // The name being typed, in a box, as the M17 callsign
-        gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
-                  color_white, "Name of #%u", ui_state->mem_slot + 1);
+        _ui_title(color_white, "Name of #%u", ui_state->mem_slot + 1);
         uint16_t rect_width = CONFIG_SCREEN_WIDTH - (layout.horizontal_pad * 2);
         uint16_t rect_height = (CONFIG_SCREEN_HEIGHT
                                 - (layout.top_h + layout.bottom_h)) / 2;
@@ -2133,23 +2272,24 @@ void _ui_drawSettingsMemory(ui_state_t *ui_state)
                          (uint16_t)(rect_origin.y + rect_height + 16) };
         gfx_print(hint, FONT_SIZE_6PT, TEXT_ALIGN_CENTER, hintGrey,
                   "Arrows: delete");
+#ifdef CONFIG_UI_TALL
+        _ui_drawFooter("Save", "Cancel");
+#else
         hint.y += 14;
         gfx_print(hint, FONT_SIZE_6PT, TEXT_ALIGN_CENTER, hintGrey,
                   "OK: save  Back: cancel");
+#endif
         return;
     }
 
     if (ui_state->mem_form) {
         // The slot's form; a problem with the number typed in the title
         if (ui_state->mem_status != NULL)
-            gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
-                      yellow_fab413, "%s", ui_state->mem_status);
+            _ui_title(yellow_fab413, "%s", ui_state->mem_status);
         else if (ui_state->mem_typing != 0)
-            gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
-                      yellow_fab413, "Type, green keeps");
+            _ui_title(yellow_fab413, "Type, green keeps");
         else
-            gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
-                      color_white, "%s #%u",
+            _ui_title(color_white, "%s #%u",
                       memch_used(ui_state->mem_slot) ? "Edit" : "New",
                       ui_state->mem_slot + 1);
         _ui_drawMenuListValue(ui_state, ui_state->mem_row, _ui_getMemFormName,
@@ -2161,23 +2301,19 @@ void _ui_drawSettingsMemory(ui_state_t *ui_state)
         // What to do with the slot: its name on top
         channel_t ch;
         if (memch_read(ui_state->mem_slot, &ch))
-            gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
-                      color_white, "#%u %.10s", ui_state->mem_slot + 1,
+            _ui_title(color_white, "#%u %.10s", ui_state->mem_slot + 1,
                       ch.name);
         else
-            gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
-                      color_white, "#%u (empty)", ui_state->mem_slot + 1);
+            _ui_title(color_white, "#%u (empty)", ui_state->mem_slot + 1);
         _ui_drawMenuList(ui_state->mem_action, _ui_getMemoryActionName);
         return;
     }
 
     // The slots; the last action's result in the title for a moment
     if (ui_state->mem_status != NULL)
-        gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
-                  yellow_fab413, "%s", ui_state->mem_status);
+        _ui_title(yellow_fab413, "%s", ui_state->mem_status);
     else
-        gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
-                  color_white, "Channel edit");
+        _ui_title(color_white, CHEDIT_NAME);
     _ui_drawMenuListValue(ui_state, ui_state->mem_slot, _ui_getMemorySlotName,
                           _ui_getMemorySlotFreq);
 }
@@ -2519,16 +2655,14 @@ static void _ui_chlRows(uint16_t sel, uint16_t count, bool edit,
 
 static void _ui_chlTitle(const char *text)
 {
-    gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
-              color_white, "%s", text);
+    _ui_title(color_white, "%s", text);
 }
 
 /** The last action's result in the title, else the text */
 static void _ui_chlStatusTitle(const ui_state_t *u, const char *text)
 {
     if (u->chl.status != NULL)
-        gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
-                  yellow_fab413, "%s", u->chl.status);
+        _ui_title(yellow_fab413, "%s", u->chl.status);
     else
         _ui_chlTitle(text);
 }
@@ -3084,8 +3218,7 @@ static void _ui_chlDrawText(const ui_state_t *u)
                                           "Zone name", "Contact name" };
     const char *buf = u->chl.buf;
     bool key = (u->chl.text == CT_KEY);
-    gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
-              color_white, "%s", titles[u->chl.text]);
+    _ui_title(color_white, "%s", titles[u->chl.text]);
     uint16_t rect_width = CONFIG_SCREEN_WIDTH - (layout.horizontal_pad * 2);
     uint16_t rect_height = (CONFIG_SCREEN_HEIGHT
                             - (layout.top_h + layout.bottom_h)) / 2;
@@ -3141,8 +3274,7 @@ void _ui_drawChlist(ui_state_t *ui_state)
             sniprintf(title, sizeof(title), "Channel %u",
                       ui_state->chl.sel + 1);
             if (ui_state->chl.status == NULL && ui_state->chl.typing != 0)
-                gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
-                          yellow_fab413, "Type, green keeps");
+                _ui_title(yellow_fab413, "Type, green keeps");
             else
                 _ui_chlStatusTitle(ui_state, title);
             uint16_t sel = ui_state->chl.row;
@@ -3219,8 +3351,7 @@ void _ui_drawChlist(ui_state_t *ui_state)
             if (rows > 0 && sel >= rows)
                 sel = (uint16_t)(rows - 1);
             if (ui_state->chl.status == NULL && ui_state->chl.typing != 0)
-                gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
-                          yellow_fab413, "Type, green keeps");
+                _ui_title(yellow_fab413, "Type, green keeps");
             else
                 _ui_chlStatusTitle(ui_state, "Contact");
             _ui_chlRows(sel, rows, false, _ui_chlContactRowName,
@@ -3255,8 +3386,7 @@ void _ui_drawChlist(ui_state_t *ui_state)
                         NULL);
             break;
         case CHL_SAVING:
-            gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
-                      color_white, "Channel list");
+            _ui_title(color_white, "Channel list");
             gfx_print(layout.line2_pos, layout.top_font, TEXT_ALIGN_CENTER,
                       yellow_fab413,
                       ui_state->chl.restored ? "Restoring..." : "Saving...");
@@ -3266,8 +3396,7 @@ void _ui_drawChlist(ui_state_t *ui_state)
                       color_white, "Do not turn the radio off");
             break;
         case CHL_DONE:
-            gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
-                      color_white, "Channel list");
+            _ui_title(color_white, "Channel list");
             if (ui_state->chl.result == 0)
                 gfx_print(layout.line2_pos, layout.top_font,
                           TEXT_ALIGN_CENTER, yellow_fab413,
@@ -3818,8 +3947,7 @@ void _ui_drawMenuTop(ui_state_t* ui_state)
 {
     gfx_clearScreen();
     // Print "Menu" on top bar
-    gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
-              color_white, currentLanguage->menu);
+    _ui_title(color_white, currentLanguage->menu);
     // Print menu entries
     _ui_drawMenuList(ui_state->menu_selected, _ui_getMenuTopEntryName);
 }
@@ -3828,28 +3956,75 @@ void _ui_drawMenuBank(ui_state_t* ui_state)
 {
     gfx_clearScreen();
     // Print "Bank" on top bar
-    gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
-              color_white, currentLanguage->banks);
+    _ui_title(color_white, currentLanguage->banks);
     // Print bank entries
     _ui_drawMenuList(ui_state->menu_selected, _ui_getBankName);
 }
+
+#ifdef CONFIG_UI_TALL
+/** The channels of a mode, two lines each */
+static void _ui_tallChannels(uint8_t selected)
+{
+    static const color_t dark = { 80, 80, 80, 255 };
+    const int top = 36, rowH = 43, rows = 6;
+    const uint16_t count = _ui_channelCountOfMode(listedMode);
+    const uint16_t first = _ui_listFirst(selected, rows, count);
+    char text[MAX_ENTRY_LEN + 8];
+
+    if (_ui_getChannelOfModeName(text, sizeof(text), selected) != -1)
+        announceMenuItemIfNeeded(text, NULL, false);
+    for (int r = 0; r < rows && first + r < count; r++) {
+        channel_t ch;
+        const int i = _ui_channelOfMode(listedMode, (uint8_t)(first + r));
+        if (i < 0 || cps_readChannel(&ch, (uint16_t)i) == -1)
+            break;
+        const bool sel = (first + r == selected);
+        const int y = top + r * rowH;
+        const color_t c = sel ? color_black : color_white;
+        if (sel)
+            gfxFull_rect(0, y, TALL_W, rowH, color_white);
+        else if (r > 0 && first + r != selected + 1)
+            gfxFull_rect(TALL_LEFT, y, TALL_RIGHT - TALL_LEFT, 1, tallRule);
+        snprintf(text, sizeof(text), "%lu.%05lu",
+                 (unsigned long)(ch.rx_frequency / 1000000),
+                 (unsigned long)(ch.rx_frequency % 1000000 / 10));
+        /* The last decimal only where it says something */
+        if (ch.rx_frequency % 100 == 0)
+            text[strlen(text) - 1] = '\0';
+        gfxFull_text(TALL_RIGHT, y + 20, FULL_8PT, TEXT_ALIGN_RIGHT, c, text);
+        const int w = gfxFull_width(FULL_8PT, text);
+        snprintf(text, sizeof(text), "%s", ch.name);
+        tall_fit(text, FULL_9PT, TALL_RIGHT - TALL_LEFT - w - 8);
+        gfxFull_text(TALL_LEFT, y + 20, FULL_9PT, TEXT_ALIGN_LEFT, c, text);
+        _ui_tallPieces(y + 37, &ch, sel ? &dark : NULL);
+    }
+    if (count > rows) {
+        gfxFull_rect(TALL_W - 3, top, 3, rows * rowH, tallRule);
+        gfxFull_rect(TALL_W - 3, top + rows * rowH * first / count, 3,
+                     rows * rowH * rows / count, tallMuted);
+    }
+    _ui_drawFooter("Select", "Back");
+}
+#endif
 
 void _ui_drawMenuChannel(ui_state_t* ui_state)
 {
     gfx_clearScreen();
     if (ui_state->channel_mode == 0) {
         // The modes that have channels
-        gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
-                  color_white, currentLanguage->channels);
+        _ui_title(color_white, currentLanguage->channels);
         _ui_drawMenuList(ui_state->menu_selected, _ui_getChannelModeEntry);
         return;
     }
     // The channels of the mode picked
     listedMode = ui_state->channel_mode - 1;
-    gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
-              color_white, "%s %s", _ui_channelModeName(listedMode),
+    _ui_title(color_white, "%s %s", _ui_channelModeName(listedMode),
               currentLanguage->channels);
+#ifdef CONFIG_UI_TALL
+    _ui_tallChannels(ui_state->menu_selected);
+#else
     _ui_drawMenuList(ui_state->menu_selected, _ui_getChannelOfModeName);
+#endif
 }
 
 #ifdef UI_CALL_HISTORY
@@ -3897,8 +4072,7 @@ int _ui_getCallsMenuEntry(char *buf, uint8_t max_len, uint8_t index)
 void _ui_drawCallsMenu(ui_state_t *ui_state)
 {
     gfx_clearScreen();
-    gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
-              color_white, "Saved calls");
+    _ui_title(color_white, "Saved calls");
     _ui_drawMenuList(ui_state->menu_selected, _ui_getCallsMenuEntry);
 }
 #endif
@@ -3907,8 +4081,7 @@ void _ui_drawMenuContacts(ui_state_t* ui_state)
 {
     gfx_clearScreen();
     // Print "Contacts" on top bar
-    gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
-              color_white, currentLanguage->contacts);
+    _ui_title(color_white, currentLanguage->contacts);
     char first[2];
     if (_ui_getContactName(first, sizeof(first), 0) < 0) {
         /* Nothing to list: say why, not a blank screen */
@@ -3923,6 +4096,16 @@ void _ui_drawMenuContacts(ui_state_t* ui_state)
         point_t p2 = {0, (int16_t)(CONFIG_SCREEN_HEIGHT * 3 / 5)};
         gfx_print(p1, layout.menu_font, TEXT_ALIGN_CENTER, color_white,
                   "No talkgroups");
+#ifdef CONFIG_UI_TALL
+        (void) p2;
+        (void) tgMode;
+        gfxFull_text(TALL_W / 2, 160, FULL_8PT, TEXT_ALIGN_CENTER, tallMuted,
+                     "They are for the digital");
+        gfxFull_text(TALL_W / 2, 178, FULL_8PT, TEXT_ALIGN_CENTER, tallMuted,
+                     "modes, not here yet");
+        _ui_drawFooter(NULL, "Back");
+        return;
+#endif
         gfx_print(p2, FONT_SIZE_6PT, TEXT_ALIGN_CENTER, color_grey,
                   tgMode ? "None in the channel list for this mode"
                          : "Contacts list D, N and P talkgroups");
@@ -3938,8 +4121,7 @@ void _ui_drawMenuGPS()
     char *fix_buf, *type_buf;
     gfx_clearScreen();
     // Print "GPS" on top bar
-    gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
-              color_white, currentLanguage->gps);
+    _ui_title(color_white, currentLanguage->gps);
     point_t fix_pos = {layout.line2_pos.x, CONFIG_SCREEN_HEIGHT * 2 / 5};
     // Print GPS status, if no fix, hide details
     if(!last_state.gpsDetected)
@@ -4043,8 +4225,7 @@ void _ui_drawMenuSettings(ui_state_t* ui_state)
 {
     gfx_clearScreen();
     // Print "Settings" on top bar
-    gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
-              color_white, currentLanguage->settings);
+    _ui_title(color_white, currentLanguage->settings);
     // Print menu entries
     _ui_drawMenuList(ui_state->menu_selected, _ui_getSettingsEntryName);
 }
@@ -4053,8 +4234,7 @@ void _ui_drawMenuBackupRestore(ui_state_t* ui_state)
 {
     gfx_clearScreen();
     // Print "Backup & Restore" on top bar
-    gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
-              color_white, currentLanguage->backupAndRestore);
+    _ui_title(color_white, currentLanguage->backupAndRestore);
     // Print menu entries
     _ui_drawMenuList(ui_state->menu_selected, _ui_getBackupRestoreEntryName);
 }
@@ -4070,8 +4250,7 @@ static int _ui_getProgramEntryName(char *buf, uint8_t max_len, uint8_t index)
 void _ui_drawMenuProgram(ui_state_t* ui_state)
 {
     gfx_clearScreen();
-    gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
-              color_white, "Programming");
+    _ui_title(color_white, "Programming");
     _ui_drawMenuList(ui_state->menu_selected, _ui_getProgramEntryName);
 }
 #endif
@@ -4082,8 +4261,7 @@ void _ui_drawMenuBackup(ui_state_t* ui_state)
 
     gfx_clearScreen();
     // Print "Flash Backup" on top bar
-    gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
-              color_white, currentLanguage->flashBackup);
+    _ui_title(color_white, currentLanguage->flashBackup);
     // Print backup message
     point_t line = layout.line2_pos;
     gfx_print(line, FONT_SIZE_8PT, TEXT_ALIGN_CENTER,
@@ -4108,8 +4286,7 @@ void _ui_drawMenuRestore(ui_state_t* ui_state)
 
     gfx_clearScreen();
     // Print "Flash Restore" on top bar
-    gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
-              color_white, currentLanguage->flashRestore);
+    _ui_title(color_white, currentLanguage->flashRestore);
     // Print backup message
     point_t line = layout.line2_pos;
     gfx_print(line, FONT_SIZE_8PT, TEXT_ALIGN_CENTER,
@@ -4132,8 +4309,7 @@ void _ui_drawMenuInfo(ui_state_t* ui_state)
 {
     gfx_clearScreen();
     // Print "Info" on top bar
-    gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
-              color_white, currentLanguage->info);
+    _ui_title(color_white, currentLanguage->info);
     // Print menu entries
     _ui_drawMenuListValue(ui_state, ui_state->menu_selected, _ui_getInfoEntryName,
                            _ui_getInfoValueName);
@@ -4185,8 +4361,7 @@ void _ui_drawMicTest(ui_state_t* ui_state)
     bool tooLoud = micTestPeak >= clip && clip < 250;
 
     gfx_clearScreen();
-    gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
-              color_white, "Mic test");
+    _ui_title(color_white, "Mic test");
 
     /* The bar: green up to the clip point, red above, the held peak a tick */
     gfx_drawRect((point_t){ pad, barY }, barW, barH, micMuted, false);
@@ -4356,8 +4531,7 @@ void _ui_drawSettingsDisplay(ui_state_t* ui_state)
 {
     gfx_clearScreen();
     // Print "Display" on top bar
-    gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
-              color_white, currentLanguage->display);
+    _ui_title(color_white, currentLanguage->display);
     // Print display settings entries
     _ui_drawMenuListValue(ui_state, ui_state->menu_selected, _ui_getDisplayEntryName,
                            _ui_getDisplayValueName);
@@ -4368,8 +4542,7 @@ void _ui_drawSettingsGPS(ui_state_t* ui_state)
 {
     gfx_clearScreen();
     // Print "GPS Settings" on top bar
-    gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
-              color_white, currentLanguage->gpsSettings);
+    _ui_title(color_white, currentLanguage->gpsSettings);
     // Print display settings entries
     _ui_drawMenuListValue(ui_state, ui_state->menu_selected,
                           _ui_getSettingsGPSEntryName,
@@ -4384,8 +4557,7 @@ void _ui_drawSettingsTimeDate()
     datetime_t local_time = utcToLocalTime(last_state.time,
                                            last_state.settings.utc_timezone);
     // Print "Time&Date" on top bar
-    gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
-              color_white, currentLanguage->timeAndDate);
+    _ui_title(color_white, currentLanguage->timeAndDate);
     // Print current time and date
     gfx_print(layout.line2_pos, layout.input_font, TEXT_ALIGN_CENTER,
               color_white, "%02d/%02d/%02d",
@@ -4401,8 +4573,7 @@ void _ui_drawSettingsTimeDateSet(ui_state_t* ui_state)
 
     gfx_clearScreen();
     // Print "Time&Date" on top bar
-    gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
-              color_white, currentLanguage->timeAndDate);
+    _ui_title(color_white, currentLanguage->timeAndDate);
     if(ui_state->input_position <= 0)
     {
         strcpy(ui_state->new_date_buf, "__/__/__");
@@ -4441,8 +4612,7 @@ void _ui_drawSettingsM17(ui_state_t* ui_state)
 {
     gfx_clearScreen();
     // Print "M17 Settings" on top bar
-    gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
-              color_white, currentLanguage->m17settings);
+    _ui_title(color_white, currentLanguage->m17settings);
     if((ui_state->edit_meta_text) && (ui_state->menu_selected == M17_METATEXT))
     {
         const uint8_t BOX_PAD = 2;
@@ -4491,8 +4661,17 @@ void _ui_drawSettingsM17(ui_state_t* ui_state)
 void _ui_drawSettingsFM(ui_state_t* ui_state)
 {
     gfx_clearScreen();
+#ifdef CONFIG_UI_TALL
+    if(ui_state->edit_mode && (ui_state->menu_selected == FM_SQUELCH))
+    {
+        tall_title(color_white, "Squelch");
+        tall_squelch(last_state.settings.sqlLevel, last_state.rssi);
+        _ui_drawFooter("Set", "Back");
+        return;
+    }
+#endif
     // Print "FM Settings" on top bar
-    gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER, color_white,
+    _ui_title(color_white,
               currentLanguage->fm);
     // Print FM settings entries
     _ui_drawMenuListValue(ui_state, ui_state->menu_selected, _ui_getFMEntryName,
@@ -4503,8 +4682,7 @@ void _ui_drawSettingsAccessibility(ui_state_t* ui_state)
 {
     gfx_clearScreen();
     // Print "Accessibility" on top bar
-    gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
-              color_white, currentLanguage->accessibility);
+    _ui_title(color_white, currentLanguage->accessibility);
     // Print accessibility settings entries
     _ui_drawMenuListValue(ui_state, ui_state->menu_selected, _ui_getAccessibilityEntryName,
                            _ui_getAccessibilityValueName);
@@ -4784,8 +4962,7 @@ void _ui_drawTetraFinder(ui_state_t* ui_state)
     if (ui_state->menu_selected >= TETRA_FINDER_ROWS)
         ui_state->menu_selected = TETRA_FINDER_ROWS - 1;
     gfx_clearScreen();
-    gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
-              color_white, "TETRA finder");
+    _ui_title(color_white, "TETRA finder");
     point_t pos;
     uint16_t rowH;
     uint8_t fit;
@@ -4865,8 +5042,7 @@ void _ui_drawTetraHunt(ui_state_t* ui_state)
     point_t hint = { pad, (uint16_t)(CONFIG_SCREEN_HEIGHT - 3) };
 
     gfx_clearScreen();
-    gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
-              color_white, ts.huntRange ? "Scan range"
+    _ui_title(color_white, ts.huntRange ? "Scan range"
                          : ts.huntAny ? "Scan all bands" : "Find nearby cell");
 
     if (running) {
@@ -5067,8 +5243,7 @@ void _ui_drawTetraHistory(ui_state_t* ui_state)
     point_t hint = { pad, (uint16_t)(CONFIG_SCREEN_HEIGHT - 3) };
 
     gfx_clearScreen();
-    gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
-              color_white, "Hunt history");
+    _ui_title(color_white, "Hunt history");
     if (n == 0) {
         point_t p = { pad, (uint16_t)(layout.line1_pos.y + 2) };
         gfx_print(p, FONT_SIZE_8PT, TEXT_ALIGN_LEFT, muted,
@@ -5126,8 +5301,7 @@ void _ui_drawTetraHistory(ui_state_t* ui_state)
 void _ui_drawSettingsTetra(ui_state_t* ui_state)
 {
     gfx_clearScreen();
-    gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
-              color_white, "TETRA");
+    _ui_title(color_white, "TETRA");
     _ui_drawMenuListValue(ui_state, ui_state->menu_selected,
                           _ui_getTetraEntryName, _ui_getTetraValueName);
 }
@@ -5137,8 +5311,7 @@ void _ui_drawSettingsTetra(ui_state_t* ui_state)
 void _ui_drawSettingsDmr(ui_state_t* ui_state)
 {
     gfx_clearScreen();
-    gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
-              color_white, "DMR");
+    _ui_title(color_white, "DMR");
     _ui_drawMenuListValue(ui_state, ui_state->menu_selected,
                           _ui_getDmrEntryName, _ui_getDmrValueName);
 }
@@ -5214,8 +5387,7 @@ static int _ui_getNxdnValueName(char *buf, uint8_t max_len, uint8_t index)
 void _ui_drawSettingsNxdn(ui_state_t* ui_state)
 {
     gfx_clearScreen();
-    gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
-              color_white, "NXDN");
+    _ui_title(color_white, "NXDN");
     _ui_drawMenuListValue(ui_state, ui_state->menu_selected,
                           _ui_getNxdnEntryName, _ui_getNxdnValueName);
 }
@@ -5279,8 +5451,7 @@ static int _ui_getDpmrValueName(char *buf, uint8_t max_len, uint8_t index)
 void _ui_drawSettingsDpmr(ui_state_t* ui_state)
 {
     gfx_clearScreen();
-    gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
-              color_white, "dPMR");
+    _ui_title(color_white, "dPMR");
     _ui_drawMenuListValue(ui_state, ui_state->menu_selected,
                           _ui_getDpmrEntryName, _ui_getDpmrValueName);
 }
@@ -5346,8 +5517,7 @@ static int _ui_getP25ValueName(char *buf, uint8_t max_len, uint8_t index)
 void _ui_drawSettingsP25(ui_state_t* ui_state)
 {
     gfx_clearScreen();
-    gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
-              color_white, "P25");
+    _ui_title(color_white, "P25");
     _ui_drawMenuListValue(ui_state, ui_state->menu_selected,
                           _ui_getP25EntryName, _ui_getP25ValueName);
 }
@@ -5361,8 +5531,7 @@ void _ui_drawSettingsReset2Defaults(ui_state_t* ui_state)
     static long long lastDraw = 0;
 
     gfx_clearScreen();
-    gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
-              color_white, currentLanguage->resetToDefaults);
+    _ui_title(color_white, currentLanguage->resetToDefaults);
 
     // Make text flash yellow once every 1s
     color_t textcolor = drawcnt % 2 == 0 ? color_white : yellow_fab413;
@@ -5372,6 +5541,9 @@ void _ui_drawSettingsReset2Defaults(ui_state_t* ui_state)
     gfx_printLine(2, 4, layout.top_h, CONFIG_SCREEN_HEIGHT - layout.bottom_h,
                   layout.horizontal_pad, layout.top_font,
                   TEXT_ALIGN_CENTER, textcolor, currentLanguage->pressEnterTwice);
+#ifdef CONFIG_UI_TALL
+    _ui_drawFooter("Reset", "Back");
+#endif
 
     if((getTick() - lastDraw) > 1000)
     {
@@ -5395,8 +5567,7 @@ void _ui_drawSettingsRadio(ui_state_t* ui_state)
         _ui_getRadioEntryName(title, sizeof(title), ui_state->menu_selected);
     else
         sniprintf(title, sizeof(title), "%s", _ui_radioGroupTitle());
-    gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
-              color_white, "%s", title);
+    _ui_title(color_white, "%s", title);
 
     if (ui_state->picker)
     {
@@ -5487,8 +5658,7 @@ void _ui_drawSettingsRadio(ui_state_t* ui_state)
 
 void _ui_drawMacroTop()
 {
-    gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
-                color_white, currentLanguage->macroMenu);
+    _ui_title(color_white, currentLanguage->macroMenu);
     if (macro_latched)
     {
         gfx_drawSymbol(layout.top_pos, layout.top_symbol_size, TEXT_ALIGN_LEFT,
@@ -5550,6 +5720,12 @@ static uint16_t macroRowY(uint8_t row)
 
 static void _ui_drawMacroCell(const ui_state_t *ui_state, const macroCell_t *c)
 {
+#ifdef CONFIG_UI_TALL
+    (void) ui_state;
+    tall_cell(c->col, c->row, c->span, c->key, c->keyRight,
+              c->active ? c->label : NULL, c->value);
+    return;
+#endif
     uint16_t x = macroColX(c->col);
     uint16_t w = macroColX(c->col + c->span) - x;
     uint16_t y = macroRowY(c->row);
@@ -5801,6 +5977,10 @@ static bool _ui_drawMacroGrid(ui_state_t *ui_state)
          macro_latched ? "latched" : "held", true, -1},
     };
 
+#ifdef CONFIG_UI_TALL
+    // Nothing of the screen behind it: the grid covers it all
+    gfx_clearScreen();
+#endif
     for(size_t i = 0; i < sizeof(cells) / sizeof(cells[0]); i++)
         _ui_drawMacroCell(ui_state, &cells[i]);
 
@@ -6131,12 +6311,16 @@ void _ui_drawKeyMap(ui_state_t *ui_state)
     uint8_t n = _ui_keyMap(l);
 
     gfx_clearScreen();
-    gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER, color_white,
+    _ui_title(color_white,
               "Key map");
 
     const fontSize_t font = FONT_SIZE_6PT;
     const uint16_t rowH = 11;
+#ifdef CONFIG_UI_TALL
+    uint16_t top = layout.top_h + 17; // Under the title's line
+#else
     uint16_t top = layout.top_h + 12;
+#endif
 #ifdef CONFIG_UI_STATUS_BAR
     uint16_t bottom = UI_FOOTER_Y - 2;
 #else

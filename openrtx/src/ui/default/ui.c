@@ -52,6 +52,9 @@
 #include <stdlib.h>
 #include <math.h>
 #include "ui/ui_default.h"
+#ifdef CONFIG_UI_TALL
+#include "core/heard.h"
+#endif
 #include "core/tx_band.h"
 #include "rtx/rtx.h"
 #include "interfaces/platform.h"
@@ -204,7 +207,7 @@ const char *menu_items[] =
 #endif
     "Channels",
 #ifdef CONFIG_MEMCH_MENU
-    "Channel edit",
+    CHEDIT_NAME,
 #endif
 #ifdef CONFIG_CHLIST_EDIT
     "Programming",
@@ -766,14 +769,21 @@ static const uint8_t rgKeys[] = {
     R_MACRO_LATCH, R_AUTO_LOCK,
 };
 static const uint8_t rgTransmit[] = {
+#ifdef CONFIG_NO_TX
+    /* Those of transmitting itself are greyed out (ui_tall.c) */
+    R_OFFSET, R_DIRECTION,
+#else
     R_TX_OFF, R_OFFSET, R_DIRECTION, R_MIC_GAIN,
+#endif
 #ifdef CONFIG_ROGER_BEEP
     R_TALK_PERMIT, R_ROGER_BEEP,
 #endif
 #ifdef CONFIG_VOX
     R_VOX, R_VOX_DELAY,
 #endif
+#ifndef CONFIG_NO_TX
     R_TX_TIMEOUT,
+#endif
 };
 #ifdef CONFIG_SCAN
 static const uint8_t rgScan[] = {
@@ -9612,6 +9622,17 @@ void ui_saveState()
 {
     _ui_rememberMemory();
     last_state = state;
+#ifdef CONFIG_UI_TALL
+    // A channel in memory mode, in a menu opened from it too
+    bool channel = (state.ui_screen == MAIN_MEM)
+                || ((state.ui_screen != MAIN_VFO)
+                    && (ui_state.last_main_state == MAIN_MEM));
+    bool watch = (state.watchHz != 0);
+    heard_update(rtx_rxSquelchOpen(),
+                 watch ? state.watchHz : state.channel.rx_frequency,
+                 (channel && !watch) ? state.channel.name : "", state.rssi,
+                 getTick());
+#endif
 }
 
 #ifdef CONFIG_GPS

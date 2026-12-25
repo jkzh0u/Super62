@@ -250,6 +250,14 @@ static void dlPublish(void)
 }
 #endif
 
+#ifdef CONFIG_GFX_SCALED
+uint8_t *gfxScaled_item(uint8_t type, size_t n)
+{
+    dlLastPixels = SIZE_MAX;
+    return dlItem(type, n);
+}
+#endif
+
 static void dlPixel(point_t pos, color_t c)
 {
     /* The run before, one pixel to the left in the same colour: longer */

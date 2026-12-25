@@ -17,6 +17,9 @@
 #include "ui/ui_default.h"
 #include "ui/utils.h"
 #include "ui/ui_strings.h"
+#ifdef CONFIG_UI_TALL
+#include "ui/ui_tall.h"
+#endif
 
 #if defined(CONFIG_UI_FM_SCREEN) || defined(CONFIG_DMR_RX)
 
@@ -860,14 +863,14 @@ static void _ui_mdTone(char *buf, size_t len, uint8_t index)
     snprintf(buf, len, "%u.%u", tone / 10, tone % 10);
 }
 
+#define FM_PIECES 5
+
 /**
  * The FM settings in effect, small, on line 1: channel width, tones,
  * repeater shift and power.
  */
-static void _ui_drawFmInfo(void)
+static size_t _ui_fmPieces(const channel_t *ch, struct mdPiece *p)
 {
-    const channel_t *ch = &last_state.channel;
-    struct mdPiece p[5];
     size_t n = 0;
     char t[10], r[10];
 
@@ -917,7 +920,101 @@ static void _ui_drawFmInfo(void)
         snprintf(p[n].text, sizeof(p[n].text), "%lu.%luW",
                  (unsigned long)(mw / 1000), (unsigned long)(mw % 1000 / 100));
     p[n++].color = mdMuted;
+    return n;
+}
 
+#ifdef CONFIG_UI_TALL
+void _ui_tallPieces(int y, const channel_t *ch, const color_t *colour)
+{
+    struct mdPiece p[FM_PIECES];
+    size_t n = _ui_fmPieces(ch, p);
+    int x = TALL_LEFT;
+    for (size_t i = 0; i < n; i++) {
+        gfxFull_text(x, y, FULL_8PT, TEXT_ALIGN_LEFT,
+                     colour != NULL ? *colour : p[i].color, p[i].text);
+        x += gfxFull_width(FULL_8PT, p[i].text) + 10;
+    }
+}
+
+/** The main screen of FM on a tall screen (ui/ui_tall.h) */
+static void _ui_drawFmTall(const ui_state_t *ui_state, bool memory, bool tx,
+                           bool rx)
+{
+    const channel_t *ch = &last_state.channel;
+    const color_t live = tx ? mdTx : (rx ? mdVoice : color_white);
+    const uint8_t sql = last_state.settings.sqlLevel;
+    const bool dw = last_state.settings.dwEnabled
+                 && (last_state.settings.dwFreq != 0) && !ui_state->scan_on;
+    const bool onB = (last_state.watchHz != 0); /* Tuned to B */
+    const bool mainB = dw && last_state.dwOnB;  /* B is the side to use */
+    char text[40];
+
+    /* A: the channel */
+    tall_bold(TALL_LEFT, 46, FULL_9PT, mainB ? tallBlue : yellow_fab413, "A");
+    if (memory)
+        snprintf(text, sizeof(text), "Ch %u", last_state.channel_number);
+    else
+        snprintf(text, sizeof(text), "VFO");
+    gfxFull_text(26, 46, FULL_8PT, TEXT_ALIGN_LEFT, mdMuted, text);
+
+    const char *doing = tx ? "Transmitting" : rx ? "Receiving" : "Listening";
+    if (ui_state->scan_on && !rx) {
+        _ui_mdScanLine(ui_state, memory, text, sizeof(text));
+        tall_fit(text, FULL_8PT, 150);
+        gfxFull_text(TALL_RIGHT, 46, FULL_8PT, TEXT_ALIGN_RIGHT, yellow_fab413,
+                     text);
+    } else if (!onB) {
+        gfxFull_text(TALL_RIGHT, 46, FULL_8PT, TEXT_ALIGN_RIGHT,
+                     (rx || tx) ? live : mdMuted, doing);
+    }
+
+    const uint32_t hz = tx ? ch->tx_frequency : ch->rx_frequency;
+    const color_t colourA = onB ? color_white : live;
+    if (memory) {
+        /* The largest size the name fits in */
+        enum fullFont f = FULL_18PT;
+        while (f > FULL_12PT
+               && gfxFull_width(f, ch->name) > TALL_RIGHT - TALL_LEFT)
+            f--;
+        snprintf(text, sizeof(text), "%s", ch->name);
+        tall_fit(text, f, TALL_RIGHT - TALL_LEFT);
+        gfxFull_text(TALL_LEFT, 77, f, TEXT_ALIGN_LEFT, colourA, text);
+        _ui_mdFreq(text, sizeof(text), hz);
+        gfxFull_text(TALL_LEFT, 99, FULL_10PT, TEXT_ALIGN_LEFT, mdMuted, text);
+    } else {
+        tall_freq(6, 95, FULL_24PT, hz, colourA);
+    }
+    _ui_tallPieces(118, ch, NULL);
+    tall_meter(136, last_state.rssi, sql, (rx || tx) && !onB ? live : mdMuted,
+               !onB);
+    if (!dw) {
+        tall_heard(158);
+        return;
+    }
+
+    /* B: the frequency watched */
+    tall_rule(158);
+    tall_bold(TALL_LEFT, 178, FULL_9PT, mainB ? yellow_fab413 : tallBlue, "B");
+    gfxFull_text(26, 178, FULL_8PT, TEXT_ALIGN_LEFT, mdMuted, "Watch");
+    if (onB) {
+        char s[8];
+        tall_sLevel(s, sizeof(s), last_state.rssi);
+        gfxFull_text(TALL_RIGHT, 178, FULL_8PT, TEXT_ALIGN_RIGHT,
+                     (rx || tx) ? live : mdMuted, doing);
+        gfxFull_text(TALL_RIGHT, 205, FULL_8PT, TEXT_ALIGN_RIGHT,
+                     (rx || tx) ? live : mdMuted, s);
+    }
+    tall_freq(TALL_LEFT, 205, FULL_16PT, last_state.settings.dwFreq,
+              onB ? live : color_white);
+    tall_heard(214);
+}
+#endif
+
+/** Those of the channel in use, on the first line */
+static void _ui_drawFmInfo(void)
+{
+    struct mdPiece p[FM_PIECES];
+    size_t n = _ui_fmPieces(&last_state.channel, p);
     point_t pos = layout.line1_pos;
 #if CONFIG_SCREEN_HEIGHT > 127
     pos.y += 2;
@@ -990,6 +1087,19 @@ void _ui_drawFmMain(ui_state_t *ui_state, bool memory)
             return;
         }
     }
+#endif
+
+#ifdef CONFIG_UI_TALL
+    (void)big;
+    (void)small;
+    (void)color;
+    (void)freq;
+    if (last_state.settings.dwEnabled && (last_state.settings.dwFreq != 0))
+        _ui_frameNote("DW", true);
+    snprintf(text, sizeof(text), "SQL %u", last_state.settings.sqlLevel);
+    _ui_frameCentre(text);
+    _ui_drawFmTall(ui_state, memory, tx, rx);
+    return;
 #endif
 
     _ui_mdLines(&big, &small);
@@ -1491,8 +1601,15 @@ void _ui_drawFastCopy(ui_state_t *ui_state)
 
     fastCopy_get(&r);
     gfx_clearScreen();
+#ifdef CONFIG_UI_TALL
+    tall_title(color_white, "Fast copy");
+    tall_footer((r.state == FAST_COPY_FOUND) ? "Copy" : NULL,
+                (r.state == FAST_COPY_FOUND) ? "Cancel" : "Stop");
+    ui_left = false; /* In the middle, not from the left */
+#else
     gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER, color_white,
               "Fast copy");
+#endif
     _ui_mdLines(&big, &small);
     point_t l1 = layout.line1_pos;
 #if CONFIG_SCREEN_HEIGHT > 127
@@ -1670,7 +1787,11 @@ static int _ui_specFloor(const struct spectrumSweep *s)
  * two pixel rows each, the signal as a colour (0: nothing, 1 to 15 from the
  * bottom to the top of that sweep's scale). A new view starts it again.
  */
+#ifdef CONFIG_UI_TALL
+#define SPEC_WF_ROWS 34 /* Three rows each (_ui_drawSpectrumTall) */
+#else
 #define SPEC_WF_ROWS 14
+#endif
 #define SPEC_WF_ROW_PX 2
 static uint8_t specWf[SPEC_WF_ROWS][SPECTRUM_BINS];
 static uint8_t specWfRows; /* Rows filled */
@@ -1726,6 +1847,119 @@ static color_t _ui_specWfColor(uint8_t l)
     return c;
 }
 
+#ifdef CONFIG_UI_TALL
+/* The graph and the waterfall, three pixels a point */
+#define TS_BAR (TALL_W / SPECTRUM_BINS)
+#define TS_TOP 58
+#define TS_BOTTOM 152
+#define TS_WF (TS_BOTTOM + 3)
+#define TS_WF_PX 3
+
+static struct {
+    const struct spectrumSweep *s;
+    int peak;
+    rssi_t sql;
+} ts;
+
+static void _ui_tallSpecPaint(void)
+{
+    static const color_t grid = { 34, 34, 34, 255 };
+    const int h = TS_BOTTOM - TS_TOP;
+    for (int y = TS_TOP; y < TS_BOTTOM; y += h / 4)
+        gfxFull_fill(0, y, TALL_W, 1, grid);
+    for (int y = TS_TOP; y < TS_BOTTOM; y += 6)
+        gfxFull_fill(TALL_W / 2, y, 1, 3, yellow_fab413);
+    gfxFull_fill(0, TS_BOTTOM, TALL_W, 1, mdMuted);
+    if (ts.s == NULL)
+        return;
+
+    const int floor = _ui_specFloor(ts.s);
+    for (int i = 0; i < SPECTRUM_BINS; i++) {
+        int v = ts.s->rssi[i];
+        if (v == SPECTRUM_NONE || v <= floor)
+            continue;
+        int b = (v > floor + SPEC_RANGE) ? h : (v - floor) * h / SPEC_RANGE;
+        gfxFull_fill(i * TS_BAR, TS_BOTTOM - b, TS_BAR - 1, b,
+                     (i == ts.peak)    ? color_white :
+                     (v > (int)ts.sql) ? mdVoice :
+                                         mdGroup);
+    }
+    for (int r = 0; r < specWfRows; r++) {
+        const uint8_t *row =
+            specWf[(specWfHead + SPEC_WF_ROWS - r) % SPEC_WF_ROWS];
+        for (int i = 0; i < SPECTRUM_BINS; i++)
+            if (row[i] != 0)
+                gfxFull_fill(i * TS_BAR, TS_WF + r * TS_WF_PX, TS_BAR, TS_WF_PX,
+                             _ui_specWfColor(row[i]));
+    }
+}
+
+/** _ui_drawSpectrum() for a tall screen (ui/ui_tall.h) */
+static void _ui_drawSpectrumTall(ui_state_t *ui_state,
+                                 const struct spectrumSweep *s)
+{
+    const uint32_t step = _ui_spectrumStep(ui_state->spec_zoom);
+    const char *typed = ui_state->spec_digits;
+    const bool current = (s->count > 0) && (s->center == ui_state->spec_center)
+                      && (s->step == step);
+    const int peak = current ? _ui_spectrumPeak(s) : -1;
+    char text[32], stepText[12], width[12];
+
+    if (typed[0] != '\0') {
+        snprintf(text, sizeof(text), "%.3s%s%s", typed,
+                 strlen(typed) > 3 ? "." : "",
+                 strlen(typed) > 3 ? typed + 3 : "");
+        gfxFull_text(TALL_LEFT, 49, FULL_12PT, TEXT_ALIGN_LEFT, yellow_fab413,
+                     text);
+        gfxFull_text(TALL_RIGHT, 48, FULL_8PT, TEXT_ALIGN_RIGHT, mdMuted,
+                     "MHz first");
+    } else {
+        tall_freq(TALL_LEFT, 49, FULL_12PT, ui_state->spec_center, color_white);
+        _ui_specHz(stepText, sizeof(stepText), step);
+        _ui_specHz(width, sizeof(width), step * SPECTRUM_BINS);
+        snprintf(text, sizeof(text), "%s/%s", width, stepText);
+        gfxFull_text(TALL_RIGHT, 48, FULL_8PT, TEXT_ALIGN_RIGHT, mdMuted, text);
+    }
+
+    if (current)
+        _ui_specWfAdd(s);
+    ts.s = current ? s : NULL;
+    ts.peak = peak;
+    ts.sql = -127 + (last_state.settings.sqlLevel * 66) / 15;
+    gfxFull_paint(TS_TOP, TS_WF + SPEC_WF_ROWS * TS_WF_PX - TS_TOP,
+                  _ui_tallSpecPaint);
+
+    const uint32_t half = step * (SPECTRUM_BINS / 2);
+    const uint32_t edge[] = { ui_state->spec_center - half,
+                              ui_state->spec_center + half };
+    for (int i = 0; i < 2; i++) {
+        snprintf(text, sizeof(text), "%lu.%03lu",
+                 (unsigned long)(edge[i] / 1000000),
+                 (unsigned long)(edge[i] % 1000000 / 1000));
+        gfxFull_text(i ? TALL_W - 2 : 2, 271, FULL_6PT,
+                     i ? TEXT_ALIGN_RIGHT : TEXT_ALIGN_LEFT, mdMuted, text);
+    }
+
+    const bool sweeping = peak < 0;
+    _ui_framePill(sweeping ? UI_PILL_SCAN : UI_PILL_IDLE);
+    _ui_frameMode("Spectrum");
+    if (typed[0] != '\0')
+        _ui_frameKeys("Go", "Clear");
+    else
+        _ui_frameKeys(sweeping ? NULL : "Tune to peak", "Back");
+    _ui_frameDraw(ui_state);
+    if (sweeping) {
+        gfxFull_text(TALL_W / 2, 289, FULL_8PT, TEXT_ALIGN_CENTER, mdMuted,
+                     "Sweeping");
+        return;
+    }
+    _ui_mdFreq(width, sizeof(width), spectrum_binHz(s->center, s->step, peak));
+    snprintf(text, sizeof(text), "%s  %d dBm", width, (int)s->rssi[peak]);
+    gfxFull_text(TALL_W / 2, 289, FULL_8PT, TEXT_ALIGN_CENTER,
+                 (s->rssi[peak] > ts.sql) ? mdVoice : mdMuted, text);
+}
+#endif
+
 /**
  * Spectrum view: the frequency in the middle and the width above, a bar
  * for each point, the edges below and the strongest signal at the bottom.
@@ -1739,6 +1973,14 @@ void _ui_drawSpectrum(ui_state_t *ui_state)
 
     spectrum_get(&s);
     gfx_clearScreen();
+#ifdef CONFIG_UI_TALL
+    (void)step;
+    (void)text;
+    (void)freq;
+    (void)width;
+    _ui_drawSpectrumTall(ui_state, &s);
+    return;
+#endif
 
 #ifdef CONFIG_UI_STATUS_BAR
     /*

@@ -18,14 +18,18 @@ settings code, with drivers for this radio beside those of the C62.
 - FM receive, with CTCSS and DCS, step, squelch and the channel knob
 - The shortcuts grid (hold the upper side key), the spectrum, scan, tone scan
   and fast copy
+- Programming: up to 200 channels saved on the radio, and memory mode, dual
+  watch and scan with them
+- The stations heard last, on the main screen (until it is switched off)
 - Settings, and the frequency in use, kept when switched off
 
 Not there yet:
 
 - **Transmit.** PTT does nothing and the power amplifiers are never switched
-  on, although the settings still list power, offset and TX tones.
+  on, although the settings still list power, offset and TX tones. Settings
+  and menus this radio doesn't have yet are greyed out and marked "later".
 - TETRA, DMR and the other digital modes
-- Channels: the menu is there, but no list can be loaded yet
+- Loading a channel list from a computer
 - Broadcast FM and short wave (the SI4732), GPS, Bluetooth
 
 ## Keys
@@ -59,9 +63,11 @@ draws the screens on a computer.
 - `platform/targets/rt950`, and the files named `rt950` or `at32` in
   `platform/drivers`: this radio
 - `openrtx/src/core/graphics_scaled.c`: the screens. The UI is laid out at 160
-  x 213 with the C62's fonts, and drawn half as large again with fonts made
-  for it (`scripts/generate_scaled_fonts.py`). A frame buffer would not fit in
+  x 213 and drawn half as large again; it uses Super62's own font in the next
+  sizes up (`scripts/generate_scaled_fonts.py`). A frame buffer would not fit in
   96 KB of memory, so the drawing calls are kept and drawn in bands.
+- `openrtx/src/ui/default/ui_tall.c`: the main screen, menus, pickers, shortcuts
+  and spectrum as laid out for this screen, in its own pixels
 
 In the radio's flash, only 0x0C8000 to 0x0DFFFF is written. The calibration
 (0x00F000), the bootloader's fonts and the update area are left alone.

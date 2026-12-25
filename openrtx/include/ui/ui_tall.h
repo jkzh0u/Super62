@@ -1,0 +1,122 @@
+/*
+ * SPDX-FileCopyrightText: Copyright 2020-2026 OpenRTX Contributors
+ *
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+#ifndef UI_TALL_H
+#define UI_TALL_H
+
+#include <stdbool.h>
+#include <stdint.h>
+#include "core/datatypes.h"
+#include "core/graphics_scaled.h"
+#include "interfaces/radio.h"
+#include "ui/ui_default.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/*
+ * The default UI on a tall 240 x 320 screen (CONFIG_UI_TALL): the same
+ * screens, keys and state, drawn in the panel's own pixels. The functions of
+ * ui_main.c, ui_menu.c and ui_modes.c gather what to show as they do for a
+ * small screen, and hand it to these.
+ */
+
+#define TALL_W 240
+#define TALL_H 320
+#define TALL_BAR_H 26                 /**< Status bar */
+#define TALL_FOOT_Y (TALL_H - 24)     /**< Footer */
+#define TALL_LEFT 8                   /**< Text's margins */
+#define TALL_RIGHT (TALL_W - 8)
+
+extern const color_t tallMuted; /**< Grey text */
+extern const color_t tallOff;   /**< Text of what can't be used */
+extern const color_t tallRule;  /**< Lines between parts */
+extern const color_t tallGreen; /**< Received */
+extern const color_t tallBlue;  /**< The side not in use, calls */
+extern const color_t tallTone;  /**< Tones */
+
+/** Text a pixel heavier, as the status tag's */
+void tall_bold(int x, int y, enum fullFont font, color_t colour,
+               const char *text);
+
+/** Shorten a text to a width */
+void tall_fit(char *text, enum fullFont font, int width);
+
+/** A line across the screen */
+void tall_rule(int y);
+
+/** What the status bar shows */
+struct tallStatus {
+    const char *tag;
+    color_t tagBg, tagText;
+    const char *mode;
+    const char *note;
+    color_t noteColour;
+    bool keyLock;
+    bool privacy; /**< A key applies: a padlock by the mode */
+};
+void tall_status(const struct tallStatus *s);
+
+/** The footer: what green and red do, NULL for nothing */
+void tall_footer(const char *green, const char *red);
+
+/** A short text in the middle of the footer drawn */
+void tall_footerCentre(const char *text);
+
+/** A screen's title. Lists below it use it to find their notes. */
+void tall_title(color_t colour, const char *text);
+
+typedef int (*tallEntry)(char *buf, uint8_t max_len, uint8_t index);
+
+/**
+ * A menu's rows below its title, with those this radio does not have yet
+ * greyed out in their places, and a note on the selected one.
+ *
+ * @param value: NULL for a list of names.
+ * @param edit: the selected row is being changed.
+ */
+void tall_list(uint8_t selected, tallEntry name, tallEntry value, bool edit);
+
+/**
+ * Signal meter: dots, a mark where the squelch opens, the S level.
+ *
+ * @param y: top of the dots.
+ */
+void tall_meter(int y, rssi_t rssi, uint8_t squelch, color_t colour,
+                bool shown);
+
+/** S level as text */
+void tall_sLevel(char *buf, size_t len, rssi_t rssi);
+
+/** Page to change the squelch */
+void tall_squelch(uint8_t level, rssi_t rssi);
+
+/** One box of the shortcuts: see macroCell_t in ui_menu.c */
+void tall_cell(uint8_t col, uint8_t row, uint8_t span, const char *key,
+               const char *keyRight, const char *label, const char *value);
+
+/** A frequency, its last two digits small. @return where it ends */
+int tall_freq(int x, int y, enum fullFont font, uint32_t hz, color_t colour);
+
+/** A number being typed in the middle of the main screen */
+void tall_typing(const char *what, const char *digits, uint8_t missing);
+
+/**
+ * What a channel is set to: width, tones, shift, power. In ui_modes.c.
+ *
+ * @param colour: of all of them, NULL for their own.
+ */
+void _ui_tallPieces(int y, const channel_t *ch, const color_t *colour);
+
+/** The stations heard last, from a row down to the footer */
+void tall_heard(int y);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* UI_TALL_H */

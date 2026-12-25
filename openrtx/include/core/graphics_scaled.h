@@ -10,6 +10,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include "hwconfig.h"
+#include "core/graphics.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -61,6 +62,63 @@ size_t gfxScaled_compact(uint8_t *list, size_t len);
  * @param pixels: GFX_SCALED_WIDTH x rows, RGB565.
  */
 void display_sendBand(uint16_t y, uint16_t rows, const uint16_t *pixels);
+
+/**
+ * Of graphics.c: add an item to the list being built.
+ *
+ * @param type: GFX_DL_..., stored first.
+ * @param n: bytes after it.
+ * @return where they go; NULL if the list is full.
+ */
+uint8_t *gfxScaled_item(uint8_t type, size_t n);
+
+/*
+ * Drawing in the panel's own pixels, for screens made for it. They go in the
+ * same list, in order with what the rest of the UI draws.
+ */
+
+/**
+ * The UI's font at its own size, a pixel for a pixel: these are the glyphs a
+ * screen drawn without scaling has, in larger sizes too.
+ */
+enum fullFont {
+    FULL_6PT = 10, /* After the fonts of graphics.c */
+    FULL_8PT,
+    FULL_9PT,
+    FULL_10PT,
+    FULL_12PT,
+    FULL_16PT,
+    FULL_18PT,
+    FULL_24PT,
+};
+
+/** A filled rectangle */
+void gfxFull_rect(int x, int y, int w, int h, color_t colour);
+
+/**
+ * A line of text.
+ *
+ * @param x: its left edge, middle or right edge, as align says.
+ * @param y: its baseline.
+ */
+void gfxFull_text(int x, int y, enum fullFont font, textAlign_t align,
+                  color_t colour, const char *text);
+
+/** @return the width of a text */
+int gfxFull_width(enum fullFont font, const char *text);
+
+/** @return the height of a font's capitals and digits */
+int gfxFull_capHeight(enum fullFont font);
+
+/**
+ * Rows drawn by a function, for what would take many items. It is called
+ * when the list is drawn, once for each band the rows are in, and draws with
+ * gfxFull_fill() only.
+ */
+void gfxFull_paint(int y, int h, void (*paint)(void));
+
+/** From such a function: a filled rectangle */
+void gfxFull_fill(int x, int y, int w, int h, color_t colour);
 
 #ifdef __cplusplus
 }

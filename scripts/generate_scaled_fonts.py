@@ -33,6 +33,9 @@ POINTS = [6, 8, 9, 10, 12, 16]
 DPI = 141
 SYMBOL_POINTS = [5, 6, 8]
 
+# Sizes graphics.c has its own font for: those glyphs are used as they are
+OWN = [6, 8, 9, 10, 12, 16, 18, 24]
+
 
 def pack(rows):
     """Rows of 0/1 to bytes, most significant bit first, no row padding"""
@@ -75,6 +78,10 @@ def symbol_glyphs(points):
         ]
         out.append((rows, size, size, advance, 0, round(-size / 1.2)))
     return out
+
+
+def own(points):
+    return "UbuntuRegular%dpt7b" % points
 
 
 def emit(name, glyphs, y_advance):
@@ -120,8 +127,8 @@ def main():
 
 #include <stdint.h>
 #include "fonts/adafruit/gfxfont.h"
-
 """
+    out += "".join('#include "fonts/adafruit/%s.h"\n' % own(p) for p in OWN) + "\n"
     names = ["scaled5pt"]
     with gzip.open(FIXED) as f:
         fixed = freetype.Face(io.BytesIO(f.read()))
@@ -130,6 +137,9 @@ def main():
 
     ubuntu = freetype.Face(UBUNTU)
     for points in POINTS:
+        if points * 1.5 in OWN:
+            names.append(own(points * 1.5))
+            continue
         ubuntu.set_char_size(int(points * 1.5 * 64), 0, DPI, 0)
         name = "scaled%dpt" % points
         names.append(name)
@@ -139,9 +149,9 @@ def main():
         names.append(name)
         out += emit(name, symbol_glyphs(points), round(points * 1.6 * 7 / 3 * 1.5))
 
-    out += "/* In the order of graphics.c's fonts */\n"
+    out += "/* In the order of graphics.c's fonts, then enum fullFont */\n"
     out += "static const GFXfont *const scaledFonts[] = {\n"
-    out += "".join("    &%s,\n" % n for n in names)
+    out += "".join("    &%s,\n" % n for n in names + [own(p) for p in OWN])
     out += "};\n\n#endif /* SCALED_FONTS_H */\n"
     with open(os.path.join(FONTS, "scaled_fonts.h"), "w") as f:
         f.write(out)

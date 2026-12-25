@@ -18,6 +18,7 @@
 #define CONFIG_SCREEN_HEIGHT 213
 #define CONFIG_GFX_SCALED
 #define CONFIG_SPLASH_NUMBER "950"
+#define CONFIG_UI_TALL
 #ifndef GFX_DL_MAX
 #define GFX_DL_MAX 5120
 #endif
