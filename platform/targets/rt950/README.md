@@ -86,8 +86,6 @@ draws the screens on a computer.
   x 213 and drawn half as large again; it uses Super62's own font in the next
   sizes up (`scripts/generate_scaled_fonts.py`). A frame buffer would not fit in
   96 KB of memory, so the drawing calls are kept and drawn in bands.
-- `openrtx/include/ui/ui_palette.h`: the colours, in one list. The C62 uses them
-  too if its `hwconfig.h` defines `CONFIG_UI_PALETTE`; it doesn't yet.
 - `openrtx/src/ui/default/ui_tall.c`: the main screen, menus, pickers, shortcuts
   and spectrum as laid out for this screen, in its own pixels
 

@@ -14,7 +14,6 @@
 
 #define CONFIG_SCREEN_WIDTH 160
 #ifdef UI_RENDER_RT950
-#define CONFIG_UI_PALETTE
 /* Radtel RT-950 Pro: 240 x 320, from platform/targets/rt950/hwconfig.h */
 #define CONFIG_SCREEN_HEIGHT 213
 #define CONFIG_GFX_SCALED

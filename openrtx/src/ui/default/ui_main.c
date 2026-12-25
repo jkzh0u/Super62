@@ -140,29 +140,29 @@ static void _ui_scrollFit(char *out, size_t len, fontSize_t font,
 #define TETRA_CELL_SHOW_MS 5000
 
 /* Colours of the TETRA screens */
-static const color_t tetraGroup = UI_COLOUR(BLUE, 90, 200, 255);   /* Sky blue */
-static const color_t tetraPlace = UI_COLOUR(GREEN, 110, 220, 110);  /* Green */
-static const color_t tetraStation = UI_COLOUR(TEXT, 255, 255, 255); /* White */
-static const color_t tetraVoice = UI_COLOUR(GREEN, 60, 255, 120);   /* Bright green */
-static const color_t tetraTalk = UI_COLOUR(AMBER, 255, 191, 0);     /* Amber */
-static const color_t tetraMuted = UI_COLOUR(MUTED, 150, 150, 150);  /* Grey */
-static const color_t tetraWarn = UI_COLOUR(AMBER, 255, 150, 30);    /* Orange */
-static const color_t tetraText = UI_COLOUR(AMBER, 255, 230, 140);   /* Light yellow */
-static const color_t tetraHeld = UI_COLOUR(VIOLET, 255, 80, 170);    /* Pink: held */
+static const color_t tetraGroup = { 90, 200, 255, 255 };   /* Sky blue */
+static const color_t tetraPlace = { 110, 220, 110, 255 };  /* Green */
+static const color_t tetraStation = { 255, 255, 255, 255 }; /* White */
+static const color_t tetraVoice = { 60, 255, 120, 255 };   /* Bright green */
+static const color_t tetraTalk = { 255, 191, 0, 255 };     /* Amber */
+static const color_t tetraMuted = { 150, 150, 150, 255 };  /* Grey */
+static const color_t tetraWarn = { 255, 150, 30, 255 };    /* Orange */
+static const color_t tetraText = { 255, 230, 140, 255 };   /* Light yellow */
+static const color_t tetraHeld = { 255, 80, 170, 255 };    /* Pink: held */
 #ifdef CONFIG_UI_STATUS_BAR
 /* Not all in blue: the last caller and a private call lavender, the group
  * called white */
-static const color_t tetraHeard = UI_COLOUR(VIOLET, 200, 150, 255); /* Lavender */
-static const color_t tetraCalled = UI_COLOUR(TEXT, 255, 255, 255);
+static const color_t tetraHeard = { 200, 150, 255, 255 }; /* Lavender */
+static const color_t tetraCalled = { 255, 255, 255, 255 };
 #else
 #define tetraHeard tetraGroup
 #define tetraCalled tetraGroup
 #endif
 
 /* The meter: a traffic light */
-static const color_t tetraGood = UI_COLOUR(GREEN, 60, 230, 90);
-static const color_t tetraFair = UI_COLOUR(AMBER, 250, 200, 40);
-static const color_t tetraPoor = UI_COLOUR(RED, 240, 60, 50);
+static const color_t tetraGood = { 60, 230, 90, 255 };
+static const color_t tetraFair = { 250, 200, 40, 255 };
+static const color_t tetraPoor = { 240, 60, 50, 255 };
 
 /**
  * Traffic light colour of a reading: green from good, yellow from fair,
@@ -1550,7 +1550,7 @@ static void _ui_drawTetraMain(ui_state_t *ui_state, bool memory)
                     && tetraIds_filterApplies(f)) {
                     snprintf(filt, sizeof(filt), "TG %s",
                              tetraIds_filterName(f));
-                    c = (color_t)UI_COLOUR(AMBER, 245, 181, 36);
+                    c = (color_t){ 245, 181, 36, 255 };
                 }
             }
             if (tetraIds_held() != 0) {
@@ -1744,15 +1744,15 @@ void _ui_drawTetraActivity(ui_state_t *ui_state)
         if (!tetraStatus_activity(n, &e))
             break;
         bool selected = n == sel;
-        color_t ink = selected ? color_ink : color_white;
-        color_t small = selected ? color_ink
+        color_t ink = selected ? color_black : color_white;
+        color_t small = selected ? color_black
                       : e.talking ? tetraVoice
                                   : tetraMuted;
         char name[24], talk[12], fitted[32], line[40];
 
         if (selected) {
             point_t bar = { 0, (uint16_t)(pos.y - layout.menu_h + 3) };
-            gfx_drawRect(bar, CONFIG_SCREEN_WIDTH, rowH, color_select, true);
+            gfx_drawRect(bar, CONFIG_SCREEN_WIDTH, rowH, color_white, true);
         }
 
         _ui_activityTime(talk, sizeof(talk), e.talkMs);
@@ -1983,13 +1983,13 @@ void _ui_drawTetraMessages(ui_state_t *ui_state)
         if (!tetraStatus_message(n, &m))
             break;
         bool selected = n == sel;
-        color_t ink = selected ? color_ink : color_white;
-        color_t small = selected ? color_ink : tetraMuted;
+        color_t ink = selected ? color_black : color_white;
+        color_t small = selected ? color_black : tetraMuted;
         char name[24], age[12], fitted[32];
 
         if (selected) {
             point_t bar = { 0, (uint16_t)(pos.y - layout.menu_h + 3) };
-            gfx_drawRect(bar, CONFIG_SCREEN_WIDTH, rowH, color_select, true);
+            gfx_drawRect(bar, CONFIG_SCREEN_WIDTH, rowH, color_white, true);
         }
 
         _ui_tetraAge(age, sizeof(age), now - m.time);
@@ -2506,8 +2506,8 @@ static void _ui_callWhen(char *buf, size_t len, const struct uiCall *c,
  */
 void _ui_drawTetraRecent(ui_state_t *ui_state)
 {
-    static const color_t green = UI_COLOUR(GREEN, 60, 255, 120);
-    static const color_t alarm = UI_COLOUR(RED, 240, 60, 50);
+    static const color_t green = { 60, 255, 120, 255 };
+    static const color_t alarm = { 240, 60, 50, 255 };
     const uint16_t rowH = layout.menu_h + 9;
     uint16_t count = _ui_callTrack(ui_state);
     uint32_t playSeq __attribute__((unused)) = 0;
@@ -2667,11 +2667,11 @@ void _ui_drawTetraRecent(ui_state_t *ui_state)
         bool on = playing && c->saved && c->seq == playSeq;
         bool isAlarm = c->mode == OPMODE_TETRA
                     && (tetraIds_isAlarm(c->dst) || tetraIds_isAlarm(c->src));
-        color_t ink = selected ? color_ink :
+        color_t ink = selected ? color_black :
                       on       ? green :
                       isAlarm  ? alarm :
                                  color_white;
-        color_t small = selected ? color_ink : tetraMuted;
+        color_t small = selected ? color_black : tetraMuted;
         char name[24], when[24], who[24], len[12], fitted[32];
 
 #ifdef CONFIG_UI_TALL
@@ -2701,7 +2701,7 @@ void _ui_drawTetraRecent(ui_state_t *ui_state)
 #endif
         if (selected) {
             point_t bar = { 0, (uint16_t)(pos.y - layout.menu_h + 3) };
-            gfx_drawRect(bar, CONFIG_SCREEN_WIDTH, rowH, color_select, true);
+            gfx_drawRect(bar, CONFIG_SCREEN_WIDTH, rowH, color_white, true);
         }
 
         // A recorded call: its length on the right, green while it plays
@@ -2712,7 +2712,7 @@ void _ui_drawTetraRecent(ui_state_t *ui_state)
                      (unsigned long)(sec % 60));
             point_t right = { layout.horizontal_pad, pos.y };
             gfx_print(right, layout.menu_font, TEXT_ALIGN_RIGHT,
-                      selected ? color_ink : (on ? green : tetraVoice),
+                      selected ? color_black : (on ? green : tetraVoice),
                       "%s", len);
             room -= 6 + _ui_tetraTextWidth(layout.menu_font, len);
         }
@@ -2720,7 +2720,7 @@ void _ui_drawTetraRecent(ui_state_t *ui_state)
         point_t left = { layout.horizontal_pad, pos.y };
         if (c->encrypted) {
             gfx_drawSymbol(left, layout.line1_symbol_size, TEXT_ALIGN_LEFT,
-                           selected ? color_ink : tetraWarn, SYMBOL_LOCK);
+                           selected ? color_black : tetraWarn, SYMBOL_LOCK);
             uint16_t lock = gfx_getFontHeight(layout.menu_font) + 2;
             left.x += lock;
             room -= lock;
@@ -2802,7 +2802,7 @@ bool _ui_tetraCallActive(void)
 static void _ui_callDetailCard(ui_state_t *ui_state, const struct uiCall *c,
                                bool playing, uint16_t played, uint16_t length)
 {
-    static const color_t green = UI_COLOUR(GREEN, 60, 255, 120);
+    static const color_t green = { 60, 255, 120, 255 };
     static char mode[16];
     char dst[40], src[24], state[24], place[48], age[24];
     long long now = getTick();
@@ -2901,7 +2901,7 @@ static void _ui_callDetailCard(ui_state_t *ui_state, const struct uiCall *c,
  */
 void _ui_drawTetraRecentDetail(ui_state_t *ui_state)
 {
-    static const color_t green = UI_COLOUR(GREEN, 60, 255, 120);
+    static const color_t green = { 60, 255, 120, 255 };
     struct uiCall c;
     char name[24], text[40], age[24];
     long long now = getTick();
@@ -3272,7 +3272,7 @@ static void _ui_drawTetraBar(point_t pos, uint16_t width, uint16_t height,
                              uint16_t labelWidth, const char *label,
                              unsigned value, unsigned max, color_t color)
 {
-    static const color_t track = UI_COLOUR(LINE, 45, 45, 45);
+    static const color_t track = { 45, 45, 45, 255 };
     static const color_t alarmTrack = { 120, 0, 0, 255 };
     point_t text = { pos.x, (uint16_t)(pos.y + height) };
     point_t bar = { (uint16_t)(pos.x + labelWidth), pos.y };
@@ -3407,13 +3407,13 @@ static struct {
 /* The main screen drawn is the memory one (red goes back to VFO) */
 static bool frameMemory;
 
-static const color_t barBg = UI_COLOUR(BAR, 52, 52, 58);    /* Dark grey */
-static const color_t barText = UI_COLOUR(TEXT, 235, 235, 240);
-static const color_t barEmpty = UI_COLOUR(OFF, 88, 88, 96);
-static const color_t footBg = UI_COLOUR(BAR, 36, 36, 40);
-static const color_t footText = UI_COLOUR(MUTED, 180, 180, 186);
-static const color_t keyGreen = UI_COLOUR(GREEN, 61, 220, 95);
-static const color_t keyRed = UI_COLOUR(RED, 255, 90, 82);
+static const color_t barBg = { 52, 52, 58, 255 };    /* Dark grey */
+static const color_t barText = { 235, 235, 240, 255 };
+static const color_t barEmpty = { 88, 88, 96, 255 };
+static const color_t footBg = { 36, 36, 40, 255 };
+static const color_t footText = { 180, 180, 186, 255 };
+static const color_t keyGreen = { 61, 220, 95, 255 };
+static const color_t keyRed = { 255, 90, 82, 255 };
 
 void _ui_frameSignal(unsigned slevel, enum uiDecode decode)
 {
@@ -3618,11 +3618,11 @@ static uint16_t _ui_frameBars(uint16_t right, uint16_t bottom)
         bars = (frame.slevel >= 8) ? 5 :
                (frame.slevel > 3)  ? frame.slevel - 3 : 0;
         static const color_t colors[] = {
-            UI_COLOUR(MUTED, 150, 150, 158), /* No sync */
-            UI_COLOUR(GREEN, 61, 220, 95),   /* Good */
-            UI_COLOUR(AMBER, 245, 181, 36),  /* Fair */
-            UI_COLOUR(RED, 255, 90, 82),   /* Poor */
-            UI_COLOUR(TEXT, 235, 235, 240), /* Plain */
+            { 150, 150, 158, 255 }, /* No sync */
+            { 61, 220, 95, 255 },   /* Good */
+            { 245, 181, 36, 255 },  /* Fair */
+            { 255, 90, 82, 255 },   /* Poor */
+            { 235, 235, 240, 255 }, /* Plain */
         };
         fill = colors[_ui_frameHeldDecode(frame.decode)];
     }
@@ -3644,7 +3644,7 @@ static uint16_t _ui_frameBars(uint16_t right, uint16_t bottom)
  */
 static uint16_t _ui_frameBattery(uint16_t right, uint16_t top, uint8_t charge)
 {
-    static const color_t low = UI_COLOUR(RED, 255, 90, 82);
+    static const color_t low = { 255, 90, 82, 255 };
     const uint16_t w = 13, h = 7;
 
     if (charge > 100)
@@ -3671,10 +3671,10 @@ static uint16_t _ui_frameBattery(uint16_t right, uint16_t top, uint8_t charge)
  */
 static uint16_t _ui_frameBatteryPercent(uint16_t right, uint8_t charge)
 {
-    static const color_t green = UI_COLOUR(GREEN, 61, 220, 95);
-    static const color_t amber = UI_COLOUR(AMBER, 245, 181, 36);
-    static const color_t red = UI_COLOUR(RED, 255, 90, 82);
-    static const color_t dark = UI_COLOUR(BACK, 20, 20, 24);
+    static const color_t green = { 61, 220, 95, 255 };
+    static const color_t amber = { 245, 181, 36, 255 };
+    static const color_t red = { 255, 90, 82, 255 };
+    static const color_t dark = { 20, 20, 24, 255 };
     const uint16_t w = 26, h = 14, top = 1;
 
     if (charge > 100)
@@ -3737,18 +3737,18 @@ static void _ui_frameLock(point_t pos, color_t color)
 void _ui_drawStatusBar(ui_state_t *ui_state)
 {
     static const color_t pillBg[] = {
-        UI_COLOUR(MUTED, 200, 200, 206), /* Idle */
-        UI_COLOUR(GREEN, 61, 220, 95),   /* RX */
-        UI_COLOUR(BLUE, 90, 200, 250),  /* Call */
-        UI_COLOUR(AMBER, 245, 181, 36),  /* Scan */
-        UI_COLOUR(RED, 229, 72, 77),   /* TX */
+        { 200, 200, 206, 255 }, /* Idle */
+        { 61, 220, 95, 255 },   /* RX */
+        { 90, 200, 250, 255 },  /* Call */
+        { 245, 181, 36, 255 },  /* Scan */
+        { 229, 72, 77, 255 },   /* TX */
         { 110, 36, 40, 255 },   /* No TX */
     };
     static const char *const pillText[] = { "IDLE", "RX", "CALL", "SCAN",
                                             "TX", "NO TX" };
 #ifdef CONFIG_UI_TALL
     {
-        static const color_t held = UI_COLOUR(VIOLET, 255, 80, 170);
+        static const color_t held = { 255, 80, 170, 255 };
         struct tallStatus s = {
             .tag = pillText[frame.pill],
             .tagBg = pillBg[frame.pill],
@@ -3848,7 +3848,7 @@ void _ui_drawStatusBar(ui_state_t *ui_state)
     }
     if (frame.lock && room > 12) {
         /* A padlock, 9 x 10, amber, on the text's baseline */
-        static const color_t lockAmber = UI_COLOUR(AMBER, 255, 191, 0);
+        static const color_t lockAmber = { 255, 191, 0, 255 };
         uint16_t x = mp.x, y = mp.y;
         gfx_drawRect((point_t){ (uint16_t)(x + 2), (uint16_t)(y - 10) }, 5,
                      5, lockAmber, false);
@@ -3860,10 +3860,10 @@ void _ui_drawStatusBar(ui_state_t *ui_state)
         room -= 14;
     }
     if (frame.note[0] != '\0') {
-        static const color_t noteActive = UI_COLOUR(AMBER, 245, 181, 36);
-        static const color_t noteMuted = UI_COLOUR(MUTED, 160, 160, 168);
-        static const color_t noteHeld = UI_COLOUR(VIOLET, 255, 80, 170); /* Pink */
-        static const color_t noteZone = UI_COLOUR(BLUE, 90, 200, 255); /* Cyan */
+        static const color_t noteActive = { 245, 181, 36, 255 };
+        static const color_t noteMuted = { 160, 160, 168, 255 };
+        static const color_t noteHeld = { 255, 80, 170, 255 }; /* Pink */
+        static const color_t noteZone = { 90, 200, 255, 255 }; /* Cyan */
         char note[sizeof(frame.note)];
         snprintf(note, sizeof(note), "%s", frame.note);
         /* Short of room the prefix goes first ("Hold ", "TG "): the colour
@@ -4021,8 +4021,8 @@ void _ui_frameDraw(ui_state_t *ui_state)
 
     /* The middle of the footer: the microphone, or a short text */
     if (frame.mic >= 0) {
-        static const color_t track = UI_COLOUR(LINE, 70, 70, 76);
-        static const color_t mic = UI_COLOUR(RED, 229, 72, 77);
+        static const color_t track = { 70, 70, 76, 255 };
+        static const color_t mic = { 229, 72, 77, 255 };
         const uint16_t w = 40, h = 4;
         point_t p = { (uint16_t)((CONFIG_SCREEN_WIDTH - w) / 2),
                       (uint16_t)(UI_FOOTER_Y + 4) };
@@ -4148,9 +4148,9 @@ void _ui_drawCallCard(const struct uiCallCard *c)
 #else
 void _ui_drawCallCard(const struct uiCallCard *c)
 {
-    static const color_t grey = UI_COLOUR(MUTED, 150, 150, 150);
-    static const color_t darkRule = UI_COLOUR(LINE, 46, 46, 51);
-    static const color_t green = UI_COLOUR(GREEN, 61, 220, 95);
+    static const color_t grey = { 150, 150, 150, 255 };
+    static const color_t darkRule = { 46, 46, 51, 255 };
+    static const color_t green = { 61, 220, 95, 255 };
     const color_t muted = c->plain ? color_white : grey;
     const color_t rule = c->plain ? color_white : darkRule;
     const color_t mast = c->plain ? color_white : green;
@@ -4278,9 +4278,9 @@ void _ui_drawBadge(uint16_t bx, uint16_t by, uint16_t scale)
  * author on the right, the version at the bottom */
 void _ui_drawSplash(void)
 {
-    static const color_t red = UI_COLOUR(RED, 240, 64, 56);
+    static const color_t red = { 240, 64, 56, 255 };
     static const color_t site = { 255, 150, 140, 255 };
-    static const color_t grey = UI_COLOUR(MUTED, 130, 130, 140);
+    static const color_t grey = { 130, 130, 140, 255 };
 
     gfx_clearScreen();
 
@@ -4328,7 +4328,7 @@ void _ui_drawSplash(void)
 
     /* General > Boot message, its own line under the name */
     if (state.settings.bootMsg[0] != '\0') {
-        static const color_t amber = UI_COLOUR(AMBER, 255, 190, 60);
+        static const color_t amber = { 255, 190, 60, 255 };
         y += hs + 6;
         gfx_print((point_t){ (uint16_t)(cx - gfx_getTextWidth(small,
                                           state.settings.bootMsg) / 2), y },
@@ -4433,7 +4433,7 @@ static uint16_t _ui_drawBatteryPercent(uint16_t right, uint8_t charge)
 /*
  * Top bar parts of the 128-line screens: the battery on the right
  */
-static const color_t topLow = UI_COLOUR(RED, 240, 60, 50);
+static const color_t topLow = { 240, 60, 50, 255 };
 
 /**
  * The battery: an outline filled to the charge, red when low.

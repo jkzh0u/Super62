@@ -15,17 +15,17 @@
 #include "core/utils.h"
 #include "interfaces/delays.h"
 
-const color_t tallMuted = UI_COLOUR(MUTED, 150, 150, 150);
-const color_t tallOff = UI_COLOUR(OFF, 88, 88, 88);
-const color_t tallRule = UI_COLOUR(LINE, 70, 70, 70);
-const color_t tallGreen = UI_COLOUR(GREEN, 60, 255, 120);
-const color_t tallBlue = UI_COLOUR(BLUE, 90, 200, 255);
-const color_t tallTone = UI_COLOUR(AMBER, 255, 215, 120);
+const color_t tallMuted = { 150, 150, 150, 255 };
+const color_t tallOff = { 88, 88, 88, 255 };
+const color_t tallRule = { 70, 70, 70, 255 };
+const color_t tallGreen = { 60, 255, 120, 255 };
+const color_t tallBlue = { 90, 200, 255, 255 };
+const color_t tallTone = { 255, 215, 120, 255 };
 
-static const color_t bar = UI_COLOUR(BAR, 33, 37, 43);
-static const color_t barText = UI_COLOUR(TEXT, 200, 204, 210);
-static const color_t unlit = UI_COLOUR(LINE, 48, 48, 48);
-static const color_t red = UI_COLOUR(RED, 255, 82, 82);
+static const color_t bar = { 33, 37, 43, 255 };
+static const color_t barText = { 200, 204, 210, 255 };
+static const color_t unlit = { 48, 48, 48, 255 };
+static const color_t red = { 255, 82, 82, 255 };
 
 void tall_bold(int x, int y, enum fullFont font, color_t colour,
                const char *text)
@@ -315,11 +315,11 @@ static void listRow(int y, bool selected, bool edit, bool off, char *name,
 {
     color_t c = off ? tallOff : color_white;
     if (selected) {
-        gfxFull_rect(0, y, TALL_W, ROW_H, color_select);
+        gfxFull_rect(0, y, TALL_W, ROW_H, color_white);
         if (edit)
             gfxFull_rect(2, y + 2, TALL_W - 4, ROW_H - 4, color_black);
         else
-            c = color_ink;
+            c = color_black;
     }
     const int base = middle(y, ROW_H, FULL_9PT);
     enum fullFont vf = FULL_9PT;
@@ -421,22 +421,22 @@ void tall_row(int y, bool selected, const struct tallRow *r)
     int x = TALL_LEFT, right = TALL_RIGHT;
     char text[48];
     if (selected)
-        gfxFull_rect(0, y, TALL_W, TALL_ROW_H - 1, color_select);
+        gfxFull_rect(0, y, TALL_W, TALL_ROW_H - 1, color_white);
     if (r->right != NULL) {
         gfxFull_text(right, y + 18, FULL_9PT, TEXT_ALIGN_RIGHT,
-                     selected ? color_ink : r->rightColour, r->right);
+                     selected ? color_black : r->rightColour, r->right);
         right -= gfxFull_width(FULL_9PT, r->right) + 8;
     }
     if (r->lock)
-        x = padlockAt(x, y, selected ? color_ink : yellow_fab413);
+        x = padlockAt(x, y, selected ? color_black : yellow_fab413);
     snprintf(text, sizeof(text), "%s", r->left);
     tall_fit(text, FULL_10PT, right - x);
     gfxFull_text(x, y + 18, FULL_10PT, TEXT_ALIGN_LEFT,
-                 selected ? color_ink : r->leftColour, text);
+                 selected ? color_black : r->leftColour, text);
     snprintf(text, sizeof(text), "%s", r->sub);
     tall_fit(text, FULL_8PT, TALL_RIGHT - TALL_LEFT);
     gfxFull_text(TALL_LEFT, y + 35, FULL_8PT, TEXT_ALIGN_LEFT,
-                 selected ? color_ink : r->subColour, text);
+                 selected ? color_black : r->subColour, text);
 }
 
 enum fullFont tall_largest(const char *text, enum fullFont from, int width)

@@ -928,12 +928,10 @@ const uint8_t programming_num = sizeof(programming_items)/sizeof(programming_ite
 const uint8_t info_num = sizeof(info_items)/sizeof(info_items[0]);
 const uint8_t author_num = sizeof(authors)/sizeof(authors[0]);
 
-const color_t color_black = UI_COLOUR(BACK, 0, 0, 0);
-const color_t color_grey = UI_COLOUR(LINE, 60, 60, 60);
-const color_t color_white = UI_COLOUR(TEXT, 255, 255, 255);
-const color_t color_select = UI_COLOUR(SELECT, 255, 255, 255);
-const color_t color_ink = UI_COLOUR(INK, 0, 0, 0);
-const color_t yellow_fab413 = UI_COLOUR(AMBER, 250, 180, 19);
+const color_t color_black = {0, 0, 0, 255};
+const color_t color_grey = {60, 60, 60, 255};
+const color_t color_white = {255, 255, 255, 255};
+const color_t yellow_fab413 = {250, 180, 19, 255};
 
 layout_t layout;
 state_t last_state;
@@ -1343,7 +1341,7 @@ return _ui_freq_check_limits(channel->rx_frequency) &&
 
 static bool _ui_drawDarkOverlay()
 {
-    color_t alpha_grey = UI_COLOUR(BACK, 0, 0, 0);
+    color_t alpha_grey = {0, 0, 0, 255};
     point_t origin = {0, 0};
     gfx_drawRect(origin, CONFIG_SCREEN_WIDTH, CONFIG_SCREEN_HEIGHT, alpha_grey, true);
     return true;

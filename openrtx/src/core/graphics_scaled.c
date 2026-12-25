@@ -4,7 +4,6 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-#include "ui/ui_palette.h"
 #include "hwconfig.h"
 #include "core/graphics.h"
 #include "core/graphics_scaled.h"
@@ -322,8 +321,7 @@ void gfxScaled_render(const uint8_t *list, size_t len)
         bandEnd = (int16_t)(bandTop + GFX_BAND_ROWS);
         if (bandEnd > H)
             bandEnd = H;
-        fill(0, bandTop, W, bandEnd,
-             (color_t){ UI_BACK_R, UI_BACK_G, UI_BACK_B, 255 });
+        memset(band, 0, sizeof(band));
 
         item_t it;
         size_t n;
