@@ -200,7 +200,8 @@ typedef struct
     uint8_t  nxdnRan;             // NXDN RAN shown: 0 any, else RAN + 1
     uint8_t  nxdnNoFollow  : 1,   // Trunked: stay on the control channel
              nxdnHideEnc   : 1,   // Encrypted calls not shown or saved
-             _nxdnReserved : 6;
+             aprsArea      : 4,   // APRS frequency (aprs_hz(), ui_default.h)
+             _nxdnReserved : 2;
     /* NXDN transmission, in every build; zero means the default */
     uint8_t  nxdnTxRan;           // RAN sent + 1, 0 for RAN 1
     uint16_t nxdnTxTg;            // Talkgroup called, 0 for 1

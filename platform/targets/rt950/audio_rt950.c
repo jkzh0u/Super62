@@ -10,6 +10,7 @@
 #include "interfaces/platform.h"
 #include "interfaces/radio.h"
 #include "core/audio_path.h"
+#include "core/fm_data.h"
 #include "at32f403a.h"
 #include "hwconfig.h"
 
@@ -55,7 +56,9 @@ void rt950_amplifier(bool rx, bool beep)
     }
 }
 
-static bool rxOn, beepOn, speechOn;
+/* Received audio to the speaker, a beep or speech to it, and received audio
+ * to the ADC alone or as well */
+static bool rxOn, beepOn, speechOn, adcOn;
 
 static void amplifier(void)
 {
@@ -117,6 +120,7 @@ void audio_connect(const enum AudioSource source, const enum AudioSink sink)
         radio_enableAfOutput();
         amplifier();
     } else if (source == SOURCE_RTX && sink == SINK_MCU) {
+        adcOn = true;
         radio_enableAfOutput();
     }
 }
@@ -126,9 +130,12 @@ void audio_disconnect(const enum AudioSource source, const enum AudioSink sink)
     if (source == SOURCE_RTX && sink == SINK_SPK) {
         rxOn = false;
         amplifier();
-        radio_disableAfOutput();
+        if (!adcOn)
+            radio_disableAfOutput();
     } else if (source == SOURCE_RTX && sink == SINK_MCU) {
-        radio_disableAfOutput();
+        adcOn = false;
+        if (!rxOn)
+            radio_disableAfOutput();
     }
 }
 
@@ -137,6 +144,9 @@ bool audio_checkPathCompatibility(const enum AudioSource p1Source,
                                   const enum AudioSource p2Source,
                                   const enum AudioSink p2Sink)
 {
+    /* What is received, to the speaker and to be decoded */
+    if (p1Source == SOURCE_RTX && p2Source == SOURCE_RTX)
+        return p1Sink != p2Sink;
     /* Decoding what is received, and playing it */
     return (p1Source != p2Source) && (p1Sink != p2Sink)
         && (p1Source == SOURCE_RTX || p2Source == SOURCE_RTX)
@@ -173,6 +183,9 @@ void platform_beepStart(uint16_t freq, bool loud)
     }
 
     beepOn = true;
+    /* FM's noise is only for the data receiver: not into the beep */
+    if (adcOn && !rxOn && fmData_running())
+        radio_disableAfOutput();
     amplifier();
     dacRun(wave, SINE_LEN, reload);
 }
@@ -184,6 +197,8 @@ void platform_beepStop()
     dacHalt();
     beepOn = false;
     amplifier();
+    if (adcOn && !rxOn && fmData_running())
+        radio_enableAfOutput();
 }
 
 /* ---- Streams ---- */

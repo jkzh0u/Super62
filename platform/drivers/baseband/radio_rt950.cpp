@@ -243,6 +243,7 @@ bool radio_checkRxDigitalSquelch()
 
 static bool nowAm;  /* What the demodulator is set to */
 static bool nowRaw; /* For a digital mode: the discriminator as it is */
+static bool nowAf;  /* Its audio is wanted, whichever chip receives */
 
 /* TETRA's 18 kHz of symbol rate needs the widest filter, and none of the
  * audio filters after the discriminator */
@@ -252,19 +253,20 @@ static bool nowRaw; /* For a digital mode: the discriminator as it is */
 
 void radio_enableAfOutput()
 {
+    nowAf = true;
     /* The demodulator's audio, FM or AM, or before the audio filters */
     BK4819_SetAF(chip, nowRaw ? RAW_AF : 1);
 }
 
 void radio_disableAfOutput()
 {
+    nowAf = false;
     BK4819_SetAF(chip, 0);
 }
 
 void radio_enableRx()
 {
     select(config->rxFrequency);
-    const bool wasRaw = nowRaw;
     nowRaw = opmode != OPMODE_FM && opmode != OPMODE_NONE;
     nowAm = config->am && !nowRaw;
     setDemodulator(chip, nowAm);
@@ -277,8 +279,7 @@ void radio_enableRx()
         /* This chip may just have been picked, or the output opened first */
         BK4819_SetAF(chip, RAW_AF);
     } else {
-        if (wasRaw)
-            BK4819_SetAF(chip, 0);
+        BK4819_SetAF(chip, nowAf ? 1 : 0);
         setBandwidth(chip, config->bandwidth == BW_25);
     }
     if (config->rxToneEn && !nowRaw)
