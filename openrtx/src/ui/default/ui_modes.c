@@ -4680,7 +4680,7 @@ void _ui_drawDmrRecent(ui_state_t *ui_state)
             _ui_mdId(src, sizeof(src), r->call.src);
         else
             snprintf(src, sizeof(src), "unknown");
-        snprintf(line, sizeof(line), "%s  %s  CC %u", src,
+        snprintf(line, sizeof(line), "from %s   %s   CC %u", src,
                  _ui_mdSlotName(r->call.slot), r->call.colourCode);
         const struct tallRow row = {
             .left = dst, .leftColour = color_white,

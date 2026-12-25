@@ -450,25 +450,32 @@ void tall_list(uint8_t selected, tallEntry getName, tallEntry getValue,
 
 void tall_row(int y, bool selected, const struct tallRow *r)
 {
+    static const color_t dark = { 80, 80, 80, 255 };
     int x = TALL_LEFT, right = TALL_RIGHT;
     char text[48];
-    if (selected)
-        tall_selected(y, TALL_ROW_H - 1, false);
+    /* As in the channel list: a line below, none around the selected row */
+    if (selected) {
+        gfxFull_rect(TALL_LEFT, y - 1, TALL_RIGHT - TALL_LEFT, 1, color_black);
+        tall_selected(y, TALL_ROW_H, false);
+    } else {
+        gfxFull_rect(TALL_LEFT, y + TALL_ROW_H - 1, TALL_RIGHT - TALL_LEFT, 1,
+                     tallRule);
+    }
     if (r->right != NULL) {
-        gfxFull_text(right, y + 18, FULL_9PT, TEXT_ALIGN_RIGHT,
+        gfxFull_text(right, y + 20, FULL_8PT, TEXT_ALIGN_RIGHT,
                      selected ? color_black : r->rightColour, r->right);
-        right -= gfxFull_width(FULL_9PT, r->right) + 8;
+        right -= gfxFull_width(FULL_8PT, r->right) + 8;
     }
     if (r->lock)
         x = padlockAt(x, y, selected ? color_black : yellow_fab413);
     snprintf(text, sizeof(text), "%s", r->left);
-    tall_fit(text, FULL_10PT, right - x);
-    gfxFull_text(x, y + 18, FULL_10PT, TEXT_ALIGN_LEFT,
+    tall_fit(text, FULL_9PT, right - x);
+    gfxFull_text(x, y + 20, FULL_9PT, TEXT_ALIGN_LEFT,
                  selected ? color_black : r->leftColour, text);
     snprintf(text, sizeof(text), "%s", r->sub);
     tall_fit(text, FULL_8PT, TALL_RIGHT - TALL_LEFT);
-    gfxFull_text(TALL_LEFT, y + 35, FULL_8PT, TEXT_ALIGN_LEFT,
-                 selected ? color_black : r->subColour, text);
+    gfxFull_text(TALL_LEFT, y + 37, FULL_8PT, TEXT_ALIGN_LEFT,
+                 selected ? dark : r->subColour, text);
 }
 
 enum fullFont tall_largest(const char *text, enum fullFont from, int width)

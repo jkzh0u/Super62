@@ -2682,14 +2682,24 @@ void _ui_drawTetraRecent(ui_state_t *ui_state)
         char name[24], when[24], who[24], len[12], fitted[32];
 
 #ifdef CONFIG_UI_TALL
-        (void)fitted;
         _ui_callParty(name, sizeof(name), c, c->dst != 0);
-        _ui_callWhen(when, sizeof(when), c, now);
+        if (c->saved || c->tick == 0)
+            _ui_callWhen(when, sizeof(when), c, now);
+        else
+            _ui_tetraAge(when, sizeof(when), now - c->tick);
+        /* Who talked, and how often it was heard */
         who[0] = '\0';
-        if (c->encrypted)
-            snprintf(who, sizeof(who), "encrypted");
-        else if (c->src != 0 && c->dst != 0)
+        if (c->src != 0 && c->dst != 0)
             _ui_callParty(who, sizeof(who), c, false);
+        if (c->encrypted)
+            snprintf(fitted, sizeof(fitted), "encrypted");
+        else
+            snprintf(fitted, sizeof(fitted), "from %s",
+                     (who[0] != '\0') ? who : "unknown");
+        if (c->heard > 1) {
+            const size_t l = strlen(fitted);
+            snprintf(fitted + l, sizeof(fitted) - l, "   %ux", c->heard);
+        }
         if (c->saved) {
             uint32_t sec = (uint32_t)((uint64_t)c->frames
                                       * callStore_slotUs(c->mode) / 1000000);
@@ -2700,7 +2710,7 @@ void _ui_drawTetraRecent(ui_state_t *ui_state)
             .left = name, .leftColour = ink,
             .right = c->saved ? len : when,
             .rightColour = !c->saved ? small : on ? green : tetraVoice,
-            .sub = (who[0] != '\0') ? who : "unknown", .subColour = small,
+            .sub = fitted, .subColour = small,
             .lock = c->encrypted,
         };
         tall_row(TALL_BAR_H + 6 + (n - first) * TALL_ROW_H, selected, &r);

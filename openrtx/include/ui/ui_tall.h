@@ -135,7 +135,7 @@ struct tallRow {
     color_t subColour;
     bool lock; /**< A padlock before the left text */
 };
-#define TALL_ROW_H 42 /**< Its height */
+#define TALL_ROW_H 43 /**< Its height */
 #define TALL_LIST_Y 34 /**< Where a list below a title starts */
 
 void tall_row(int y, bool selected, const struct tallRow *r);
