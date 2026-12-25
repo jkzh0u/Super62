@@ -1155,8 +1155,15 @@ static void _ui_drawFmTall(const ui_state_t *ui_state, bool memory, bool tx,
         tall_freq(TALL_LEFT, y + 46, FULL_16PT, _ui_dwFreq(&last_state, side),
                   here ? live : color_white);
     }
-    /* A's: both rows, or the first under three frequencies */
-    _ui_tallFmDetails(133 + (sides - 1) * 56, ch, sides == 2 ? 6 : 3);
+    /* The picked one's: both rows, or the first under three frequencies.
+     * B and C have no tone and no shift, the rest is A's (threads.c) */
+    channel_t picked = *ch;
+    if (use != 0) {
+        picked.tx_frequency = picked.rx_frequency;
+        picked.fm.rxToneEn = 0;
+        picked.fm.txToneEn = 0;
+    }
+    _ui_tallFmDetails(133 + (sides - 1) * 56, &picked, sides == 2 ? 6 : 3);
 }
 #endif
 
