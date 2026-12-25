@@ -939,6 +939,57 @@ uint32_t _ui_dwFreq(const state_t *s, uint8_t side)
 }
 #endif
 
+#ifdef CONFIG_WEATHER
+/** Menu > Weather (_ui_weatherTick() in ui.c) */
+void _ui_drawWeather(ui_state_t *ui_state)
+{
+    const bool finding = ui_state->weather_finding;
+    const bool rx = !finding && rtx_rxSquelchOpen();
+    const uint8_t on = ui_state->weather_ch;
+    const int16_t rssi = ui_state->weather_rssi[on];
+    char t[12];
+
+    gfx_clearScreen();
+    _ui_frameMode("Weather");
+    _ui_frameKeys("Find", "Back");
+    if (finding)
+        _ui_framePill(UI_PILL_SCAN);
+
+    snprintf(t, sizeof(t), "Channel %u", on + 1);
+    gfxFull_text(TALL_LEFT, 46, FULL_8PT, TEXT_ALIGN_LEFT, mdMuted, t);
+    gfxFull_text(TALL_RIGHT, 46, FULL_8PT, TEXT_ALIGN_RIGHT,
+                 finding ? yellow_fab413 : rx ? mdVoice : mdMuted,
+                 finding ? "Finding"
+                 : rx    ? "Receiving"
+                         : "Nothing heard");
+    tall_freq(6, 95, FULL_24PT, weather_hz(on),
+              finding ? mdMuted : rx ? mdVoice : color_white);
+    tall_meter(112, rssi, last_state.settings.sqlLevel,
+               rx ? mdVoice : mdMuted, rssi != 0);
+    tall_rule(134);
+
+    /* All of them, and how strong each was when last looked at */
+    for (uint8_t i = 0; i < WEATHER_CHANNELS; i++) {
+        const int y = 156 + i * 22;
+        const int16_t level = ui_state->weather_rssi[i];
+        snprintf(t, sizeof(t), "%u", i + 1);
+        gfxFull_text(TALL_LEFT, y, FULL_9PT, TEXT_ALIGN_LEFT, mdMuted, t);
+        snprintf(t, sizeof(t), "%lu.%03lu",
+                 (unsigned long)(weather_hz(i) / 1000000),
+                 (unsigned long)(weather_hz(i) % 1000000 / 1000));
+        gfxFull_text(32, y, FULL_9PT, TEXT_ALIGN_LEFT,
+                     i != on ? mdMuted : rx ? mdVoice : color_white, t);
+        if (level == 0)
+            continue;
+        const int w = level <= -127 ? 0 : level > -57 ? 70 : level + 127;
+        tall_box(120, y - 9, w, 8, 1, i == on && rx ? mdVoice : mdMuted);
+        tall_sLevel(t, sizeof(t), level);
+        gfxFull_text(TALL_RIGHT, y, FULL_8PT, TEXT_ALIGN_RIGHT, mdMuted, t);
+    }
+    _ui_frameDraw(ui_state);
+}
+#endif
+
 #ifdef CONFIG_UI_TALL
 void _ui_tallPieces(int y, const channel_t *ch, const color_t *colour)
 {
@@ -946,12 +997,11 @@ void _ui_tallPieces(int y, const channel_t *ch, const color_t *colour)
     size_t n = _ui_fmPieces(ch, p);
     int x = TALL_LEFT;
     for (size_t i = 0; i < n; i++) {
-        /* A touch of colour where the C62 has grey: the width and the power,
-         * always first and last */
+        /* Settings, not something happening: no colour. The width and the
+         * power, always first and last, are grey */
         const color_t c = colour != NULL ? *colour
-                        : i == 0         ? tallBlue
-                        : i + 1 == n     ? mdWarn
-                                         : p[i].color;
+                        : (i == 0 || i + 1 == n) ? mdMuted
+                                                 : color_white;
         gfxFull_text(x, y, FULL_8PT, TEXT_ALIGN_LEFT, c, p[i].text);
         x += gfxFull_width(FULL_8PT, p[i].text) + 10;
     }
@@ -974,12 +1024,15 @@ static void _ui_drawFmTall(const ui_state_t *ui_state, bool memory, bool tx,
     char text[40];
 
     /* A: the channel */
-    tall_bold(TALL_LEFT, 46, FULL_9PT, use != 0 ? tallBlue : yellow_fab413, "A");
+    /* Amber: the one picked, when there is more than one */
+    tall_bold(TALL_LEFT, 46, FULL_9PT,
+              sides < 2 ? color_white : use == 0 ? yellow_fab413 : mdMuted,
+              "A");
     if (memory)
         snprintf(text, sizeof(text), "Ch %u", last_state.channel_number);
     else
         snprintf(text, sizeof(text), "VFO");
-    gfxFull_text(26, 46, FULL_8PT, TEXT_ALIGN_LEFT, tallBlue, text);
+    gfxFull_text(26, 46, FULL_8PT, TEXT_ALIGN_LEFT, mdMuted, text);
 
     const char *doing = tx ? "Transmitting" : rx ? "Receiving" : "Listening";
     if (ui_state->scan_on && !rx) {
@@ -1004,7 +1057,7 @@ static void _ui_drawFmTall(const ui_state_t *ui_state, bool memory, bool tx,
         tall_fit(text, f, TALL_RIGHT - TALL_LEFT);
         gfxFull_text(TALL_LEFT, 77, f, TEXT_ALIGN_LEFT, colourA, text);
         _ui_mdFreq(text, sizeof(text), hz);
-        gfxFull_text(TALL_LEFT, 99, FULL_10PT, TEXT_ALIGN_LEFT, tallTone, text);
+        gfxFull_text(TALL_LEFT, 99, FULL_10PT, TEXT_ALIGN_LEFT, mdMuted, text);
     } else {
         tall_freq(6, 95, FULL_24PT, hz, colourA);
     }
@@ -1023,8 +1076,8 @@ static void _ui_drawFmTall(const ui_state_t *ui_state, bool memory, bool tx,
         const bool here = (side == tuned);
         tall_rule(y);
         tall_bold(TALL_LEFT, y + 20, FULL_9PT,
-                  side == use ? yellow_fab413 : tallBlue, letters[side]);
-        gfxFull_text(26, y + 20, FULL_8PT, TEXT_ALIGN_LEFT, tallBlue, "Watch");
+                  side == use ? yellow_fab413 : mdMuted, letters[side]);
+        gfxFull_text(26, y + 20, FULL_8PT, TEXT_ALIGN_LEFT, mdMuted, "Watch");
         if (here) {
             char s[8];
             tall_sLevel(s, sizeof(s), last_state.rssi);
@@ -2305,7 +2358,7 @@ void _ui_drawBcast(ui_state_t *ui_state)
     const long long now = getTick();
 
     /* The band; what is going on */
-    tall_bold(TALL_LEFT, 46, FULL_9PT, yellow_fab413, bcastBands[band].name);
+    tall_bold(TALL_LEFT, 46, FULL_9PT, color_white, bcastBands[band].name);
     if (typing)
         snprintf(t, sizeof(t), "Go to %s_", ui_state->bcast_digits);
     else if (ui_state->bcast_note != NULL
@@ -2354,7 +2407,7 @@ void _ui_drawBcast(ui_state_t *ui_state)
                                   : set->bcastPreset[i];
         const bool here = saved != 0 && saved == hz / unit;
         snprintf(t, sizeof(t), "%d", i + 1);
-        gfxFull_text(x, y, FULL_8PT, TEXT_ALIGN_LEFT, yellow_fab413, t);
+        gfxFull_text(x, y, FULL_8PT, TEXT_ALIGN_LEFT, mdMuted, t);
         if (saved == 0)
             snprintf(t, sizeof(t), "-");
         else if (am)

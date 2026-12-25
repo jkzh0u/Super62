@@ -64,6 +64,9 @@ typedef struct {
     // there (something was heard)
     uint32_t watchHz;
     bool watchTxOk;
+#ifdef CONFIG_WEATHER
+    bool weather; // watchHz is a weather channel: FM, 25 kHz, in any mode
+#endif
 #endif
 #ifdef CONFIG_TETRA
     // T mode: main carrier of the cell received last, Hz, 0 if none since

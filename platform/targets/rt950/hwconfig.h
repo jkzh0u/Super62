@@ -49,6 +49,13 @@
 #define CONFIG_BCAST_FM
 #define CONFIG_BCAST_AM
 
+/* Menu > Weather: the weather channels of the US and Canada */
+#define CONFIG_WEATHER
+
+/* Settings > Custom Keys: A/B/C (P1), the lower side key (P2) and V/M */
+#define CONFIG_PROG_KEYS
+#define CONFIG_P1_KEY
+
 /* The GPS module on USART3 (gps_rt950.c) */
 #define CONFIG_GPS
 

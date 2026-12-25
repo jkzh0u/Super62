@@ -34,6 +34,39 @@ void tall_bold(int x, int y, enum fullFont font, color_t colour,
     gfxFull_text(x + 1, y, font, TEXT_ALIGN_LEFT, colour, text);
 }
 
+void tall_box(int x, int y, int w, int h, int radius, color_t colour)
+{
+    /* The rows cut at the top and the bottom: how many, and by how much */
+    const int first = radius > 2 ? 3 : radius;
+    const int more = radius > 2 ? 2 : radius - 1;
+    const int cut = 1 + more;
+    if (w < 2 * first + 1 || h < 2 * cut + 1) {
+        gfxFull_rect(x, y, w, h, colour);
+        return;
+    }
+    gfxFull_rect(x + first, y, w - 2 * first, 1, colour);
+    if (more > 0)
+        gfxFull_rect(x + 1, y + 1, w - 2, more, colour);
+    gfxFull_rect(x, y + cut, w, h - 2 * cut, colour);
+    if (more > 0)
+        gfxFull_rect(x + 1, y + h - cut, w - 2, more, colour);
+    gfxFull_rect(x + first, y + h - 1, w - 2 * first, 1, colour);
+}
+
+void tall_frame(int x, int y, int w, int h, color_t colour)
+{
+    tall_box(x, y, w, h, 4, colour);
+    tall_box(x + 2, y + 2, w - 4, h - 4, 2, color_black);
+}
+
+void tall_selected(int y, int h, bool edit)
+{
+    if (edit)
+        tall_frame(3, y, TALL_W - 8, h, color_white);
+    else
+        tall_box(3, y, TALL_W - 8, h, 4, color_white);
+}
+
 void tall_fit(char *text, enum fullFont font, int width)
 {
     size_t n = strlen(text);
@@ -71,8 +104,8 @@ static int battery(int right)
     }
     if (style != BATTERY_PERCENT) {
         int x = right - 26;
-        gfxFull_rect(x, 8, 24, 11, color_white);
-        gfxFull_rect(x + 1, 9, 22, 9, bar);
+        tall_box(x, 8, 24, 11, 2, color_white);
+        tall_box(x + 1, 9, 22, 9, 1, bar);
         gfxFull_rect(x + 24, 11, 2, 5, color_white);
         gfxFull_rect(x + 2, 10, (20 * charge + 50) / 100, 7,
                      charge <= 15 ? red : color_white);
@@ -99,9 +132,9 @@ static int padlock(int x, color_t c)
 void tall_status(const struct tallStatus *s)
 {
     gfxFull_rect(0, 0, TALL_W, TALL_BAR_H, bar);
-    int w = gfxFull_width(FULL_8PT, s->tag) + 15;
-    gfxFull_rect(0, 0, w, TALL_BAR_H, s->tagBg);
-    tall_bold(7, middle(0, TALL_BAR_H, FULL_8PT), FULL_8PT, s->tagText,
+    int w = gfxFull_width(FULL_8PT, s->tag) + 13;
+    tall_box(2, 3, w, TALL_BAR_H - 6, 4, s->tagBg);
+    tall_bold(8, middle(0, TALL_BAR_H, FULL_8PT), FULL_8PT, s->tagText,
               s->tag);
 
     int right = battery(TALL_W - 4);
@@ -181,12 +214,6 @@ static const struct {
     { "Sound", "Key beep", "Roger beep" },
     { "Sound", "Key beep", "Scrambler" },
     { "Sound", "Key beep", "Voice squelch" },
-    { "Custom Keys", "Key map", "P1 short" },
-    { "Custom Keys", "Key map", "P1 long" },
-    { "Custom Keys", "Key map", "P2 short" },
-    { "Custom Keys", "Key map", "P2 long" },
-    { "Custom Keys", "Key map", "Red short" },
-    { "Custom Keys", "Key map", "Red long" },
     { "Transmit", NULL, "Transmit" },
     { "Transmit", "Direction", "Mic gain" },
     { "Transmit", "Direction", "Talk permit" },
@@ -210,6 +237,7 @@ static const struct {
     { "Menu", "Contacts", "Talkgroups, for the", "digital modes" },
     { "Menu", "GPS", "Where you are, height,", "speed and satellites" },
     { "Menu", "Broadcast", "FM, AM and short wave", "stations" },
+    { "Menu", "Weather", "Weather radio in the US", "and Canada" },
     { "Menu", "TETRA finder", "Looks for TETRA cells", "near you" },
     { "Menu", "Messages", "TETRA texts and status", "messages heard" },
     { "Menu", "Activity", "TETRA talkgroups, the", "busiest first" },
@@ -241,6 +269,12 @@ static const struct {
     { "Sound", "Voice", "Speaks the menus", "" },
     { "Sound", "Phonetic", "Letters spoken as Alfa,", "Bravo, Charlie" },
     { "Custom Keys", "Key map", "What every key does", "" },
+    { "Custom Keys", KEYROW_P1, "The A/B/C key pressed", "" },
+    { "Custom Keys", KEYROW_P1_LONG, "The A/B/C key held", "" },
+    { "Custom Keys", KEYROW_P2, "The lower side key", "pressed" },
+    { "Custom Keys", KEYROW_P2_LONG, "The lower side key held", "" },
+    { "Custom Keys", KEYROW_RED, "V/M, or Back, on the", "main screen" },
+    { "Custom Keys", KEYROW_RED_LONG, "V/M, or Back, held", "" },
     { "Custom Keys", "Macro Latch", "Hold the side key to", "keep shortcuts open" },
     { "Custom Keys", "Auto lock", "Locks the keys after", "a time" },
     { "Transmit", "Offset", "Between a repeater's two", "frequencies" },
@@ -315,10 +349,8 @@ static void listRow(int y, bool selected, bool edit, bool off, char *name,
 {
     color_t c = off ? tallOff : color_white;
     if (selected) {
-        gfxFull_rect(0, y, TALL_W, ROW_H, color_white);
-        if (edit)
-            gfxFull_rect(2, y + 2, TALL_W - 4, ROW_H - 4, color_black);
-        else
+        tall_selected(y, ROW_H, edit);
+        if (!edit)
             c = color_black;
     }
     const int base = middle(y, ROW_H, FULL_9PT);
@@ -396,9 +428,9 @@ void tall_list(uint8_t selected, tallEntry getName, tallEntry getValue,
 
     if (total > rows) {
         const int h = (int)rows * ROW_H;
-        gfxFull_rect(TALL_W - 3, ROW_Y, 3, h, unlit);
-        gfxFull_rect(TALL_W - 3, ROW_Y + h * (int)first / (int)total, 3,
-                     h * (int)rows / (int)total, tallMuted);
+        tall_box(TALL_W - 3, ROW_Y, 3, h, 1, unlit);
+        tall_box(TALL_W - 3, ROW_Y + h * (int)first / (int)total, 3,
+                 h * (int)rows / (int)total, 1, tallMuted);
     }
 
     if (!noted)
@@ -421,7 +453,7 @@ void tall_row(int y, bool selected, const struct tallRow *r)
     int x = TALL_LEFT, right = TALL_RIGHT;
     char text[48];
     if (selected)
-        gfxFull_rect(0, y, TALL_W, TALL_ROW_H - 1, color_white);
+        tall_selected(y, TALL_ROW_H - 1, false);
     if (r->right != NULL) {
         gfxFull_text(right, y + 18, FULL_9PT, TEXT_ALIGN_RIGHT,
                      selected ? color_black : r->rightColour, r->right);
@@ -476,9 +508,9 @@ void tall_wrap(int y, enum fullFont font, int pitch, color_t colour,
 void tall_progress(int y, unsigned percent, color_t colour)
 {
     const int w = TALL_RIGHT - TALL_LEFT;
-    gfxFull_rect(TALL_LEFT, y, w, 8, unlit);
-    gfxFull_rect(TALL_LEFT, y, w * (int)(percent > 100 ? 100 : percent) / 100,
-                 8, colour);
+    tall_box(TALL_LEFT, y, w, 8, 2, unlit);
+    tall_box(TALL_LEFT, y, w * (int)(percent > 100 ? 100 : percent) / 100, 8,
+             2, colour);
 }
 
 /* ---- Signal ---- */
@@ -486,29 +518,25 @@ void tall_progress(int y, unsigned percent, color_t colour)
 /* Dots across, 3 dB each from -127 dBm */
 #define DOTS 19
 #define DOT_PITCH 10
-#define DOTS_STRONG 12 /* A strong signal: the dots from here are amber */
 
 static struct {
     int y;
     uint8_t lit;
     uint8_t mark; /* Left of this dot; 0 for none */
     color_t colour;
-    bool warm;
 } dots;
 
 static void paintDots(void)
 {
     for (int i = 0; i < DOTS; i++) {
-        color_t c = i >= dots.lit                 ? unlit
-                  : dots.warm && i >= DOTS_STRONG ? yellow_fab413
-                                                  : dots.colour;
+        color_t c = i < dots.lit ? dots.colour : unlit;
         int x = TALL_LEFT + i * DOT_PITCH;
         gfxFull_fill(x + 1, dots.y, 5, 7, c);
         gfxFull_fill(x, dots.y + 1, 7, 5, c);
     }
     if (dots.mark != 0)
         gfxFull_fill(TALL_LEFT + dots.mark * DOT_PITCH - 2, dots.y - 3, 1, 13,
-                     yellow_fab413);
+                     tallMuted);
 }
 
 static int dotsOf(int dbm)
@@ -534,7 +562,6 @@ void tall_meter(int y, rssi_t rssi, uint8_t squelch, color_t colour,
     dots.lit = shown ? (uint8_t)dotsOf(rssi) : 0;
     dots.mark = (squelch == 0) ? 0 : (uint8_t)dotsOf(-127 + squelch * 66 / 15);
     dots.colour = colour;
-    dots.warm = colour.g > colour.r && colour.g > colour.b; /* Green: heard */
     gfxFull_paint(y - 3, 13, paintDots);
     if (shown)
         tall_sLevel(text, sizeof(text), rssi);
@@ -554,8 +581,8 @@ void tall_squelch(uint8_t level, rssi_t rssi)
         gfxFull_rect(TALL_W - 53 - i, 82 - i, 1, 2 * i + 1, tallMuted);
     }
     for (int i = 0; i < 15; i++)
-        gfxFull_rect(TALL_LEFT + i * 15, 124, 12, 10,
-                     i < level ? color_white : unlit);
+        tall_box(TALL_LEFT + i * 15, 124, 12, 10, 2,
+                 i < level ? color_white : unlit);
     gfxFull_text(TALL_LEFT, 153, FULL_8PT, TEXT_ALIGN_LEFT, tallMuted, "open");
     gfxFull_text(TALL_RIGHT, 153, FULL_8PT, TEXT_ALIGN_RIGHT, tallMuted,
                  "tight");
@@ -640,7 +667,7 @@ void tall_typing(const char *what, const char *digits, uint8_t missing)
 void tall_heard(int y)
 {
     tall_rule(y);
-    gfxFull_text(TALL_LEFT, y + 18, FULL_8PT, TEXT_ALIGN_LEFT, tallBlue,
+    gfxFull_text(TALL_LEFT, y + 18, FULL_8PT, TEXT_ALIGN_LEFT, tallMuted,
                  "Last heard");
     y += 38;
     if (heard_get(0) == NULL)
@@ -660,11 +687,7 @@ void tall_heard(int y)
         tall_fit(t, FULL_8PT, 112);
         gfxFull_text(TALL_LEFT, y, FULL_8PT, TEXT_ALIGN_LEFT, color_white, t);
         tall_sLevel(t, sizeof(t), e->rssi);
-        const uint8_t level = rssiToSlevel(e->rssi);
-        gfxFull_text(128, y, FULL_8PT, TEXT_ALIGN_LEFT,
-                     level >= 7   ? tallGreen
-                     : level >= 3 ? yellow_fab413
-                                  : tallMuted, t);
+        gfxFull_text(128, y, FULL_8PT, TEXT_ALIGN_LEFT, tallMuted, t);
         unsigned long s = (unsigned long)((getTick() - e->when) / 1000);
         if (s < 60)
             snprintf(t, sizeof(t), "%lu s", s);

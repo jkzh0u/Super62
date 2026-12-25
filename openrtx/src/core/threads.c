@@ -152,6 +152,14 @@ void *ui_threadFunc(void *arg)
                 if (!state.watchTxOk || !txBand_rated(state.watchHz))
                     rtx_cfg.txDisable = true;
             }
+#ifdef CONFIG_WEATHER
+            if (state.weather) {
+                rtx_cfg.opMode = OPMODE_FM;
+                rtx_cfg.bandwidth = BW_25;
+                rtx_cfg.am = false;
+                rtx_cfg.txDisable = true;
+            }
+#endif
 #endif
 
             // Copy new M17 CAN, source and destination addresses

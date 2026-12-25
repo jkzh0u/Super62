@@ -196,6 +196,9 @@ extern void _ui_drawSettingsReset2Defaults(ui_state_t* ui_state);
 extern void _ui_drawSettingsRadio(ui_state_t* ui_state);
 extern void _ui_drawKeyMap(ui_state_t *ui_state);
 extern uint8_t _ui_keyMapLines(void);
+#ifdef CONFIG_WEATHER
+extern void _ui_drawWeather(ui_state_t *ui_state);
+#endif
 extern bool _ui_drawMacroMenu(ui_state_t* ui_state);
 extern void _ui_reset_menu_anouncement_tracking();
 // TODO: get these from ui strings / currentLanguage
@@ -220,6 +223,9 @@ const char *menu_items[] =
     "Broadcast",
 #elif defined(CONFIG_BCAST_FM)
     "FM radio",
+#endif
+#ifdef CONFIG_WEATHER
+    "Weather",
 #endif
 #ifdef CONFIG_TETRA
     "TETRA finder",
@@ -313,8 +319,8 @@ const char *settings_radio_items[] =
 #ifdef CONFIG_SPK_BOOST
     "Speaker boost",
 #endif
-#ifdef CONFIG_TORCH
-    "P1 short",
+#ifdef CONFIG_P1_KEY
+    KEYROW_P1,
 #endif
 #ifdef CONFIG_ROGER_BEEP
     "Talk permit",
@@ -378,19 +384,19 @@ const char *settings_radio_items[] =
     "Voice",
     "Phonetic",
     "Key map",
-#ifdef CONFIG_REPLAY
-    "P2 short",
+#ifdef CONFIG_PROG_KEYS
+    KEYROW_P2,
 #endif
     "Macro Latch",
     "Auto lock",
     "TX timeout",
-#ifdef CONFIG_REPLAY
-#ifdef CONFIG_TORCH
-    "P1 long",
+#ifdef CONFIG_PROG_KEYS
+#ifdef CONFIG_P1_KEY
+    KEYROW_P1_LONG,
 #endif
-    "P2 long",
-    "Red short",
-    "Red long",
+    KEYROW_P2_LONG,
+    KEYROW_RED,
+    KEYROW_RED_LONG,
 #endif
     "Transmit",
     "Mode change",
@@ -768,10 +774,10 @@ static const uint8_t rgSound[] = {
 };
 static const uint8_t rgKeys[] = {
     R_KEY_MAP,
-#if defined(CONFIG_TORCH) && defined(CONFIG_REPLAY)
+#if defined(CONFIG_P1_KEY) && defined(CONFIG_PROG_KEYS)
     R_P1_KEY, R_P1_LONG,
 #endif
-#ifdef CONFIG_REPLAY
+#ifdef CONFIG_PROG_KEYS
     R_P2_KEY, R_P2_LONG, R_RED_SHORT, R_RED_LONG,
 #endif
     R_MACRO_LATCH, R_AUTO_LOCK,
@@ -3354,37 +3360,32 @@ static void _ui_changeRadioSetting(uint8_t item, int step)
                 (uint8_t)((state.settings.spkBoost % 3 + 3 + step) % 3);
             break;
 #endif
-#if defined(CONFIG_TORCH) && defined(CONFIG_REPLAY)
+#if defined(CONFIG_P1_KEY) && defined(CONFIG_PROG_KEYS)
         case R_P1_KEY:
             state.settings.p1Short = (uint8_t)(1 +
-                (settings_p1Short(&state.settings) + P2_KEYS + step) % P2_KEYS);
+                settings_keyActStep(settings_p1Short(&state.settings), step));
             break;
         case R_P1_LONG:
             state.settings.p1Long = (uint8_t)(1 +
-                (settings_keyLong(state.settings.p1Long) + P2_KEYS + step)
-                % P2_KEYS);
+                settings_keyActStep(settings_keyLong(state.settings.p1Long), step));
             break;
 #endif
-#ifdef CONFIG_REPLAY
+#ifdef CONFIG_PROG_KEYS
         case R_P2_LONG:
             state.settings.p2Long = (uint8_t)(1 +
-                (settings_keyLong(state.settings.p2Long) + P2_KEYS + step)
-                % P2_KEYS);
+                settings_keyActStep(settings_keyLong(state.settings.p2Long), step));
             break;
         case R_RED_SHORT:
             state.settings.redShort = (uint8_t)(1 +
-                (settings_redShort(&state.settings) + P2_KEYS + step)
-                % P2_KEYS);
+                settings_keyActStep(settings_redShort(&state.settings), step));
             break;
         case R_RED_LONG:
             state.settings.redLong = (uint8_t)(1 +
-                (settings_redLong(&state.settings) + P2_KEYS + step)
-                % P2_KEYS);
+                settings_keyActStep(settings_redLong(&state.settings), step));
             break;
         case R_P2_KEY:
             state.settings.p2Key =
-                (uint8_t)((state.settings.p2Key % P2_KEYS + P2_KEYS + step)
-                          % P2_KEYS);
+                settings_keyActStep(state.settings.p2Key, step);
             break;
 #endif
 #ifdef CONFIG_STARTUP_SOUND
@@ -3557,16 +3558,16 @@ uint8_t _ui_radioChoices(uint8_t item)
         case R_ROGER_BEEP:
             return ROGER_BEEP_STYLES;
 #endif
-#ifdef CONFIG_REPLAY
+#ifdef CONFIG_PROG_KEYS
         case R_P2_KEY:
         case R_P2_LONG:
         case R_RED_SHORT:
         case R_RED_LONG:
-#ifdef CONFIG_TORCH
+#ifdef CONFIG_P1_KEY
         case R_P1_KEY:
         case R_P1_LONG:
 #endif
-            return P2_KEYS;
+            return settings_keyActs();
 #endif
 #ifdef CONFIG_FM_SCRAMBLER
         case R_FM_SCRAMBLER:
@@ -3603,20 +3604,25 @@ uint8_t _ui_radioChoiceNow(uint8_t item)
         case R_ROGER_BEEP:
             return state.settings.rogerBeep;
 #endif
-#ifdef CONFIG_REPLAY
+#ifdef CONFIG_PROG_KEYS
         case R_P2_KEY:
-            return state.settings.p2Key;
+            return settings_keyActIndex(state.settings.p2Key);
         case R_P2_LONG:
-            return settings_keyLong(state.settings.p2Long);
+            return settings_keyActIndex(
+                settings_keyLong(state.settings.p2Long));
         case R_RED_SHORT:
-            return settings_redShort(&state.settings);
+            return settings_keyActIndex(
+                settings_redShort(&state.settings));
         case R_RED_LONG:
-            return settings_redLong(&state.settings);
-#ifdef CONFIG_TORCH
+            return settings_keyActIndex(
+                settings_redLong(&state.settings));
+#ifdef CONFIG_P1_KEY
         case R_P1_KEY:
-            return settings_p1Short(&state.settings);
+            return settings_keyActIndex(
+                settings_p1Short(&state.settings));
         case R_P1_LONG:
-            return settings_keyLong(state.settings.p1Long);
+            return settings_keyActIndex(
+                settings_keyLong(state.settings.p1Long));
 #endif
 #endif
 #ifdef CONFIG_FM_SCRAMBLER
@@ -3669,25 +3675,30 @@ static void _ui_radioChoiceSet(uint8_t item, uint8_t choice)
             state.settings.rogerBeep = choice;
             break;
 #endif
-#ifdef CONFIG_REPLAY
+#ifdef CONFIG_PROG_KEYS
         case R_P2_KEY:
-            state.settings.p2Key = choice;
+            state.settings.p2Key = settings_keyActAt(choice);
             break;
         case R_P2_LONG:
-            state.settings.p2Long = (uint8_t)(choice + 1);
+            state.settings.p2Long =
+                (uint8_t)(settings_keyActAt(choice) + 1);
             break;
         case R_RED_SHORT:
-            state.settings.redShort = (uint8_t)(choice + 1);
+            state.settings.redShort =
+                (uint8_t)(settings_keyActAt(choice) + 1);
             break;
         case R_RED_LONG:
-            state.settings.redLong = (uint8_t)(choice + 1);
+            state.settings.redLong =
+                (uint8_t)(settings_keyActAt(choice) + 1);
             break;
-#ifdef CONFIG_TORCH
+#ifdef CONFIG_P1_KEY
         case R_P1_KEY:
-            state.settings.p1Short = (uint8_t)(choice + 1);
+            state.settings.p1Short =
+                (uint8_t)(settings_keyActAt(choice) + 1);
             break;
         case R_P1_LONG:
-            state.settings.p1Long = (uint8_t)(choice + 1);
+            state.settings.p1Long =
+                (uint8_t)(settings_keyActAt(choice) + 1);
             break;
 #endif
 #endif
@@ -4979,6 +4990,99 @@ static bool _ui_scanKey(kbd_msg_t msg, bool *sync_rtx)
     return true;
 }
 
+#ifdef CONFIG_WEATHER
+/*
+ * Menu > Weather: the weather channels of the US and Canada. The radio is on
+ * one of them as Dual-Watch has it on another frequency (state.watchHz), so
+ * the channel in use stays as it is. It opens on the strongest.
+ */
+
+/* On each to measure it: longer than a status update, and settled */
+#define WEATHER_LOOK_MS 200
+
+static void _ui_weatherFind(void)
+{
+    ui_state.weather_finding = true;
+    ui_state.weather_ch = 0;
+    ui_state.weather_tick = getTick();
+}
+
+static void _ui_weatherOpen(void)
+{
+#ifdef CONFIG_SCAN
+    if (ui_state.scan_on)
+        _ui_scanStop();
+#endif
+    memset(ui_state.weather_rssi, 0, sizeof(ui_state.weather_rssi));
+    state.ui_screen = WEATHER;
+    _ui_weatherFind();
+}
+
+/** On each status update */
+static void _ui_weatherTick(long long now, bool *sync_rtx)
+{
+    if (state.ui_screen != WEATHER) {
+        if (state.weather) {
+            state.weather = false; /* Dual-Watch's tick sets watchHz */
+            *sync_rtx = true;
+        }
+        return;
+    }
+    const uint32_t hz = weather_hz(ui_state.weather_ch);
+    if (!state.weather || state.watchHz != hz || state.watchTxOk) {
+        state.weather = true;
+        state.watchHz = hz;
+        state.watchTxOk = false;
+        ui_state.weather_tick = now;
+        *sync_rtx = true;
+        return;
+    }
+    if (now - ui_state.weather_tick < WEATHER_LOOK_MS)
+        return;
+    ui_state.weather_rssi[ui_state.weather_ch] = (int16_t)rtx_getRssi();
+    if (!ui_state.weather_finding)
+        return;
+    if (++ui_state.weather_ch < WEATHER_CHANNELS)
+        return;
+
+    uint8_t best = 0;
+    for (uint8_t i = 1; i < WEATHER_CHANNELS; i++)
+        if (ui_state.weather_rssi[i] > ui_state.weather_rssi[best])
+            best = i;
+    ui_state.weather_ch = best;
+    ui_state.weather_finding = false;
+}
+
+/** 1 to 7 and up / down pick one, green finds the strongest, red goes back */
+static void _ui_weatherKey(kbd_msg_t msg)
+{
+    uint8_t ch = ui_state.weather_ch;
+
+    if (msg.long_press || msg.keys == 0)
+        return;
+    if (msg.keys & KEY_ESC) {
+        state.ui_screen = ui_state.last_main_state;
+        return;
+    }
+    if (msg.keys & KEY_ENTER) {
+        _ui_weatherFind();
+        return;
+    }
+    if (msg.keys & (KEY_DOWN | KEY_RIGHT | KNOB_RIGHT))
+        ch = (uint8_t)((ch + 1) % WEATHER_CHANNELS);
+    else if (msg.keys & (KEY_UP | KEY_LEFT | KNOB_LEFT))
+        ch = (uint8_t)((ch + WEATHER_CHANNELS - 1) % WEATHER_CHANNELS);
+    else if (input_isNumberPressed(msg)
+             && input_getPressedNumber(msg) >= 1
+             && input_getPressedNumber(msg) <= WEATHER_CHANNELS)
+        ch = (uint8_t)(input_getPressedNumber(msg) - 1);
+    else
+        return;
+    ui_state.weather_finding = false;
+    ui_state.weather_ch = ch;
+}
+#endif
+
 /**
  * Dual-Watch, on each status update (core/scan_watch.h): in FM on the main
  * screens, not scanning, now and then a look at Settings > Radio > Watch
@@ -5016,6 +5120,10 @@ static void _ui_dualWatchTick(long long now, bool *sync_rtx)
 #if defined(CONFIG_SPECTRUM) && defined(CONFIG_UI_TALL)
     if(ui_state.spec_listen)
         return; /* _ui_spectrumTick() has the radio */
+#endif
+#ifdef CONFIG_WEATHER
+    if(state.ui_screen == WEATHER)
+        return; /* _ui_weatherTick() has it */
 #endif
     if((want != state.watchHz) || (txOk != state.watchTxOk))
     {
@@ -5906,7 +6014,7 @@ static void _ui_tgHoldKey(void)
 /* The zones list was opened by a key: Back goes to the main screen */
 static bool zonesFromKey;
 
-#ifdef CONFIG_REPLAY
+#ifdef CONFIG_PROG_KEYS
 /*
  * The programmable keys, P1 and P2, short and long, as Settings > Custom
  * Keys says (an enum p2Key each). A short press acts when let go; a long
@@ -5930,6 +6038,10 @@ static bool torchOn;
 /** Red stops a replay playing, on any screen, and does nothing else */
 static bool _ui_replayRedStop(kbd_msg_t msg)
 {
+#ifndef CONFIG_REPLAY
+    (void)msg;
+    return false;
+#else
     static bool redStopped;
 
     if (redStopped) {
@@ -5951,6 +6063,7 @@ static bool _ui_replayRedStop(kbd_msg_t msg)
         }
     }
     return false;
+#endif
 }
 
 /** Whether an action works on this screen */
@@ -5970,8 +6083,11 @@ static bool _ui_keyActHere(uint8_t act)
             /* They take the receiver: not while it transmits */
             return mainScreen && !platform_getPttStatus()
                 && (rtx_getCurrentStatus().opStatus != TX);
-        case P2_TORCH:
         case P2_TG_HOLD:
+#ifndef CONFIG_TORCH
+            return mainScreen;
+#endif
+        case P2_TORCH:
             return true;
         case P2_REPLAY:
 #ifdef CONFIG_BCAST_FM
@@ -6027,6 +6143,7 @@ static void _ui_keyDo(uint8_t act, bool *sync_rtx)
     if (!_ui_keyActHere(act))
         return;
     switch (act) {
+#ifdef CONFIG_REPLAY
         case P2_REPLAY: {
             struct replayStatus r;
             replay_get(&r);
@@ -6035,7 +6152,7 @@ static void _ui_keyDo(uint8_t act, bool *sync_rtx)
             replay_play();
             break;
         }
-#ifdef CONFIG_TORCH
+#endif
         case P2_TG_HOLD:
 #ifdef CONFIG_TETRA
             if (state.channel.mode == OPMODE_TETRA) {
@@ -6048,6 +6165,7 @@ static void _ui_keyDo(uint8_t act, bool *sync_rtx)
 #endif
             _ui_tgHoldKey();
             break;
+#ifdef CONFIG_TORCH
         case P2_TORCH:
             torchOn = !torchOn;
             if (torchOn)
@@ -6135,6 +6253,12 @@ static void _ui_keyDo(uint8_t act, bool *sync_rtx)
             break;
         }
 #endif
+#ifdef CONFIG_WEATHER
+        case P2_WEATHER:
+            ui_state.last_main_state = state.ui_screen;
+            _ui_weatherOpen();
+            break;
+#endif
         case P2_KEEP_FREQ:
             state.settings.vfoKeepFreq = !state.settings.vfoKeepFreq;
             _ui_keyNote(state.settings.vfoKeepFreq ? "Mode change: keep freq"
@@ -6195,9 +6319,12 @@ static bool _ui_progKey(kbd_msg_t msg, uint32_t key, uint8_t shortAct,
         if (msg.long_press) {
             k->pending = false;
             k->longDone = true;
+#ifdef CONFIG_REPLAY
             if (longAct == P2_NONE && shortAct == P2_REPLAY)
                 replay_stop();   /* As before: held, Replay stops */
-            else if ((longAct == P2_MONITOR || longAct == P2_REVERSE)
+            else
+#endif
+            if ((longAct == P2_MONITOR || longAct == P2_REVERSE)
                      && _ui_keyActHere(longAct))
                 _ui_keyHoldStart(k, longAct, sync_rtx);
             else
@@ -6228,7 +6355,7 @@ static bool _ui_progKey(kbd_msg_t msg, uint32_t key, uint8_t shortAct,
     return true;
 }
 
-#ifdef CONFIG_TORCH
+#ifdef CONFIG_P1_KEY
 /** P1, on any screen, before the display wakes */
 static bool _ui_p1Key(kbd_msg_t msg, bool *sync_rtx)
 {
@@ -10828,7 +10955,7 @@ void ui_updateFSM(bool *sync_rtx)
         if(msg.repeat && !_ui_repeatScreen())
             return;
 #endif
-#if defined(CONFIG_TORCH) && defined(CONFIG_REPLAY)
+#if defined(CONFIG_P1_KEY) && defined(CONFIG_PROG_KEYS)
         // P1, as Custom Keys says, on any screen, without waking the
         // display (not in the self test, which shows the key)
         if((state.ui_screen != SELF_TEST) && _ui_p1Key(msg, sync_rtx))
@@ -10899,7 +11026,7 @@ void ui_updateFSM(bool *sync_rtx)
         if(txNow && (state.ui_screen == MAIN_VFO
                      || state.ui_screen == MAIN_MEM))
             return;
-#ifdef CONFIG_REPLAY
+#ifdef CONFIG_PROG_KEYS
         // P2: instant replay, or what Custom Keys > P2 key says
         if(_ui_p2Key(msg, sync_rtx))
             return;
@@ -11009,7 +11136,7 @@ void ui_updateFSM(bool *sync_rtx)
                     }
                     else
                     #endif
-                    #ifdef CONFIG_REPLAY
+                    #ifdef CONFIG_PROG_KEYS
                     if(_ui_redKey(msg, sync_rtx))
                     {
                         // Red: its short or long action
@@ -11300,7 +11427,7 @@ void ui_updateFSM(bool *sync_rtx)
                     }
                     else
                     #endif
-                    #ifdef CONFIG_REPLAY
+                    #ifdef CONFIG_PROG_KEYS
                     if(_ui_redKey(msg, sync_rtx))
                     {
                         // Red: its short or long action
@@ -11579,6 +11706,11 @@ void ui_updateFSM(bool *sync_rtx)
 #ifdef CONFIG_BCAST_FM
                         case M_BCAST:
                             _ui_bcastOpen(sync_rtx);
+                            break;
+#endif
+#ifdef CONFIG_WEATHER
+                        case M_WEATHER:
+                            _ui_weatherOpen();
                             break;
 #endif
 #ifdef CONFIG_TETRA
@@ -12642,6 +12774,11 @@ void ui_updateFSM(bool *sync_rtx)
                 _ui_bcastKey(msg);
                 break;
             #endif
+            #ifdef CONFIG_WEATHER
+            case WEATHER:
+                _ui_weatherKey(msg);
+                break;
+            #endif
 
 
             #ifdef CONFIG_TETRA
@@ -12960,6 +13097,9 @@ void ui_updateFSM(bool *sync_rtx)
         _ui_lowBatTick(now, txOngoing);
 #ifdef CONFIG_SCAN
         _ui_scanTick(now, sync_rtx);
+#ifdef CONFIG_WEATHER
+        _ui_weatherTick(now, sync_rtx);
+#endif
         _ui_dualWatchTick(now, sync_rtx);
 #if defined(CONFIG_SPECTRUM) && defined(CONFIG_UI_TALL)
         _ui_spectrumTick(sync_rtx);
@@ -13245,6 +13385,11 @@ bool ui_updateGUI()
 #ifdef CONFIG_BCAST_FM
         case BCAST_FM:
             _ui_drawBcast(&ui_state);
+            break;
+#endif
+#ifdef CONFIG_WEATHER
+        case WEATHER:
+            _ui_drawWeather(&ui_state);
             break;
 #endif
 #ifdef CONFIG_TETRA

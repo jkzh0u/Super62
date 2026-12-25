@@ -110,7 +110,8 @@ enum uiScreen
     TETRA_HUNT_VIEW,  /* A hunt: what it is doing, then how it ended */
     TETRA_HISTORY_VIEW, /* The cells the hunts found, newest first */
     SETTINGS_CHLIST,  /* Menu > Channel list: the list edited on the radio */
-    TONE_SCAN         /* FM: the tone or code a station sends */
+    TONE_SCAN,        /* FM: the tone or code a station sends */
+    WEATHER           /* The weather channels */
 };
 
 /*
@@ -128,6 +129,30 @@ enum radioGroup
 #endif
     RG_COUNT
 };
+
+/* Settings > Custom Keys: the keys by what is printed on them */
+#ifdef CONFIG_UI_TALL
+#define KEYROW_P1 "A/B/C"
+#define KEYROW_P1_LONG "A/B/C held"
+#define KEYROW_P2 "Side 2"
+#define KEYROW_P2_LONG "Side 2 held"
+#define KEYROW_RED "V/M"
+#define KEYROW_RED_LONG "V/M held"
+#else
+#define KEYROW_P1 "P1 short"
+#define KEYROW_P1_LONG "P1 long"
+#define KEYROW_P2 "P2 short"
+#define KEYROW_P2_LONG "P2 long"
+#define KEYROW_RED "Red short"
+#define KEYROW_RED_LONG "Red long"
+#endif
+
+/* Menu > Weather: 162.400 to 162.550 MHz, 25 kHz apart */
+#define WEATHER_CHANNELS 7
+static inline uint32_t weather_hz(uint8_t channel)
+{
+    return 162400000u + channel * 25000u;
+}
 
 /* The call history (0 on the main screens): the calls saved on the radio,
  * a page a mode (protocols/TETRA/TetraCallStore.h) */
@@ -172,6 +197,9 @@ enum menuItems
 #endif
 #ifdef CONFIG_BCAST_FM
     M_BCAST,
+#endif
+#ifdef CONFIG_WEATHER
+    M_WEATHER,
 #endif
 #ifdef CONFIG_TETRA
     M_FINDER,
@@ -315,7 +343,7 @@ enum settingsRadioItems
 #ifdef CONFIG_SPK_BOOST
     R_SPK_BOOST,
 #endif
-#ifdef CONFIG_TORCH
+#ifdef CONFIG_P1_KEY
     R_P1_KEY,      // What P1 does (settings.p1Key)
 #endif
 #ifdef CONFIG_ROGER_BEEP
@@ -379,14 +407,14 @@ enum settingsRadioItems
     R_VOICE,       // Voice prompts (was Accessibility)
     R_PHONETIC,    // ... spelled phonetically
     R_KEY_MAP,     // Opens the key map
-#ifdef CONFIG_REPLAY
+#ifdef CONFIG_PROG_KEYS
     R_P2_KEY,      // What P2 does (settings.p2Key)
 #endif
     R_MACRO_LATCH, // Shortcut mode latched (was Accessibility)
     R_AUTO_LOCK,   // Keys lock after this idle, s
     R_TX_TIMEOUT,  // Transmit stops after
-#ifdef CONFIG_REPLAY
-#ifdef CONFIG_TORCH
+#ifdef CONFIG_PROG_KEYS
+#ifdef CONFIG_P1_KEY
     R_P1_LONG,     // P1 held (settings.p1Long)
 #endif
     R_P2_LONG,     // P2 held (settings.p2Long)
@@ -932,6 +960,12 @@ typedef struct ui_state_t
     uint32_t bcast_pending;
     const char *bcast_note;
     long long bcast_note_tick;
+#endif
+#ifdef CONFIG_WEATHER
+    uint8_t weather_ch;       /* The channel on, 0 to 6 */
+    bool weather_finding;     /* Measuring them, for the strongest */
+    long long weather_tick;   /* When it went to this one */
+    int16_t weather_rssi[WEATHER_CHANNELS]; /* Heard on each, 0 not yet */
 #endif
 #ifdef CONFIG_SPECTRUM
     // Spectrum view: the frequency in the middle and the zoom

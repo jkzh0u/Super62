@@ -26,6 +26,9 @@ settings code, with drivers for this radio beside those of the C62.
   activity, the cell finder and the field test
 - Broadcast radio through the SI4732: FM, AM and short wave, with presets and
   seek
+- Weather: the seven weather channels of the US and Canada; it opens on the
+  strongest. No alerts yet
+- Custom keys: what A/B/C, the lower side key and V/M do, pressed and held
 - GPS: position, locator, height, speed, time and satellites
 - The self test: the radio's chips, live readings, keys and registers
 - The stations heard last, on the main screen (until it is switched off)
@@ -39,7 +42,7 @@ Not there yet:
 - DMR, M17 and the other digital modes, and TETRA's direct mode, saved calls and
   automatic frequency correction
 - Loading a channel list from a computer
-- Custom keys, weather channels, APRS, single sideband, Bluetooth
+- Weather alerts, APRS, single sideband, Bluetooth
 
 Only a radio can show whether these work:
 
@@ -54,10 +57,12 @@ Only a radio can show whether these work:
 |---|---|
 | MENU | green |
 | BACK, V/M | red |
-| A, B, C | the C62's P1 |
+| A/B/C | the C62's P1: picks A, B or C; held, Dual-Watch on and off |
 | Upper side key | shortcuts, while held |
-| Lower side key | the C62's P2 |
+| Lower side key | the C62's P2: monitor while held |
 | Knob, arrows | tune, move |
+
+Settings > Custom Keys changes A/B/C, the lower side key and V/M.
 
 In the spectrum the knob, left and right move the marker, up and down the view,
 \* and # zoom, A/B/C puts the marker on the strongest signal, the lower side key

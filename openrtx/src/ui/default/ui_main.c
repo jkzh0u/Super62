@@ -1347,7 +1347,7 @@ static void _ui_tallCalls(int y, const struct tetraStatus *ts)
 
     tall_rule(y);
     gfxFull_text(TALL_LEFT, y + 18, FULL_8PT, TEXT_ALIGN_LEFT,
-                 _ui_tetraColor(tetraGroup), "Last calls");
+                 muted, "Last calls");
     y += 38;
     if (ts->recent.count == 0)
         gfxFull_text(TALL_LEFT, y, FULL_8PT, TEXT_ALIGN_LEFT, muted,
@@ -1361,7 +1361,7 @@ static void _ui_tallCalls(int y, const struct tetraStatus *ts)
         tall_fit(t, FULL_8PT, 104);
         gfxFull_text(TALL_LEFT, y, FULL_8PT, TEXT_ALIGN_LEFT,
                      _ui_tetraColor(ssi == tetraIds_held() ? tetraHeld
-                                                           : tetraHeard), t);
+                                                           : color_white), t);
         if (e->encrypted)
             snprintf(t, sizeof(t), "encrypted");
         else if (e->src != 0 && e->dst != 0)
@@ -1422,7 +1422,7 @@ static void _ui_tallTetraIdle(const struct tetraStatus *ts, bool memory)
     else
         snprintf(t, sizeof(t), "VFO");
     tall_fit(t, FULL_8PT, 130);
-    gfxFull_text(TALL_LEFT, 46, FULL_8PT, TEXT_ALIGN_LEFT, tetraGroup, t);
+    gfxFull_text(TALL_LEFT, 46, FULL_8PT, TEXT_ALIGN_LEFT, tetraMuted, t);
     const bool moved = ts->sync && ts->sysinfo && _ui_tetraMoveShown(ts, now);
     const char *doing = hunting       ? "Finding a cell"
                       : ts->searching ? "Scanning"
@@ -1452,7 +1452,7 @@ static void _ui_tallTetraIdle(const struct tetraStatus *ts, bool memory)
     gfxFull_text(6, 95, font, TEXT_ALIGN_LEFT, colour, big);
 
     /* The frequency, the colour code, the load and the neighbours */
-    int x = tall_freq(TALL_LEFT, 120, FULL_9PT, hz, tetraText) + 10;
+    int x = tall_freq(TALL_LEFT, 120, FULL_9PT, hz, tetraMuted) + 10;
     if (ts->sync && ts->cell) {
         static const char *const load[] = { "", "low", "medium", "high" };
         snprintf(t, sizeof(t), "CC %u", ts->colourCode);
@@ -3946,7 +3946,7 @@ static const char *_ui_frameRedLabel(const ui_state_t *ui_state)
     if (frame.pill == UI_PILL_CALL && last_state.channel.mode != OPMODE_M17
         && last_state.channel.mode != OPMODE_TETRA)
         return "Stop";
-#ifdef CONFIG_REPLAY
+#ifdef CONFIG_PROG_KEYS
     /* Red's own short action (settings.redShort) */
     switch (settings_redShort(&last_state.settings)) {
         case P2_CHAN_VFO: break;

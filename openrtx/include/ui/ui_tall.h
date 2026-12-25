@@ -43,6 +43,19 @@ extern const color_t tallTone;  /**< Tones */
 void tall_bold(int x, int y, enum fullFont font, color_t colour,
                const char *text);
 
+/**
+ * A filled rectangle with its corners rounded.
+ *
+ * @param radius: 1 for bars, 2 for small things, 4 for rows and boxes.
+ */
+void tall_box(int x, int y, int w, int h, int radius, color_t colour);
+
+/** The outline of one, black inside */
+void tall_frame(int x, int y, int w, int h, color_t colour);
+
+/** The row chosen in a list: white, or its outline while edited */
+void tall_selected(int y, int h, bool edit);
+
 /** Shorten a text to a width */
 void tall_fit(char *text, enum fullFont font, int width);
 

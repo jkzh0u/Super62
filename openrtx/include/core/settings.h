@@ -10,6 +10,15 @@
 #include "hwconfig.h"
 #include <stdbool.h>
 
+/* Keys to program (Settings > Custom Keys): those of a radio with replay, or
+ * CONFIG_PROG_KEYS; P1 too where it has a torch, or CONFIG_P1_KEY */
+#if defined(CONFIG_REPLAY) && !defined(CONFIG_PROG_KEYS)
+#define CONFIG_PROG_KEYS
+#endif
+#if defined(CONFIG_TORCH) && !defined(CONFIG_P1_KEY)
+#define CONFIG_P1_KEY
+#endif
+
 typedef enum
 {
     TIMER_OFF =  0,
@@ -69,6 +78,7 @@ enum p2Key
     P2_TETRA_FINDER, // The TETRA finder (as Menu > TETRA finder)
     P2_TONE_SCAN,   // FM: find the tone or code a station sends
     P2_SKIP,        // Memory mode: scanning passes over the channel, or not
+    P2_WEATHER,     // The weather channels (CONFIG_WEATHER)
     P2_KEYS
 };
 /* enum p2Key is the action list of every programmable key (P1 and P2,
@@ -297,11 +307,76 @@ __attribute__((packed)) settings_t;
 /** settings.micGain goes from -MIC_GAIN_MAX to MIC_GAIN_MAX */
 #define MIC_GAIN_MAX 4
 
+/** Whether this radio has a programmable key's action */
+static inline bool settings_keyActExists(uint8_t act)
+{
+    switch (act) {
+#ifndef CONFIG_REPLAY
+        case P2_REPLAY:
+#endif
+#ifndef CONFIG_TORCH
+        case P2_TORCH:
+#endif
+#if !defined(CONFIG_CHLIST) || defined(CONFIG_MEMCH_MENU)
+        case P2_ZONES: /* Without the channel list's editor, none */
+#endif
+#ifndef CONFIG_TETRA
+        case P2_TETRA_FINDER:
+#endif
+#ifndef CONFIG_WEATHER
+        case P2_WEATHER:
+#endif
+#ifdef CONFIG_NO_TX
+        case P2_POWER:
+#endif
+        case P2_KEYS:
+            return false;
+        default:
+            return act < P2_KEYS;
+    }
+}
+
+/* The actions this radio has, numbered from 0 for the menus to go through */
+static inline uint8_t settings_keyActs(void)
+{
+    uint8_t n = 0;
+    for (uint8_t a = 0; a < P2_KEYS; a++)
+        n += settings_keyActExists(a);
+    return n;
+}
+
+static inline uint8_t settings_keyActAt(uint8_t index)
+{
+    for (uint8_t a = 0; a < P2_KEYS; a++)
+        if (settings_keyActExists(a) && index-- == 0)
+            return a;
+    return P2_NONE;
+}
+
+static inline uint8_t settings_keyActIndex(uint8_t act)
+{
+    uint8_t n = 0;
+    for (uint8_t a = 0; a < act && a < P2_KEYS; a++)
+        n += settings_keyActExists(a);
+    return n;
+}
+
+/** The action that many steps after another, around the end */
+static inline uint8_t settings_keyActStep(uint8_t act, int step)
+{
+    const int n = settings_keyActs();
+    return settings_keyActAt(
+        (uint8_t)(((settings_keyActIndex(act) + step) % n + n) % n));
+}
+
 /** P1's short press, an enum p2Key (p1Short, else the older p1Key) */
 static inline uint8_t settings_p1Short(const settings_t *s)
 {
     if (s->p1Short != 0 && s->p1Short <= P2_KEYS)
         return (uint8_t)(s->p1Short - 1);
+#ifndef CONFIG_TORCH
+    return P2_DW_SWAP;
+#endif
     if (s->p1Key == P1_HOLD)
         return P2_TG_HOLD;
     return (s->p1Key == P1_NONE) ? P2_NONE : P2_TORCH;
@@ -311,6 +386,15 @@ static inline uint8_t settings_p1Short(const settings_t *s)
  *  P2 replay and, long, talkgroup hold */
 static inline void settings_defaultKeys(settings_t *s)
 {
+#ifndef CONFIG_REPLAY
+    /* No replay, torch or zones: which side of Dual-Watch and, long,
+     * Dual-Watch itself; monitor and, long, talkgroup hold */
+    s->p1Short = P2_DW_SWAP + 1;
+    s->p1Long = P2_DUAL_WATCH + 1;
+    s->p2Key = P2_MONITOR;
+    s->p2Long = 0;
+    return;
+#endif
     s->p1Short = P2_ZONES + 1;
     s->p1Long = P2_TORCH + 1;
     s->p2Key = P2_REPLAY;

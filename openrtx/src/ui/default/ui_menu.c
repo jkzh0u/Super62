@@ -278,6 +278,27 @@ static void _ui_printNameValue(point_t pos, color_t color, char *name,
 static const color_t listSelected = { 255, 255, 255, 255 };
 #endif
 
+/** The row chosen in a list: filled, or an outline while edited */
+static void _ui_selectBar(point_t at, uint16_t h, color_t colour, bool full)
+{
+#ifdef CONFIG_UI_TALL
+    (void)colour;
+    tall_selected(at.y * 3 / 2, h * 3 / 2, !full);
+#else
+    gfx_drawRect(at, CONFIG_SCREEN_WIDTH, h, colour, full);
+#endif
+}
+
+/** A box to type in */
+static void _ui_typeBox(point_t at, uint16_t w, uint16_t h)
+{
+#ifdef CONFIG_UI_TALL
+    tall_frame(at.x * 3 / 2, at.y * 3 / 2, w * 3 / 2, h * 3 / 2, color_white);
+#else
+    gfx_drawRect(at, w, h, color_white, false);
+#endif
+}
+
 /** Where the rows of a menu list start, how tall each is, how many fit */
 static void _ui_listRows(point_t *pos, uint16_t *rowH, uint8_t *rows)
 {
@@ -340,10 +361,10 @@ void _ui_drawMenuList(uint8_t selected, int (*getCurrentEntry)(char *buf, uint8_
                 point_t rect_pos = {0, pos.y - row_h + 3};
                 #ifdef CONFIG_UI_STATUS_BAR
                 text_color = color_black;
-                gfx_drawRect(rect_pos, CONFIG_SCREEN_WIDTH, row_h, listSelected, true);
+                _ui_selectBar(rect_pos, row_h, listSelected, true);
                 #else
                 text_color = color_black;
-                gfx_drawRect(rect_pos, CONFIG_SCREEN_WIDTH, row_h, color_white, true);
+                _ui_selectBar(rect_pos, row_h, color_white, true);
                 #endif
                 announceMenuItemIfNeeded(entry_buf, NULL, false);
             }
@@ -413,7 +434,7 @@ void _ui_drawMenuListValue(ui_state_t* ui_state, uint8_t selected,
                     full_rect = false;
                 }
                 point_t rect_pos = {0, pos.y - row_h + 3};
-                gfx_drawRect(rect_pos, CONFIG_SCREEN_WIDTH, row_h, rect_color, full_rect);
+                _ui_selectBar(rect_pos, row_h, rect_color, full_rect);
                 bool editModeChanged = priorEditMode != ui_state->edit_mode;
                 priorEditMode = ui_state->edit_mode;
                 // force the menu item to be spoken  when the edit mode changes.
@@ -579,7 +600,8 @@ static const char *const p2Names[P2_KEYS] = { "Replay", "Monitor", "Reverse",
                                               "DW A/B", "Step size",
                                               "Zones", "Keep freq",
                                               "Chan/VFO", "TETRA finder",
-                                              "Tone scan", "Skip in scan" };
+                                              "Tone scan", "Skip in scan",
+                                              "Weather" };
 
 /** A step of the frequency, in kHz */
 static void _ui_stepName(char *buf, uint8_t max_len, uint32_t st)
@@ -648,16 +670,16 @@ static void _ui_radioChoiceName(uint8_t item, uint8_t choice, char *buf,
             sniprintf(buf, max_len, "%s", rogerBeep_name(choice));
             return;
 #endif
-#ifdef CONFIG_REPLAY
+#ifdef CONFIG_PROG_KEYS
         case R_P2_KEY:
         case R_P2_LONG:
         case R_RED_SHORT:
         case R_RED_LONG:
-#ifdef CONFIG_TORCH
+#ifdef CONFIG_P1_KEY
         case R_P1_KEY:
         case R_P1_LONG:
 #endif
-            sniprintf(buf, max_len, "%s", p2Names[choice % P2_KEYS]);
+            sniprintf(buf, max_len, "%s", p2Names[settings_keyActAt(choice)]);
             return;
 #endif
 #ifdef CONFIG_FM_SCRAMBLER
@@ -764,8 +786,8 @@ int _ui_getRadioValueName(char *buf, uint8_t max_len, uint8_t index)
             sniprintf(buf, max_len, "%u", (last_state.settings.spkBoost % 3) + 1);
             return 0;
 #endif
-#ifdef CONFIG_REPLAY
-#ifdef CONFIG_TORCH
+#ifdef CONFIG_PROG_KEYS
+#ifdef CONFIG_P1_KEY
         case R_P1_KEY:
             sniprintf(buf, max_len, "%s",
                       p2Names[settings_p1Short(&last_state.settings)]);
@@ -1292,8 +1314,8 @@ static void _ui_tallTonePick(const ui_state_t *ui_state, uint16_t inUse)
         const char *t = _ui_tonePickKindName(k);
         int w = gfxFull_width(FULL_8PT, t) + 2 * pad;
         if (k == kind)
-            gfxFull_rect(x, 38, k + 1 == kinds ? TALL_W - x : w, 24,
-                         yellow_fab413);
+            tall_box(x + 1, 40, (k + 1 == kinds ? TALL_W - x : w) - 2, 20, 4,
+                     yellow_fab413);
         gfxFull_text(x + pad, 56, FULL_8PT, TEXT_ALIGN_LEFT,
                      k == kind ? color_black : tallMuted, t);
         x += w;
@@ -1310,7 +1332,7 @@ static void _ui_tallTonePick(const ui_state_t *ui_state, uint16_t inUse)
                      color_white, "No tone");
     } else {
         if (list)
-            gfxFull_rect(0, 132, TALL_W, 46, color_white);
+            tall_selected(132, 46, false);
         for (int d = -2; d <= 2; d++) {
             int p = (int)pos + d;
             if (p < start || p >= end)
@@ -1504,7 +1526,7 @@ void _ui_drawToneScan(ui_state_t *ui_state)
             const int y = 184 + i * 26;
             const bool sel = i == ui_state->tone_scan_sel;
             if (sel)
-                gfxFull_rect(0, y, TALL_W, 26, color_white);
+                tall_selected(y, 26, false);
             gfxFull_text(TALL_LEFT, y + 18, FULL_9PT, TEXT_ALIGN_LEFT,
                          sel ? color_black : color_white, sets[i]);
         }
@@ -1703,7 +1725,7 @@ static void _ui_drawSelfTestKeys(const ui_state_t *ui_state)
         const int x = TALL_LEFT + keys[i].col * w, y = 36 + keys[i].row * 34;
         const bool now = (ui_state->selftest_keys_last & keys[i].key) != 0;
         const bool seen = (ui_state->selftest_keys_seen & keys[i].key) != 0;
-        gfxFull_rect(x, y, w - 4, 30,
+        tall_box(x, y, w - 4, 30, 4,
                      now ? yellow_fab413 : seen ? tallGreen : tallRule);
         gfxFull_text(x + (w - 4) / 2, y + 20, FULL_8PT, TEXT_ALIGN_CENTER,
                      (now || seen) ? color_black : color_white, keys[i].name);
@@ -2497,7 +2519,7 @@ void _ui_drawSettingsMemory(ui_state_t *ui_state)
                                 - (layout.top_h + layout.bottom_h)) / 2;
         point_t rect_origin = { (CONFIG_SCREEN_WIDTH - rect_width) / 2,
                                 (CONFIG_SCREEN_HEIGHT - rect_height) / 2 };
-        gfx_drawRect(rect_origin, rect_width, rect_height, color_white, false);
+        _ui_typeBox(rect_origin, rect_width, rect_height);
         gfx_printLine(1, 1, layout.top_h, CONFIG_SCREEN_HEIGHT - layout.bottom_h,
                       layout.horizontal_pad, layout.menu_font,
                       TEXT_ALIGN_CENTER, color_white, ui_state->new_name);
@@ -2876,7 +2898,7 @@ static void _ui_chlRows(uint16_t sel, uint16_t count, bool edit,
 #endif
             col = edit ? color_white : color_black;
             point_t rp = { 0, (uint16_t)(pos.y - row_h + 3) };
-            gfx_drawRect(rp, CONFIG_SCREEN_WIDTH, row_h, rect, full);
+            _ui_selectBar(rp, row_h, rect, full);
         }
         _ui_printNameValue(pos, col, n, v);
         pos.y += row_h;
@@ -3465,7 +3487,7 @@ static void _ui_chlDrawText(const ui_state_t *u)
         rect_origin.y = (uint16_t)(layout.top_h + 2);
         rect_height = 60;
     }
-    gfx_drawRect(rect_origin, rect_width, rect_height, color_white, false);
+    _ui_typeBox(rect_origin, rect_width, rect_height);
     if (!key) {
         gfx_printLine(1, 1, layout.top_h, CONFIG_SCREEN_HEIGHT - layout.bottom_h,
                       layout.horizontal_pad, layout.menu_font,
@@ -4218,7 +4240,7 @@ static void _ui_tallChannels(uint8_t selected)
         const int y = top + r * rowH;
         const color_t c = sel ? color_black : color_white;
         if (sel)
-            gfxFull_rect(0, y, TALL_W, rowH, color_white);
+            tall_selected(y, rowH, false);
         else if (r > 0 && first + r != selected + 1)
             gfxFull_rect(TALL_LEFT, y, TALL_RIGHT - TALL_LEFT, 1, tallRule);
         snprintf(text, sizeof(text), "%lu.%05lu",
@@ -4455,7 +4477,7 @@ void _ui_drawMenuGPS()
         const bool used = sat->id <= 32
                        && (g->active_sats & (1u << (sat->id - 1))) != 0;
         const int h = sat->snr > 50 ? 50 : sat->snr;
-        gfxFull_rect(x, 272 - h, 14, h + 1, used ? tallGreen : tallMuted);
+        tall_box(x, 272 - h, 14, h + 1, 2, used ? tallGreen : tallMuted);
         snprintf(t, sizeof(t), "%u", sat->id);
         gfxFull_text(x + 7, 289, FULL_6PT, TEXT_ALIGN_CENTER, tallMuted, t);
     }
@@ -5013,7 +5035,7 @@ void _ui_drawSettingsM17(ui_state_t* ui_state)
         gfx_printLine(1, 4, layout.top_h, CONFIG_SCREEN_HEIGHT - layout.bottom_h,
                     layout.horizontal_pad, layout.menu_font,
                     TEXT_ALIGN_LEFT, color_white, currentLanguage->metaText);
-        gfx_drawRect(rect_origin, rect_width, rect_height, color_white, false);
+        _ui_typeBox(rect_origin, rect_width, rect_height);
 
         // Print the M17 meta text being typed inside the box, shifted up so
         // that the character being edited stays visible once the text grows
@@ -5340,7 +5362,7 @@ static void _ui_drawFinderRows(const ui_state_t *ui_state, point_t *pos,
             point_t box = { 0, (uint16_t)(pos->y - rowH + 3) };
             if (!typing)
                 color = color_black;
-            gfx_drawRect(box, CONFIG_SCREEN_WIDTH, rowH, color_white, !typing);
+            _ui_selectBar(box, rowH, color_white, !typing);
             if (!typing)
                 announceMenuItemIfNeeded(name, value, false);
         }
@@ -6184,7 +6206,7 @@ void _ui_drawSettingsRadio(ui_state_t* ui_state)
         point_t rect_origin = {(CONFIG_SCREEN_WIDTH - rect_width) / 2,
                                (CONFIG_SCREEN_HEIGHT - rect_height) / 2};
 
-        gfx_drawRect(rect_origin, rect_width, rect_height, color_white, false);
+        _ui_typeBox(rect_origin, rect_width, rect_height);
 
         // Print frequency with the most sensible unit
         char     prefix = ' ';
@@ -6221,7 +6243,7 @@ void _ui_drawSettingsRadio(ui_state_t* ui_state)
                       layout.horizontal_pad, layout.menu_font,
                       TEXT_ALIGN_LEFT, color_white,
                       settings_radio_items[item]);
-        gfx_drawRect(rect_origin, rect_width, rect_height, color_white, false);
+        _ui_typeBox(rect_origin, rect_width, rect_height);
         gfx_printLine(1, 1, layout.top_h, CONFIG_SCREEN_HEIGHT - layout.bottom_h,
                       layout.horizontal_pad, FONT_SIZE_8PT,
                       TEXT_ALIGN_CENTER, color_white, ui_state->new_meta_text);
@@ -6240,7 +6262,7 @@ void _ui_drawSettingsRadio(ui_state_t* ui_state)
         gfx_printLine(1, 4, layout.top_h, CONFIG_SCREEN_HEIGHT - layout.bottom_h,
                     layout.horizontal_pad, layout.menu_font,
                     TEXT_ALIGN_LEFT, color_white, currentLanguage->callsign);
-        gfx_drawRect(rect_origin, rect_width, rect_height, color_white, false);
+        _ui_typeBox(rect_origin, rect_width, rect_height);
         gfx_printLine(1, 1, layout.top_h, CONFIG_SCREEN_HEIGHT - layout.bottom_h,
                       layout.horizontal_pad, layout.input_font,
                       TEXT_ALIGN_CENTER, color_white, ui_state->new_callsign);
@@ -6812,6 +6834,22 @@ struct keyMapLine {
 
 #define KEY_MAP_MAX 32
 
+#ifdef CONFIG_UI_TALL
+#define KEYMAP_P1 KEYROW_P1
+#define KEYMAP_P1_LONG KEYROW_P1_LONG
+#define KEYMAP_P2 KEYROW_P2
+#define KEYMAP_P2_LONG KEYROW_P2_LONG
+#define KEYMAP_RED KEYROW_RED
+#define KEYMAP_RED_LONG KEYROW_RED_LONG
+#else
+#define KEYMAP_P1 "P1"
+#define KEYMAP_P1_LONG "Long P1"
+#define KEYMAP_P2 "P2"
+#define KEYMAP_P2_LONG "Long P2"
+#define KEYMAP_RED "Red"
+#define KEYMAP_RED_LONG "Long Red"
+#endif
+
 /** The key map's lines for the mode in use: @return how many */
 static uint8_t _ui_keyMap(struct keyMapLine *l)
 {
@@ -6862,20 +6900,20 @@ static uint8_t _ui_keyMap(struct keyMapLine *l)
         KM("Long *", "Fast copy");
     }
 
-#ifdef CONFIG_REPLAY
-#ifdef CONFIG_TORCH
-    KM("P1", p2Names[settings_p1Short(&last_state.settings)]);
+#ifdef CONFIG_PROG_KEYS
+#ifdef CONFIG_P1_KEY
+    KM(KEYMAP_P1, p2Names[settings_p1Short(&last_state.settings)]);
     if (settings_keyLong(last_state.settings.p1Long) != P2_NONE)
-        KM("Long P1", p2Names[settings_keyLong(last_state.settings.p1Long)]);
+        KM(KEYMAP_P1_LONG, p2Names[settings_keyLong(last_state.settings.p1Long)]);
 #endif
-    KM("P2", p2Names[last_state.settings.p2Key % P2_KEYS]);
+    KM(KEYMAP_P2, p2Names[last_state.settings.p2Key % P2_KEYS]);
     if (settings_keyLong(last_state.settings.p2Long) != P2_NONE)
-        KM("Long P2", p2Names[settings_keyLong(last_state.settings.p2Long)]);
+        KM(KEYMAP_P2_LONG, p2Names[settings_keyLong(last_state.settings.p2Long)]);
     else if (last_state.settings.p2Key == P2_REPLAY)
-        KM("Long P2", "Stop replay");
-    KM("Red", p2Names[settings_redShort(&last_state.settings)]);
+        KM(KEYMAP_P2_LONG, "Stop replay");
+    KM(KEYMAP_RED, p2Names[settings_redShort(&last_state.settings)]);
     if (settings_redLong(&last_state.settings) != P2_NONE)
-        KM("Long Red", p2Names[settings_redLong(&last_state.settings)]);
+        KM(KEYMAP_RED_LONG, p2Names[settings_redLong(&last_state.settings)]);
 #endif
 
 #ifdef CONFIG_CHLIST

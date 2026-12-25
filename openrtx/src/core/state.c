@@ -108,6 +108,14 @@ static void state_sanitiseSettings(void)
         s->p1Key = P1_TORCH;
     if (s->p2Key >= P2_KEYS)
         s->p2Key = P2_REPLAY;
+#ifndef CONFIG_REPLAY
+    if (!settings_keyActExists(s->p2Key))
+        s->p2Key = P2_MONITOR;
+    if (s->p1Short != 0 && !settings_keyActExists((uint8_t)(s->p1Short - 1)))
+        s->p1Short = 0;
+    if (s->p1Long != 0 && !settings_keyActExists((uint8_t)(s->p1Long - 1)))
+        s->p1Long = 0;
+#endif
     if (s->bootSound >= 6)
         s->bootSound = 0;
     if (s->txTimeout > 5)
