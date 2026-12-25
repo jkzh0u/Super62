@@ -486,18 +486,22 @@ void tall_progress(int y, unsigned percent, color_t colour)
 /* Dots across, 3 dB each from -127 dBm */
 #define DOTS 19
 #define DOT_PITCH 10
+#define DOTS_STRONG 12 /* A strong signal: the dots from here are amber */
 
 static struct {
     int y;
     uint8_t lit;
     uint8_t mark; /* Left of this dot; 0 for none */
     color_t colour;
+    bool warm;
 } dots;
 
 static void paintDots(void)
 {
     for (int i = 0; i < DOTS; i++) {
-        color_t c = i < dots.lit ? dots.colour : unlit;
+        color_t c = i >= dots.lit                 ? unlit
+                  : dots.warm && i >= DOTS_STRONG ? yellow_fab413
+                                                  : dots.colour;
         int x = TALL_LEFT + i * DOT_PITCH;
         gfxFull_fill(x + 1, dots.y, 5, 7, c);
         gfxFull_fill(x, dots.y + 1, 7, 5, c);
@@ -530,6 +534,7 @@ void tall_meter(int y, rssi_t rssi, uint8_t squelch, color_t colour,
     dots.lit = shown ? (uint8_t)dotsOf(rssi) : 0;
     dots.mark = (squelch == 0) ? 0 : (uint8_t)dotsOf(-127 + squelch * 66 / 15);
     dots.colour = colour;
+    dots.warm = colour.g > colour.r && colour.g > colour.b; /* Green: heard */
     gfxFull_paint(y - 3, 13, paintDots);
     if (shown)
         tall_sLevel(text, sizeof(text), rssi);
@@ -635,7 +640,7 @@ void tall_typing(const char *what, const char *digits, uint8_t missing)
 void tall_heard(int y)
 {
     tall_rule(y);
-    gfxFull_text(TALL_LEFT, y + 18, FULL_8PT, TEXT_ALIGN_LEFT, tallMuted,
+    gfxFull_text(TALL_LEFT, y + 18, FULL_8PT, TEXT_ALIGN_LEFT, tallBlue,
                  "Last heard");
     y += 38;
     if (heard_get(0) == NULL)
@@ -655,7 +660,11 @@ void tall_heard(int y)
         tall_fit(t, FULL_8PT, 112);
         gfxFull_text(TALL_LEFT, y, FULL_8PT, TEXT_ALIGN_LEFT, color_white, t);
         tall_sLevel(t, sizeof(t), e->rssi);
-        gfxFull_text(128, y, FULL_8PT, TEXT_ALIGN_LEFT, tallMuted, t);
+        const uint8_t level = rssiToSlevel(e->rssi);
+        gfxFull_text(128, y, FULL_8PT, TEXT_ALIGN_LEFT,
+                     level >= 7   ? tallGreen
+                     : level >= 3 ? yellow_fab413
+                                  : tallMuted, t);
         unsigned long s = (unsigned long)((getTick() - e->when) / 1000);
         if (s < 60)
             snprintf(t, sizeof(t), "%lu s", s);

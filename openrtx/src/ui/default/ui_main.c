@@ -1346,8 +1346,8 @@ static void _ui_tallCalls(int y, const struct tetraStatus *ts)
     const color_t muted = _ui_tetraColor(tetraMuted);
 
     tall_rule(y);
-    gfxFull_text(TALL_LEFT, y + 18, FULL_8PT, TEXT_ALIGN_LEFT, muted,
-                 "Last calls");
+    gfxFull_text(TALL_LEFT, y + 18, FULL_8PT, TEXT_ALIGN_LEFT,
+                 _ui_tetraColor(tetraGroup), "Last calls");
     y += 38;
     if (ts->recent.count == 0)
         gfxFull_text(TALL_LEFT, y, FULL_8PT, TEXT_ALIGN_LEFT, muted,
@@ -1422,7 +1422,7 @@ static void _ui_tallTetraIdle(const struct tetraStatus *ts, bool memory)
     else
         snprintf(t, sizeof(t), "VFO");
     tall_fit(t, FULL_8PT, 130);
-    gfxFull_text(TALL_LEFT, 46, FULL_8PT, TEXT_ALIGN_LEFT, tetraMuted, t);
+    gfxFull_text(TALL_LEFT, 46, FULL_8PT, TEXT_ALIGN_LEFT, tetraGroup, t);
     const bool moved = ts->sync && ts->sysinfo && _ui_tetraMoveShown(ts, now);
     const char *doing = hunting       ? "Finding a cell"
                       : ts->searching ? "Scanning"
@@ -1452,7 +1452,7 @@ static void _ui_tallTetraIdle(const struct tetraStatus *ts, bool memory)
     gfxFull_text(6, 95, font, TEXT_ALIGN_LEFT, colour, big);
 
     /* The frequency, the colour code, the load and the neighbours */
-    int x = tall_freq(TALL_LEFT, 120, FULL_9PT, hz, tetraMuted) + 10;
+    int x = tall_freq(TALL_LEFT, 120, FULL_9PT, hz, tetraText) + 10;
     if (ts->sync && ts->cell) {
         static const char *const load[] = { "", "low", "medium", "high" };
         snprintf(t, sizeof(t), "CC %u", ts->colourCode);

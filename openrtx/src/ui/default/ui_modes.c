@@ -946,8 +946,13 @@ void _ui_tallPieces(int y, const channel_t *ch, const color_t *colour)
     size_t n = _ui_fmPieces(ch, p);
     int x = TALL_LEFT;
     for (size_t i = 0; i < n; i++) {
-        gfxFull_text(x, y, FULL_8PT, TEXT_ALIGN_LEFT,
-                     colour != NULL ? *colour : p[i].color, p[i].text);
+        /* A touch of colour where the C62 has grey: the width and the power,
+         * always first and last */
+        const color_t c = colour != NULL ? *colour
+                        : i == 0         ? tallBlue
+                        : i + 1 == n     ? mdWarn
+                                         : p[i].color;
+        gfxFull_text(x, y, FULL_8PT, TEXT_ALIGN_LEFT, c, p[i].text);
         x += gfxFull_width(FULL_8PT, p[i].text) + 10;
     }
 }
@@ -974,7 +979,7 @@ static void _ui_drawFmTall(const ui_state_t *ui_state, bool memory, bool tx,
         snprintf(text, sizeof(text), "Ch %u", last_state.channel_number);
     else
         snprintf(text, sizeof(text), "VFO");
-    gfxFull_text(26, 46, FULL_8PT, TEXT_ALIGN_LEFT, mdMuted, text);
+    gfxFull_text(26, 46, FULL_8PT, TEXT_ALIGN_LEFT, tallBlue, text);
 
     const char *doing = tx ? "Transmitting" : rx ? "Receiving" : "Listening";
     if (ui_state->scan_on && !rx) {
@@ -999,7 +1004,7 @@ static void _ui_drawFmTall(const ui_state_t *ui_state, bool memory, bool tx,
         tall_fit(text, f, TALL_RIGHT - TALL_LEFT);
         gfxFull_text(TALL_LEFT, 77, f, TEXT_ALIGN_LEFT, colourA, text);
         _ui_mdFreq(text, sizeof(text), hz);
-        gfxFull_text(TALL_LEFT, 99, FULL_10PT, TEXT_ALIGN_LEFT, mdMuted, text);
+        gfxFull_text(TALL_LEFT, 99, FULL_10PT, TEXT_ALIGN_LEFT, tallTone, text);
     } else {
         tall_freq(6, 95, FULL_24PT, hz, colourA);
     }
@@ -1019,7 +1024,7 @@ static void _ui_drawFmTall(const ui_state_t *ui_state, bool memory, bool tx,
         tall_rule(y);
         tall_bold(TALL_LEFT, y + 20, FULL_9PT,
                   side == use ? yellow_fab413 : tallBlue, letters[side]);
-        gfxFull_text(26, y + 20, FULL_8PT, TEXT_ALIGN_LEFT, mdMuted, "Watch");
+        gfxFull_text(26, y + 20, FULL_8PT, TEXT_ALIGN_LEFT, tallBlue, "Watch");
         if (here) {
             char s[8];
             tall_sLevel(s, sizeof(s), last_state.rssi);
