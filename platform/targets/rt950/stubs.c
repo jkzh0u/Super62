@@ -6,6 +6,7 @@
 
 /* What the core asks for and this radio has not got */
 
+#include <malloc.h>
 #include "core/audio_codec.h"
 #include "core/memory_profiling.h"
 #include "interfaces/audio.h"
@@ -55,7 +56,8 @@ unsigned int getHeapSize()
     return (unsigned)(_heap_end - _heap);
 }
 
+/* newlib takes the heap a page at a time: count what is free in there too */
 unsigned int getCurrentFreeHeap()
 {
-    return (unsigned)(_heap_end - (char *)_sbrk(0));
+    return (unsigned)(_heap_end - (char *)_sbrk(0)) + mallinfo().fordblks;
 }
