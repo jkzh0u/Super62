@@ -45,6 +45,16 @@
 #define CONFIG_SPECTRUM
 #define CONFIG_FAST_COPY
 
+/* The SI4732: broadcast FM, AM and short wave */
+#define CONFIG_BCAST_FM
+#define CONFIG_BCAST_AM
+
+/* The GPS module on USART3 (gps_rt950.c) */
+#define CONFIG_GPS
+
+/* Menu > Self test (selftest_rt950.c) */
+#define CONFIG_SELFTEST
+
 #ifdef CONFIG_TETRA
 /*
  * TETRA receive (make TETRA=0 leaves it out): Super62's receiver, less
@@ -87,6 +97,10 @@ void rt950_radioInit(void);
 
 /* Keys turned since the last call: detents, clockwise positive */
 int rt950_knobTurns(void);
+
+/* The GPS: take what has arrived, every ms; characters since power on */
+void rt950_gpsTick(void);
+uint32_t rt950_gpsHeard(void);
 
 /* Speaker amplifier on for received audio or for a beep */
 void rt950_amplifier(bool rx, bool beep);

@@ -9,6 +9,7 @@
 
 #include <stdbool.h>
 #include <stdint.h>
+#include "hwconfig.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -50,6 +51,29 @@ struct bcastStatus {
     bool channelBusy; /**< Muted: the FM channel is heard, or transmitting */
 };
 
+#ifdef CONFIG_BCAST_AM
+/*
+ * The receiver has AM too: several bands, one of them in use. In core/bcast.c.
+ */
+struct bcastBand {
+    const char *name;
+    uint32_t lo, hi, step; /**< Hz */
+    bool am;
+};
+enum { BCAST_BAND_FM, BCAST_BAND_AM10, BCAST_BAND_AM9, BCAST_BAND_SW,
+       BCAST_BANDS };
+extern const struct bcastBand bcastBands[BCAST_BANDS];
+
+/** The band bcast_clamp(), bcast_step() and seeking use (UI) */
+void bcast_setBand(uint8_t band);
+uint8_t bcast_band(void);
+
+/** The nearest frequency of the band in use */
+uint32_t bcast_clamp(uint32_t hz);
+
+/** One step up (+1) or down (-1), round from one end to the other */
+uint32_t bcast_step(uint32_t hz, int dir);
+#else
 /**
  * A frequency in the band, on the 100 kHz grid.
  *
@@ -82,6 +106,7 @@ static inline uint32_t bcast_step(uint32_t hz, int dir)
     return (hz < BCAST_MIN_HZ + BCAST_STEP_HZ) ? BCAST_MAX_HZ :
                                                  hz - BCAST_STEP_HZ;
 }
+#endif
 
 /** Start listening (UI). @param hz: station, Hz. */
 void bcast_start(uint32_t hz);

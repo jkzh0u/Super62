@@ -202,6 +202,8 @@ static volatile int8_t knobSteps;
 
 void platform_tick(void)
 {
+    rt950_gpsTick();
+
     /* Steps of the two contacts, two to a detent */
     static const int8_t step[16] = { 0, -1, 1, 0,  1, 0, 0,  -1,
                                      -1, 0, 0, 1,  0, 1, -1, 0 };

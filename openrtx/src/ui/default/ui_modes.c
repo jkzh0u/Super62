@@ -2263,6 +2263,111 @@ void _ui_drawSpectrum(ui_state_t *ui_state)
 #endif
 
 #ifdef CONFIG_BCAST_FM
+#if defined(CONFIG_UI_TALL) && defined(CONFIG_BCAST_AM)
+/**
+ * The broadcast radio on a tall screen: the band, the station large, its
+ * signal, and the stations saved. From Menu > Broadcast.
+ */
+void _ui_drawBcast(ui_state_t *ui_state)
+{
+    struct bcastStatus st;
+    char t[40];
+    const bool typing = ui_state->bcast_digits[0] != '\0';
+    const uint8_t band = last_state.settings.bcastBand % BCAST_BANDS;
+    const bool am = bcastBands[band].am;
+    const settings_t *set = &last_state.settings;
+    const uint32_t unit = am ? 1000 : 100000;
+
+    bcast_get(&st);
+    gfx_clearScreen();
+    _ui_frameMode("Broadcast");
+    if (last_state.channel.mode != OPMODE_FM) {
+        gfxFull_text(TALL_LEFT, 90, FULL_12PT, TEXT_ALIGN_LEFT, mdMuted,
+                     "Works in FM mode");
+        gfxFull_text(TALL_LEFT, 114, FULL_8PT, TEXT_ALIGN_LEFT, mdMuted,
+                     "Hold 5 to change the mode");
+        _ui_frameKeys(NULL, "Back");
+        _ui_frameDraw(ui_state);
+        return;
+    }
+    _ui_frameKeys(typing ? "Go" : "Band", typing ? "Clear" : "Back");
+    if (st.state == BCAST_SEEKING)
+        _ui_framePill(UI_PILL_SCAN);
+
+    const uint32_t hz = (st.state != BCAST_OFF) ? st.hz
+                      : am ? set->bcastKhz[band - 1] * unit
+                           : set->bcastFreq * unit;
+    const long long now = getTick();
+
+    /* The band; what is going on */
+    tall_bold(TALL_LEFT, 46, FULL_9PT, yellow_fab413, bcastBands[band].name);
+    if (typing)
+        snprintf(t, sizeof(t), "Go to %s_", ui_state->bcast_digits);
+    else if (ui_state->bcast_note != NULL
+             && now - ui_state->bcast_note_tick < 1500)
+        snprintf(t, sizeof(t), "%s", ui_state->bcast_note);
+    else
+        snprintf(t, sizeof(t), "%s", st.state == BCAST_SEEKING ? "Seeking"
+                                     : st.channelBusy ? "Muted" : "Playing");
+    gfxFull_text(TALL_RIGHT, 46, FULL_8PT, TEXT_ALIGN_RIGHT,
+                 (typing || st.state == BCAST_SEEKING) ? yellow_fab413
+                                                       : mdMuted, t);
+
+    /* The station */
+    const color_t c = (st.state == BCAST_SEEKING || st.channelBusy)
+                          ? mdMuted : color_white;
+    if (am)
+        snprintf(t, sizeof(t), "%lu", (unsigned long)(hz / 1000));
+    else
+        snprintf(t, sizeof(t), "%lu.%lu", (unsigned long)(hz / 1000000),
+                 (unsigned long)(hz % 1000000 / 100000));
+    gfxFull_text(6, 95, FULL_24PT, TEXT_ALIGN_LEFT, c, t);
+    gfxFull_text(14 + gfxFull_width(FULL_24PT, t), 95, FULL_12PT,
+                 TEXT_ALIGN_LEFT, c, am ? "kHz" : "MHz");
+
+    /* Its signal: 60 dBuV fills the dots, 3 dB each */
+    const int level = st.rssi > 57 ? 57 : st.rssi;
+    tall_meter(112, -127 + level, 0, st.snr >= 5 ? mdVoice : mdMuted, true);
+    gfxFull_rect(202, 108, 38, 18, color_black);
+    snprintf(t, sizeof(t), "%u dB", st.snr);
+    gfxFull_text(TALL_RIGHT, 121, FULL_8PT, TEXT_ALIGN_RIGHT, mdMuted, t);
+
+    /* The channel heard over it, else the stations saved */
+    tall_rule(136);
+    if (st.channelBusy) {
+        gfxFull_text(TALL_LEFT, 157, FULL_9PT, TEXT_ALIGN_LEFT, mdVoice,
+                     "Hearing the FM channel");
+    } else {
+        gfxFull_text(TALL_LEFT, 157, FULL_8PT, TEXT_ALIGN_LEFT, mdMuted,
+                     "Saved stations");
+        gfxFull_text(TALL_RIGHT, 157, FULL_8PT, TEXT_ALIGN_RIGHT, mdMuted,
+                     "hold 1 to 9");
+    }
+    for (int i = 0; i < BCAST_PRESETS; i++) {
+        const int x = TALL_LEFT + (i % 3) * 76, y = 182 + (i / 3) * 26;
+        const uint16_t saved = am ? set->bcastAmPreset[i]
+                                  : set->bcastPreset[i];
+        const bool here = saved != 0 && saved == hz / unit;
+        snprintf(t, sizeof(t), "%d", i + 1);
+        gfxFull_text(x, y, FULL_8PT, TEXT_ALIGN_LEFT, yellow_fab413, t);
+        if (saved == 0)
+            snprintf(t, sizeof(t), "-");
+        else if (am)
+            snprintf(t, sizeof(t), "%u", saved);
+        else
+            snprintf(t, sizeof(t), "%u.%u", saved / 10, saved % 10);
+        gfxFull_text(x + 14, y, FULL_9PT, TEXT_ALIGN_LEFT,
+                     here ? mdVoice
+                     : saved ? color_white : mdMuted, t);
+    }
+    tall_rule(246);
+    gfxFull_text(TALL_LEFT, 266, FULL_8PT, TEXT_ALIGN_LEFT, mdMuted,
+                 "Knob tunes, left and right seek");
+    gfxFull_text(TALL_LEFT, 284, FULL_8PT, TEXT_ALIGN_LEFT, mdMuted,
+                 "* and # go through the saved");
+    _ui_frameDraw(ui_state);
+}
+#else
 /**
  * Broadcast FM radio: the station large, what is happening below it, and
  * its signal. From Menu > FM radio.
@@ -2383,6 +2488,7 @@ void _ui_drawBcast(ui_state_t *ui_state)
     _ui_frameDraw(ui_state);
 #endif
 }
+#endif
 #endif
 
 /**

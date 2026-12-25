@@ -8,6 +8,7 @@
 
 #include "core/audio_codec.h"
 #include "core/memory_profiling.h"
+#include "interfaces/audio.h"
 
 /* Codec2, for voice prompts and M17: not built, for want of RAM */
 
@@ -36,6 +37,12 @@ int codec_pushFrame(const uint8_t *frame, const bool blocking)
     (void)frame;
     (void)blocking;
     return -1;
+}
+
+/* The microphone is not used yet */
+void audio_setMicMonitor(bool on)
+{
+    (void)on;
 }
 
 /* The heap is what the linker script leaves; next to nothing uses it */

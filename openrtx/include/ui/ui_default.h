@@ -928,7 +928,7 @@ typedef struct ui_state_t
     // Broadcast FM screen: digits of a frequency being typed, a number or
     // arrow key waiting for its release (its long press does more), and a
     // short message ("saved P3") with when it was shown
-    char bcast_digits[5];
+    char bcast_digits[6];
     uint32_t bcast_pending;
     const char *bcast_note;
     long long bcast_note_tick;

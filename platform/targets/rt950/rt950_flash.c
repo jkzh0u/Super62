@@ -16,6 +16,7 @@
 #define PAGE 256u
 
 #define CMD_WRITE_ENABLE 0x06
+#define CMD_ID 0x9f
 #define CMD_STATUS 0x05
 #define CMD_READ 0x03
 #define CMD_PROGRAM 0x02
@@ -67,6 +68,19 @@ static int finish(void)
             delayMs(1);
     }
     return -EIO;
+}
+
+uint32_t rt950Flash_id(void)
+{
+    uint32_t id = 0;
+    pthread_mutex_lock(&mutex);
+    gpioPin_clear(&cs);
+    xfer(CMD_ID);
+    for (int i = 0; i < 3; i++)
+        id = id << 8 | xfer(0xff);
+    gpioPin_set(&cs);
+    pthread_mutex_unlock(&mutex);
+    return id;
 }
 
 static bool writable(uint32_t address, size_t len)

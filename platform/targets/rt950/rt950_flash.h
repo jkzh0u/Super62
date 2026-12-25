@@ -22,4 +22,7 @@ extern const struct nvmOps rt950Flash_ops;
 
 void rt950Flash_init(void);
 
+/** The chip's maker and type, EF4016 for a W25Q32 */
+uint32_t rt950Flash_id(void);
+
 #endif /* RT950_FLASH_H */

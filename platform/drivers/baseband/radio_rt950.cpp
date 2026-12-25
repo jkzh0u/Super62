@@ -19,6 +19,7 @@
 #include "interfaces/radio.h"
 #include "interfaces/delays.h"
 #include "drivers/baseband/BK4819.h"
+#include "drivers/baseband/SI4732.h"
 #include "peripherals/spi.h"
 #include "at32f403a.h"
 #include "core/cps.h"
@@ -320,6 +321,63 @@ enum opstatus radio_getStatus()
 {
     return radioStatus;
 }
+
+#ifdef CONFIG_BCAST_FM
+extern "C" const struct SI4732 rt950_si4732 = { { &GpioB, 6 },
+                                                { &GpioB, 7 },
+                                                { &GpioA, 6 } };
+/* Its antenna input: both low for FM, both high for AM */
+static const struct gpioPin siInput[] = { { &GpioA, 7 }, { &GpioC, 5 } };
+static bool bcastAm;
+
+/** Start it for the frequency's mode, if it is not in it */
+static void bcastMode(uint32_t hz, bool start)
+{
+    const bool am = hz < 64000000;
+    if (!start && am == bcastAm)
+        return;
+    bcastAm = am;
+    for (const auto &pin : siInput) {
+        if (am)
+            gpioPin_set(&pin);
+        else
+            gpioPin_clear(&pin);
+    }
+    SI4732_start(&rt950_si4732, am);
+}
+
+void radio_bcastPower(uint32_t hz)
+{
+    if (hz == 0) {
+        SI4732_stop(&rt950_si4732);
+        for (const auto &pin : siInput)
+            gpioPin_clear(&pin);
+        return;
+    }
+    bcastMode(hz, true);
+    SI4732_tune(&rt950_si4732, bcastAm, hz);
+}
+
+void radio_bcastTune(uint32_t hz)
+{
+    bcastMode(hz, false);
+    SI4732_tune(&rt950_si4732, bcastAm, hz);
+}
+
+void radio_bcastMute(bool mute)
+{
+    SI4732_mute(&rt950_si4732, mute);
+}
+
+void radio_bcastSignal(uint8_t *rssi, uint8_t *snr, bool *railed)
+{
+    struct si4732Signal s;
+    SI4732_signal(&rt950_si4732, bcastAm, &s);
+    *rssi = s.rssi;
+    *snr = s.snr;
+    *railed = !s.station;
+}
+#endif
 
 #ifdef CONFIG_SPECTRUM
 /* From a retune to a signal strength that can be read, ms (at least 1) */

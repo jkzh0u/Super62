@@ -22,6 +22,12 @@ settings code, with drivers for this radio beside those of the C62.
   with them
 - Dual and triple watch: the channel or VFO and one or two more frequencies
   (Settings > Scan > Watch; * picks A, # B and C)
+- TETRA receive: calls in clear speech, who is calling, messages, talkgroup
+  activity, the cell finder and the field test
+- Broadcast radio through the SI4732: FM, AM and short wave, with presets and
+  seek
+- GPS: position, locator, height, speed, time and satellites
+- The self test: the radio's chips, live readings, keys and registers
 - The stations heard last, on the main screen (until it is switched off)
 - Settings, and the frequency in use, kept when switched off
 
@@ -30,9 +36,17 @@ Not there yet:
 - **Transmit.** PTT does nothing and the power amplifiers are never switched
   on, although the settings still list power, offset and TX tones. Settings
   and menus this radio doesn't have yet are greyed out and marked "later".
-- TETRA, DMR and the other digital modes
+- DMR, M17 and the other digital modes, and TETRA's direct mode, saved calls and
+  automatic frequency correction
 - Loading a channel list from a computer
-- Broadcast FM and short wave (the SI4732), GPS, Bluetooth
+- Custom keys, weather channels, APRS, single sideband, Bluetooth
+
+Only a radio can show whether these work:
+
+- TETRA: whether the receiver chip's audio is clean enough to decode, and how
+  the speech sounds. The chip's audio pin also feeds the speaker amplifier.
+- The processor's load and the battery use at 240 MHz
+- The broadcast receiver's antenna and audio path, and the GPS
 
 ## Keys
 
@@ -56,7 +70,7 @@ listens to it and MENU tunes to it.
 Needs `arm-none-eabi-gcc` with newlib, and python3. The result is
 `build_rt950/super950.BTF`, for the radio's own update mode, and
 `super950.bin`, the same image without the update file's header (it starts at
-0x08003000).
+0x08003000). `TETRA=0` leaves TETRA out and runs the processor at 120 MHz.
 
     scripts/c62/ui_render.sh -r screens
 
@@ -80,7 +94,8 @@ In the radio's flash, only 0x0C8000 to 0x0DFFFF is written. The calibration
 
 ## Sources and licence
 
-GPL-3.0-or-later, as OpenRTX. Pins and register values were taken as facts
+GPL-3.0-or-later, as OpenRTX. The TETRA receiver and speech decoder built in are
+GPL-3.0 too; TETRA's decryption code, which is AGPL, is not built. Pins and register values were taken as facts
 from Ferrite's description of the radio and of Radtel's firmware. No code of
 Ferrite is in here: its licence (PolyForm Noncommercial) can't be combined with
 the GPL in one firmware.

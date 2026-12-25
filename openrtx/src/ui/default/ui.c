@@ -216,7 +216,9 @@ const char *menu_items[] =
 #ifdef CONFIG_GPS
     "GPS",
 #endif
-#ifdef CONFIG_BCAST_FM
+#ifdef CONFIG_BCAST_AM
+    "Broadcast",
+#elif defined(CONFIG_BCAST_FM)
     "FM radio",
 #endif
 #ifdef CONFIG_TETRA
@@ -6292,6 +6294,56 @@ static void _ui_bcastNote(const char *note)
     ui_state.bcast_note_tick = getTick();
 }
 
+/* A station as the settings keep it: 100 kHz units, or kHz in AM */
+#ifdef CONFIG_BCAST_AM
+#define BCAST_AM_NOW (bcast_band() != BCAST_BAND_FM)
+#else
+#define BCAST_AM_NOW false
+#endif
+#define BCAST_UNIT (BCAST_AM_NOW ? 1000u : 100000u)
+
+/** A saved station: of FM, or of all the AM bands */
+static uint16_t _ui_bcastSaved(int i)
+{
+#ifdef CONFIG_BCAST_AM
+    if (BCAST_AM_NOW)
+        return state.settings.bcastAmPreset[i];
+#endif
+    return state.settings.bcastPreset[i];
+}
+
+static void _ui_bcastSave(int i, uint16_t station)
+{
+#ifdef CONFIG_BCAST_AM
+    if (BCAST_AM_NOW) {
+        state.settings.bcastAmPreset[i] = station;
+        return;
+    }
+#endif
+    state.settings.bcastPreset[i] = station;
+}
+
+/** The station last listened to in the band in use, Hz */
+static uint32_t _ui_bcastKept(void)
+{
+#ifdef CONFIG_BCAST_AM
+    if (BCAST_AM_NOW)
+        return state.settings.bcastKhz[bcast_band() - 1] * 1000u;
+#endif
+    return (uint32_t)state.settings.bcastFreq * 100000u;
+}
+
+static void _ui_bcastKeep(uint32_t hz)
+{
+#ifdef CONFIG_BCAST_AM
+    if (BCAST_AM_NOW) {
+        state.settings.bcastKhz[bcast_band() - 1] = (uint16_t)(hz / 1000u);
+        return;
+    }
+#endif
+    state.settings.bcastFreq = (uint16_t)(hz / 100000u);
+}
+
 /** The station listened to, kept in the settings */
 static uint32_t _ui_bcastHz(void)
 {
@@ -6299,15 +6351,40 @@ static uint32_t _ui_bcastHz(void)
     bcast_get(&st);
     if (st.state != BCAST_OFF)
         return st.hz;
-    return bcast_clamp((uint32_t)state.settings.bcastFreq * 100000u);
+    return bcast_clamp(_ui_bcastKept());
 }
 
 static void _ui_bcastTune(uint32_t hz)
 {
     hz = bcast_clamp(hz);
-    state.settings.bcastFreq = (uint16_t)(hz / 100000u);
+    _ui_bcastKeep(hz);
     bcast_tune(hz);
 }
+
+#ifdef CONFIG_BCAST_AM
+/** Go to another band, on the station listened to there */
+static void _ui_bcastBand(uint8_t band)
+{
+    _ui_bcastKeep(_ui_bcastHz());
+    bcast_setBand(band);
+    state.settings.bcastBand = bcast_band();
+    _ui_bcastTune(_ui_bcastKept());
+}
+
+/** The band an AM station saved is in: the one in use if it can be */
+static void _ui_bcastBandFor(uint32_t hz)
+{
+    const struct bcastBand *b = &bcastBands[bcast_band()];
+    if (hz >= b->lo && hz <= b->hi)
+        return;
+    for (uint8_t i = 1; i < BCAST_BANDS; i++) {
+        if (hz >= bcastBands[i].lo && hz <= bcastBands[i].hi) {
+            _ui_bcastBand(i);
+            return;
+        }
+    }
+}
+#endif
 
 /**
  * Menu > FM radio: listen to broadcast FM, on the station last listened to.
@@ -6320,15 +6397,18 @@ static void _ui_bcastOpen(bool *sync_rtx)
     ui_state.bcast_digits[0] = '\0';
     ui_state.bcast_pending = 0;
     ui_state.bcast_note = NULL;
+#ifdef CONFIG_BCAST_AM
+    bcast_setBand(state.settings.bcastBand);
+#endif
     if (state.channel.mode == OPMODE_FM)
-        bcast_start(bcast_clamp((uint32_t)state.settings.bcastFreq * 100000u));
+        bcast_start(bcast_clamp(_ui_bcastKept()));
     state.ui_screen = BCAST_FM;
 }
 
 static void _ui_bcastClose(void)
 {
     if (bcast_requested())
-        state.settings.bcastFreq = (uint16_t)(_ui_bcastHz() / 100000u);
+        _ui_bcastKeep(_ui_bcastHz());
     bcast_stop();
     state.ui_screen = ui_state.last_main_state;
 }
@@ -6349,6 +6429,21 @@ static bool _ui_bcastTyped(bool whole)
 
     if (n == 0)
         return false;
+#ifdef CONFIG_BCAST_AM
+    if (BCAST_AM_NOW) {
+        /* kHz: as many digits as the top of the band has, or one fewer when
+         * they could not be more */
+        const struct bcastBand *b = &bcastBands[bcast_band()];
+        if (!whole && v * 10000u <= b->hi && n + 1 < sizeof(ui_state.bcast_digits))
+            return false;
+        ui_state.bcast_digits[0] = '\0';
+        if (v * 1000u < b->lo || v * 1000u > b->hi)
+            _ui_bcastNote("Not in this band");
+        else
+            _ui_bcastTune(v * 1000u);
+        return true;
+    }
+#endif
     if (n < full && !whole)
         return false;
 
@@ -6365,18 +6460,23 @@ static bool _ui_bcastTyped(bool whole)
 /** The next saved station up (+1) or down (-1) from the one playing */
 static void _ui_bcastPreset(int dir)
 {
-    uint16_t now = (uint16_t)(_ui_bcastHz() / 100000u);
+    uint16_t now = (uint16_t)(_ui_bcastHz() / BCAST_UNIT);
     int idx = -1;
 
     for (int i = 0; i < BCAST_PRESETS; i++) {
-        if (state.settings.bcastPreset[i] == now)
+        if (_ui_bcastSaved(i) == now)
             idx = i;
     }
     for (int k = 1; k <= BCAST_PRESETS; k++) {
         int i = ((idx < 0 ? (dir > 0 ? -1 : 0) : idx) + dir * k
                  + 2 * BCAST_PRESETS) % BCAST_PRESETS;
-        if (state.settings.bcastPreset[i] != 0) {
-            _ui_bcastTune((uint32_t)state.settings.bcastPreset[i] * 100000u);
+        if (_ui_bcastSaved(i) != 0) {
+            const uint32_t hz = (uint32_t)_ui_bcastSaved(i) * BCAST_UNIT;
+#ifdef CONFIG_BCAST_AM
+            if (BCAST_AM_NOW)
+                _ui_bcastBandFor(hz);
+#endif
+            _ui_bcastTune(hz);
             return;
         }
     }
@@ -6436,8 +6536,7 @@ static void _ui_bcastKey(kbd_msg_t msg)
             uint8_t n = (uint8_t)__builtin_ctz(pending);
             ui_state.bcast_pending = 0;
             if (n >= 1 && n <= BCAST_PRESETS) {
-                state.settings.bcastPreset[n - 1] =
-                    (uint16_t)(_ui_bcastHz() / 100000u);
+                _ui_bcastSave(n - 1, (uint16_t)(_ui_bcastHz() / BCAST_UNIT));
                 _ui_bcastNote(saved[n - 1]);
             }
         }
@@ -6459,7 +6558,17 @@ static void _ui_bcastKey(kbd_msg_t msg)
     } else if (msg.keys & KEY_HASH) {
         _ui_bcastPreset(1);
     } else if (msg.keys & KEY_ENTER) {
+#ifdef CONFIG_BCAST_AM
+        if (ui_state.bcast_digits[0] == '\0') {
+            _ui_bcastBand((bcast_band() + 1) % BCAST_BANDS);
+            return;
+        }
+#endif
         _ui_bcastTyped(true);
+#ifdef CONFIG_BCAST_AM
+    } else if (msg.keys & (KEY_LEFT | KEY_RIGHT)) {
+        bcast_seek((msg.keys & KEY_RIGHT) ? 1 : -1);
+#endif
     }
 }
 #endif
@@ -11722,6 +11831,11 @@ void ui_updateFSM(bool *sync_rtx)
                         vp_replayLastPrompt();
                     f1Handled = true;
                 }
+#ifdef CONFIG_UI_TALL
+                /* Green turns it on and off */
+                else if((msg.keys & KEY_ENTER) && !msg.long_press)
+                    state.settings.gps_enabled = !state.settings.gps_enabled;
+#endif
                 else if(msg.keys & KEY_ESC)
                     _ui_menuBack(MENU_TOP);
                 break;

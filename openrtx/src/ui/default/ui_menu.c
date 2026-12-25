@@ -1639,6 +1639,129 @@ void _ui_drawToneScan(ui_state_t *ui_state)
  * one page each.
  */
 
+#ifdef CONFIG_UI_TALL
+/** A name, and a value on the right */
+static void _ui_selfTestLine(int y, const char *name, color_t c,
+                             const char *value)
+{
+    gfxFull_text(TALL_LEFT, y, FULL_9PT, TEXT_ALIGN_LEFT, color_white, name);
+    gfxFull_text(TALL_RIGHT, y, FULL_9PT, TEXT_ALIGN_RIGHT, c, value);
+}
+
+static void _ui_drawSelfTestParts(ui_state_t *ui_state)
+{
+    static const color_t bad = { 255, 82, 82, 255 };
+    ui_state->selftest_scroll = 0;
+    for (int i = 0; i < ui_state->selftest_count && i < 10; i++) {
+        const struct selftestItem *it = &ui_state->selftest_items[i];
+        _ui_selfTestLine(54 + i * 24, it->name,
+                         it->result == SELFTEST_PASS   ? tallGreen
+                         : it->result == SELFTEST_FAIL ? bad
+                                                       : tallMuted,
+                         it->value);
+    }
+}
+
+static void _ui_drawSelfTestLive(void)
+{
+    char t[24];
+    const unsigned long s = (unsigned long)(getTick() / 1000);
+    const unsigned mv = last_state.v_bat;
+
+    snprintf(t, sizeof(t), "%ld dBm", (long)last_state.rssi);
+    _ui_selfTestLine(54, "Signal", color_white, t);
+    tall_meter(66, last_state.rssi, 0, tallGreen, true);
+    snprintf(t, sizeof(t), "%u.%02u V, %u%%", mv / 1000, mv % 1000 / 10,
+             last_state.charge);
+    _ui_selfTestLine(106, "Battery", color_white, t);
+    snprintf(t, sizeof(t), "%lu:%02lu:%02lu", s / 3600, s / 60 % 60, s % 60);
+    _ui_selfTestLine(130, "On for", color_white, t);
+}
+
+static void _ui_drawSelfTestKeys(const ui_state_t *ui_state)
+{
+    static const struct {
+        uint32_t key;
+        const char *name;
+        uint8_t row, col, of;
+    } keys[] = {
+        { KEY_ENTER, "Menu", 0, 0, 4 }, { KEY_F1, "A/B/C", 0, 1, 4 },
+        { KEY_ESC, "V/M", 0, 2, 4 },    { KEY_ESC, "Back", 0, 3, 4 },
+        { KEY_UP, "Up", 1, 0, 4 },      { KEY_DOWN, "Down", 1, 1, 4 },
+        { KEY_LEFT, "Left", 1, 2, 4 },  { KEY_RIGHT, "Right", 1, 3, 4 },
+        { KEY_1, "1", 2, 0, 3 },        { KEY_2, "2", 2, 1, 3 },
+        { KEY_3, "3", 2, 2, 3 },        { KEY_4, "4", 3, 0, 3 },
+        { KEY_5, "5", 3, 1, 3 },        { KEY_6, "6", 3, 2, 3 },
+        { KEY_7, "7", 4, 0, 3 },        { KEY_8, "8", 4, 1, 3 },
+        { KEY_9, "9", 4, 2, 3 },        { KEY_STAR, "*", 5, 0, 3 },
+        { KEY_0, "0", 5, 1, 3 },        { KEY_HASH, "#", 5, 2, 3 },
+        { KEY_MONI, "Side 1", 6, 0, 4 }, { KEY_F2, "Side 2", 6, 1, 4 },
+        { KNOB_LEFT, "Knob -", 6, 2, 4 }, { KNOB_RIGHT, "Knob +", 6, 3, 4 },
+    };
+    for (size_t i = 0; i < sizeof(keys) / sizeof(keys[0]); i++) {
+        const int w = (TALL_RIGHT - TALL_LEFT + 4) / keys[i].of;
+        const int x = TALL_LEFT + keys[i].col * w, y = 36 + keys[i].row * 34;
+        const bool now = (ui_state->selftest_keys_last & keys[i].key) != 0;
+        const bool seen = (ui_state->selftest_keys_seen & keys[i].key) != 0;
+        gfxFull_rect(x, y, w - 4, 30,
+                     now ? yellow_fab413 : seen ? tallGreen : tallRule);
+        gfxFull_text(x + (w - 4) / 2, y + 20, FULL_8PT, TEXT_ALIGN_CENTER,
+                     (now || seen) ? color_black : color_white, keys[i].name);
+    }
+    gfxFull_text(TALL_W / 2, 290, FULL_8PT, TEXT_ALIGN_CENTER, tallMuted,
+                 "Press every key");
+}
+
+static void _ui_drawSelfTestRegs(ui_state_t *ui_state)
+{
+    const unsigned rows = 15, total = 128;
+    if (ui_state->selftest_scroll + rows > total)
+        ui_state->selftest_scroll = total - rows;
+    gfxFull_text(108, 46, FULL_8PT, TEXT_ALIGN_CENTER, tallMuted, "VHF chip");
+    gfxFull_text(192, 46, FULL_8PT, TEXT_ALIGN_CENTER, tallMuted, "UHF chip");
+    for (unsigned r = 0; r < rows; r++) {
+        const unsigned n = ui_state->selftest_scroll + r;
+        const int y = 63 + (int)r * 16;
+        uint8_t addr;
+        uint16_t value;
+        char t[8];
+        snprintf(t, sizeof(t), "%02X", n);
+        gfxFull_text(TALL_LEFT, y, FULL_8PT, TEXT_ALIGN_LEFT, yellow_fab413,
+                     t);
+        for (unsigned chip = 0; chip < 2; chip++) {
+            if (!selftest_reg((uint16_t)(n + chip * total), &addr, &value))
+                continue;
+            snprintf(t, sizeof(t), "%04X", value);
+            gfxFull_text(108 + (int)chip * 84, y, FULL_8PT, TEXT_ALIGN_CENTER,
+                         color_white, t);
+        }
+    }
+}
+
+void _ui_drawSelfTest(ui_state_t *ui_state)
+{
+    static const char *const names[] = { "Parts", "Live", "Keys",
+                                         "Registers" };
+    const uint8_t page = ui_state->selftest_page % SELFTEST_PAGES;
+    char t[24];
+
+    gfx_clearScreen();
+    snprintf(t, sizeof(t), "%s %u/%u", names[page], page + 1, SELFTEST_PAGES);
+    tall_title(color_white, t);
+    tall_footer(page == SELFTEST_PAGE_PARTS ? "Again" : NULL,
+                page == SELFTEST_PAGE_KEYS ? NULL : "Back");
+    tall_footerCentre(page == SELFTEST_PAGE_KEYS ? "Hold # page, Back twice"
+                                                 : "* # page");
+    if (page == SELFTEST_PAGE_PARTS)
+        _ui_drawSelfTestParts(ui_state);
+    else if (page == SELFTEST_PAGE_LIVE)
+        _ui_drawSelfTestLive();
+    else if (page == SELFTEST_PAGE_KEYS)
+        _ui_drawSelfTestKeys(ui_state);
+    else
+        _ui_drawSelfTestRegs(ui_state);
+}
+#else
 static const color_t stMuted = { 150, 150, 150, 255 };
 static const color_t stPass = { 60, 230, 90, 255 };
 static const color_t stFail = { 240, 60, 50, 255 };
@@ -1863,6 +1986,7 @@ void _ui_drawSelfTest(ui_state_t *ui_state)
             break;
     }
 }
+#endif
 #endif
 
 int _ui_getFMEntryName(char* buf, uint8_t max_len, uint8_t index)
@@ -4228,6 +4352,115 @@ void _ui_drawMenuContacts(ui_state_t* ui_state)
 }
 
 #ifdef CONFIG_GPS
+#ifdef CONFIG_UI_TALL
+/** A coordinate, 1e-6 degrees, as 45.421500 N */
+static void _ui_gpsText(char *buf, size_t len, int32_t v, char plus,
+                        char minus)
+{
+    const unsigned long a = (unsigned long)labs(v);
+    snprintf(buf, len, "%lu.%05lu %c", a / 1000000, a % 1000000 / 10,
+             (v < 0) ? minus : plus);
+}
+
+/** The Maidenhead locator of a position, as amateurs give it: FN25dk */
+static void _ui_gpsLocator(char *out, int32_t lat, int32_t lon)
+{
+    /* From the south pole and the date line, in 1e-6 degrees */
+    uint32_t x = (uint32_t)(lon + 180000000), y = (uint32_t)(lat + 90000000);
+    if (x >= 360000000u)
+        x = 0;
+    if (y >= 180000000u)
+        y = 179999999u;
+    out[0] = (char)('A' + x / 20000000);
+    out[1] = (char)('A' + y / 10000000);
+    out[2] = (char)('0' + x % 20000000 / 2000000);
+    out[3] = (char)('0' + y % 10000000 / 1000000);
+    out[4] = (char)('a' + (x % 2000000) * 3 / 250000);
+    out[5] = (char)('a' + (y % 1000000) * 3 / 125000);
+    out[6] = '\0';
+}
+
+void _ui_drawMenuGPS()
+{
+    const gps_t *g = &last_state.gps_data;
+    const bool on = last_state.settings.gps_enabled;
+    const bool fix = on && g->fix_quality != FIX_QUALITY_NO_FIX
+                  && g->fix_quality != FIX_QUALITY_ESTIMATED;
+    char t[32];
+
+    gfx_clearScreen();
+    tall_title(color_white, "GPS");
+    tall_footer(on ? "Turn off" : "Turn on", "Back");
+    if (!on) {
+        gfxFull_text(TALL_LEFT, 80, FULL_18PT, TEXT_ALIGN_LEFT, tallMuted,
+                     "Off");
+        tall_wrap(108, FULL_8PT, 18, tallMuted,
+                  "Turn it on to see where you are. It uses the battery "
+                  "while it is on.");
+        return;
+    }
+    if (!fix) {
+        gfxFull_text(TALL_LEFT, 66, FULL_12PT, TEXT_ALIGN_LEFT, yellow_fab413,
+                     "Looking for satellites");
+        gfxFull_text(TALL_LEFT, 92, FULL_8PT, TEXT_ALIGN_LEFT, tallMuted,
+                     "Under open sky it takes a");
+        gfxFull_text(TALL_LEFT, 110, FULL_8PT, TEXT_ALIGN_LEFT, tallMuted,
+                     "minute or so");
+    } else {
+        _ui_gpsText(t, sizeof(t), g->latitude, 'N', 'S');
+        gfxFull_text(TALL_LEFT, 60, FULL_16PT, TEXT_ALIGN_LEFT, color_white,
+                     t);
+        _ui_gpsText(t, sizeof(t), g->longitude, 'E', 'W');
+        gfxFull_text(TALL_LEFT, 88, FULL_16PT, TEXT_ALIGN_LEFT, color_white,
+                     t);
+        _ui_gpsLocator(t, g->latitude, g->longitude);
+        gfxFull_text(TALL_LEFT, 114, FULL_10PT, TEXT_ALIGN_LEFT, tallGreen,
+                     t);
+        gfxFull_text(TALL_RIGHT, 114, FULL_8PT, TEXT_ALIGN_RIGHT, tallMuted,
+                     "locator");
+    }
+    tall_rule(126);
+    if (fix) {
+        snprintf(t, sizeof(t), "%d m high", g->altitude);
+        gfxFull_text(TALL_LEFT, 148, FULL_9PT, TEXT_ALIGN_LEFT, color_white,
+                     t);
+        snprintf(t, sizeof(t), "%u km/h", g->speed);
+        gfxFull_text(TALL_RIGHT, 148, FULL_9PT, TEXT_ALIGN_RIGHT, color_white,
+                     t);
+    }
+    if (g->timestamp.month != 0) {
+        snprintf(t, sizeof(t), "20%02d-%02d-%02d", g->timestamp.year,
+                 g->timestamp.month, g->timestamp.date);
+        gfxFull_text(TALL_LEFT, 170, FULL_9PT, TEXT_ALIGN_LEFT, color_white,
+                     t);
+        snprintf(t, sizeof(t), "%02d:%02d:%02d UTC", g->timestamp.hour,
+                 g->timestamp.minute, g->timestamp.second);
+        gfxFull_text(TALL_RIGHT, 170, FULL_9PT, TEXT_ALIGN_RIGHT, color_white,
+                     t);
+    }
+    tall_rule(182);
+
+    /* The satellites: how strong, green for those used */
+    if (g->satellites_in_view >= g->satellites_tracked)
+        snprintf(t, sizeof(t), "%u used of %u seen", g->satellites_tracked,
+                 g->satellites_in_view);
+    else
+        snprintf(t, sizeof(t), "%u satellites used", g->satellites_tracked);
+    gfxFull_text(TALL_LEFT, 201, FULL_8PT, TEXT_ALIGN_LEFT, tallMuted, t);
+    for (int i = 0; i < 12; i++) {
+        const gpssat_t *sat = &g->satellites[i];
+        const int x = TALL_LEFT + i * 19;
+        if (sat->id == 0)
+            continue;
+        const bool used = sat->id <= 32
+                       && (g->active_sats & (1u << (sat->id - 1))) != 0;
+        const int h = sat->snr > 50 ? 50 : sat->snr;
+        gfxFull_rect(x, 272 - h, 14, h + 1, used ? tallGreen : tallMuted);
+        snprintf(t, sizeof(t), "%u", sat->id);
+        gfxFull_text(x + 7, 289, FULL_6PT, TEXT_ALIGN_CENTER, tallMuted, t);
+    }
+}
+#else
 void _ui_drawMenuGPS()
 {
     char *fix_buf, *type_buf;
@@ -4331,6 +4564,7 @@ void _ui_drawMenuGPS()
                      last_state.gps_data.satellites,
                      last_state.gps_data.active_sats);
 }
+#endif
 #endif
 
 void _ui_drawMenuSettings(ui_state_t* ui_state)

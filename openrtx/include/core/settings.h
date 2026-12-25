@@ -136,6 +136,11 @@ typedef struct
 #ifdef CONFIG_BCAST_FM
     uint16_t bcastFreq;           // Broadcast FM station, 100 kHz units
     uint16_t bcastPreset[9];      // Saved stations, 100 kHz units, 0 empty
+#ifdef CONFIG_BCAST_AM
+    uint8_t  bcastBand;           // Band in use (core/bcast.h)
+    uint16_t bcastKhz[3];         // Station of each AM band, kHz
+    uint16_t bcastAmPreset[9];    // Saved AM stations, kHz, 0 empty
+#endif
 #endif
 #ifdef CONFIG_DTMF
     uint8_t txHash1750;           // # while transmitting: 0 DTMF #, 1 1750 Hz
@@ -405,6 +410,11 @@ static const settings_t default_settings =
 #ifdef CONFIG_BCAST_FM
     1000,                         // 100.0 MHz
     { 0 },                        // No stations saved
+#ifdef CONFIG_BCAST_AM
+    0,                            // FM
+    { 1000, 999, 6000 },          // AM stations tuned first, kHz
+    { 0 },                        // No AM stations saved
+#endif
 #endif
 #ifdef CONFIG_DTMF
     0,                            // # sends DTMF # while transmitting

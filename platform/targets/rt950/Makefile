@@ -18,22 +18,23 @@ VERSION ?= $(shell git -C $(ROOT) describe --always --dirty 2>/dev/null || echo 
 TETRA ?= 1
 
 SRC := $(addprefix openrtx/src/core/, \
-    audio_path.cpp audio_stream.c battery.c chlist.c cps.c crc.c datetime.c \
-    fast_copy.c graphics.c graphics_scaled.c heard.c input.c nvmem_access.c \
+    audio_path.cpp audio_stream.c battery.c bcast.c chlist.c cps.c crc.c datetime.c \
+    fast_copy.c gps.c graphics.c graphics_scaled.c heard.c input.c nvmem_access.c \
     openrtx.c roger_beep.c scan_skip.c spectrum.c \
     state.c threads.c tone_scan.c utils.c voicePrompts.c \
     voicePromptUtils.c voicePromptData.S) \
   $(addprefix openrtx/src/rtx/, rtx.cpp OpMode_FM.cpp) \
   $(addprefix openrtx/src/ui/default/, \
     ui.c ui_main.c ui_menu.c ui_modes.c ui_strings.c ui_tall.c) \
-  lib/QRCode/qrcode.c \
+  lib/QRCode/qrcode.c lib/minmea/minmea.c \
   $(addprefix platform/drivers/, \
     CPS/cps_io_builtin.c GPIO/gpio_at32.c NVM/eeep.c NVM/nvmem_rt950.c \
-    baseband/BK4819.c baseband/radio_rt950.cpp display/display_rt950.c \
+    baseband/BK4819.c baseband/SI4732.c baseband/radio_rt950.cpp display/display_rt950.c \
     keyboard/keyboard_rt950.c) \
   $(addprefix platform/mcu/AT32F403A/, kernel.c startup.c) \
   $(addprefix platform/targets/rt950/, \
-    main.c platform.c audio_rt950.c rt950_flash.c stubs.c)
+    main.c platform.c audio_rt950.c gps_rt950.c rt950_flash.c \
+    selftest_rt950.c stubs.c)
 
 ifeq ($(TETRA),1)
 TETRA_DIR := $(OUT)/tetra
