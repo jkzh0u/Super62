@@ -116,7 +116,8 @@ enum uiScreen
     TONE_SCAN,        /* FM: the tone or code a station sends */
     WEATHER,          /* The weather channels */
     APRS_LIST,        /* APRS stations heard, and one of them */
-    APRS_DETAIL
+    APRS_DETAIL,
+    REPLAY_LIST       /* Menu > Replay: the calls kept to hear again */
 };
 
 /*
@@ -219,6 +220,9 @@ enum menuItems
     M_CONTACTS,
 #ifdef CONFIG_GPS
     M_GPS,
+#endif
+#ifdef CONFIG_REPLAY_COMPACT
+    M_REPLAY,
 #endif
 #ifdef CONFIG_BCAST_FM
     M_BCAST,

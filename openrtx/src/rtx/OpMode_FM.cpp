@@ -173,7 +173,11 @@ void OpMode_FM::disable()
     audioOpen = false;
     afOn      = false;
     #ifdef CONFIG_REPLAY
+    #ifdef CONFIG_REPLAY_COMPACT
+    fmData_record(false);
+    #else
     audio_setRxRecord(false);
+    #endif
     #endif
     #ifdef CONFIG_BCAST_FM
     bcast_halt();
@@ -353,7 +357,15 @@ void OpMode_FM::update(rtxStatus_t *const status, const bool newCfg)
 
     #ifdef CONFIG_REPLAY
     // Instant replay keeps what is heard of the channel
+    #ifdef CONFIG_REPLAY_COMPACT
+    // From the audio itself: not while the speaker has the replay
+    struct replayStatus replay;
+    replay_get(&replay);
+    fmData_record(sqlOpen && (status->opStatus == RX) && !replay.playing
+                  && replay_possible());
+    #else
     audio_setRxRecord(sqlOpen && (status->opStatus == RX));
+    #endif
     /* What it is, for the call history: the channel or the frequency */
     static bool tagged;
     if(sqlOpen && (status->opStatus == RX) && !tagged)

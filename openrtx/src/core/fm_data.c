@@ -14,6 +14,10 @@
 #include "core/audio_stream.h"
 #include "interfaces/delays.h"
 #include "interfaces/radio.h"
+#ifdef CONFIG_REPLAY_COMPACT
+#include "core/replay.h"
+#include "rtx/rtx.h"
+#endif
 
 #define IN_RATE (AFSK_RATE * AFSK_DOWN)
 #define HALF_SAMPLES (IN_RATE * 30 / 1000)
@@ -48,6 +52,7 @@ static uint8_t count;
 
 static volatile uint8_t wanted, running;
 static volatile bool quiet;
+static bool record, recording;
 static volatile uint32_t news;
 static pathId path = -1;
 static streamId stream = -1;
@@ -188,6 +193,30 @@ static void receive(const stream_sample_t *in, size_t n)
     }
 }
 
+#ifdef CONFIG_REPLAY_COMPACT
+/** To 8 kHz, without the ADC's resting level */
+static void keep(const stream_sample_t *in, size_t n)
+{
+    static int32_t rest; /* 1/1024 */
+    static int16_t out[REPLAY_BLOCK] FM_RAM;
+    const size_t down = IN_RATE / REPLAY_RATE;
+    if (n != REPLAY_BLOCK * down)
+        return;
+    for (size_t i = 0; i < REPLAY_BLOCK; i++, in += down) {
+        int32_t sum = 0;
+        for (size_t k = 0; k < down; k++)
+            sum += in[k];
+        sum = sum / (int32_t)down;
+        rest += sum - rest / 1024;
+        sum -= rest / 1024;
+        out[i] = (int16_t)(sum > INT16_MAX   ? INT16_MAX
+                           : sum < INT16_MIN ? INT16_MIN
+                                             : sum);
+    }
+    replay_record(OPMODE_FM, out, REPLAY_BLOCK);
+}
+#endif
+
 /* ---- For OpMode_FM ---- */
 
 static void halt(void)
@@ -213,7 +242,7 @@ static bool start(uint8_t kind)
     pthread_mutex_unlock(&mutex);
     if (kind == FM_DATA_SAME)
         same_init(&receiver.same);
-    else
+    else if (kind == FM_DATA_APRS)
         aprs_init(&receiver.aprs);
     stream = audioStream_start(path, samples, 2 * HALF_SAMPLES, IN_RATE,
                                STREAM_INPUT | BUF_CIRC_DOUBLE);
@@ -226,20 +255,35 @@ static bool start(uint8_t kind)
 bool fmData_run(bool off)
 {
     const uint8_t kind = off ? FM_DATA_NONE : wanted;
+    const bool rec = record && !off;
     if (kind != running)
         halt();
-    if (kind == FM_DATA_NONE || (running == FM_DATA_NONE && !start(kind)))
+    if ((kind == FM_DATA_NONE && !rec) || (stream < 0 && !start(kind))) {
+        halt();
         return false;
+    }
     const dataBlock_t block = inputStream_getData(stream);
     if (block.data == NULL)
         return false;
-    receive(block.data, block.len);
+    if (kind != FM_DATA_NONE)
+        receive(block.data, block.len);
+#ifdef CONFIG_REPLAY_COMPACT
+    /* Not the half that was coming in as the squelch opened */
+    if (rec && recording)
+        keep(block.data, block.len);
+    recording = rec;
+#endif
     return true;
 }
 
 bool fmData_running(void)
 {
-    return running != FM_DATA_NONE;
+    return stream >= 0;
+}
+
+void fmData_record(bool on)
+{
+    record = on;
 }
 
 void fmData_stop(void)

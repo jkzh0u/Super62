@@ -93,7 +93,7 @@
  * also NXDN's (OpMode_NXDN.cpp): one mode runs at a time, and RAM is short
  */
 #ifdef CONFIG_MODE_SECTION
-int16_t dmrBaseband[2 * HALF_SAMPLES] CONFIG_MODE_SECTION("dmr");
+int16_t dmrBaseband[2 * HALF_SAMPLES] CONFIG_MODE_SECTION("samples");
 #else
 int16_t dmrBaseband[2 * HALF_SAMPLES];
 #endif

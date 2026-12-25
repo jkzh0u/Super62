@@ -17,6 +17,7 @@
 #ifdef CONFIG_DMR_RESTORE
 #include "core/lows_restore.h"
 #endif
+#include "core/replay.h"
 #include "protocols/DMR/DmrSpeech.h"
 #include "protocols/DV/DvStatus.h"
 #ifdef CONFIG_DSTAR
@@ -112,6 +113,15 @@ static void callStart(long long now, bool late)
 
 static void callLog(void)
 {
+#ifdef CONFIG_REPLAY
+    struct replayTag tag;
+    memset(&tag, 0, sizeof(tag));
+    tag.mode = modeOn;
+    tag.hz = st.tunedHz;
+    snprintf(tag.from, sizeof(tag.from), "%.9s", st.call.src);
+    snprintf(tag.to, sizeof(tag.to), "%.9s", st.call.dst);
+    replay_setTag(&tag);
+#endif
     DLOG("%s call from %s to %s%s%s%s", modeName(),
          st.call.src[0] ? st.call.src : "?", st.call.dst[0] ? st.call.dst : "?",
          st.call.rpt1[0] ? " via " : "", st.call.rpt1,

@@ -19,7 +19,8 @@ extern "C" {
 /*
  * Data heard in FM (CONFIG_FM_DATA): weather alerts or APRS, out of the
  * audio that also goes to the speaker. A screen asks for one of them while it
- * is open; OpMode_FM has the receiver, on the rtx thread.
+ * is open; OpMode_FM has the receiver, on the rtx thread. The same audio is
+ * what is kept to be played again.
  */
 enum fmData { FM_DATA_NONE, FM_DATA_SAME, FM_DATA_APRS };
 
@@ -70,6 +71,9 @@ bool fmData_run(bool off);
 
 /** @return whether it has the audio now */
 bool fmData_running(void);
+
+/** Keep what is heard to play it again (core/replay.h), from now on or not */
+void fmData_record(bool on);
 
 /** Another mode takes over the memory */
 void fmData_stop(void);

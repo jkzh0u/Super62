@@ -272,6 +272,7 @@ static const struct {
     { "Menu", "Programming", "Save, change and delete", "channels" },
     { "Menu", "Contacts", "Talkgroups, for the", "digital modes" },
     { "Menu", "GPS", "Where you are, height,", "speed and satellites" },
+    { "Menu", "Replay", "Play the last calls", "again" },
     { "Menu", "Broadcast", "FM, AM and short wave", "stations" },
     { "Menu", "Weather", "Weather radio in the US", "and Canada, with alerts" },
     { "Menu", "APRS", "Stations nearby: where", "they are, what they say" },
