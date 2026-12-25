@@ -30,6 +30,11 @@
 #include "pmu.h"
 #endif
 
+#ifdef CONFIG_PCLINK_POLL
+/* Of the target: its link to a computer, every 5 ms */
+extern void pclink_poll(void);
+#endif
+
 /* Mutex for concurrent access to RTX state variable */
 pthread_mutex_t rtx_mutex;
 
@@ -227,6 +232,11 @@ void *main_thread(void *arg)
 
         // Run state update task
         state_task();
+
+        #ifdef CONFIG_PCLINK_POLL
+        // The console on a computer
+        pclink_poll();
+        #endif
 
         // Run this loop once every 5ms
         time += 5;

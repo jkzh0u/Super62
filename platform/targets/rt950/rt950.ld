@@ -104,6 +104,7 @@ SECTIONS
     OVERLAY : {
         .mode_tetra { *(.bss.mode.tetra) }
         .mode_dmr { *(.bss.mode.dmr) }
+        .mode_fm { *(.bss.mode.fm) }
     } > RAM
     OVERLAY : {
         .scratch_calls { *(.bss.scratch.calls) }

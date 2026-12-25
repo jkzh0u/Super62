@@ -12,6 +12,7 @@
 #include "core/audio_path.h"
 #include "at32f403a.h"
 #include "hwconfig.h"
+#include "../c62/pclink_c62.h"
 
 /*
  * Received audio goes from the BK4829s to the speaker amplifier by itself:
@@ -56,6 +57,7 @@ void rt950_amplifier(bool rx, bool beep)
 }
 
 static bool rxOn, beepOn, speechOn;
+static void tapStop(void);
 
 static void amplifier(void)
 {
@@ -125,6 +127,7 @@ void audio_disconnect(const enum AudioSource source, const enum AudioSink sink)
 {
     if (source == SOURCE_RTX && sink == SINK_SPK) {
         rxOn = false;
+        tapStop();
         amplifier();
         radio_disableAfOutput();
     } else if (source == SOURCE_RTX && sink == SINK_MCU) {
@@ -226,15 +229,9 @@ static bool ringSync(struct ring *r)
 static struct ring in = { &DMA1_STS, &DMA1_CLR, 0, false, false };
 static struct ring out = { &DMA2_STS, &DMA2_CLR, 8, false, false };
 
-static int adcStart(const uint8_t instance, const void *config,
-                    struct streamCtx *ctx)
+/** Store samples of the receivers' audio in a buffer, round and round */
+static void adcRun(void *buffer, uint32_t n, uint32_t rate)
 {
-    (void)instance;
-    (void)config;
-    if (ctx->running || ctx->bufMode != BUF_CIRC_DOUBLE)
-        return -EINVAL;
-    ctx->running = 1;
-
     /* Channel 2 sampled for 28.5 cycles, at each edge of TMR4's channel 4;
      * channel 1, the battery, as it was */
     ADC1_SPT2 = (7u << 3) | (3u << 6);
@@ -246,22 +243,42 @@ static int adcStart(const uint8_t instance, const void *config,
     DMA1_C1CTRL = 0;
     DMA1_CLR = 0xF;
     DMA1_C1PADDR = (uint32_t)&ADC1_ODT;
-    DMA1_C1MADDR = (uint32_t)ctx->buffer;
-    DMA1_C1DTCNT = ctx->bufSize;
+    DMA1_C1MADDR = (uint32_t)buffer;
+    DMA1_C1DTCNT = n;
     /* To memory, round and round, 16 bits each side, high priority */
     DMA1_C1CTRL = (1u << 5) | (1u << 7) | (1u << 8) | (1u << 10) | (2u << 12)
                 | 1u;
-    in.second = false;
-    in.lost = false;
 
     TMR4->ctrl1 = 0;
     TMR4->div = 0;
-    TMR4->pr = TIMER_HZ / ctx->sampleRate - 1;
-    TMR4->c4dt = TIMER_HZ / ctx->sampleRate / 2;
+    TMR4->pr = TIMER_HZ / rate - 1;
+    TMR4->c4dt = TIMER_HZ / rate / 2;
     TMR4->cm2 = 6u << 12; /* PWM */
     TMR4->cctrl = 1u << 12;
     TMR4->swevt = 1;
     TMR4->ctrl1 = 1;
+}
+
+static void adcHalt(void)
+{
+    TMR4->ctrl1 = 0;
+    DMA1_C1CTRL = 0;
+    ADC1_CTRL2 &= ~((1u << 20) | (1u << 8));
+}
+
+static int adcStart(const uint8_t instance, const void *config,
+                    struct streamCtx *ctx)
+{
+    (void)instance;
+    (void)config;
+    if (ctx->running || ctx->bufMode != BUF_CIRC_DOUBLE)
+        return -EINVAL;
+    ctx->running = 1;
+
+    tapStop();
+    adcRun(ctx->buffer, ctx->bufSize, ctx->sampleRate);
+    in.second = false;
+    in.lost = false;
     return 0;
 }
 
@@ -287,9 +304,7 @@ static int adcSync(struct streamCtx *ctx, uint8_t dirty)
 
 static void adcStop(struct streamCtx *ctx)
 {
-    TMR4->ctrl1 = 0;
-    DMA1_C1CTRL = 0;
-    ADC1_CTRL2 &= ~((1u << 20) | (1u << 8));
+    adcHalt();
     ctx->running = 0;
 }
 
@@ -300,6 +315,61 @@ const struct audioDriver adcDriver = {
     .stop = adcStop,
     .terminate = adcStop,
 };
+
+/*
+ * What FM receives, for the computer: it goes to the speaker without passing
+ * through the processor, so it is sampled on its way, as for the digital
+ * modes. In the RAM their receivers use: while the speaker has a receiver's
+ * audio none of them runs, and audio_disconnect() stops this before one can.
+ */
+#define TAP_DOWN 6    /* 48 kHz to 8 kHz, each the mean of six */
+#define TAP_HALF 768  /* 16 ms */
+static uint16_t tapBuf[2 * TAP_HALF] CONFIG_MODE_SECTION("fm");
+static volatile bool tapOn;
+static int32_t tapMiddle; /* The level without a signal, x 1024 */
+
+static void tapStop(void)
+{
+    if (tapOn)
+        adcHalt();
+    tapOn = false;
+}
+
+static void tapHalf(const uint16_t *p)
+{
+    for (int i = 0; i < TAP_HALF; i += TAP_DOWN) {
+        int32_t sum = 0;
+        for (int k = 0; k < TAP_DOWN; k++)
+            sum += p[i + k];
+        const int32_t v = sum * 1024 / TAP_DOWN;
+        tapMiddle += (v - tapMiddle) / 512;
+        int32_t out = (v - tapMiddle) / 64; /* 12 bits to 16 */
+        out = out > 32767 ? 32767 : out < -32768 ? -32768 : out;
+        pclink_pushSample((int16_t)out);
+    }
+}
+
+void rt950_tapPoll(bool wanted)
+{
+    /* The receiver's thread may take the audio away at any moment */
+    uint32_t primask;
+    __asm__ volatile("mrs %0, primask\n cpsid i" : "=r"(primask)::"memory");
+    if (!wanted) {
+        tapStop();
+    } else if (rxOn && !tapOn) {
+        tapMiddle = 2048 * 1024;
+        adcRun(tapBuf, 2 * TAP_HALF, 48000);
+        tapOn = true;
+    }
+    const uint32_t done = tapOn ? DMA1_STS & 6u : 0;
+    if (done != 0)
+        DMA1_CLR = done | 1u;
+    __asm__ volatile("msr primask, %0" ::"r"(primask) : "memory");
+    if (done & 4u)
+        tapHalf(tapBuf);
+    if (done & 2u)
+        tapHalf(tapBuf + TAP_HALF);
+}
 
 /*
  * The DAC's stream. A buffer of signed samples at 8 kHz, as decoders give
@@ -323,6 +393,7 @@ static bool dacFill(uint16_t *to)
     const size_t before = play.pos / half;
     for (size_t i = 0; i < OUT_HALF; i += OUT_UP) {
         const int32_t next = play.ctx->buffer[play.pos];
+        pclink_pushSample((int16_t)next);
         if (++play.pos == play.ctx->bufSize)
             play.pos = 0;
         for (int k = 1; k <= OUT_UP; k++) {

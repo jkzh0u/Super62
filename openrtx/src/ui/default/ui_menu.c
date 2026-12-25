@@ -839,6 +839,12 @@ int _ui_getRadioValueName(char *buf, uint8_t max_len, uint8_t index)
             sniprintf(buf, max_len, "%s",
                       last_state.settings.keyBeep ? "On" : "Off");
             return 0;
+#ifdef CONFIG_BLUETOOTH
+        case R_BLUETOOTH:
+            sniprintf(buf, max_len, "%s",
+                      last_state.settings.bluetooth ? "On" : "Off");
+            return 0;
+#endif
         case R_TX_OFF:
             sniprintf(buf, max_len, "%s",
                       last_state.settings.txOff ? "Off" : "On");

@@ -188,7 +188,9 @@ static volatile uint32_t fbSeq;
 static uint8_t dlBuild[GFX_DL_MAX] DL_STORE;
 static size_t dlLen;
 static bool dlFull;
-#ifndef CONFIG_GFX_SCALED
+#ifdef CONFIG_GFX_SCALED
+static volatile uint32_t dlFrame; /* Even while the list is a whole frame */
+#else
 static uint8_t dlPub[GFX_DL_MAX] DL_STORE;
 static size_t dlPubLen;
 static bool dlPubFull;
@@ -200,6 +202,7 @@ static size_t dlLastPixels = SIZE_MAX; /* Offset of the last pixel run */
 static uint8_t *dlItem(uint8_t type, size_t n)
 {
 #ifdef CONFIG_GFX_SCALED
+    dlFrame |= 1;
     /* Drawn over the last frame without clearing it, again and again: drop
      * what can't be seen any more */
     if (!dlFull && dlLen + 1 + n > GFX_DL_MAX)
@@ -234,6 +237,9 @@ static uint8_t *dlColour(uint8_t *p, color_t c)
 
 static void dlReset(void)
 {
+#ifdef CONFIG_GFX_SCALED
+    dlFrame |= 1;
+#endif
     dlLen = 0;
     dlFull = false;
     dlLastPixels = SIZE_MAX;
@@ -256,6 +262,15 @@ uint8_t *gfxScaled_item(uint8_t type, size_t n)
     dlLastPixels = SIZE_MAX;
     return dlItem(type, n);
 }
+
+const uint8_t *gfxScaled_frame(size_t *len, uint32_t *seq)
+{
+    *seq = dlFrame;
+    if ((*seq & 1) || dlFull)
+        return NULL;
+    *len = dlLen;
+    return dlBuild;
+}
 #endif
 
 static void dlPixel(point_t pos, color_t c)
@@ -268,6 +283,9 @@ static void dlPixel(point_t pos, color_t c)
         uint16_t n = (uint16_t)(q[4] | (q[5] << 8));
         if (y == pos.y && x + n == pos.x && q[6] == c.r && q[7] == c.g
             && q[8] == c.b && q[9] == c.alpha) {
+#ifdef CONFIG_GFX_SCALED
+            dlFrame |= 1;
+#endif
             dlPut16(&q[4], n + 1);
             return;
         }
@@ -346,6 +364,7 @@ static volatile uint32_t renders;
 void gfx_render()
 {
 #ifdef CONFIG_GFX_SCALED
+    dlFrame = (dlFrame + 1) & ~1u;
     gfxScaled_render(dlBuild, dlLen);
 #else
     display_render(framebuffer);
