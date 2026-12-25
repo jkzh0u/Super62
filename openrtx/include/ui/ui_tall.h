@@ -153,6 +153,21 @@ void tall_wrap(int y, enum fullFont font, int pitch, color_t colour,
 /** A bar filled to a percentage */
 void tall_progress(int y, unsigned percent, color_t colour);
 
+extern const color_t tallBlock; /**< Behind what belongs together */
+
+/**
+ * The dark block behind a part of a main screen, drawn before what is on it.
+ *
+ * @param picked: outlined, for the one in use among several.
+ */
+void tall_block(int y, int h, bool picked);
+
+/** The letter of a frequency watched: filled for the one picked */
+void tall_badge(int baseline, const char *letter, bool picked);
+
+/** The title of a part without a block, a thin line after it */
+void tall_section(int baseline, color_t colour, const char *title);
+
 /** One detail of a channel: a small label and its value below */
 struct tallDetail {
     const char *label;
@@ -161,7 +176,7 @@ struct tallDetail {
 };
 #define TALL_DETAIL_H 42 /**< Height of a row of three */
 
-/** Details in rows of three, under a rule */
+/** Details in rows of three, on a block of their own: 4 more high */
 void tall_details(int y, const struct tallDetail *d, unsigned count);
 
 /** The stations heard last, from a row down to the footer */

@@ -22,6 +22,8 @@ const color_t tallGreen = { 60, 255, 120, 255 };
 const color_t tallBlue = { 90, 200, 255, 255 };
 const color_t tallTone = { 255, 215, 120, 255 };
 
+const color_t tallBlock = { 24, 28, 32, 255 };
+
 static const color_t bar = { 33, 37, 43, 255 };
 static const color_t barText = { 200, 204, 210, 255 };
 static const color_t unlit = { 48, 48, 48, 255 };
@@ -57,6 +59,34 @@ void tall_frame(int x, int y, int w, int h, color_t colour)
 {
     tall_box(x, y, w, h, 4, colour);
     tall_box(x + 2, y + 2, w - 4, h - 4, 2, color_black);
+}
+
+void tall_block(int y, int h, bool picked)
+{
+    if (picked) {
+        tall_box(2, y, TALL_W - 4, h, 4, tallOff);
+        tall_box(3, y + 1, TALL_W - 6, h - 2, 4, tallBlock);
+    } else {
+        tall_box(2, y, TALL_W - 4, h, 4, tallBlock);
+    }
+}
+
+void tall_badge(int baseline, const char *letter, bool picked)
+{
+    const int size = 18, y = baseline - 14;
+    tall_box(TALL_LEFT, y, size, size, 4, picked ? color_white : tallBlue);
+    if (!picked)
+        tall_box(TALL_LEFT + 1, y + 1, size - 2, size - 2, 3, tallBlock);
+    tall_bold(TALL_LEFT + (size - gfxFull_width(FULL_8PT, letter)) / 2,
+              baseline, FULL_8PT, picked ? color_black : tallBlue, letter);
+}
+
+void tall_section(int baseline, color_t colour, const char *title)
+{
+    const int x = TALL_LEFT + gfxFull_width(FULL_8PT, title) + 8;
+    gfxFull_text(TALL_LEFT, baseline, FULL_8PT, TEXT_ALIGN_LEFT, colour,
+                 title);
+    gfxFull_rect(x, baseline - 4, TALL_RIGHT - x, 1, tallRule);
 }
 
 void tall_selected(int y, int h, bool edit)
@@ -676,26 +706,24 @@ void tall_details(int y, const struct tallDetail *d, unsigned count)
     const int wide = (TALL_RIGHT - TALL_LEFT + 8) / 3;
     char t[24];
 
-    tall_rule(y);
+    tall_block(y, (int)(count + 2) / 3 * TALL_DETAIL_H + 4, false);
     for (unsigned i = 0; i < count; i++) {
         const int x = TALL_LEFT + (int)(i % 3) * wide;
         const int top = y + (int)(i / 3) * TALL_DETAIL_H;
-        gfxFull_text(x, top + 16, FULL_8PT, TEXT_ALIGN_LEFT, tallMuted,
+        gfxFull_text(x, top + 17, FULL_8PT, TEXT_ALIGN_LEFT, tallMuted,
                      d[i].label);
         snprintf(t, sizeof(t), "%s", d[i].value);
         enum fullFont f = FULL_10PT;
         while (f > FULL_8PT && gfxFull_width(f, t) > wide - 8)
             f--;
         tall_fit(t, f, wide - 8);
-        gfxFull_text(x, top + 36, f, TEXT_ALIGN_LEFT, d[i].colour, t);
+        gfxFull_text(x, top + 37, f, TEXT_ALIGN_LEFT, d[i].colour, t);
     }
 }
 
 void tall_heard(int y)
 {
-    tall_rule(y);
-    gfxFull_text(TALL_LEFT, y + 18, FULL_8PT, TEXT_ALIGN_LEFT, tallMuted,
-                 "Last heard");
+    tall_section(y + 18, tallMuted, "Last heard");
     y += 38;
     if (heard_get(0) == NULL)
         gfxFull_text(TALL_LEFT, y, FULL_8PT, TEXT_ALIGN_LEFT, tallOff,

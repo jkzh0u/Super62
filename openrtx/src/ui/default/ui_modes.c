@@ -955,6 +955,8 @@ void _ui_drawWeather(ui_state_t *ui_state)
     if (finding)
         _ui_framePill(UI_PILL_SCAN);
 
+    tall_block(29, 101, false);
+    tall_block(134, 159, false);
     snprintf(t, sizeof(t), "Channel %u", on + 1);
     gfxFull_text(TALL_LEFT, 46, FULL_8PT, TEXT_ALIGN_LEFT, mdMuted, t);
     gfxFull_text(TALL_RIGHT, 46, FULL_8PT, TEXT_ALIGN_RIGHT,
@@ -966,7 +968,6 @@ void _ui_drawWeather(ui_state_t *ui_state)
               finding ? mdMuted : rx ? mdVoice : color_white);
     tall_meter(112, rssi, last_state.settings.sqlLevel,
                rx ? mdVoice : mdMuted, rssi != 0);
-    tall_rule(134);
 
     /* All of them, and how strong each was when last looked at */
     for (uint8_t i = 0; i < WEATHER_CHANNELS; i++) {
@@ -1092,15 +1093,13 @@ static void _ui_drawFmTall(const ui_state_t *ui_state, bool memory, bool tx,
     char text[40];
 
     /* A: the channel */
-    /* Amber: the one picked, when there is more than one */
-    tall_bold(TALL_LEFT, 46, FULL_9PT,
-              sides < 2 ? color_white : use == 0 ? yellow_fab413 : mdMuted,
-              "A");
+    tall_block(29, 100, sides > 1 && use == 0);
+    tall_badge(47, "A", sides < 2 || use == 0);
     if (memory)
         snprintf(text, sizeof(text), "Ch %u", last_state.channel_number);
     else
         snprintf(text, sizeof(text), "VFO");
-    gfxFull_text(26, 46, FULL_8PT, TEXT_ALIGN_LEFT, mdMuted, text);
+    gfxFull_text(32, 46, FULL_8PT, TEXT_ALIGN_LEFT, mdMuted, text);
 
     const char *doing = tx ? "Transmitting" : rx ? "Receiving" : "Listening";
     if (ui_state->scan_on && !rx) {
@@ -1123,42 +1122,41 @@ static void _ui_drawFmTall(const ui_state_t *ui_state, bool memory, bool tx,
             f--;
         snprintf(text, sizeof(text), "%s", ch->name);
         tall_fit(text, f, TALL_RIGHT - TALL_LEFT);
-        gfxFull_text(TALL_LEFT, 77, f, TEXT_ALIGN_LEFT, colourA, text);
+        gfxFull_text(TALL_LEFT, 79, f, TEXT_ALIGN_LEFT, colourA, text);
         _ui_mdFreq(text, sizeof(text), hz);
-        gfxFull_text(TALL_LEFT, 99, FULL_10PT, TEXT_ALIGN_LEFT, mdMuted, text);
+        gfxFull_text(TALL_LEFT, 101, FULL_10PT, TEXT_ALIGN_LEFT, mdMuted, text);
     } else {
         tall_freq(6, 95, FULL_24PT, hz, colourA);
     }
-    tall_meter(memory ? 112 : 108, last_state.rssi, sql,
+    tall_meter(memory ? 113 : 108, last_state.rssi, sql,
                (rx || tx) && !away ? live : mdMuted, !away);
     if (sides < 2) {
-        _ui_tallFmDetails(132, ch, 6);
-        tall_heard(132 + 2 * TALL_DETAIL_H + 4);
+        _ui_tallFmDetails(133, ch, 6);
+        tall_heard(133 + 2 * TALL_DETAIL_H + 4);
         return;
     }
 
     /* B and C: the frequencies watched */
     static const char *const letters[] = { "A", "B", "C" };
     for (uint8_t side = 1; side < sides; side++) {
-        const int y = 132 + (side - 1) * 60;
+        const int y = 133 + (side - 1) * 56;
         const bool here = (side == tuned);
-        tall_rule(y);
-        tall_bold(TALL_LEFT, y + 20, FULL_9PT,
-                  side == use ? yellow_fab413 : mdMuted, letters[side]);
-        gfxFull_text(26, y + 20, FULL_8PT, TEXT_ALIGN_LEFT, mdMuted, "Watch");
+        tall_block(y, 52, side == use);
+        tall_badge(y + 19, letters[side], side == use);
+        gfxFull_text(32, y + 18, FULL_8PT, TEXT_ALIGN_LEFT, mdMuted, "Watch");
         if (here) {
             char s[8];
             tall_sLevel(s, sizeof(s), last_state.rssi);
-            gfxFull_text(TALL_RIGHT, y + 20, FULL_8PT, TEXT_ALIGN_RIGHT,
+            gfxFull_text(TALL_RIGHT, y + 18, FULL_8PT, TEXT_ALIGN_RIGHT,
                          (rx || tx) ? live : mdMuted, doing);
-            gfxFull_text(TALL_RIGHT, y + 47, FULL_8PT, TEXT_ALIGN_RIGHT,
+            gfxFull_text(TALL_RIGHT, y + 45, FULL_8PT, TEXT_ALIGN_RIGHT,
                          (rx || tx) ? live : mdMuted, s);
         }
-        tall_freq(TALL_LEFT, y + 47, FULL_16PT, _ui_dwFreq(&last_state, side),
+        tall_freq(TALL_LEFT, y + 45, FULL_16PT, _ui_dwFreq(&last_state, side),
                   here ? live : color_white);
     }
     /* A's: both rows, or the first under three frequencies */
-    _ui_tallFmDetails(132 + (sides - 1) * 60, ch, sides == 2 ? 6 : 3);
+    _ui_tallFmDetails(133 + (sides - 1) * 56, ch, sides == 2 ? 6 : 3);
 }
 #endif
 
@@ -2507,6 +2505,9 @@ void _ui_drawBcast(ui_state_t *ui_state)
                            : set->bcastFreq * unit;
     const long long now = getTick();
 
+    tall_block(29, 104, false);
+    tall_block(137, 105, false);
+
     /* The band; what is going on */
     tall_bold(TALL_LEFT, 46, FULL_9PT, color_white, bcastBands[band].name);
     if (typing)
@@ -2536,12 +2537,11 @@ void _ui_drawBcast(ui_state_t *ui_state)
     /* Its signal: 60 dBuV fills the dots, 3 dB each */
     const int level = st.rssi > 57 ? 57 : st.rssi;
     tall_meter(112, -127 + level, 0, st.snr >= 5 ? mdVoice : mdMuted, true);
-    gfxFull_rect(186, 108, 54, 18, color_black);
+    gfxFull_rect(186, 108, 50, 18, tallBlock);
     snprintf(t, sizeof(t), "%u dB", st.snr);
     gfxFull_text(TALL_RIGHT, 121, FULL_8PT, TEXT_ALIGN_RIGHT, mdMuted, t);
 
     /* The channel heard over it, else the stations saved */
-    tall_rule(136);
     if (st.channelBusy) {
         gfxFull_text(TALL_LEFT, 157, FULL_9PT, TEXT_ALIGN_LEFT, mdVoice,
                      "Hearing the FM channel");
@@ -2568,7 +2568,6 @@ void _ui_drawBcast(ui_state_t *ui_state)
                      here ? mdVoice
                      : saved ? color_white : mdMuted, t);
     }
-    tall_rule(246);
     gfxFull_text(TALL_LEFT, 266, FULL_8PT, TEXT_ALIGN_LEFT, mdMuted,
                  "Knob tunes, left and right seek");
     gfxFull_text(TALL_LEFT, 284, FULL_8PT, TEXT_ALIGN_LEFT, mdMuted,
@@ -3181,9 +3180,7 @@ static void _ui_dmrTallCalls(int y, const struct dmrStatus *ds)
 {
     const long long now = getTick();
 
-    tall_rule(y);
-    gfxFull_text(TALL_LEFT, y + 18, FULL_8PT, TEXT_ALIGN_LEFT, mdMuted,
-                 "Last calls");
+    tall_section(y + 18, mdMuted, "Last calls");
     y += 38;
     if (ds->nRecent == 0)
         gfxFull_text(TALL_LEFT, y, FULL_8PT, TEXT_ALIGN_LEFT, tallOff,
@@ -3237,6 +3234,7 @@ static void _ui_dmrTallIdle(ui_state_t *ui_state, const struct dmrStatus *ds,
     const bool station = ds->locked && ds->sync == DMR_SYNC_BS;
     char t[40];
 
+    tall_block(29, 100, false);
     if (memory)
         snprintf(t, sizeof(t), "Ch %u", last_state.channel_number);
     else
@@ -3259,14 +3257,14 @@ static void _ui_dmrTallIdle(ui_state_t *ui_state, const struct dmrStatus *ds,
         const int width = TALL_RIGHT - TALL_LEFT;
         const enum fullFont f = tall_largest(t, FULL_18PT, width);
         tall_fit(t, f, width);
-        gfxFull_text(TALL_LEFT, 77, f, TEXT_ALIGN_LEFT, color_white, t);
+        gfxFull_text(TALL_LEFT, 79, f, TEXT_ALIGN_LEFT, color_white, t);
         _ui_mdFreq(t, sizeof(t), hz);
-        gfxFull_text(TALL_LEFT, 99, FULL_10PT, TEXT_ALIGN_LEFT, mdMuted, t);
+        gfxFull_text(TALL_LEFT, 101, FULL_10PT, TEXT_ALIGN_LEFT, mdMuted, t);
     } else {
         tall_freq(6, 95, FULL_24PT, hz, color_white);
     }
 
-    tall_meter(memory ? 112 : 108, _ui_dmrRssi(), 0,
+    tall_meter(memory ? 113 : 108, _ui_dmrRssi(), 0,
                ds->locked ? mdVoice : mdMuted, true);
 
     /* What is let through is amber: a talkgroup held, one timeslot, one
@@ -3302,8 +3300,8 @@ static void _ui_dmrTallIdle(ui_state_t *ui_state, const struct dmrStatus *ds,
           ds->locked ? color_white : mdMuted },
         { "Width", "12.5k", color_white },
     };
-    tall_details(132, details, 6);
-    _ui_dmrTallCalls(132 + 2 * TALL_DETAIL_H + 4, ds);
+    tall_details(133, details, 6);
+    _ui_dmrTallCalls(133 + 2 * TALL_DETAIL_H + 4, ds);
 }
 #endif
 

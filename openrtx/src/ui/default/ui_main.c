@@ -1345,9 +1345,7 @@ static void _ui_tallCalls(int y, const struct tetraStatus *ts)
     long long now = getTick();
     const color_t muted = _ui_tetraColor(tetraMuted);
 
-    tall_rule(y);
-    gfxFull_text(TALL_LEFT, y + 18, FULL_8PT, TEXT_ALIGN_LEFT,
-                 muted, "Last calls");
+    tall_section(y + 18, muted, "Last calls");
     y += 38;
     if (ts->recent.count == 0)
         gfxFull_text(TALL_LEFT, y, FULL_8PT, TEXT_ALIGN_LEFT, muted,
@@ -1415,6 +1413,8 @@ static void _ui_tallTetraIdle(const struct tetraStatus *ts, bool memory)
     if (ts->searching || !ts->sync)
         _ui_framePill(UI_PILL_SCAN);
 
+    tall_block(29, 122, false);
+
     /* The channel, and what it does */
     if (memory)
         snprintf(t, sizeof(t), "Ch %u  %s", last_state.channel_number,
@@ -1458,7 +1458,7 @@ static void _ui_tallTetraIdle(const struct tetraStatus *ts, bool memory)
     /* A message just in, how well it decodes (switched on the keypad), else
      * what is listened to and what the cell says of itself */
     if (_ui_tetraSdsShown(ts, now)) {
-        tall_rule(156);
+        tall_block(155, TALL_DETAIL_H + 4, false);
         _ui_tetraSsiName(t, sizeof(t), ts->sdsSrc, false);
         tall_fit(t, FULL_8PT, width - 60);
         gfxFull_text(TALL_LEFT, 173, FULL_8PT, TEXT_ALIGN_LEFT, tetraMuted,
@@ -1478,7 +1478,7 @@ static void _ui_tallTetraIdle(const struct tetraStatus *ts, bool memory)
             { "Off by", off, color_white },
             { "Lost", lost, color_white },
         };
-        tall_details(156, d, 3);
+        tall_details(155, d, 3);
     } else {
         static const char *const loads[] = { "-", "Low", "Medium", "High" };
         const bool cell = ts->sync && ts->cell;
@@ -1505,10 +1505,10 @@ static void _ui_tallTetraIdle(const struct tetraStatus *ts, bool memory)
             { "Colour", code, cell ? color_white : tetraMuted },
             { "Load", loads[load], load != 0 ? color_white : tetraMuted },
         };
-        tall_details(156, d, 3);
+        tall_details(155, d, 3);
     }
     if (!last_state.settings.tetraLastCallOff)
-        _ui_tallCalls(200, ts);
+        _ui_tallCalls(201, ts);
 }
 #endif
 
@@ -4112,6 +4112,16 @@ void _ui_drawCallCard(const struct uiCallCard *c)
     const bool named = (c->name != NULL) && (c->name[0] != '\0');
     char t[48];
 
+    /* Blocks behind it, but not on the red of an alarm */
+    const int lines = (c->where != NULL)
+                    + (c->info != NULL && c->info[0] != '\0');
+    const int second = (lines > 1) ? 182 : 160;
+    if (!c->plain) {
+        tall_block(29, second - 4 - 29, false);
+        if (c->place != NULL)
+            tall_block(second, c->noMast ? 31 : 50, false);
+    }
+
     /* What it is; how long */
     gfxFull_text(TALL_LEFT, 46, FULL_8PT, TEXT_ALIGN_LEFT, c->labelColor,
                  (c->label != NULL) ? c->label : "");
@@ -4154,11 +4164,11 @@ void _ui_drawCallCard(const struct uiCallCard *c)
         y += 18;
     }
     if (c->place != NULL) {
-        const int ry = (y > 160) ? y : 160;
-        gfxFull_rect(0, ry, TALL_W, 1, c->plain ? color_white : tallRule);
+        if (c->plain)
+            gfxFull_rect(0, second, TALL_W, 1, color_white);
         snprintf(t, sizeof(t), "%s", c->place);
         tall_fit(t, FULL_9PT, c->noMast ? width : 146);
-        gfxFull_text(TALL_LEFT, ry + 21, FULL_9PT, TEXT_ALIGN_LEFT,
+        gfxFull_text(TALL_LEFT, second + 21, FULL_9PT, TEXT_ALIGN_LEFT,
                      c->noMast ? muted : color_white, t);
     }
 }
