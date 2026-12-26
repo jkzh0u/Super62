@@ -1,0 +1,126 @@
+# SPDX-FileCopyrightText: Copyright 2020-2026 OpenRTX Contributors
+#
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# Super950: this firmware for the Radtel RT-950 Pro. See README.md.
+#
+#   make -C platform/targets/rt950 -j
+#
+# Needs arm-none-eabi-gcc with newlib and python3. The TETRA libraries are
+# fetched from GitHub the first time (scripts/rt950/fetch_tetra.sh); TETRA=0
+# builds without them.
+
+ROOT := $(abspath $(dir $(lastword $(MAKEFILE_LIST)))/../../..)
+OUT ?= $(ROOT)/build_rt950
+CROSS ?= arm-none-eabi-
+VERSION ?= $(shell git -C $(ROOT) describe --always --dirty 2>/dev/null || echo unknown)
+
+TETRA ?= 1
+
+SRC := $(addprefix openrtx/src/core/, \
+    audio_path.cpp audio_stream.c battery.c bcast.c chlist.c cps.c crc.c datetime.c \
+    fast_copy.c gps.c graphics.c graphics_scaled.c heard.c input.c nvmem_access.c \
+    openrtx.c roger_beep.c scan_skip.c spectrum.c \
+    state.c threads.c tone_scan.c utils.c voicePrompts.c \
+    voicePromptUtils.c voicePromptData.S) \
+  $(addprefix openrtx/src/rtx/, rtx.cpp OpMode_FM.cpp) \
+  $(addprefix openrtx/src/ui/default/, \
+    ui.c ui_main.c ui_menu.c ui_modes.c ui_strings.c ui_tall.c) \
+  lib/QRCode/qrcode.c lib/minmea/minmea.c \
+  $(addprefix platform/drivers/, \
+    CPS/cps_io_builtin.c GPIO/gpio_at32.c NVM/eeep.c NVM/nvmem_rt950.c \
+    baseband/BK4819.c baseband/SI4732.c baseband/radio_rt950.cpp display/display_rt950.c \
+    keyboard/keyboard_rt950.c) \
+  $(addprefix platform/mcu/AT32F403A/, kernel.c startup.c) \
+  $(addprefix platform/targets/rt950/, \
+    main.c platform.c audio_rt950.c gps_rt950.c rt950_flash.c \
+    selftest_rt950.c stubs.c)
+
+SRC += openrtx/src/rtx/OpMode_DMR.cpp \
+  $(addprefix openrtx/src/protocols/DMR/, \
+    DmrAlias.c DmrCrypt.c DmrDemod.c DmrFec.c DmrLink.c DmrSpeech.c \
+    DmrStatus.c DmrVoice.c) \
+  $(addprefix openrtx/src/core/, aes.c keyring.c)
+
+ifeq ($(TETRA),1)
+TETRA_DIR := $(OUT)/tetra
+SRC += openrtx/src/rtx/OpMode_TETRA.cpp \
+  $(addprefix openrtx/src/protocols/TETRA/, \
+    TetraActivity.c TetraCalls.c TetraConfig.c TetraDemod.c TetraFilter.c \
+    TetraFocus.c TetraFollow.c TetraHunt.c TetraIds.c TetraRestore.c \
+    TetraRoam.c TetraSpeech.c TetraStatus.c)
+# Without the files for direct mode, the uplink and decryption
+TETRA_LIB := $(addprefix libtetra/src/, \
+    common.c tmo_rx.c l1/burst.c l1/l1.c l2/coding.c l2/conv.c l2/lmac.c \
+    l2/speech.c l2/tmo_mac.c l3/lip.c l3/sds.c l3/tmo_l3.c l3/tmo_mle.c \
+    util/bits.c) \
+  $(addprefix openacelp/src/, oa_bits.c oa_dec.c oa_dsp.c oa_tables_tetra.c)
+# Here, not in hwconfig.h: the demodulator is built without that
+TETRA_DEFS := -DCONFIG_TETRA -DTETRA_DEMOD_CTX_SIZE=64
+TETRA_INCS := -isystem $(TETRA_DIR)/config -isystem $(TETRA_DIR)/libtetra/include \
+    -isystem $(TETRA_DIR)/openacelp/include
+endif
+
+CPU := -mcpu=cortex-m4 -mthumb -mfpu=fpv4-sp-d16 -mfloat-abi=hard
+# No speech to decrypt: 4 keys, not 32. newlib's own thread types give way to those of our pthread.h
+DEFS := -D_SYS__PTHREADTYPES_H_ -DPLATFORM_RT950 -DFONT_UBUNTU_REGULAR -DCONFIG_CHLIST -DKEYRING_MAX_ENTRIES=4 -DGIT_VERSION='"$(VERSION)"' $(TETRA_DEFS)
+INCS := $(addprefix -I$(ROOT)/, platform/targets/rt950 platform/mcu/AT32F403A \
+    openrtx/include platform lib/QRCode/include lib/minmea/include) $(TETRA_INCS)
+FLAGS := $(CPU) -Os -g -ffunction-sections -fdata-sections -fno-common \
+    -Wall -Wno-format-truncation $(DEFS) $(INCS) -MMD -MP
+CFLAGS := $(FLAGS) -std=gnu17
+CXXFLAGS := $(FLAGS) -std=gnu++17 -fno-exceptions -fno-rtti -fno-threadsafe-statics \
+    -fno-use-cxa-atexit
+LDFLAGS := $(CPU) -T$(ROOT)/platform/targets/rt950/rt950.ld -nostartfiles \
+    --specs=nosys.specs -Wl,--gc-sections \
+    -Wl,-Map=$(OUT)/super950.map -Wl,--no-warn-rwx-segments
+
+OBJ := $(addprefix $(OUT)/, $(addsuffix .o, $(SRC))) \
+    $(addprefix $(TETRA_DIR)/, $(addsuffix .o, $(TETRA_LIB)))
+
+all: $(OUT)/super950.BTF
+
+ifeq ($(TETRA),1)
+$(TETRA_DIR)/fetched: $(ROOT)/scripts/rt950/fetch_tetra.sh
+	sh $< $(TETRA_DIR)
+
+$(OBJ): | $(TETRA_DIR)/fetched
+
+$(TETRA_DIR)/%.c.o: $(OUT)/flags $(TETRA_DIR)/fetched
+	$(CROSS)gcc $(CFLAGS) -w -I$(TETRA_DIR)/libtetra/src -c $(TETRA_DIR)/$*.c -o $@
+endif
+
+$(OUT)/%.c.o: $(ROOT)/%.c $(OUT)/flags
+	@mkdir -p $(@D)
+	$(CROSS)gcc $(CFLAGS) -c $< -o $@
+
+$(OUT)/%.cpp.o: $(ROOT)/%.cpp $(OUT)/flags
+	@mkdir -p $(@D)
+	$(CROSS)g++ $(CXXFLAGS) -c $< -o $@
+
+$(OUT)/%.S.o: $(ROOT)/%.S $(OUT)/flags
+	@mkdir -p $(@D)
+	$(CROSS)gcc $(FLAGS) -c $< -o $@
+
+# Everything again when the version or an option changes
+$(OUT)/flags: FORCE
+	@mkdir -p $(@D)
+	@echo '$(subst ',,$(CFLAGS))' | cmp -s - $@ || echo '$(subst ',,$(CFLAGS))' > $@
+
+$(OUT)/super950.elf: $(OBJ) $(ROOT)/platform/targets/rt950/rt950.ld
+	$(CROSS)g++ $(LDFLAGS) $(OBJ) -lm -o $@
+	$(CROSS)size $@
+
+$(OUT)/super950.bin: $(OUT)/super950.elf
+	$(CROSS)objcopy -O binary $< $@
+
+$(OUT)/super950.BTF: $(OUT)/super950.bin $(ROOT)/scripts/rt950/mkbtf.py
+	python3 $(ROOT)/scripts/rt950/mkbtf.py $< $@
+
+clean:
+	rm -rf $(OUT)
+
+FORCE:
+.PHONY: all clean FORCE
+
+-include $(OBJ:.o=.d)

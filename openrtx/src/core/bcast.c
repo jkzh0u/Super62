@@ -10,6 +10,54 @@
 
 #ifdef CONFIG_BCAST_FM
 
+#ifdef CONFIG_BCAST_AM
+const struct bcastBand bcastBands[BCAST_BANDS] = {
+    { "FM", BCAST_MIN_HZ, BCAST_MAX_HZ, BCAST_STEP_HZ, false },
+    /* Medium wave: the Americas, then the rest of the world with long wave */
+    { "AM 10k", 530000, 1710000, 10000, true },
+    { "AM 9k", 153000, 1602000, 9000, true },
+    { "Short wave", 2300000, 26100000, 5000, true },
+};
+static volatile uint8_t bandNow;
+
+void bcast_setBand(uint8_t band)
+{
+    bandNow = (band < BCAST_BANDS) ? band : 0;
+}
+
+uint8_t bcast_band(void)
+{
+    return bandNow;
+}
+
+uint32_t bcast_clamp(uint32_t hz)
+{
+    const struct bcastBand *b = &bcastBands[bandNow];
+    if (hz <= b->lo)
+        return b->lo;
+    if (hz >= b->hi)
+        return b->hi;
+    /* AM stations are not all on the grid: to 1 kHz */
+    const uint32_t grid = b->am ? 1000 : b->step;
+    return b->lo + (hz - b->lo + grid / 2) / grid * grid;
+}
+
+uint32_t bcast_step(uint32_t hz, int dir)
+{
+    const struct bcastBand *b = &bcastBands[bandNow];
+    if (hz < b->lo || hz > b->hi)
+        return b->lo;
+    /* Off the grid: to the next of its steps */
+    const uint32_t off = (hz - b->lo) % b->step;
+    if (dir > 0) {
+        hz += b->step - off;
+        return (hz > b->hi) ? b->lo : hz;
+    }
+    const uint32_t down = (off != 0) ? off : b->step;
+    return (hz < b->lo + down) ? b->hi : hz - down;
+}
+#endif
+
 /* Asked by the UI */
 static volatile bool requested;
 static volatile uint32_t wantHz;

@@ -954,6 +954,8 @@ void dmrSpeech_replayFrame(const char *ambeD, stream_sample_t *out)
 
 #else  /* CONFIG_DMR_VOICE */
 
+#include <string.h>
+
 void dmrSpeech_replayStart(void)
 {
 }

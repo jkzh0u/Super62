@@ -32,6 +32,12 @@
 
 // Maximum menu entry length
 #define MAX_ENTRY_LEN 21
+/* The menu of the saved channel slots (CONFIG_MEMCH_MENU) */
+#ifdef CONFIG_UI_TALL
+#define CHEDIT_NAME "Programming"
+#else
+#define CHEDIT_NAME "Channel edit"
+#endif
 // Frequency digits
 /* Digits of a typed frequency, from the 100 MHz one: 8 reach 10 Hz
  * (420.05625 MHz), 7 stop at 100 Hz */
@@ -109,7 +115,8 @@ enum uiScreen
     TONE_SCAN,        /* FM: the tone or code a station sends */
     RANGE_SETUP,      /* Before a VFO scan or a fast copy: from where to
                          where (struct rangeSetup) */
-    SCAN_FOUND        /* VFO scan > Found: the frequencies it stopped on */
+    SCAN_FOUND,       /* VFO scan > Found: the frequencies it stopped on */
+    WEATHER           /* The weather channels */
 };
 
 /*
@@ -127,6 +134,39 @@ enum radioGroup
 #endif
     RG_COUNT
 };
+
+/* Settings > Custom Keys: the keys by what is printed on them */
+#ifdef CONFIG_UI_TALL
+#define KEYROW_P1 "A/B/C"
+#define KEYROW_P1_LONG "A/B/C held"
+#define KEYROW_P2 "Side 2"
+#define KEYROW_P2_LONG "Side 2 held"
+#define KEYROW_RED "V/M"
+#define KEYROW_RED_LONG "V/M held"
+#else
+#define KEYROW_P1 "P1 short"
+#define KEYROW_P1_LONG "P1 long"
+#define KEYROW_P2 "P2 short"
+#define KEYROW_P2_LONG "P2 long"
+#define KEYROW_RED "Red short"
+#define KEYROW_RED_LONG "Red long"
+#endif
+
+/* Menu > Weather: 162.400 to 162.550 MHz, 25 kHz apart */
+#define WEATHER_CHANNELS 7
+static inline uint32_t weather_hz(uint8_t channel)
+{
+    return 162400000u + channel * 25000u;
+}
+
+/* What a screen fills in and reads within one go: with
+ * CONFIG_UI_SCRATCH_SECTION such buffers of different names lie over each
+ * other. On the UI thread only. */
+#ifdef CONFIG_UI_SCRATCH_SECTION
+#define UI_SCRATCH(name) CONFIG_UI_SCRATCH_SECTION(#name)
+#else
+#define UI_SCRATCH(name)
+#endif
 
 /* The call history (0 on the main screens): the calls saved on the radio,
  * a page a mode (protocols/TETRA/TetraCallStore.h) */
@@ -179,6 +219,9 @@ enum menuItems
 #endif
 #ifdef CONFIG_BCAST_FM
     M_BCAST,
+#endif
+#ifdef CONFIG_WEATHER
+    M_WEATHER,
 #endif
 #ifdef UI_TOOLS
     M_TOOLS,
@@ -350,7 +393,7 @@ enum settingsRadioItems
 #ifdef CONFIG_SPK_BOOST
     R_SPK_BOOST,
 #endif
-#ifdef CONFIG_TORCH
+#ifdef CONFIG_P1_KEY
     R_P1_KEY,      // What P1 does (settings.p1Key)
 #endif
 #ifdef CONFIG_ROGER_BEEP
@@ -375,6 +418,9 @@ enum settingsRadioItems
     R_SCAN_STEP,   // ... in steps of
     R_DW,          // Dual-Watch on or off
     R_DW_FREQ,     // Dual-Watch frequency
+#ifdef CONFIG_TRIPLE_WATCH
+    R_TW_FREQ,     // Triple-Watch's
+#endif
 #endif
     /* Modes on or off (settings.modesOff) */
 #ifdef CONFIG_M17
@@ -411,14 +457,14 @@ enum settingsRadioItems
     R_VOICE,       // Voice prompts (was Accessibility)
     R_PHONETIC,    // ... spelled phonetically
     R_KEY_MAP,     // Opens the key map
-#ifdef CONFIG_REPLAY
+#ifdef CONFIG_PROG_KEYS
     R_P2_KEY,      // What P2 does (settings.p2Key)
 #endif
     R_MACRO_LATCH, // Shortcut mode latched (was Accessibility)
     R_AUTO_LOCK,   // Keys lock after this idle, s
     R_TX_TIMEOUT,  // Transmit stops after
-#ifdef CONFIG_REPLAY
-#ifdef CONFIG_TORCH
+#ifdef CONFIG_PROG_KEYS
+#ifdef CONFIG_P1_KEY
     R_P1_LONG,     // P1 held (settings.p1Long)
 #endif
     R_P2_LONG,     // P2 held (settings.p2Long)
@@ -489,6 +535,11 @@ enum memFormRows
  * @return how many.
  */
 uint8_t _ui_memFormRows(const channel_t *ch, uint8_t *out);
+#endif
+
+/* The number after "Super", on the start screen and in About */
+#ifndef CONFIG_SPLASH_NUMBER
+#define CONFIG_SPLASH_NUMBER "62"
 #endif
 
 #ifdef CONFIG_CHLIST_EDIT
@@ -970,11 +1021,9 @@ typedef struct ui_state_t
     uint32_t selftest_keys_last;
     bool selftest_keys_long;
 #endif
-#ifdef CONFIG_TETRA_CALLREC
+#ifdef CONFIG_TETRA
     // A saved call's delete waiting for a second long press
     bool saved_delete_armed;
-#endif
-#ifdef CONFIG_TETRA
     // The calls list was opened from the menu (Menu > Saved calls), not
     // with 0 on the main screen: red goes back there
     bool calls_from_menu;
@@ -1006,10 +1055,16 @@ typedef struct ui_state_t
     // Broadcast FM screen: digits of a frequency being typed, a number or
     // arrow key waiting for its release (its long press does more), and a
     // short message ("saved P3") with when it was shown
-    char bcast_digits[5];
+    char bcast_digits[6];
     uint32_t bcast_pending;
     const char *bcast_note;
     long long bcast_note_tick;
+#endif
+#ifdef CONFIG_WEATHER
+    uint8_t weather_ch;       /* The channel on, 0 to 6 */
+    bool weather_finding;     /* Measuring them, for the strongest */
+    long long weather_tick;   /* When it went to this one */
+    int16_t weather_rssi[WEATHER_CHANNELS]; /* Heard on each, 0 not yet */
 #endif
 #ifdef CONFIG_SPECTRUM
     // Spectrum view: the frequency in the middle and the zoom
@@ -1017,12 +1072,25 @@ typedef struct ui_state_t
     uint8_t spec_zoom;
     // A frequency being typed on the keypad, MHz digits then the rest
     char spec_digits[9];
+#ifdef CONFIG_UI_TALL
+    // The marker's point of the view, and listening on it
+    uint8_t spec_marker;
+    bool spec_listen;
+#endif
 #endif
 #if defined(CONFIG_UI_NO_KEYBOARD)
     uint8_t macro_menu_selected;
 #endif // UI_NO_KEYBOARD
 }
 ui_state_t;
+
+#ifdef CONFIG_SCAN
+/** @return how many frequencies are watched: 1 none besides the channel. */
+uint8_t _ui_dwSides(const state_t *s);
+
+/** @return the frequency of side B (1) or C (2), Hz; 0 for the channel. */
+uint32_t _ui_dwFreq(const state_t *s, uint8_t side);
+#endif
 
 #ifdef CONFIG_SPECTRUM
 /* Spectrum view zooms (ui_modes.c): the first is the narrowest */
@@ -1033,6 +1101,11 @@ struct spectrumSweep;
 
 /** @return the distance between the points at a zoom, Hz. */
 uint32_t _ui_spectrumStep(uint8_t zoom);
+
+#ifdef CONFIG_UI_TALL
+/** @return the marker's frequency, Hz. */
+uint32_t _ui_spectrumMarkerHz(const ui_state_t *ui_state);
+#endif
 
 /** @return the strongest point of a sweep, or -1 before the first. */
 int _ui_spectrumPeak(const struct spectrumSweep *s);

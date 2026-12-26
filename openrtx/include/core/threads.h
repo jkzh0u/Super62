@@ -18,6 +18,9 @@
  * call and log screens): newlib's snprintf alone takes about 1 KB.
  */
 #define UI_THREAD_STKSIZE     6144
+#elif defined(PLATFORM_RT950)
+/* The same screens; drawing them takes little more (graphics_scaled.c) */
+#define UI_THREAD_STKSIZE     6144
 #else
 #define UI_THREAD_STKSIZE     2048
 #endif
@@ -31,6 +34,10 @@
 #define RTX_THREAD_STKSIZE    6144
 #elif defined(PLATFORM_C62)
 #define RTX_THREAD_STKSIZE    1024
+#elif defined(PLATFORM_RT950) && defined(CONFIG_TETRA)
+#define RTX_THREAD_STKSIZE    6144
+#elif defined(PLATFORM_RT950)
+#define RTX_THREAD_STKSIZE    2048
 #else
 #define RTX_THREAD_STKSIZE    512
 #endif

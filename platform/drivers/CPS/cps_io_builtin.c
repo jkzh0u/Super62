@@ -23,6 +23,7 @@
  */
 
 #include <string.h>
+#include "hwconfig.h"
 #include "interfaces/cps_io.h"
 #include "rtx/rtx.h"
 

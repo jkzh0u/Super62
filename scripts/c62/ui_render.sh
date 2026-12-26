@@ -9,8 +9,9 @@
 # tests/platform/ui_render/ui_render.c.
 #
 # Usage: scripts/c62/ui_render.sh [-c channels.h] [-n MCC-MNC] [-t GSSI-ISSI]
-#                                 [-s scale] [dir]
+#                                 [-s scale] [-r] [dir]
 #
+#   -r  as on the Radtel RT-950 Pro's 240 x 320 screen
 #   -c  also draw memory mode for each channel of a C62_CHANNELS list, and
 #       show the names of its TETRA_ID() entries
 #   -n  network code shown for the example cell (default 235-78)
@@ -24,15 +25,17 @@ set -e
 
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 CHANNELS=
+RADIO=
 TOOL_ARGS=
 
-while getopts "c:n:s:t:" opt; do
+while getopts "c:n:rs:t:" opt; do
     case $opt in
         c) CHANNELS=$(cd "$(dirname "$OPTARG")" && pwd)/$(basename "$OPTARG") ;;
         n) TOOL_ARGS="$TOOL_ARGS -n $OPTARG" ;;
+        r) RADIO="-DUI_RENDER_RT950 $ROOT/openrtx/src/core/graphics_scaled.c $ROOT/openrtx/src/core/heard.c $ROOT/openrtx/src/ui/default/ui_tall.c" ;;
         s) TOOL_ARGS="$TOOL_ARGS -s $OPTARG" ;;
         t) TOOL_ARGS="$TOOL_ARGS -t $OPTARG" ;;
-        *) sed -n '11,21p' "$0"; exit 2 ;;
+        *) sed -n '11,22p' "$0"; exit 2 ;;
     esac
 done
 shift $((OPTIND - 1))
@@ -107,7 +110,8 @@ if [ -n "$CHANNELS" ]; then
 else
     set -- "$@" "$ROOT/platform/drivers/stubs/cps_io_stub.c"
 fi
-cc "$@" -lz -lm
+# shellcheck disable=SC2086
+cc "$@" $RADIO -lz -lm
 
 mkdir -p "$OUT"
 # shellcheck disable=SC2086

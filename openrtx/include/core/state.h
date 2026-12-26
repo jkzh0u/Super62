@@ -56,7 +56,8 @@ typedef struct {
     bool txDisable;
     bool txTimedOut;     // Transmit > TX timeout passed: off until PTT lets go
     bool txBusy;         // Transmit > Busy lockout: off until PTT lets go
-    bool dwOnB;          // Dual-Watch: B (Watch freq) is the main side
+    uint8_t dwSide;      // Dual-Watch: the main side, 0 A (the channel), 1 B
+                         // (Watch freq), 2 C (Triple-Watch's)
     uint8_t step_index;
 #ifdef CONFIG_SCAN
     // Dual-Watch (core/scan_watch.h): while not 0, the radio is on this
@@ -64,6 +65,9 @@ typedef struct {
     // there (something was heard)
     uint32_t watchHz;
     bool watchTxOk;
+#ifdef CONFIG_WEATHER
+    bool weather; // watchHz is a weather channel: FM, 25 kHz, in any mode
+#endif
 #endif
 #ifdef CONFIG_TETRA
     // T mode: main carrier of the cell received last, Hz, 0 if none since

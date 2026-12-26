@@ -1,0 +1,228 @@
+/*
+ * SPDX-FileCopyrightText: Copyright 2020-2026 OpenRTX Contributors
+ *
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+#include "interfaces/platform.h"
+#include "interfaces/audio.h"
+#include "interfaces/delays.h"
+#include "interfaces/nvmem.h"
+#include "peripherals/spi.h"
+#include "core/audio_path.h"
+#include "at32f403a.h"
+#include "hwconfig.h"
+#include "kernel.h"
+#include "rt950_flash.h"
+
+static const hwInfo_t hwInfo = {
+    .name = "RT-950",
+    .hw_version = 0,
+    .uhf_band = 1,
+    .vhf_band = 1,
+    .uhf_maxFreq = 480,
+    .uhf_minFreq = 400,
+    .vhf_maxFreq = 174,
+    .vhf_minFreq = 136,
+};
+
+static const struct gpioPin pwrHold = { &GpioA, 11 };
+static const struct gpioPin pwrSwitch = { &GpioE, 0 }; /* Low: on */
+static const struct gpioPin ledRed = { &GpioC, 13 };
+static const struct gpioPin ledGreen = { &GpioC, 14 };
+static const struct gpioPin knobA = { &GpioB, 4 };
+static const struct gpioPin knobB = { &GpioB, 5 };
+
+/*
+ * Every other output, at the level that keeps it off: first of all the
+ * transmitter. Set before the pin is made an output.
+ */
+static const struct {
+    struct gpioPin pin;
+    bool high;
+} idleOutputs[] = {
+    { { &GpioB, 1 }, false },  /* VHF transmit path */
+    { { &GpioE, 7 }, false },  /* UHF transmit path */
+    { { &GpioE, 14 }, false }, /* HF transmit path */
+    { { &GpioA, 5 }, false },  /* Transmit amplifier's drive */
+    { { &GpioB, 0 }, false },  /* VHF receive path */
+    { { &GpioE, 12 }, false }, /* UHF receive path */
+    { { &GpioE, 13 }, false }, /* HF receive path */
+    { { &GpioC, 4 }, false },  /* HF relay */
+    { { &GpioB, 8 }, false },  /* Speaker amplifier, both pins */
+    { { &GpioE, 4 }, false },
+    { { &GpioA, 15 }, true },  /* High in receive */
+    { { &GpioC, 9 }, false },  { { &GpioC, 12 }, false },
+    { { &GpioE, 1 }, false },  { { &GpioE, 9 }, false },
+    { { &GpioA, 3 }, false },  { { &GpioB, 2 }, false },
+    { { &GpioA, 7 }, false },  { { &GpioC, 5 }, false },
+    { { &GpioA, 6 }, false },  /* SI4732 held in reset */
+    { { &GpioA, 8 }, true },   /* GPS off */
+    { { &GpioB, 9 }, false },  /* Bluetooth off */
+};
+
+void platform_init()
+{
+    /* Ports A to E, pin remapping, ADC1, TMR8; TMR2, TMR4, TMR6, SPI2, DAC;
+     * DMA1 and 2 */
+    CRM_APB2EN |= (0x1fu << 2) | (1u << 0) | (1u << 9) | (1u << 13);
+    CRM_APB1EN |= (1u << 0) | (1u << 2) | (1u << 4) | (1u << 14) | (1u << 29);
+    CRM_AHBEN |= 3u;
+    /* The debug port keeps SWD only: PA15, PB3 and PB4 are used. TMR2
+     * channel 2 on PB3 */
+    IOMUX_REMAP = (2u << 24) | (1u << 8);
+
+    /* Keep the power on, then everything else quiet */
+    gpioPin_set(&pwrHold);
+    gpioPin_setMode(&pwrHold, OUTPUT);
+    for (size_t i = 0; i < sizeof(idleOutputs) / sizeof(idleOutputs[0]); i++) {
+        if (idleOutputs[i].high)
+            gpioPin_set(&idleOutputs[i].pin);
+        else
+            gpioPin_clear(&idleOutputs[i].pin);
+        gpioPin_setMode(&idleOutputs[i].pin, OUTPUT);
+    }
+    gpioPin_setMode(&pwrSwitch, INPUT_PULL_UP);
+    gpioPin_clear(&ledRed);
+    gpioPin_clear(&ledGreen);
+    gpioPin_setMode(&ledRed, OUTPUT);
+    gpioPin_setMode(&ledGreen, OUTPUT);
+    gpioPin_setMode(&knobA, INPUT_PULL_UP);
+    gpioPin_setMode(&knobB, INPUT_PULL_UP);
+
+    /*
+     * Battery on PA1, ADC1 channel 1: the preempted group, started by
+     * software, so that it can be read in between while the ordinary one
+     * samples the received audio (audio_rt950.c)
+     */
+    gpioDev_setMode(&GpioA, 1, ANALOG);
+    ADC1_CTRL2 = (1u << 0) | (7u << 12) | (1u << 15);
+    delayUs(10);
+    ADC1_CTRL2 |= 1u << 3; /* Reset the calibration, then calibrate */
+    while (ADC1_CTRL2 & (1u << 3))
+        ;
+    ADC1_CTRL2 |= 1u << 2;
+    while (ADC1_CTRL2 & (1u << 2))
+        ;
+    ADC1_SPT2 = 7u << 3; /* Longest sampling */
+    ADC1_PSQ = 1u << 15;
+
+    rt950Flash_init();
+    nvm_init();
+
+    rt950_radioInit();
+    audio_init();
+}
+
+void platform_terminate()
+{
+    rt950_amplifier(false, false);
+    nvm_terminate();
+    /* The supply goes with this, unless a charger keeps it up: then start
+     * again once the switch is on */
+    gpioPin_clear(&pwrHold);
+    do {
+        delayMs(500);
+    } while (gpioPin_read(&pwrSwitch));
+    SCB_AIRCR = 0x05FA0004;
+    while (1)
+        ;
+}
+
+uint16_t platform_getVbat()
+{
+    ADC1_STS = ~(1u << 2);
+    ADC1_CTRL2 |= 1u << 21;
+    while (!(ADC1_STS & (1u << 2)))
+        ;
+    /* 16 counts are 48.2 mV of battery */
+    return (uint16_t)((ADC1_PDT1 & 0xfff) * 482u / 160u);
+}
+
+bool platform_pwrButtonStatus()
+{
+    /* Off for 50 ms, not a bounce (called every 5 ms) */
+    static uint8_t offReads;
+    if (!gpioPin_read(&pwrSwitch))
+        offReads = 0;
+    else if (offReads < 10)
+        offReads++;
+    return offReads < 10;
+}
+
+bool platform_getPttStatus()
+{
+    /*
+     * Never pressed: this port does not transmit. The filters, the power
+     * calibration and the amplifier's drive have not been worked out on a
+     * radio, and radio_enableTx() refuses too.
+     */
+    return false;
+}
+
+uint8_t platform_getMicLevel()
+{
+    return 0;
+}
+
+uint8_t platform_getVolumeLevel()
+{
+    return 0; /* The knob is in the audio path: it can't be read */
+}
+
+int8_t platform_getChSelector()
+{
+    return 0;
+}
+
+void platform_ledOn(led_t led)
+{
+    if (led == GREEN)
+        gpioPin_set(&ledGreen);
+    else if (led == RED)
+        gpioPin_set(&ledRed);
+}
+
+void platform_ledOff(led_t led)
+{
+    if (led == GREEN)
+        gpioPin_clear(&ledGreen);
+    else if (led == RED)
+        gpioPin_clear(&ledRed);
+}
+
+const hwInfo_t *platform_getHwInfo()
+{
+    return &hwInfo;
+}
+
+/* ---- The knob ---- */
+
+static volatile int8_t knobSteps;
+
+void platform_tick(void)
+{
+    rt950_gpsTick();
+
+    /* Steps of the two contacts, two to a detent */
+    static const int8_t step[16] = { 0, -1, 1, 0,  1, 0, 0,  -1,
+                                     -1, 0, 0, 1,  0, 1, -1, 0 };
+    static uint8_t last = 0xff;
+    uint8_t now = (uint8_t)((gpioPin_read(&knobA) ? 2 : 0)
+                            | (gpioPin_read(&knobB) ? 1 : 0));
+    if (last != 0xff)
+        knobSteps = (int8_t)(knobSteps + step[(last << 2) | now]);
+    last = now;
+}
+
+int rt950_knobTurns(void)
+{
+    int turns = knobSteps / 2;
+    if (turns != 0) {
+        uint32_t primask;
+        __asm__ volatile("mrs %0, primask\n cpsid i" : "=r"(primask));
+        knobSteps = (int8_t)(knobSteps - turns * 2);
+        __asm__ volatile("msr primask, %0" ::"r"(primask));
+    }
+    return turns;
+}

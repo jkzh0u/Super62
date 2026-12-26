@@ -367,6 +367,10 @@ mic_agc_test = executable('mic_agc_test',
                                      'tests/unit/mic_agc.cpp'],
                           kwargs  : unit_test_opts)
 
+heard_test = executable('heard_test',
+                         sources : ['tests/unit/heard.cpp', 'openrtx/src/core/heard.c'],
+                         kwargs  : unit_test_opts)
+
 gfx_text_test = executable('gfx_text_test',
                             sources : unit_test_src + ['tests/unit/gfx_text.cpp'],
                             kwargs  : unit_test_opts)
@@ -961,6 +965,7 @@ test('DSP Oversampling Test', dsp_oversampling_test)
 test('DSP FIR Decimator Test', dsp_fir_test)
 test('Microphone Gain Test', mic_agc_test)
 test('GFX Text Test',        gfx_text_test)
+test('Heard Test',           heard_test)
 test('TETRA Follow Test',    tetra_follow_test)
 test('CPS Builtin Test',     cps_builtin_test)
 test('TETRA IDs Test',       tetra_ids_test)

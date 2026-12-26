@@ -62,6 +62,10 @@ This firmware:
 - builds with Docker (section 1), and its screens can be previewed on a
   computer (section 7).
 
+The same menus are being brought to the **Radtel RT-950 Pro**, as Super950: see
+[its page](../../platform/targets/rt950/README.md). FM receive only so far, and
+not yet run on a radio.
+
 T mode is receive only. D, N, P, S, Y and R modes transmit too (sections 11
 to 14 and 16); N, P, S and Y transmit was checked with
 an SDR; R transmit is not yet tested on air.
