@@ -6,6 +6,10 @@
 
 #include <string.h>
 #include "core/chlist.h"
+#include "hwconfig.h"
+#ifdef CONFIG_MEMZONE
+#include "core/memzone.h"
+#endif
 
 #define CHANNEL_SIZE 20
 #define FILTER_SIZE 4
@@ -763,6 +767,37 @@ int chlist_find(const char *name, size_t nameSize, uint8_t mode)
     return -1;
 }
 
+#ifdef CONFIG_MEMZONE
+/* The radio's own zones, of its saved channels (core/memzone.h), which come
+ * after the list's */
+size_t chlist_zoneCount(void)
+{
+    return memzone_count();
+}
+
+const char *chlist_zoneName(size_t z)
+{
+    return (z < MEMZONE_MAX) ? memzone_name((uint8_t)z) : NULL;
+}
+
+size_t chlist_zoneSize(size_t z)
+{
+    return (z < MEMZONE_MAX) ? memzone_size((uint8_t)z) : 0;
+}
+
+int chlist_zoneChannel(size_t z, size_t i)
+{
+    if (z >= MEMZONE_MAX || i >= MEMCH_SLOTS)
+        return -1;
+    const int slot = memzone_slot((uint8_t)z, (uint16_t)i);
+    if (slot < 0)
+        return -1;
+    int at = (int)chlist_channelCount();
+    for (int s = 0; s < slot; s++)
+        at += memch_used((uint16_t)s) ? 1 : 0;
+    return at;
+}
+#else
 size_t chlist_zoneCount(void)
 {
     return (img != NULL && zoneImg != NULL) ? nZones : 0;
@@ -794,3 +829,4 @@ int chlist_zoneChannel(size_t z, size_t i)
                       + 2u * (first + i));
     return (c < nChannels) ? c : -1;
 }
+#endif

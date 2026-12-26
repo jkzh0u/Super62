@@ -91,6 +91,9 @@ enum uiScreen
     SETTINGS_TETRA,
     FAST_COPY,
     SETTINGS_MEMORY,
+#ifdef CONFIG_MEMZONE
+    SETTINGS_ZONES,
+#endif
     SPECTRUM,
     TONE_PICK,
     BCAST_FM,
@@ -213,6 +216,9 @@ enum menuItems
     M_CHANNEL,
 #ifdef CONFIG_MEMCH_MENU
     M_CHEDIT,
+#ifdef CONFIG_MEMZONE
+    M_ZONES,
+#endif
 #endif
 #ifdef CONFIG_CHLIST_EDIT
     M_PROGRAM,
@@ -512,6 +518,7 @@ enum memFormRows
     MF_RX_ONLY,
     MF_SAVE,
     MF_RATE,      // NXDN: NXDN48 or NXDN96
+    MF_ZONES,     // Opens the zones to pick (CONFIG_MEMZONE)
     MF_NUM
 };
 
@@ -523,6 +530,29 @@ enum memFormRows
  * @return how many.
  */
 uint8_t _ui_memFormRows(const channel_t *ch, uint8_t *out);
+
+#ifdef CONFIG_MEMZONE
+#include "core/memzone.h"
+
+/* Menu > Zones, and the zones of a channel's form */
+enum zonePages
+{
+    ZP_LIST = 0, // The zones, then New zone
+    ZP_ACTIONS,  // What to do with one
+    ZP_CHANNELS, // All saved channels, whether they are in it
+    ZP_OF_SLOT,  // From the form: the zones, whether the channel is in them
+    ZP_NAME,     // Its name being typed
+};
+
+enum zoneActions
+{
+    ZA_GO = 0,
+    ZA_CHANNELS,
+    ZA_RENAME,
+    ZA_DELETE, // After a second green
+    ZA_NUM
+};
+#endif
 #endif
 
 /* The number after "Super", on the start screen and in About */
@@ -879,6 +909,18 @@ typedef struct ui_state_t
     struct memchCodes mem_codes;
     uint8_t mem_typing;
     char mem_digits[10];
+#ifdef CONFIG_MEMZONE
+    // Menu > Zones: the page (enum zonePages), its zone and rows, whether a
+    // name is a new zone's, the channels being picked; the form's zones
+    struct {
+        uint8_t page, back;
+        uint8_t zone, action, channel;
+        bool fresh, armed, changed;
+        const char *status;
+        struct memzoneSlots in;
+        uint32_t ofSlot;
+    } zones;
+#endif
 #endif
 #ifdef CONFIG_CHLIST_EDIT
     // Menu > Programming: the page (enum chlistPages), the
@@ -1432,6 +1474,8 @@ extern bool ui_headerShown;
 bool _ui_heldText(char *buf, size_t len);
 /* The idle screen shows the held talkgroup: not on the status bar too */
 void _ui_frameDropHeld(void);
+/** The zone a side (0 A, 1 B, 2 C) is in, NULL if there are none */
+const char *_ui_zoneText(uint8_t side);
 /* The splash's badge (ui_main.c), its top left at x, y */
 void _ui_drawBadge(uint16_t x, uint16_t y, uint16_t scale);
 /* The header's filter is a held talkgroup: pink */

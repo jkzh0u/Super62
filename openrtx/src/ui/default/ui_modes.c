@@ -1285,14 +1285,21 @@ static const char *_ui_kindName(uint32_t hz, bool am)
     return (hz >= 108000000 && hz < 137000000) ? "Airband" : "AM";
 }
 
-/** The zone memory mode is in, NULL for all channels */
-static const char *_ui_zoneText(void)
+const char *_ui_zoneText(uint8_t side)
 {
 #ifdef CONFIG_CHLIST
-    if (last_state.bank_enabled)
-        return chlist_zoneName(last_state.bank);
+    if (chlist_zoneCount() == 0)
+        return NULL;
+    int zone = last_state.bank_enabled ? last_state.bank : -1;
+#ifdef CONFIG_SIDES
+    if (side != 0)
+        zone = last_state.settings.sideZone[side - 1] - 1;
 #endif
+    const char *name = zone >= 0 ? chlist_zoneName((size_t)zone) : NULL;
+    return name != NULL ? name : "All channels";
+#else
     return NULL;
+#endif
 }
 
 /** What scanning does now. The channel is on the screen already. */
@@ -1399,31 +1406,54 @@ static void _ui_drawFmTall(const ui_state_t *ui_state, bool memory, bool rx,
     const uint8_t sides = ui_state->scan_on ? 1 : _ui_dwSides(&last_state);
     /* The one to use, and the one tuned now: 0 A, 1 B, 2 C */
     const uint8_t use = last_state.dwSide % sides;
+    /* The one on the second receiver, at the same time */
+    uint8_t also = 0xff;
+    bool alsoRx = false;
+    rssi_t alsoRssi = -127;
+#ifdef CONFIG_SIDES
+    if (sides > 1 && !tx) {
+        also = last_state.sideSecond;
+        alsoRx = rtx_secondOpen(&alsoRssi) && also != SIDE_NONE;
+    }
+#endif
+#ifdef CONFIG_SIDES
+    const uint8_t tuned = last_state.sideTuned % sides;
+#else
     const uint8_t tuned =
         tx                        ? use
         : last_state.watchHz == 0 ? 0
                                   : (uint8_t)((use + ui_state->dw.other)
                                               % sides);
+#endif
     int y = 29;
 
     for (uint8_t side = 0; side < sides; side++) {
         channel_t ch = last_state.channel;
-        const bool here = side == tuned;
-        const color_t live = !here ? color_white : tx ? mdTx
-                           : rx    ? mdVoice
-                                   : color_white;
+        const bool here = side == tuned || side == also;
+        const bool hears = side == also ? alsoRx : here && rx;
+        const bool sends = side == tuned && tx;
+        const color_t live = sends ? mdTx : hears ? mdVoice : color_white;
+        bool named = memory;
         struct tallFmText texts;
         char where[12] = "VFO", state[24] = "Listening";
+        unsigned number = last_state.channel_number;
         if (side != 0) {
+#ifdef CONFIG_SIDES
+            ch = ui_sides.ch[side - 1];
+            number = ui_sides.number[side - 1];
+            named = number != 0;
+#else
             /* B and C have no tone and no shift, the rest is A's
              * (threads.c) */
             ch.rx_frequency = _ui_dwFreq(&last_state, side);
             ch.tx_frequency = ch.rx_frequency;
             ch.fm.rxToneEn = 0;
             ch.fm.txToneEn = 0;
-        } else if (memory) {
-            snprintf(where, sizeof(where), "Ch %u", last_state.channel_number);
+            named = false;
+#endif
         }
+        if (named)
+            snprintf(where, sizeof(where), "Ch %u", number);
         struct tallSide s = {
             .letter = letters[side],
             .picked = side == use,
@@ -1431,30 +1461,30 @@ static void _ui_drawFmTall(const ui_state_t *ui_state, bool memory, bool rx,
             .mode = _ui_kindName(ch.rx_frequency, ch.am),
             .where = where,
             .state = here ? state : NULL,
-            .stateColour = here && (rx || tx) ? live : mdMuted,
-            .name = memory && side == 0 ? ch.name : NULL,
-            .hz = here && tx ? txHz : ch.rx_frequency,
+            .stateColour = sends || hears ? live : mdMuted,
+            .name = named ? ch.name : NULL,
+            .hz = sends ? txHz : ch.rx_frequency,
             .colour = live,
-            .rssi = last_state.rssi,
+            .rssi = side == also ? alsoRssi : last_state.rssi,
             .squelch = last_state.settings.sqlLevel,
-            .meterColour = here && (rx || tx) ? live : mdMuted,
+            .meterColour = sends || hears ? live : mdMuted,
             .signal = here,
-            .level = here && tx ? (int)_ui_micBar() : -1,
+            .level = sends ? (int)_ui_micBar() : -1,
         };
-        if (here && tx) {
+        if (sends) {
             char d[12];
             _ui_mdDuration(d, sizeof(d), txMs);
             snprintf(state, sizeof(state), "Sending %s", d);
-        } else if (rx) {
+        } else if (hears) {
             snprintf(state, sizeof(state), "Receiving");
         } else if (ui_state->scan_on) {
             _ui_tallScanText(ui_state, state, sizeof(state));
             s.stateColour = yellow_fab413;
         }
         _ui_tallFmLines(&s, &texts, &ch, s.name != NULL, sides > 2);
-        if (s.name != NULL) {
-            s.right[1] = _ui_zoneText();
-            s.rightColour[1] = mdMuted;
+        if (named) {
+            s.zone = _ui_zoneText(side);
+            s.zoneKeys = side == use && !tx && !ui_state->scan_on;
         }
         y = tall_side(y, (enum tallShare)(sides - 1), &s);
     }
@@ -3268,8 +3298,8 @@ static void _ui_tallDigitalIdle(ui_state_t *ui_state, bool memory,
         *p++ = (struct tallDetail){ "", m->signal, color_white };
     *p++ = (struct tallDetail){ "", m->width, mdMuted };
     if (memory) {
-        s.right[1] = _ui_zoneText();
-        s.rightColour[1] = mdMuted;
+        s.zone = _ui_zoneText(0);
+        s.zoneKeys = !ui_state->scan_on;
     }
     _ui_tallCalls(tall_side(29, TALL_ONE, &s), calls, n);
 }

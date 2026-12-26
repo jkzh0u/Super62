@@ -24,12 +24,12 @@ const color_t tallGreen = { 60, 255, 120, 255 };
 const color_t tallBlue = { 90, 200, 255, 255 };
 const color_t tallTone = { 255, 215, 120, 255 };
 
-const color_t tallBlock = { 24, 24, 24, 255 };
+const color_t tallBlock = { 16, 16, 16, 255 };
 
 static const color_t bar = { 32, 32, 32, 255 };
-static const color_t foot = { 24, 24, 24, 255 };
+static const color_t foot = { 16, 16, 16, 255 };
 static const color_t barText = { 200, 200, 200, 255 };
-static const color_t unlit = { 48, 48, 48, 255 };
+static const color_t unlit = { 40, 40, 40, 255 };
 static const color_t red = { 255, 82, 82, 255 };
 
 void tall_bold(int x, int y, enum fullFont font, color_t colour,
@@ -266,6 +266,7 @@ static const struct {
     { "Menu", "Settings", "Radio, screen, sound,", "keys and scan" },
     { "Menu", "Channels", "Pick a saved channel", "" },
     { "Menu", "Programming", "Save, change and delete", "channels" },
+    { "Menu", "Zones", "Groups of channels, left", "and right change zone" },
     { "Menu", "Contacts", "Talkgroups, for the", "digital modes" },
     { "Menu", "GPS", "Where you are, height,", "speed and satellites" },
     { "Menu", "Replay", "Play the last calls", "again" },
@@ -805,6 +806,28 @@ static void details(int x, int y, int end, const struct tallDetail *d)
     }
 }
 
+/** The zone at the end of a line, between arrows if left and right change
+ * it. @return where it starts */
+static int zoneAt(int baseline, const char *name, bool keys, color_t colour)
+{
+    char t[24];
+    int end = TALL_RIGHT;
+    snprintf(t, sizeof(t), "%s", name);
+    tall_fit(t, FULL_7PT, keys ? 94 : 110);
+    if (keys)
+        end -= 9;
+    const int x = end - gfxFull_width(FULL_7PT, t);
+    gfxFull_text(end, baseline, FULL_7PT, TEXT_ALIGN_RIGHT, colour, t);
+    if (!keys)
+        return x;
+    for (int i = 0; i < 4; i++) {
+        gfxFull_rect(TALL_RIGHT - 1 - i, baseline - 5 - i, 1, 2 * i + 1,
+                     colour);
+        gfxFull_rect(x - 9 + i, baseline - 5 - i, 1, 2 * i + 1, colour);
+    }
+    return x - 9;
+}
+
 int tall_side(int y, enum tallShare share, const struct tallSide *s)
 {
     /* The large line, who talks, the two lines below, the meter, the height */
@@ -897,6 +920,9 @@ int tall_side(int y, enum tallShare share, const struct tallSide *s)
                          s->rightColour[i], t);
             end -= gfxFull_width(FULL_7PT, t) + 8;
         }
+        /* Three blocks have one line */
+        if (s->zone != NULL && (i == 1 || at[3] == 0))
+            end = zoneAt(line, s->zone, s->zoneKeys, tallMuted) - 6;
         x = TALL_LEFT;
         if (i == first && s->name != NULL) {
             snprintf(t, sizeof(t), "%lu.%05lu",

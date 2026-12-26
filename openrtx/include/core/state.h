@@ -64,6 +64,13 @@ typedef struct {
     // there (something was heard)
     uint32_t watchHz;
     bool watchTxOk;
+#ifdef CONFIG_SIDES
+    // B and C are in ui_sides
+    uint8_t sideTuned;      // 0 A, 1 B, 2 C: watchHz is its frequency
+    uint8_t sideSecond;     // On the second receiver; SIDE_NONE
+    uint8_t secondSql;      // Its squelch: Monitor does not open it
+#define SIDE_NONE 0xff
+#endif
 #ifdef CONFIG_WEATHER
     bool weather; // watchHz is a weather channel or APRS's: FM, 25 kHz, in
                   // any mode
@@ -81,6 +88,15 @@ typedef struct {
     bool nxdn96;
 #endif
 } state_t;
+
+#ifdef CONFIG_SIDES
+/** Dual-Watch's B and C, a memory channel or their frequency. The UI thread's
+ * only (ui.c _ui_sidesLoad()): not in state_t, of which there are two */
+extern struct uiSides {
+    channel_t ch[2];
+    uint16_t number[2]; /**< As channel_number; 0: not a memory channel */
+} ui_sides;
+#endif
 
 extern const uint32_t freq_steps[];
 extern const size_t n_freq_steps;

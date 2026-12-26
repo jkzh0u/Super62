@@ -302,6 +302,12 @@ typedef struct
                                   // 0 none (dwEnabled 2)
     uint8_t  tetraRxFilter;       // The correction of the receiver's highs
                                   // that decoded last (TetraRestore.h) + 1
+#ifdef CONFIG_SIDES
+    uint16_t sideChannel[2];      // Dual-Watch's B and C on a memory channel,
+                                  // its place in the list + 1. 0: on their
+                                  // frequency, dwFreq and twFreq
+    uint8_t  sideZone[2];         // The zone each is in + 1, 0 for all
+#endif
 }
 __attribute__((packed)) settings_t;
 
@@ -325,7 +331,8 @@ static inline bool settings_keyActExists(uint8_t act)
 #ifndef CONFIG_TORCH
         case P2_TORCH:
 #endif
-#if !defined(CONFIG_CHLIST) || defined(CONFIG_MEMCH_MENU)
+#if !defined(CONFIG_CHLIST) \
+    || (defined(CONFIG_MEMCH_MENU) && !defined(CONFIG_MEMZONE))
         case P2_ZONES: /* Without the channel list's editor, none */
 #endif
 #ifndef CONFIG_TETRA

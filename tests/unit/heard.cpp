@@ -16,10 +16,10 @@ static long long now;
 /* A signal of a length in ms, then none */
 static void signal(uint32_t hz, const char *name, rssi_t rssi, int ms)
 {
-    heard_update(true, hz, name, rssi, now);
+    heard_update(0, true, hz, name, rssi, now);
     now += ms;
-    heard_update(true, hz, name, rssi - 10, now);
-    heard_update(false, hz, name, -127, now);
+    heard_update(0, true, hz, name, rssi - 10, now);
+    heard_update(0, false, hz, name, -127, now);
     now += 1000;
 }
 
@@ -47,12 +47,12 @@ TEST_CASE("Stations heard last", "[heard]")
     REQUIRE(heard_get(2) == nullptr);
 
     /* Tuned away while receiving: two stations */
-    heard_update(true, 145000000, "", -80, now);
+    heard_update(0, true, 145000000, "", -80, now);
     now += 1000;
-    heard_update(true, 146000000, "", -80, now);
+    heard_update(0, true, 146000000, "", -80, now);
     REQUIRE(heard_get(0)->hz == 145000000);
     now += 1000;
-    heard_update(false, 146000000, "", -127, now);
+    heard_update(0, false, 146000000, "", -127, now);
     REQUIRE(heard_get(0)->hz == 146000000);
 
     /* Full: the oldest go */

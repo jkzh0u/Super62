@@ -1508,6 +1508,10 @@ static void _ui_tallTetraIdle(const struct tetraStatus *ts, bool memory)
             "Load", loads[load], load != 0 ? color_white : tetraMuted
         };
     }
+    if (memory) {
+        s.zone = _ui_zoneText(0);
+        s.zoneKeys = true;
+    }
     const int y = tall_side(29, TALL_ONE, &s);
     if (!last_state.settings.tetraLastCallOff)
         _ui_tallCalls(y, ts);
@@ -4070,21 +4074,26 @@ static void _ui_drawGuide(const ui_state_t *ui_state, const char *green,
 void _ui_frameDraw(ui_state_t *ui_state)
 {
     rtxStatus_t rtx = rtx_getCurrentStatus();
+    const channel_t *ch = &last_state.channel; /* It would transmit on */
+#ifdef CONFIG_SIDES
+    if (last_state.sideTuned != 0 && last_state.watchHz != 0)
+        ch = &ui_sides.ch[last_state.sideTuned - 1];
+#endif
 
     /* What the radio does, from what the body told and what is known */
     if (rtx.opStatus == TX)
         frame.pill = UI_PILL_TX;
     /* PTT held on a channel, or at a moment, the radio may not transmit */
     else if (platform_getPttStatus()
-             && (last_state.channel.rx_only || last_state.txDisable
+             && (ch->rx_only || last_state.txDisable
                  || last_state.txTimedOut || last_state.settings.txOff
 #if defined(CONFIG_DPMR) && !defined(CONFIG_DPMR_TX)
                  || last_state.channel.mode == OPMODE_DPMR /* TX not built */
 #endif
 #ifdef CONFIG_FM_TX_ONLY
-                 || last_state.channel.mode != OPMODE_FM || last_state.channel.am
+                 || last_state.channel.mode != OPMODE_FM || ch->am
 #endif
-                 || !txBand_rated(last_state.channel.tx_frequency)
+                 || !txBand_rated(ch->tx_frequency)
 #ifdef CONFIG_SCAN
                  || (last_state.watchHz != 0 && !last_state.watchTxOk)
 #endif
@@ -4096,7 +4105,11 @@ void _ui_frameDraw(ui_state_t *ui_state)
 #endif
     if ((last_state.channel.mode == OPMODE_FM
          || last_state.channel.mode == OPMODE_M17)
-        && rtx_rxSquelchOpen())
+        && (rtx_rxSquelchOpen()
+#ifdef CONFIG_SIDES
+            || rtx_secondOpen(NULL)
+#endif
+                ))
         _ui_framePill(UI_PILL_RX);
 
     _ui_drawStatusBar(ui_state);
@@ -5148,6 +5161,11 @@ static void _ui_mainFrame(ui_state_t *ui_state, bool memory)
 {
 #ifdef CONFIG_UI_STATUS_BAR
     frameMemory = memory;
+#ifdef CONFIG_SIDES
+    if (last_state.dwSide != 0)
+        frameMemory = last_state.settings.sideChannel[last_state.dwSide - 1]
+                   != 0;
+#endif
 #ifdef CONFIG_UI_TALL
     frame.guide = true;
 #endif

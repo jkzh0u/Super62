@@ -32,6 +32,13 @@
 /* eeep record ids, as on the C62 */
 #define EEEP_VFO 0x0001
 #define EEEP_SETTINGS 0x0002
+/* A record holds 254 bytes: what the settings have past those */
+#define EEEP_SETTINGS_MORE 0x0003
+#define EEEP_RECORD_MAX 254
+#define SETTINGS_FIRST \
+    (sizeof(settings_t) < EEEP_RECORD_MAX ? sizeof(settings_t) \
+                                          : EEEP_RECORD_MAX)
+#define SETTINGS_MORE (sizeof(settings_t) - SETTINGS_FIRST)
 
 static const struct nvmInfo eflashInfo = {
     .write_size = 1,
@@ -82,6 +89,7 @@ const struct nvmTable nvmTab = {
 #define MEMCH_MAGIC 0x48434d4fu /* "OMCH", the C62's */
 #define MEMCH_VERSION 1
 
+BUILD_ASSERT(SETTINGS_MORE <= EEEP_RECORD_MAX, "settings too large to save");
 BUILD_ASSERT(MEMCH_BANK0 + 2 * MEMCH_BANK_SIZE <= RT950_STORE_END,
              "saved channels outside the store");
 
@@ -100,6 +108,19 @@ BUILD_ASSERT(NXDN_BANK0 + 2 * NXDN_BANK_SIZE <= RT950_STORE_END,
 #include "drivers/NVM/nxdn_flash.h"
 #endif
 
+#ifdef CONFIG_MEMZONE
+/* Then the zones */
+#define MEMZONE_BANK_SIZE (4 * 1024)
+#define MEMZONE_BANK0 (RT950_STORE + 0xA000)
+#define MEMZONE_MAGIC 0x4e5a4d4fu /* "OMZN" */
+
+BUILD_ASSERT(MEMZONE_BANK0 >= NXDN_BANK0 + 2 * NXDN_BANK_SIZE
+                 && MEMZONE_BANK0 + 2 * MEMZONE_BANK_SIZE <= RT950_STORE_END,
+             "zones outside their place in the store");
+
+#include "drivers/NVM/memzone_flash.h"
+#endif
+
 /* CRCs of what is stored, to skip writes of unchanged data */
 static uint16_t settingsCrc;
 static uint16_t vfoCrc;
@@ -109,6 +130,9 @@ void nvm_init()
 {
     ready = eeep_init(&eeep, 0, 0) == 0;
     memchLoad();
+#ifdef CONFIG_MEMZONE
+    memzoneLoad();
+#endif
 }
 
 void nvm_terminate()
@@ -145,8 +169,12 @@ int nvm_readSettings(settings_t *settings)
         return -1;
 
     memset(settings, 0x00, sizeof(settings_t));
-    if (nvm_read(1, 0, EEEP_SETTINGS, settings, sizeof(settings_t)) < 0)
+    if (nvm_read(1, 0, EEEP_SETTINGS, settings, SETTINGS_FIRST) < 0)
         return -1;
+    /* Not there if they were saved before they were this many: zero */
+    if (SETTINGS_MORE > 0)
+        nvm_read(1, 0, EEEP_SETTINGS_MORE,
+                 (uint8_t *)settings + SETTINGS_FIRST, SETTINGS_MORE);
 
     settingsCrc = crc_ccitt(settings, sizeof(settings_t));
     return 0;
@@ -160,7 +188,12 @@ int nvm_writeSettings(const settings_t *settings)
     uint16_t crc = crc_ccitt(settings, sizeof(settings_t));
     if (crc == settingsCrc)
         return 0;
-    if (nvm_write(1, 0, EEEP_SETTINGS, settings, sizeof(settings_t)) < 0)
+    if (nvm_write(1, 0, EEEP_SETTINGS, settings, SETTINGS_FIRST) < 0)
+        return -1;
+    if (SETTINGS_MORE > 0
+        && nvm_write(1, 0, EEEP_SETTINGS_MORE,
+                     (const uint8_t *)settings + SETTINGS_FIRST,
+                     SETTINGS_MORE) < 0)
         return -1;
 
     settingsCrc = crc;

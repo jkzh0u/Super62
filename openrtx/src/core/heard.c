@@ -15,9 +15,12 @@
 static struct heardEntry list[HEARD_MAX];
 static unsigned count;
 
-static struct heardEntry now_; /* The signal being received */
-static long long since;
-static bool receiving;
+/* The signal each receiver has */
+static struct {
+    struct heardEntry now;
+    long long since;
+    bool receiving;
+} on[HEARD_RECEIVERS];
 
 static void add(const struct heardEntry *e)
 {
@@ -33,25 +36,26 @@ static void add(const struct heardEntry *e)
     list[0] = *e;
 }
 
-void heard_update(bool open, uint32_t hz, const char *name, rssi_t rssi,
-                  long long now)
+void heard_update(unsigned receiver, bool open, uint32_t hz, const char *name,
+                  rssi_t rssi, long long now)
 {
-    if (receiving && (!open || hz != now_.hz)) {
-        receiving = false;
-        now_.when = now;
-        if (now - since >= HEARD_MIN_MS)
-            add(&now_);
+    struct heardEntry *e = &on[receiver].now;
+    if (on[receiver].receiving && (!open || hz != e->hz)) {
+        on[receiver].receiving = false;
+        e->when = now;
+        if (now - on[receiver].since >= HEARD_MIN_MS)
+            add(e);
     }
     if (!open)
         return;
-    if (!receiving) {
-        receiving = true;
-        since = now;
-        now_.hz = hz;
-        now_.rssi = rssi;
-        snprintf(now_.name, sizeof(now_.name), "%s", name);
-    } else if (rssi > now_.rssi) {
-        now_.rssi = rssi;
+    if (!on[receiver].receiving) {
+        on[receiver].receiving = true;
+        on[receiver].since = now;
+        e->hz = hz;
+        e->rssi = rssi;
+        snprintf(e->name, sizeof(e->name), "%s", name);
+    } else if (rssi > e->rssi) {
+        e->rssi = rssi;
     }
 }
 

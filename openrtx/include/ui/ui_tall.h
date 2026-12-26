@@ -209,7 +209,9 @@ struct tallSide {
     /** What it is set to, below: up to four, then up to four small. The first
      * line starts with the frequency if there is a name */
     struct tallDetail line[2][4];
-    const char *right[2]; /**< At their ends: the zone; a call's length */
+    const char *right[2]; /**< At their ends: a call's length */
+    const char *zone;     /**< At the end of the last, NULL for none */
+    bool zoneKeys;        /**< Left and right change it */
     color_t rightColour[2];
     rssi_t rssi;
     uint8_t squelch;     /**< The meter's mark, 0 for none */

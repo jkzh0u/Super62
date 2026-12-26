@@ -41,6 +41,18 @@ typedef struct
 
     bool     toneEn;
 
+#ifdef CONFIG_SIDES
+    /** FM: what the second receiver is on, 0 Hz for nothing */
+    struct {
+        freq_t  hz;
+        uint8_t bandwidth;
+        uint8_t sqlLevel;
+        bool    am;
+        uint16_t rxToneEn : 1,
+                 rxTone   : 15;
+    } second;
+#endif
+
     uint8_t  can      : 4,  /**< M17 Channel Access Number     */
              canRxEn  : 1,  /**< M17 Check CAN on RX           */
              _unused  : 3;
@@ -157,6 +169,15 @@ rssi_t rtx_getRssi();
  * @return true if RX squelch is open.
  */
 bool rtx_rxSquelchOpen();
+
+#ifdef CONFIG_SIDES
+/**
+ * The second receiver.
+ * @param rssi: its RSSI, dBm; may be NULL.
+ * @return true if its squelch is open.
+ */
+bool rtx_secondOpen(rssi_t *rssi);
+#endif
 
 #ifdef __cplusplus
 }

@@ -22,8 +22,6 @@ settings code, with drivers for this radio beside those of the C62.
   and fast copy
 - Programming: up to 200 channels saved on the radio, and memory mode and scan
   with them
-- Dual and triple watch: the channel or VFO and one or two more frequencies
-  (Settings > Scan > Watch; * picks A, # B and C)
 - TETRA receive: calls in clear speech, who is calling, messages, talkgroup
   activity, the cell finder and the field test
 - DMR receive: who is calling and which talkgroup, the timeslot,
@@ -39,6 +37,14 @@ settings code, with drivers for this radio beside those of the C62.
   DMR...) and, below the channel's name, what it is set to: tone, shift, step,
   width, power, squelch and zone; in DMR and TETRA the colour code, timeslot or
   load
+- Dual and Triple-Watch: A, B and C each have a frequency or a saved channel
+  with its own tone, shift and zone. \* and # pick the one the keys change
+  (Settings > Scan > Watch turns it on).
+  One from 64 to 300 MHz and one above are heard at the same time, each on its
+  own BK4829; two in the same range take turns.
+- Zones: left and right go through them in memory mode. Menu > Zones makes them
+  and picks their channels, up to 32; a channel's page in Menu > Programming has
+  its zones too.
 - A frequency tuned into the airband (108 to 137 MHz) is AM by itself
 - The time on the status bar. The radio has no clock that runs while it is off:
   after it is switched on, the GPS runs until it has the time, 5 minutes at

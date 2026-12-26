@@ -220,6 +220,10 @@ bool memch_read(uint16_t slot, channel_t *ch)
         ch->txDcs = (r->flags & MEMCH_F_TX_DCS) ? 1 : 0;
         ch->rxDcsInv = (r->flags & MEMCH_F_RX_INV) ? 1 : 0;
         ch->txDcsInv = (r->flags & MEMCH_F_TX_INV) ? 1 : 0;
+#ifdef CONFIG_AIRBAND_AM
+        /* A slot does not say AM, all of the airband is */
+        ch->am = r->rx >= 108000000 && r->rx < 137000000;
+#endif
     }
     strncpy(ch->name, r->name, sizeof(ch->name) - 1);
     return true;

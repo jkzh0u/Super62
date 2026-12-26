@@ -485,6 +485,9 @@ int nvm_readVfoChannelData(channel_t *channel)
     return 0;
 }
 
+/* eeep.c keeps no more in a record: nvmem_rt950.c has two */
+BUILD_ASSERT(sizeof(settings_t) <= 254, "settings too large to save");
+
 int nvm_readSettings(settings_t *settings)
 {
     if (!ready)

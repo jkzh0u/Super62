@@ -215,6 +215,9 @@ void state_init()
     state.txDisable = false;
     state.txTimedOut = false;
     state.dwSide = 0;
+#ifdef CONFIG_SIDES
+    state.sideSecond = SIDE_NONE;
+#endif
     state.step_index = 5; // Default frequency step 12.5kHz
 
     state_sanitiseSettings();

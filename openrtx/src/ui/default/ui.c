@@ -219,6 +219,9 @@ const char *menu_items[] =
     "Channels",
 #ifdef CONFIG_MEMCH_MENU
     CHEDIT_NAME,
+#ifdef CONFIG_MEMZONE
+    "Zones",
+#endif
 #endif
 #ifdef CONFIG_CHLIST_EDIT
     "Programming",
@@ -981,6 +984,10 @@ static void _ui_dwSetFreq(uint8_t side, uint32_t hz)
         state.settings.dwFreq = hz;
     else if (side == 2)
         state.settings.twFreq = hz;
+#ifdef CONFIG_SIDES
+    if (side != 0)
+        state.settings.sideChannel[side - 1] = 0; /* Not on a channel */
+#endif
 }
 
 static void _ui_dwDefaultFreq(void);
@@ -3557,13 +3564,13 @@ static void _ui_changeRadioSetting(uint8_t item, int step)
             _ui_dwDefaultFreq();
             break;
         case R_DW_FREQ:
-            state.settings.dwFreq =
-                _ui_stepWatchFreq(state.settings.dwFreq, step);
+            _ui_dwSetFreq(1,
+                          _ui_stepWatchFreq(state.settings.dwFreq, step));
             break;
 #ifdef CONFIG_TRIPLE_WATCH
         case R_TW_FREQ:
-            state.settings.twFreq =
-                _ui_stepWatchFreq(state.settings.twFreq, step);
+            _ui_dwSetFreq(2,
+                          _ui_stepWatchFreq(state.settings.twFreq, step));
             break;
 #endif
 #endif
@@ -4129,7 +4136,8 @@ static void _ui_keyNote(const char *text);
  */
 static bool _ui_zoneLocked(void)
 {
-#ifdef CONFIG_CHLIST
+    /* Left and right pick the zone, coming back is one key */
+#if defined(CONFIG_CHLIST) && !defined(CONFIG_MEMZONE)
     if(state.bank_enabled && (state.ui_screen == MAIN_MEM))
     {
         _ui_keyNote("In zone: No zone first");
@@ -4444,6 +4452,14 @@ static int _ui_fsm_enterMemory(bool *sync_rtx)
         from = memoryIndexOfMode[mode];
 
     int32_t idx = _ui_memoryChannelOfMode(from, 1, mode);
+#ifdef CONFIG_MEMZONE
+    /* None of this mode in the zone: all channels */
+    if(idx < 0 && state.bank_enabled)
+    {
+        state.bank_enabled = false;
+        idx = _ui_memoryChannelOfMode(0, 1, mode);
+    }
+#endif
     if(idx < 0)
         return -1;
 
@@ -4591,8 +4607,10 @@ static void _ui_fsm_stepMemory(int dir, bool *sync_rtx)
  * and down go from all channels to each zone in turn and back; a zone
  * starts on its first channel, all channels on the one in use.
  */
+#ifndef CONFIG_MEMZONE
 static bool zoneKeyLatched; /* This hold has moved already */
 static long long zoneReleasedAt; /* When up or down was let go after it */
+#endif
 static void _ui_keyNote(const char *text);
 
 static bool _ui_scanTrunked(int32_t idx);
@@ -4629,6 +4647,7 @@ static bool _ui_zoneTrunkLocked(void)
     return _ui_scanTrunked(state_listChannel(state.channel.mode));
 }
 
+#ifndef CONFIG_MEMZONE /* Left and right there, _ui_zoneArrows() */
 static bool _ui_zoneKey(kbd_msg_t msg, bool *sync_rtx)
 {
     static char note[24];
@@ -4691,6 +4710,7 @@ static bool _ui_zoneKey(kbd_msg_t msg, bool *sync_rtx)
     _ui_keyNote(note);
     return true;
 }
+#endif
 #endif
 
 /** @return true for a mode whose channels the scan goes through */
@@ -5217,6 +5237,351 @@ static void _ui_aprsKey(kbd_msg_t msg)
 #endif
 #endif
 
+#ifdef CONFIG_SIDES
+static bool _ui_dwActive(void);
+static bool _ui_memNumberKeys(kbd_msg_t msg, bool *sync_rtx);
+static bool _ui_vfoNumberKeys(kbd_msg_t msg, bool *sync_rtx);
+
+static struct dualWatch secondWatch; /* As ui_state.dw, on the second */
+static bool monitorHeld;
+struct uiSides ui_sides;
+
+static bool inAirband(uint32_t hz)
+{
+    return hz >= 108000000 && hz < 137000000;
+}
+
+/** Read a memory channel for B or C, by its place in the whole list */
+static bool _ui_sideRead(int32_t idx, channel_t *ch)
+{
+    if (cps_readChannel(ch, (uint16_t)idx) == -1 || ch->mode != OPMODE_FM
+        || !_ui_channel_valid(ch))
+        return false;
+#ifdef CONFIG_CHEDITS
+    chedits_apply((uint16_t)idx, ch);
+#endif
+    return true;
+}
+
+/** Memory mode's zone put aside to count in another one's, 0 all channels.
+ * Back with _ui_zoneBack() */
+struct zoneKept {
+    bool on;
+    uint16_t bank;
+};
+
+static struct zoneKept _ui_zoneLook(uint8_t zone)
+{
+    const struct zoneKept kept = { state.bank_enabled, state.bank };
+    state.bank_enabled = zone != 0;
+    if (zone != 0)
+        state.bank = (uint16_t)(zone - 1);
+    return kept;
+}
+
+static void _ui_zoneBack(struct zoneKept kept)
+{
+    state.bank_enabled = kept.on;
+    state.bank = kept.bank;
+}
+
+/** A place in the zone looked at, as one in the whole list */
+static int32_t _ui_zoneToList(int32_t idx)
+{
+    return (state.bank_enabled && idx >= 0)
+             ? cps_readBankData(state.bank, (uint16_t)idx) : idx;
+}
+
+/** The other way, -1 if it is not in it */
+static int32_t _ui_listToZone(int32_t at)
+{
+    if (!state.bank_enabled || at < 0)
+        return at;
+    const int32_t n = _ui_scanChannelCount();
+    for (int32_t i = 0; i < n; i++)
+        if (cps_readBankData(state.bank, (uint16_t)i) == at)
+            return i;
+    return -1;
+}
+
+/** B and C as they are set: a memory channel, or a frequency, which has A's
+ * width and power and no tones */
+static void _ui_sidesLoad(bool *sync_rtx)
+{
+    static uint16_t loaded[2];
+    static uint8_t zoneOf[2];
+    static bool wasMain;
+    /* In the menus a channel may have been changed */
+    const bool main = state.ui_screen == MAIN_MEM
+                   || state.ui_screen == MAIN_VFO;
+    const bool again = main && !wasMain;
+    wasMain = main;
+
+    for (uint8_t i = 0; i < 2; i++) {
+        channel_t *ch = &ui_sides.ch[i];
+        const uint16_t want = state.settings.sideChannel[i];
+        if (state.settings.sideZone[i] > chlist_zoneCount())
+            state.settings.sideZone[i] = 0;
+        if (want != 0) {
+            if (want == loaded[i] && !again
+                && zoneOf[i] == state.settings.sideZone[i])
+                continue;
+            channel_t read;
+            if (_ui_sideRead(want - 1, &read)) {
+                if (memcmp(ch, &read, sizeof(read)) != 0)
+                    *sync_rtx = true;
+                *ch = read;
+                /* Its number in its zone, as A's */
+                const struct zoneKept kept =
+                    _ui_zoneLook(state.settings.sideZone[i]);
+                int32_t at = _ui_listToZone(want - 1);
+                if (at < 0) { /* Taken out of it */
+                    state.settings.sideZone[i] = 0;
+                    state.bank_enabled = false;
+                    at = want - 1;
+                }
+                ui_sides.number[i] = _ui_numberInMode(at, OPMODE_FM);
+                _ui_zoneBack(kept);
+                zoneOf[i] = state.settings.sideZone[i];
+                loaded[i] = want;
+                continue;
+            }
+            state.settings.sideChannel[i] = 0; /* Deleted */
+        }
+        loaded[i] = 0;
+        ui_sides.number[i] = 0;
+        channel_t bare;
+        memset(&bare, 0, sizeof(bare));
+        bare.mode = OPMODE_FM;
+        bare.bandwidth = state.channel.bandwidth;
+        bare.power = state.channel.power;
+        bare.rx_frequency = _ui_dwFreq(&state, (uint8_t)(i + 1));
+        bare.tx_frequency = bare.rx_frequency;
+        bare.am = inAirband(bare.rx_frequency);
+        if (memcmp(ch, &bare, sizeof(bare)) != 0) {
+            *ch = bare;
+            *sync_rtx = true;
+        }
+    }
+}
+
+/** The memory channel after or before the one a side is on, or the nearest
+ * to the one A was on last if it is on a frequency */
+static bool _ui_sideStep(uint8_t side, int dir, bool *sync_rtx)
+{
+    const int32_t at = (int32_t)state.settings.sideChannel[side - 1] - 1;
+    const struct zoneKept kept =
+        _ui_zoneLook(state.settings.sideZone[side - 1]);
+    int32_t from = _ui_listToZone(at);
+    int32_t idx = _ui_zoneToList(_ui_memoryChannelOfMode(
+        from < 0 ? 0 : from + dir, dir, OPMODE_FM));
+    _ui_zoneBack(kept);
+    if (idx < 0) {
+        _ui_keyNote("No channels");
+        return false;
+    }
+    state.settings.sideChannel[side - 1] = (uint16_t)(idx + 1);
+    _ui_sidesLoad(sync_rtx);
+    vp_announceChannelName(&ui_sides.ch[side - 1], ui_sides.number[side - 1],
+                           vp_getVoiceLevelQueueFlags());
+    return true;
+}
+
+static uint32_t _ui_sideHz(uint8_t side)
+{
+    return side == 0 ? state.channel.rx_frequency
+                     : ui_sides.ch[side - 1].rx_frequency;
+}
+
+/**
+ * Dual and Triple-Watch with two receivers: the picked side and those only
+ * its receiver can have are on the first, taking turns if there is more than
+ * one; the others are on the second, likewise.
+ */
+static void _ui_sidesTick(long long now, bool *sync_rtx)
+{
+    if (state.settings.dwEnabled)
+        _ui_sidesLoad(sync_rtx);
+    if (!monitorHeld)
+        state.secondSql = state.settings.sqlLevel;
+
+    const uint8_t sides = _ui_dwSides(&state);
+    const bool main = state.ui_screen == MAIN_MEM
+                   || state.ui_screen == MAIN_VFO;
+    const bool usable = sides > 1 && state.channel.mode == OPMODE_FM
+                     && !ui_state.scan_on
+                     && _ui_freq_check_limits(_ui_sideHz(1))
+                     && (sides < 3 || _ui_freq_check_limits(_ui_sideHz(2)));
+    const bool tx = platform_getPttStatus()
+                 || rtx_getCurrentStatus().opStatus == TX;
+    if ((!usable && !tx) || state.dwSide >= sides)
+        state.dwSide = 0;
+
+    uint8_t first[3], second[3], nFirst = 0, nSecond = 0;
+    for (uint8_t i = 0; i < sides; i++) {
+        const uint8_t side = (uint8_t)((state.dwSide + i) % sides);
+        if (usable
+            && radio_together(_ui_sideHz(state.dwSide), _ui_sideHz(side)))
+            second[nSecond++] = side;
+        /* The same frequency twice: nothing to look at */
+        else if (i == 0
+                 || (usable && _ui_sideHz(side) != _ui_sideHz(state.dwSide)))
+            first[nFirst++] = side;
+    }
+
+    const bool hop = usable && main && !macro_menu;
+    const uint8_t other =
+        multiWatch_tick(&ui_state.dw, now, (uint8_t)(nFirst - 1), hop, tx,
+                        rtx_rxSquelchOpen());
+    const uint8_t tuned = first[other < nFirst ? other : 0];
+    const uint32_t want = tuned == 0 ? 0 : _ui_sideHz(tuned);
+    const bool txOk = tuned != 0
+                   && (other == 0 || ui_state.dw.phase == DW_HOLD);
+    uint8_t also = SIDE_NONE;
+    if (nSecond != 0) {
+        const uint8_t k =
+            multiWatch_tick(&secondWatch, now, (uint8_t)(nSecond - 1), hop,
+                            false, rtx_secondOpen(NULL));
+        also = second[k < nSecond ? k : 0];
+    }
+
+    bool others = false; /* Another screen has the radio */
+#if defined(CONFIG_SPECTRUM) && defined(CONFIG_UI_TALL)
+    others = others || ui_state.spec_listen;
+#endif
+#ifdef CONFIG_WEATHER
+    others = others || state.ui_screen == WEATHER || state.ui_screen == APRS_LIST
+          || state.ui_screen == APRS_DETAIL;
+#endif
+    if (others)
+        also = SIDE_NONE;
+    if (state.sideSecond != also) {
+        state.sideSecond = also;
+        *sync_rtx = true;
+    }
+    if (others)
+        return;
+    if (want != state.watchHz || txOk != state.watchTxOk
+        || tuned != state.sideTuned) {
+        state.watchHz = want;
+        state.watchTxOk = txOk;
+        state.sideTuned = tuned;
+        *sync_rtx = true;
+    }
+}
+
+/** VFO or memory mode for B or C, if it is picked. @return true if it was */
+static bool _ui_sideToggle(bool *sync_rtx)
+{
+    const uint8_t side = state.dwSide;
+    if (side == 0 || !_ui_dwActive())
+        return false;
+    if (state.settings.sideChannel[side - 1] == 0) {
+        _ui_sideStep(side, 1, sync_rtx);
+    } else {
+        /* The frequency it was on before */
+        state.settings.sideChannel[side - 1] = 0;
+        _ui_sidesLoad(sync_rtx);
+    }
+    *sync_rtx = true;
+    return true;
+}
+
+#ifdef CONFIG_MEMZONE
+/** Left and right in memory mode: the next zone with a channel, for the side
+ * picked. All channels is one of them */
+static bool _ui_zoneArrows(kbd_msg_t msg, bool *sync_rtx)
+{
+    static char note[24];
+    if (!(msg.keys & (KEY_LEFT | KEY_RIGHT))
+        || (msg.keys & ~(KEY_LEFT | KEY_RIGHT)))
+        return false;
+    const bool watch = _ui_dwActive();
+    const uint8_t side = watch ? state.dwSide : 0;
+    if (msg.long_press
+        || (side == 0 ? state.ui_screen != MAIN_MEM
+                      : state.settings.sideChannel[side - 1] == 0))
+        return true;
+
+    const int n = memzone_count() + 1;
+    if (n == 1) {
+        _ui_keyNote("No zones: Menu > Zones");
+        return true;
+    }
+    const int dir = (msg.keys & KEY_RIGHT) ? 1 : n - 1;
+    const int from = side != 0          ? state.settings.sideZone[side - 1]
+                   : state.bank_enabled ? state.bank + 1
+                                        : 0;
+    for (int i = 1; i < n; i++) {
+        const uint8_t zone = (uint8_t)((from + dir * i) % n);
+        const struct zoneKept kept = _ui_zoneLook(zone);
+        /* Only FM is watched with others */
+        const int32_t idx =
+            watch                        ? _ui_memoryChannelOfMode(0, 1,
+                                                                   OPMODE_FM)
+            : _ui_scanChannelCount() > 0 ? 0
+                                         : -1;
+        const int32_t at = _ui_zoneToList(idx);
+        const char *name = zone != 0 ? memzone_name((uint8_t)(zone - 1))
+                                     : "All channels";
+        if (side != 0 || idx < 0)
+            _ui_zoneBack(kept);
+        if (idx < 0)
+            continue;
+        if (side != 0) {
+            state.settings.sideZone[side - 1] = zone;
+            /* Of all channels, the one it is on */
+            if (zone != 0)
+                state.settings.sideChannel[side - 1] = (uint16_t)(at + 1);
+            _ui_sidesLoad(sync_rtx);
+        } else {
+            const int32_t same =
+                zone == 0 ? cps_readBankData(kept.bank,
+                                             (uint16_t)state.channel_index)
+                          : -1;
+            if (_ui_fsm_loadChannel((int16_t)(same >= 0 ? same : idx),
+                                    sync_rtx) == -1) {
+                _ui_zoneBack(kept);
+                continue;
+            }
+        }
+        snprintf(note, sizeof(note), "%s", name != NULL ? name : "");
+        vp_flush();
+        vp_queueString(note, vpAnnounceCommonSymbols);
+        vp_play();
+        return true;
+    }
+    return true;
+}
+#endif
+
+/** Up, down and the digits for B or C, if it is picked */
+static bool _ui_sideKeys(kbd_msg_t msg, bool *sync_rtx)
+{
+    const uint8_t side = state.dwSide;
+    if (_ui_zoneArrows(msg, sync_rtx))
+        return true;
+    if (side == 0 || !_ui_dwActive())
+        return false;
+    const bool channel = state.settings.sideChannel[side - 1] != 0;
+    if (channel ? _ui_memNumberKeys(msg, sync_rtx)
+                : _ui_vfoNumberKeys(msg, sync_rtx))
+        return true;
+    const bool up = msg.keys & (KEY_UP | KNOB_RIGHT);
+    if (!up && !(msg.keys & (KEY_DOWN | KNOB_LEFT)))
+        return false;
+    if (channel) {
+        _ui_sideStep(side, up ? 1 : -1, sync_rtx);
+        return true;
+    }
+    const freq_t step = freq_steps[state.step_index];
+    const freq_t hz = _ui_dwFreq(&state, side) + (up ? step : -step);
+    if (_ui_freq_check_limits(hz))
+        _ui_dwSetFreq(side, hz);
+    return true;
+}
+#endif
+
 /**
  * Dual-Watch, on each status update (core/scan_watch.h): in FM on the main
  * screens, not scanning, now and then a look at Settings > Radio > Watch
@@ -5225,6 +5590,9 @@ static void _ui_aprsKey(kbd_msg_t msg)
  */
 static void _ui_dualWatchTick(long long now, bool *sync_rtx)
 {
+#ifdef CONFIG_SIDES
+    _ui_sidesTick(now, sync_rtx);
+#else
     const uint8_t sides = _ui_dwSides(&state);
     bool main = (state.ui_screen == MAIN_MEM) || (state.ui_screen == MAIN_VFO);
     bool usable = (sides > 1) && (state.channel.mode == OPMODE_FM)
@@ -5266,6 +5634,7 @@ static void _ui_dualWatchTick(long long now, bool *sync_rtx)
         state.watchTxOk = txOk;
         *sync_rtx = true;
     }
+#endif
 }
 
 /**
@@ -5997,6 +6366,10 @@ static bool _ui_dwActive(void)
 /** VFO screen, B or C picked: typing and up/down tune that */
 static bool _ui_dwVfoOther(void)
 {
+#ifdef CONFIG_SIDES
+    if ((state.dwSide != 0) && _ui_dwActive())
+        return state.settings.sideChannel[state.dwSide - 1] == 0;
+#endif
     return (state.dwSide != 0) && _ui_dwActive()
            && (state.ui_screen == MAIN_VFO
                || state.ui_screen == MAIN_VFO_INPUT);
@@ -6278,6 +6651,9 @@ static void _ui_keyHoldStart(struct progKey *k, uint8_t act, bool *sync_rtx)
 {
     if (act == P2_MONITOR) {
         k->savedSql = state.settings.sqlLevel;
+#ifdef CONFIG_SIDES
+        monitorHeld = true;
+#endif
         state.settings.sqlLevel = 0;
     } else if (state.channel.rx_frequency != state.channel.tx_frequency) {
         _ui_swapRxTx();
@@ -6295,6 +6671,10 @@ static void _ui_keyHoldStop(struct progKey *k, bool *sync_rtx)
         state.settings.sqlLevel = k->savedSql;
     else
         _ui_swapRxTx();
+#ifdef CONFIG_SIDES
+    if (k->heldAct == P2_MONITOR)
+        monitorHeld = false;
+#endif
     k->held = false;
     *sync_rtx = true;
 }
@@ -6383,7 +6763,11 @@ static void _ui_keyDo(uint8_t act, bool *sync_rtx)
 #ifdef CONFIG_CHLIST
         case P2_ZONES:
             if (chlist_zoneCount() == 0) {
+#ifdef CONFIG_MEMZONE
+                _ui_keyNote("No zones: Menu > Zones");
+#else
                 _ui_keyNote("No zones in the list");
+#endif
                 break;
             }
             /* The list, on the zone in use; Back returns here */
@@ -6948,6 +7332,9 @@ static void _ui_menuBack(uint8_t prev_state);
 #ifdef CONFIG_MEMCH_MENU
 /* In ui_menu.c */
 extern void _ui_drawSettingsMemory(ui_state_t *ui_state);
+#ifdef CONFIG_MEMZONE
+extern void _ui_drawZones(ui_state_t *ui_state);
+#endif
 
 /* Menu > Channel edit: status shown in the title for a while */
 static char memStatusText[24];
@@ -7005,6 +7392,104 @@ static uint8_t _ui_memoryActionAt(uint8_t slot, uint8_t n)
     if (!memch_used(slot))
         return (n == 0) ? MEM_EDIT : MEM_SAVE;
     return n;
+}
+
+/*
+ * The channels in use are kept by their place in the list, or in a zone,
+ * which moves when a slot is filled or cleared or a zone changes: they are
+ * found again by their slot.
+ */
+struct memPlaces {
+    int slot[3]; /* Of A, B and C, -1 if on none */
+};
+
+static int32_t _ui_memBase(void)
+{
+#ifdef CONFIG_CHLIST
+    return (int32_t)chlist_channelCount();
+#else
+    return 0;
+#endif
+}
+
+static int _ui_memSlotOf(int32_t at)
+{
+    at -= _ui_memBase();
+    return at >= 0 ? memch_nth((uint16_t)at) : -1;
+}
+
+/** Its place in the whole list, -1 if it is empty now */
+static int32_t _ui_memPlaceOf(int slot)
+{
+    if (slot < 0 || !memch_used((uint16_t)slot))
+        return -1;
+    int32_t at = _ui_memBase();
+    for (int s = 0; s < slot; s++)
+        at += memch_used((uint16_t)s) ? 1 : 0;
+    return at;
+}
+
+static struct memPlaces _ui_memPlaces(void)
+{
+    struct memPlaces p = { { -1, -1, -1 } };
+    const int32_t at = state.bank_enabled
+                         ? cps_readBankData(state.bank,
+                                            (uint16_t)state.channel_index)
+                         : state.channel_index;
+    p.slot[0] = _ui_memSlotOf(at);
+#ifdef CONFIG_SIDES
+    for (int i = 0; i < 2; i++)
+        if (state.settings.sideChannel[i] != 0)
+            p.slot[i + 1] = _ui_memSlotOf(state.settings.sideChannel[i] - 1);
+#endif
+    return p;
+}
+
+static void _ui_memPlacesBack(const struct memPlaces *p)
+{
+    int32_t at = _ui_memPlaceOf(p->slot[0]);
+    if (p->slot[0] >= 0) {
+        if (at < 0) {
+            state.bank_enabled = false;
+            at = 0;
+        }
+        if (state.bank_enabled) {
+            const int32_t n = _ui_scanChannelCount();
+            int32_t i = 0;
+            while (i < n && cps_readBankData(state.bank, (uint16_t)i) != at)
+                i++;
+            if (i < n)
+                at = i;
+            else
+                state.bank_enabled = false;
+        }
+        state.channel_index = (uint16_t)at;
+        if (ui_state.last_main_state == MAIN_MEM)
+            state.channel_number = _ui_numberInMode(at, state.channel.mode);
+    }
+#ifdef CONFIG_SIDES
+    for (int i = 0; i < 2; i++)
+        if (p->slot[i + 1] >= 0)
+            state.settings.sideChannel[i] =
+                (uint16_t)(_ui_memPlaceOf(p->slot[i + 1]) + 1);
+#endif
+}
+
+/** Fill a slot, or clear it if ch is NULL. @return 0, -1 if it failed */
+static int _ui_memStore(uint8_t slot, const channel_t *ch,
+                        const struct memchCodes *codes)
+{
+    const struct memPlaces kept = _ui_memPlaces();
+    int result = ch != NULL ? memch_write(slot, ch, codes)
+                            : memch_delete(slot);
+#ifdef CONFIG_MEMZONE
+    if (result == 0 && ch == NULL)
+        result = memzone_setOfSlot(slot, 0);
+    else if (result == 0 && ch == &ui_state.mem_ch) /* From the form */
+        result = memzone_setOfSlot(slot, ui_state.zones.ofSlot);
+#endif
+    _ui_memPlacesBack(&kept);
+    return result;
 }
 
 /** Say what an action did, in the title: "Saved to M5" */
@@ -7162,7 +7647,14 @@ static void _ui_memFormOpen(uint8_t slot)
     channel_t *ch = &ui_state.mem_ch;
     if (memch_read(slot, ch)) {
         memch_codes(slot, &ui_state.mem_codes);
+#ifdef CONFIG_MEMZONE
+        ui_state.zones.ofSlot = memzone_ofSlot(slot);
+#endif
     } else {
+#ifdef CONFIG_MEMZONE
+        /* A new one goes in the zone in use */
+        ui_state.zones.ofSlot = state.bank_enabled ? 1ul << state.bank : 0;
+#endif
         *ch = state.channel;
         ch->name[0] = '\0';
         bool known = false;
@@ -7405,8 +7897,16 @@ static void _ui_memFormKeys(kbd_msg_t msg)
                 ui_state.mem_typing = row;
                 ui_state.mem_digits[0] = '\0';
                 break;
+#ifdef CONFIG_MEMZONE
+            case MF_ZONES:
+                ui_state.zones.page = ZP_OF_SLOT;
+                ui_state.zones.zone = 0;
+                ui_state.zones.status = NULL;
+                state.ui_screen = SETTINGS_ZONES;
+                break;
+#endif
             case MF_SAVE:
-                if (memch_write(slot, &ui_state.mem_ch, &ui_state.mem_codes)
+                if (_ui_memStore(slot, &ui_state.mem_ch, &ui_state.mem_codes)
                     == 0)
                     _ui_memoryStatus("Saved", slot);
                 else
@@ -7482,7 +7982,7 @@ static void _ui_memoryKeys(kbd_msg_t msg, bool *sync_rtx)
                 case MEM_SAVE: {
                     struct memchCodes codes;
                     _ui_memCodesNow(state.channel.mode, &codes);
-                    if (memch_write(slot, &state.channel, &codes) == 0)
+                    if (_ui_memStore(slot, &state.channel, &codes) == 0)
                         _ui_memoryStatus("Saved to", slot);
                     else
                         ui_state.mem_status = "Can't save this mode";
@@ -7494,7 +7994,7 @@ static void _ui_memoryKeys(kbd_msg_t msg, bool *sync_rtx)
                         ui_state.mem_delete_armed = true;
                         break;
                     }
-                    if (memch_delete(slot) == 0)
+                    if (_ui_memStore(slot, NULL, NULL) == 0)
                         _ui_memoryStatus("Cleared", slot);
                     else
                         ui_state.mem_status = "Write failed";
@@ -7522,6 +8022,239 @@ static void _ui_memoryKeys(kbd_msg_t msg, bool *sync_rtx)
         ui_state.mem_delete_armed = false;
     } else if (msg.keys & KEY_ESC) {
         _ui_menuBack(MENU_TOP);
+    }
+}
+#endif
+
+#ifdef CONFIG_MEMZONE
+/** Menu > Zones */
+static void _ui_zonesOpen(void)
+{
+    state.ui_screen = SETTINGS_ZONES;
+    ui_state.edit_mode = false;
+    ui_state.zones.page = ZP_LIST;
+    ui_state.zones.status = NULL;
+    if (ui_state.zones.zone >= memzone_count())
+        ui_state.zones.zone = 0;
+}
+
+/** Type a name: a new zone's, or the one's picked */
+static void _ui_zoneName(bool fresh)
+{
+    ui_state.zones.back = ui_state.zones.page;
+    ui_state.zones.page = ZP_NAME;
+    ui_state.zones.fresh = fresh;
+    ui_state.zones.status = NULL;
+    _ui_textInputReset(ui_state.new_name, sizeof(ui_state.new_name));
+}
+
+static void _ui_zoneNamed(void)
+{
+    char *name = ui_state.new_name;
+    const uint8_t back = ui_state.zones.back;
+    struct memzoneSlots slots;
+
+    _ui_textInputConfirm(name);
+    ui_state.zones.page = back;
+    if (name[0] == '_' || name[0] == '\0')
+        return;
+    memset(&slots, 0, sizeof(slots));
+    if (!ui_state.zones.fresh)
+        memzone_slots(ui_state.zones.zone, &slots);
+    const uint8_t zone = ui_state.zones.fresh ? memzone_count()
+                                              : ui_state.zones.zone;
+    if (memzone_write(zone, name, &slots) != 0) {
+        ui_state.zones.status = "Write failed";
+        return;
+    }
+    ui_state.zones.zone = zone;
+    if (!ui_state.zones.fresh)
+        return;
+    if (back == ZP_OF_SLOT) {
+        ui_state.zones.ofSlot |= 1ul << zone;
+    } else if (memch_count() > 0) {
+        /* Its channels next */
+        ui_state.zones.page = ZP_CHANNELS;
+        ui_state.zones.action = ZA_CHANNELS;
+        ui_state.zones.channel = 0;
+        ui_state.zones.changed = false;
+        ui_state.zones.in = slots;
+    }
+}
+
+static void _ui_zoneDelete(uint8_t zone)
+{
+    const struct memPlaces kept = _ui_memPlaces();
+    if (memzone_delete(zone) != 0) {
+        ui_state.zones.status = "Write failed";
+        return;
+    }
+    /* Those after it moved up */
+    if (state.bank_enabled && state.bank == zone)
+        state.bank_enabled = false;
+    else if (state.bank_enabled && state.bank > zone)
+        state.bank--;
+#ifdef CONFIG_SIDES
+    for (int i = 0; i < 2; i++) {
+        uint8_t *of = &state.settings.sideZone[i];
+        if (*of == zone + 1)
+            *of = 0;
+        else if (*of > zone + 1)
+            (*of)--;
+    }
+#endif
+    _ui_memPlacesBack(&kept);
+    ui_state.zones.status = "Zone deleted";
+    ui_state.zones.zone = 0;
+}
+
+/** Memory mode in a zone, on its first channel */
+static void _ui_keepVfo(void);
+static void _ui_zoneGo(uint8_t zone, bool *sync_rtx)
+{
+    const bool on = state.bank_enabled;
+    const uint16_t bank = state.bank;
+    if (ui_state.last_main_state == MAIN_VFO)
+        _ui_keepVfo();
+    state.bank_enabled = true;
+    state.bank = zone;
+    if (_ui_fsm_loadChannel(0, sync_rtx) != -1) {
+        ui_state.last_main_state = MAIN_MEM;
+        state.ui_screen = MAIN_MEM;
+#ifdef CONFIG_SCAN
+        state.dwSide = 0;
+#endif
+        return;
+    }
+    state.bank_enabled = on;
+    state.bank = bank;
+    ui_state.zones.status = "No channels in it";
+}
+
+/** Up and down in a list of n */
+static bool _ui_zoneMove(kbd_msg_t msg, uint8_t *at, uint8_t n)
+{
+    if (msg.keys & (KEY_UP | KNOB_LEFT))
+        *at = (uint8_t)(*at > 0 ? *at - 1 : n > 0 ? n - 1 : 0);
+    else if (msg.keys & (KEY_DOWN | KNOB_RIGHT))
+        *at = (uint8_t)(*at + 1 < n ? *at + 1 : 0);
+    else
+        return false;
+    return true;
+}
+
+static void _ui_zonesKeys(kbd_msg_t msg, bool *sync_rtx)
+{
+    const uint8_t zones = memzone_count();
+    /* With New zone, while there is room */
+    const uint8_t rows = (uint8_t)(zones < MEMZONE_MAX ? zones + 1 : zones);
+    uint8_t *zone = &ui_state.zones.zone;
+
+    if (ui_state.zones.page == ZP_NAME) {
+        if (msg.keys & KEY_ENTER)
+            _ui_zoneNamed();
+        else if (msg.keys & KEY_ESC)
+            ui_state.zones.page = ui_state.zones.back;
+        else if (msg.keys & (KEY_UP | KEY_DOWN | KEY_LEFT | KEY_RIGHT))
+            _ui_textInputDel(ui_state.new_name);
+        else if (input_isCharPressed(msg))
+            _ui_textInputKeypad(ui_state.new_name, MEMZONE_NAME_LEN, msg,
+                                false);
+        return;
+    }
+    if (msg.keys == 0)
+        return;
+    ui_state.zones.status = NULL;
+    if (msg.long_press && !(msg.keys & (KEY_UP | KEY_DOWN)))
+        return;
+
+    switch (ui_state.zones.page) {
+        case ZP_ACTIONS:
+            if (_ui_zoneMove(msg, &ui_state.zones.action, ZA_NUM)) {
+                ui_state.zones.armed = false;
+            } else if (msg.keys & KEY_ESC) {
+                ui_state.zones.page = ZP_LIST;
+            } else if (msg.keys & KEY_ENTER) {
+                switch (ui_state.zones.action) {
+                    case ZA_GO:
+                        _ui_zoneGo(*zone, sync_rtx);
+                        break;
+                    case ZA_CHANNELS:
+                        if (memch_count() == 0) {
+                            ui_state.zones.status = "No channels saved";
+                            break;
+                        }
+                        ui_state.zones.page = ZP_CHANNELS;
+                        ui_state.zones.channel = 0;
+                        ui_state.zones.changed = false;
+                        memzone_slots(*zone, &ui_state.zones.in);
+                        break;
+                    case ZA_RENAME:
+                        _ui_zoneName(false);
+                        break;
+                    default:
+                        if (!ui_state.zones.armed) {
+                            ui_state.zones.armed = true;
+                            break;
+                        }
+                        ui_state.zones.page = ZP_LIST;
+                        _ui_zoneDelete(*zone);
+                        break;
+                }
+            }
+            break;
+
+        case ZP_CHANNELS:
+            if (_ui_zoneMove(msg, &ui_state.zones.channel,
+                             (uint8_t)memch_count()))
+                break;
+            if (msg.keys & KEY_ENTER) {
+                const int slot = memch_nth(ui_state.zones.channel);
+                if (slot >= 0) {
+                    ui_state.zones.in.bits[slot / 8] ^=
+                        (uint8_t)(1u << (slot % 8));
+                    ui_state.zones.changed = true;
+                }
+            } else if (msg.keys & KEY_ESC) {
+                ui_state.zones.page = ZP_LIST;
+                if (!ui_state.zones.changed)
+                    break;
+                const struct memPlaces kept = _ui_memPlaces();
+                char name[MEMZONE_NAME_LEN + 1] = "";
+                const char *now = memzone_name(*zone);
+                if (now != NULL)
+                    strncpy(name, now, MEMZONE_NAME_LEN);
+                ui_state.zones.status =
+                    memzone_write(*zone, name, &ui_state.zones.in) == 0
+                        ? "Saved" : "Write failed";
+                _ui_memPlacesBack(&kept);
+            }
+            break;
+
+        case ZP_OF_SLOT:
+            if (_ui_zoneMove(msg, zone, rows))
+                break;
+            if (msg.keys & KEY_ESC)
+                state.ui_screen = SETTINGS_MEMORY; /* Its form */
+            else if ((msg.keys & KEY_ENTER) && *zone < zones)
+                ui_state.zones.ofSlot ^= 1ul << *zone;
+            else if (msg.keys & KEY_ENTER)
+                _ui_zoneName(true);
+            break;
+
+        default:
+            if (_ui_zoneMove(msg, zone, rows))
+                break;
+            if (msg.keys & KEY_ESC) {
+                _ui_menuBack(MENU_TOP);
+            } else if ((msg.keys & KEY_ENTER) && *zone < zones) {
+                ui_state.zones.page = ZP_ACTIONS;
+                ui_state.zones.action = 0;
+                ui_state.zones.armed = false;
+            } else if (msg.keys & KEY_ENTER) {
+                _ui_zoneName(true);
+            }
+            break;
     }
 }
 #endif
@@ -8774,6 +9507,17 @@ static void _ui_chlKeys(kbd_msg_t msg)
 }
 #endif /* CONFIG_CHLIST_EDIT */
 
+/** The main screen after a frequency was typed: A's, which can be a memory
+ * channel when the frequency is B's or C's */
+static uint8_t _ui_typedBack(void)
+{
+#ifdef CONFIG_SIDES
+    if (state.dwSide != 0 && ui_state.last_main_state == MAIN_MEM)
+        return MAIN_MEM;
+#endif
+    return MAIN_VFO;
+}
+
 #ifdef CONFIG_UI_FM_SCREEN
 /**
  * Take the frequency typed in the VFO, the digits not typed as 0: receive
@@ -8782,7 +9526,7 @@ static void _ui_chlKeys(kbd_msg_t msg)
  */
 static void _ui_fsm_applyVfoFreq(bool *sync_rtx)
 {
-    state.ui_screen = MAIN_VFO;
+    state.ui_screen = _ui_typedBack();
     if(ui_state.input_position == 0)
         return;
 
@@ -8892,7 +9636,7 @@ static void _ui_fsm_insertVFONumber(kbd_msg_t msg, bool *sync_rtx)
                                        state.channel.tx_frequency, vpqInit);
             }
 
-            state.ui_screen = MAIN_VFO;
+            state.ui_screen = _ui_typedBack();
         }
     }
 
@@ -9460,6 +10204,19 @@ static void _ui_chEntryConfirm(bool *sync_rtx)
     if(number == 0)
         return;
 
+#ifdef CONFIG_SIDES
+    if(state.dwSide != 0 && _ui_dwActive())
+    {
+        const struct zoneKept kept =
+            _ui_zoneLook(state.settings.sideZone[state.dwSide - 1]);
+        const int32_t at =
+            _ui_zoneToList(_ui_indexOfNumber(number, OPMODE_FM));
+        _ui_zoneBack(kept);
+        if(at >= 0)
+            state.settings.sideChannel[state.dwSide - 1] = (uint16_t)(at + 1);
+        return;
+    }
+#endif
     // The number among the channels of the mode in use, as shown
     int32_t idx = _ui_indexOfNumber(number, state.channel.mode);
     if(idx < 0)
@@ -9587,6 +10344,9 @@ static keyboard_t vfoPendingKey;
 /** Start typing a frequency in the VFO, with its first digit */
 static void _ui_vfoStartInput(uint8_t digit)
 {
+#ifdef CONFIG_SIDES
+    ui_state.last_main_state = state.ui_screen;
+#endif
     state.ui_screen = MAIN_VFO_INPUT;
     ui_state.input_position = 1;
     ui_state.input_set = SET_RX;
@@ -10275,11 +11035,23 @@ void ui_saveState()
     bool channel = (state.ui_screen == MAIN_MEM)
                 || ((state.ui_screen != MAIN_VFO)
                     && (ui_state.last_main_state == MAIN_MEM));
-    bool watch = (state.watchHz != 0);
-    heard_update(rtx_rxSquelchOpen(),
-                 watch ? state.watchHz : state.channel.rx_frequency,
-                 (channel && !watch) ? state.channel.name : "", state.rssi,
-                 getTick());
+    const bool watch = (state.watchHz != 0);
+    const char *name = watch ? "" : channel ? state.channel.name : "";
+#ifdef CONFIG_SIDES
+    if (watch && state.sideTuned != 0
+        && state.settings.sideChannel[state.sideTuned - 1] != 0)
+        name = ui_sides.ch[state.sideTuned - 1].name;
+    const uint8_t also = state.sideSecond;
+    const channel_t *ch = (also == 0 || also == SIDE_NONE)
+                            ? &state.channel : &ui_sides.ch[also - 1];
+    rssi_t rssi;
+    const bool open = rtx_secondOpen(&rssi);
+    heard_update(1, open && also != SIDE_NONE, ch->rx_frequency,
+                 (also == 0 && !channel) ? "" : ch->name, rssi, getTick());
+#endif
+    heard_update(0, rtx_rxSquelchOpen(),
+                 watch ? state.watchHz : state.channel.rx_frequency, name,
+                 state.rssi, getTick());
 #endif
 }
 
@@ -10373,6 +11145,9 @@ static bool _ui_repeatScreen()
         case SETTINGS_ACCESSIBILITY:
         case SETTINGS_TETRA:
         case SETTINGS_MEMORY:
+#ifdef CONFIG_MEMZONE
+        case SETTINGS_ZONES:
+#endif
         case SETTINGS_CHLIST:
         case TONE_PICK:
         case TETRA_RECENT:
@@ -10735,11 +11510,11 @@ static void _ui_menuNumberSet(uint32_t value, bool *sync_rtx)
                     state.settings.scanRangeHi = _ui_typedFreq(value);
                     break;
                 case R_DW_FREQ:
-                    state.settings.dwFreq = _ui_typedFreq(value);
+                    _ui_dwSetFreq(1, _ui_typedFreq(value));
                     break;
 #ifdef CONFIG_TRIPLE_WATCH
                 case R_TW_FREQ:
-                    state.settings.twFreq = _ui_typedFreq(value);
+                    _ui_dwSetFreq(2, _ui_typedFreq(value));
                     break;
 #endif
 #endif
@@ -11033,6 +11808,10 @@ static void _ui_leaveBorrowed(bool *sync_rtx)
 /** VFO to memory mode (red, or a key's Chan/VFO) */
 static void _ui_toMemory(bool *sync_rtx)
 {
+#ifdef CONFIG_SIDES
+    if(_ui_sideToggle(sync_rtx))
+        return;
+#endif
     _ui_keepVfo();
 #ifdef UI_MEMORY_BY_MODE
     int result = _ui_fsm_enterMemory(sync_rtx);
@@ -11051,6 +11830,10 @@ static void _ui_toMemory(bool *sync_rtx)
 /** Memory to VFO mode */
 static void _ui_toVfo(bool *sync_rtx)
 {
+#ifdef CONFIG_SIDES
+    if(_ui_sideToggle(sync_rtx))
+        return;
+#endif
     if(_ui_zoneLocked())
         return;
 #ifdef UI_MEMORY_BY_MODE
@@ -11390,6 +12173,13 @@ void ui_updateFSM(bool *sync_rtx)
                         // Scanning: up, down, or stop
                     }
                     else
+                    #ifdef CONFIG_SIDES
+                    if(_ui_sideKeys(msg, sync_rtx))
+                    {
+                        // Dual-Watch, B or C picked
+                    }
+                    else
+                    #endif
                     #endif
                     #ifdef CONFIG_TETRA
                     if(_ui_tetraKeys(msg))
@@ -11548,7 +12338,7 @@ void ui_updateFSM(bool *sync_rtx)
                    && (ui_state.input_position == 1)
                    && (ui_state.input_number == 5))
                 {
-                    state.ui_screen = MAIN_VFO;
+                    state.ui_screen = _ui_typedBack();
                     _ui_cycleMode(sync_rtx, queueFlags);
                 }
                 #ifdef CONFIG_SCAN
@@ -11560,7 +12350,7 @@ void ui_updateFSM(bool *sync_rtx)
                         && (ui_state.input_number == 0)
                         && (state.channel.mode == OPMODE_FM))
                 {
-                    state.ui_screen = MAIN_VFO;
+                    state.ui_screen = _ui_typedBack();
                     _ui_scanStart(sync_rtx);
                 }
                 #endif
@@ -11575,7 +12365,7 @@ void ui_updateFSM(bool *sync_rtx)
                 else if(msg.keys & KEY_ESC)
                 {
                     // Cancel frequency input, return to VFO mode
-                    state.ui_screen = MAIN_VFO;
+                    state.ui_screen = _ui_typedBack();
                 }
                 #ifdef CONFIG_UI_FM_SCREEN
                 else if(msg.keys & (KEY_UP | KEY_DOWN))
@@ -11683,6 +12473,13 @@ void ui_updateFSM(bool *sync_rtx)
                         // Scanning: up, down, or stop
                     }
                     else
+                    #ifdef CONFIG_SIDES
+                    if(_ui_sideKeys(msg, sync_rtx))
+                    {
+                        // Dual-Watch, B or C picked
+                    }
+                    else
+                    #endif
                     #endif
                     if(_ui_memNumberKeys(msg, sync_rtx))
                     {
@@ -11769,10 +12566,12 @@ void ui_updateFSM(bool *sync_rtx)
                         }
                     }
                     #ifdef CONFIG_CHLIST
+                    #ifndef CONFIG_MEMZONE
                     else if(_ui_zoneKey(msg, sync_rtx))
                     {
                         // Long up or down: the next or previous zone
                     }
+                    #endif
                     else if((msg.keys & (KEY_UP | KEY_DOWN | KNOB_RIGHT
                                          | KNOB_LEFT))
                             && _ui_zoneTrunkLocked())
@@ -11982,6 +12781,11 @@ void ui_updateFSM(bool *sync_rtx)
                         case M_CHEDIT:
                             _ui_memoryOpen();
                             break;
+#ifdef CONFIG_MEMZONE
+                        case M_ZONES:
+                            _ui_zonesOpen();
+                            break;
+#endif
 #endif
 #ifdef CONFIG_CHLIST_EDIT
                         case M_PROGRAM:
@@ -12166,7 +12970,9 @@ void ui_updateFSM(bool *sync_rtx)
                                              chlist_zoneName(state.bank));
                                 else
                                     snprintf(note, sizeof(note), "No zone");
+#ifndef CONFIG_MEMZONE /* Always shown there */
                                 _ui_keyNote(note);
+#endif
                             }
 #endif
                         }
@@ -13041,6 +13847,11 @@ void ui_updateFSM(bool *sync_rtx)
             case SETTINGS_MEMORY:
                 _ui_memoryKeys(msg, sync_rtx);
                 break;
+#ifdef CONFIG_MEMZONE
+            case SETTINGS_ZONES:
+                _ui_zonesKeys(msg, sync_rtx);
+                break;
+#endif
 #endif
 #ifdef CONFIG_CHLIST_EDIT
             // The channel list edited on the radio
@@ -13417,7 +14228,7 @@ void ui_updateFSM(bool *sync_rtx)
     else if(event.type == EVENT_STATUS)
     {
         _ui_txTimeoutTick(now, txOngoing, sync_rtx);
-#ifdef CONFIG_CHLIST
+#if defined(CONFIG_CHLIST) && !defined(CONFIG_MEMZONE)
         /* A zone hold let go, its release event taken by another key's
          * handler: up and down work again */
         if (zoneKeyLatched && !(kbd_getKeys() & (KEY_UP | KEY_DOWN))) {
@@ -13448,7 +14259,8 @@ void ui_updateFSM(bool *sync_rtx)
         // Channel number typed and left: jump to it
         if(ui_state.ch_entry_digits > 0)
         {
-            if(state.ui_screen != MAIN_MEM)
+            if(state.ui_screen != MAIN_MEM
+               && !(state.ui_screen == MAIN_VFO && state.dwSide != 0))
                 _ui_chEntryCancel();
             else if(now - ui_state.ch_entry_tick >= CH_ENTRY_TIMEOUT_MS)
                 _ui_chEntryConfirm(sync_rtx);
@@ -13521,7 +14333,11 @@ void ui_updateFSM(bool *sync_rtx)
         if (rtx_getCurrentStatus().opStatus == TX)
             watching = true;
 
-        if (txOngoing || rtx_rxSquelchOpen() || tetraCall || watching ||
+        if (txOngoing || rtx_rxSquelchOpen() ||
+#ifdef CONFIG_SIDES
+            rtx_secondOpen(NULL) ||
+#endif
+            tetraCall || watching ||
             (state.volume != last_state.volume))
         {
             _ui_exitStandby(now);
@@ -13762,6 +14578,11 @@ bool ui_updateGUI()
         case SETTINGS_MEMORY:
             _ui_drawSettingsMemory(&ui_state);
             break;
+#ifdef CONFIG_MEMZONE
+        case SETTINGS_ZONES:
+            _ui_drawZones(&ui_state);
+            break;
+#endif
 #endif
 #ifdef CONFIG_CHLIST_EDIT
         case SETTINGS_CHLIST:
