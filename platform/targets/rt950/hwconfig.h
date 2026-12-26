@@ -103,9 +103,6 @@
 #define CONFIG_PCLINK_POLL
 #define CONFIG_BLUETOOTH
 
-/* The voice prompts' index stays in the flash: 1.4 KB of RAM */
-#define CONFIG_VP_TOC_IN_FLASH
-
 /* Menu > Self test (selftest_rt950.c) */
 #define CONFIG_SELFTEST
 

@@ -290,6 +290,17 @@ void vp_queueStringTableEntry(const char *const *stringTableStringPtr);
  */
 void vp_play();
 
+#ifdef CONFIG_VP_ACELP
+/**
+ * The next frame of the prompts being played, for the thread that decodes
+ * them (TetraSpeech.c).
+ *
+ * @param bits: destination, 137 of them.
+ * @return false if there are no more.
+ */
+bool vp_nextFrame(uint8_t *bits);
+#endif
+
 /**
  * Function handling vp data decoding, to be called periodically.
  */

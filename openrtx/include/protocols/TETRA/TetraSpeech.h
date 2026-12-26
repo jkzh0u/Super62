@@ -9,6 +9,7 @@
 
 #include <stdbool.h>
 #include <stdint.h>
+#include "core/audio_path.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -58,6 +59,22 @@ void tetraSpeech_follow(uint8_t tn);
  * the receiver's thread.
  */
 void tetraSpeech_drop(void);
+
+#ifdef CONFIG_VP_ACELP
+/**
+ * Speak a voice prompt, in any mode (UI thread, core/voicePrompts.c): this
+ * thread takes its frames from vp_nextFrame() until there are no more.
+ *
+ * @param path: open to the speaker.
+ */
+void tetraSpeech_prompt(pathId path);
+
+/** @return true until it is over. */
+bool tetraSpeech_prompting(void);
+
+/** Stop it, and wait until it has. */
+void tetraSpeech_promptStop(void);
+#endif
 
 /**
  * Sound an alert on the speaker: three short beeps, over any speech. Call

@@ -13,7 +13,7 @@
 #include "interfaces/radio.h"
 #include "kernel.h"
 
-/* Codec2, for voice prompts: not built, for want of RAM */
+/* Codec2 is not built: TETRA's decoder speaks the voice prompts */
 
 void codec_init()
 {

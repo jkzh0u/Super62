@@ -19,12 +19,25 @@
 #include <stdlib.h>
 #include <string.h>
 #include "core/beeps.h"
+#ifdef CONFIG_VP_ACELP
+#include <openacelp.h>
+#include "protocols/TETRA/TetraSpeech.h"
+#endif
 #include <errno.h>
 
 static const uint32_t VOICE_PROMPTS_DATA_MAGIC = 0x5056;   //'VP'
+#ifdef CONFIG_VP_ACELP
+// Coded for TETRA's speech decoder: see scripts/rt950/mkprompts.c
+static const uint32_t VOICE_PROMPTS_DATA_VERSION = 0x2000;
+#else
 static const uint32_t VOICE_PROMPTS_DATA_VERSION = 0x1000; // v1000 OpenRTX
+#endif
 
+#ifdef CONFIG_VP_ACELP
+#define VOICE_PROMPTS_TOC_SIZE 600
+#else
 #define VOICE_PROMPTS_TOC_SIZE 350
+#endif
 #define CODEC2_HEADER_SIZE 7
 #define VP_SEQUENCE_BUF_SIZE 128
 #define BEEP_SEQ_BUF_SIZE 256
@@ -75,14 +88,9 @@ static vpSequence_t vpCurrentSequence = {
     .c2DataLength = 0,
 };
 
-#ifdef CONFIG_VP_TOC_IN_FLASH
-/* Read where it is: it may not be aligned */
-static uint32_t tocEntry(uint16_t i);
-#else
+#ifdef VP_USE_FILESYSTEM
 static uint32_t tableOfContents[VOICE_PROMPTS_TOC_SIZE];
-#define tocEntry(i) tableOfContents[i]
 #endif
-#define TOC_BYTES (VOICE_PROMPTS_TOC_SIZE * sizeof(uint32_t))
 static bool vpDataLoaded = false;
 static bool voicePromptActive = false;
 
@@ -122,17 +130,25 @@ static void loadVpHeader(vpHeader_t *header)
 
 /**
  * \internal
+ * Where a prompt's data starts, from the table of contents: read where it is
+ * when the prompts are in flash.
+ */
+static uint32_t promptStart(unsigned prompt)
+{
+#ifdef VP_USE_FILESYSTEM
+    return tableOfContents[prompt];
+#else
+    uint32_t start;
+    memcpy(&start, vpData + sizeof(vpHeader_t) + prompt * sizeof(start),
+           sizeof(start));
+    return start;
+#endif
+}
+
+/**
+ * \internal
  * Load voice prompts' table of contents.
  */
-#ifdef CONFIG_VP_TOC_IN_FLASH
-static uint32_t tocEntry(uint16_t i)
-{
-    uint32_t at;
-    memcpy(&at, vpData + sizeof(vpHeader_t) + i * sizeof(at), sizeof(at));
-    return at;
-}
-#endif
-
 static void loadVpToC()
 {
 #ifdef VP_USE_FILESYSTEM
@@ -142,14 +158,36 @@ static void loadVpToC()
     if (vpDataOffset == (sizeof(vpHeader_t) + sizeof(tableOfContents)))
         vpDataLoaded = true;
 #else
-#ifndef CONFIG_VP_TOC_IN_FLASH
-    uint8_t *tocPtr = vpData + sizeof(vpHeader_t);
-    memcpy(&tableOfContents, tocPtr, sizeof(tableOfContents));
-#endif
     vpDataLoaded = true;
 #endif
 }
 
+#ifdef CONFIG_VP_ACELP
+bool vp_nextFrame(uint8_t *bits)
+{
+    const uint8_t *frames = vpData + sizeof(vpHeader_t)
+                          + VOICE_PROMPTS_TOC_SIZE * sizeof(uint32_t);
+
+    while (voicePromptActive
+           && vpCurrentSequence.pos < vpCurrentSequence.length) {
+        const unsigned prompt = vpCurrentSequence.buffer[vpCurrentSequence.pos];
+        if (prompt + 1 < VOICE_PROMPTS_TOC_SIZE) {
+            const uint32_t frame = promptStart(prompt)
+                                 + vpCurrentSequence.c2DataIndex;
+            const uint8_t *at = frames + frame * OA_FRAME_BYTES;
+            if (frame < promptStart(prompt + 1)
+                && at + OA_FRAME_BYTES <= &_vpdata_end) {
+                oa_bytes_to_bits(at, bits);
+                vpCurrentSequence.c2DataIndex++;
+                return true;
+            }
+        }
+        vpCurrentSequence.pos++;
+        vpCurrentSequence.c2DataIndex = 0;
+    }
+    return false;
+}
+#else
 /**
  * \internal
  * Load Codec2 data for a voice prompt.
@@ -166,13 +204,14 @@ static void fetchCodec2Data(uint8_t *data, const size_t offset)
     if (vpFile == NULL)
         return;
 
-    size_t start = sizeof(vpHeader_t) + TOC_BYTES
+    size_t start = sizeof(vpHeader_t) + sizeof(tableOfContents)
                  + CODEC2_HEADER_SIZE;
 
     fseek(vpFile, start + offset, SEEK_SET);
     fread(data, 8, 1, vpFile);
 #else
-    uint8_t *dataPtr = vpData + sizeof(vpHeader_t) + TOC_BYTES
+    uint8_t *dataPtr = vpData + sizeof(vpHeader_t)
+                     + VOICE_PROMPTS_TOC_SIZE * sizeof(uint32_t)
                      + CODEC2_HEADER_SIZE;
 
     if ((dataPtr + 8) >= &_vpdata_end) {
@@ -183,6 +222,8 @@ static void fetchCodec2Data(uint8_t *data, const size_t offset)
     memcpy(data, dataPtr + offset, 8);
 #endif
 }
+
+#endif
 
 /**
  * \internal
@@ -398,7 +439,11 @@ void vp_terminate()
 void vp_stop()
 {
     voicePromptActive = false;
+#ifdef CONFIG_VP_ACELP
+    tetraSpeech_promptStop();
+#else
     codec_stop(vpAudioPath);
+#endif
     disableSpkOutput();
 
     // Clear voice prompt sequence data
@@ -563,12 +608,22 @@ void vp_tick()
         vpStartTime = 0;
         voicePromptActive = true;
         enableSpkOutput();
+#ifdef CONFIG_VP_ACELP
+        tetraSpeech_prompt(vpAudioPath);
+#else
         codec_startDecode(vpAudioPath);
+#endif
     }
 
     if (voicePromptActive == false)
         return;
 
+#ifdef CONFIG_VP_ACELP
+    // The speech thread takes the frames, by vp_nextFrame()
+    if (tetraSpeech_prompting())
+        return;
+    vpCurrentSequence.pos = vpCurrentSequence.length;
+#else
     while (vpCurrentSequence.pos < vpCurrentSequence.length) {
         // get the codec2 data for the current prompt if needed.
         if (vpCurrentSequence.c2DataLength == 0) {
@@ -576,10 +631,10 @@ void vp_tick()
             int promptNumber = vpCurrentSequence.buffer[vpCurrentSequence.pos];
 
             vpCurrentSequence.c2DataIndex = 0;
-            vpCurrentSequence.c2DataStart = tocEntry(promptNumber);
-            vpCurrentSequence.c2DataLength = ((tocEntry(promptNumber + 1)
-                                               - tocEntry(promptNumber))
-                                              / 8 * 8);
+            vpCurrentSequence.c2DataStart = promptStart(promptNumber);
+            vpCurrentSequence.c2DataLength =
+                ((promptStart(promptNumber + 1) - promptStart(promptNumber)) / 8
+                 * 8);
         }
 
         while (vpCurrentSequence.c2DataIndex < vpCurrentSequence.c2DataLength) {
@@ -603,6 +658,7 @@ void vp_tick()
         vpCurrentSequence.c2DataLength = 0; // flag that we need more data.
         vpCurrentSequence.c2DataIndex = 0;
     }
+#endif
 
     // see if we've finished.
     if (vpCurrentSequence.pos == vpCurrentSequence.length) {
@@ -610,7 +666,9 @@ void vp_tick()
         vpCurrentSequence.pos = 0;
         vpCurrentSequence.c2DataIndex = 0;
         vpCurrentSequence.c2DataLength = 0;
+#ifndef CONFIG_VP_ACELP
         codec_stop(vpAudioPath);
+#endif
         disableSpkOutput();
     }
 }
