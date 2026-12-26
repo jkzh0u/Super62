@@ -81,6 +81,8 @@ struct usart {
 /* DAC, channel 1 */
 #define DAC_CTRL REG32(0x40007400)
 #define DAC_D1DTH12R REG32(0x40007408)
+/* Channel 2, 8 bits: the transmit amplifier's drive */
+#define DAC_D2DTH8R REG32(0x4000741C)
 
 /* DMA2: its flags and channel 3 */
 #define DMA2_STS REG32(0x40020400)

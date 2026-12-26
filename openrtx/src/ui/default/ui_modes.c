@@ -31,6 +31,7 @@
 #include "interfaces/audio.h"
 #include "core/bcast.h"
 #include "core/dtmf.h"
+#include "core/tx_band.h"
 #include "core/replay.h"
 #ifdef CONFIG_FAST_COPY
 #include "core/fast_copy.h"
@@ -74,9 +75,6 @@ extern bool _ui_fastCopyTrying(uint8_t *n, uint8_t *of);
 #include "protocols/NXDN/NxdnStatus.h"
 #endif
 #endif
-#ifdef CONFIG_M17_CALLS
-#include "protocols/M17/M17Calls.h"
-#endif
 #ifdef UI_CALL_HISTORY
 #include "protocols/TETRA/TetraCallStore.h"
 #endif
@@ -106,6 +104,21 @@ static const color_t mdDetail = { 255, 230, 140, 255 };  /* Light yellow */
 #define mdCalled mdGroup
 #define mdDetail mdGroup
 #endif
+
+void _ui_powerText(char *buf, size_t len, uint32_t mW, const char *unit)
+{
+#ifdef CONFIG_POWER_LEVELS
+    (void)unit;
+    snprintf(buf, len, "%s",
+             (mW >= 4000) ? "High" : (mW >= 2000) ? "Mid" : "Low");
+#else
+    if (mW % 1000 == 0)
+        snprintf(buf, len, "%lu%s", (unsigned long)(mW / 1000), unit);
+    else
+        snprintf(buf, len, "%lu.%lu%s", (unsigned long)(mW / 1000),
+                 (unsigned long)(mW % 1000 / 100), unit);
+#endif
+}
 
 /** Traffic light colour of a reading */
 static color_t _ui_mdTraffic(unsigned value, unsigned good, unsigned fair)
@@ -916,12 +929,8 @@ static size_t _ui_fmPieces(const channel_t *ch, struct mdPiece *p)
     uint32_t mw = ch->power;
     if (ch->rx_only || ch->am)
         snprintf(p[n].text, sizeof(p[n].text), "RX only");
-    else if (mw % 1000 == 0)
-        snprintf(p[n].text, sizeof(p[n].text), "%luW",
-                 (unsigned long)(mw / 1000));
     else
-        snprintf(p[n].text, sizeof(p[n].text), "%lu.%luW",
-                 (unsigned long)(mw / 1000), (unsigned long)(mw % 1000 / 100));
+        _ui_powerText(p[n].text, sizeof(p[n].text), mw, "W");
     p[n++].color = mdMuted;
     return n;
 }
@@ -1301,14 +1310,10 @@ static void _ui_tallFmDetails(int y, const channel_t *ch, unsigned count)
         snprintf(shift, sizeof(shift), "%c%luk", d < 0 ? '-' : '+', a / 1000);
     _ui_tallStep(step, sizeof(step));
 
-    const unsigned long mw = ch->power;
-    if (ch->rx_only || ch->am)
+    if (ch->rx_only || ch->am || !txBand_rated(ch->tx_frequency))
         snprintf(power, sizeof(power), "RX only");
-    else if (mw % 1000 == 0)
-        snprintf(power, sizeof(power), "%lu W", mw / 1000);
     else
-        snprintf(power, sizeof(power), "%lu.%lu W", mw / 1000,
-                 mw % 1000 / 100);
+        _ui_powerText(power, sizeof(power), ch->power, " W");
 
     char squelch[8];
     snprintf(squelch, sizeof(squelch), "%u", last_state.settings.sqlLevel);
@@ -1325,6 +1330,43 @@ static void _ui_tallFmDetails(int y, const channel_t *ch, unsigned count)
 }
 
 /** The main screen of FM on a tall screen (ui/ui_tall.h) */
+static void _ui_mdDuration(char *buf, size_t len, long long ms);
+
+/** Transmitting: where, for how long, how loud, and with what */
+static void _ui_drawFmTxTall(bool memory, uint32_t hz, long long ms)
+{
+    const channel_t *ch = &last_state.channel;
+    const bool named = memory && last_state.dwSide == 0;
+    char text[40];
+
+    tall_block(29, 100, true);
+    static const char *const sides[] = { "A", "B", "C" };
+    tall_badge(45, sides[last_state.dwSide % 3], true);
+    gfxFull_text(30, 46, FULL_8PT, TEXT_ALIGN_LEFT, mdTx, "Transmitting");
+    _ui_mdDuration(text, sizeof(text), ms);
+    gfxFull_text(TALL_RIGHT, 46, FULL_8PT, TEXT_ALIGN_RIGHT, mdTx, text);
+    if (named) {
+        snprintf(text, sizeof(text), "%s", ch->name);
+        enum fullFont f = tall_largest(text, FULL_18PT, TALL_RIGHT - TALL_LEFT);
+        tall_fit(text, f, TALL_RIGHT - TALL_LEFT);
+        gfxFull_text(TALL_LEFT, 79, f, TEXT_ALIGN_LEFT, color_white, text);
+        _ui_mdFreq(text, sizeof(text), hz);
+        gfxFull_text(TALL_LEFT, 101, FULL_10PT, TEXT_ALIGN_LEFT, mdMuted, text);
+    } else {
+        tall_freq(6, 95, FULL_24PT, hz, color_white);
+    }
+    tall_level(named ? 113 : 108, _ui_micBar(), "Mic", mdTx);
+
+    /* B and C go without a tone, on their own frequency */
+    channel_t used = *ch;
+    if (last_state.dwSide != 0) {
+        used.tx_frequency = used.rx_frequency;
+        used.fm.rxToneEn = 0;
+        used.fm.txToneEn = 0;
+    }
+    _ui_tallFmDetails(133, &used, 6);
+}
+
 static void _ui_drawFmTall(const ui_state_t *ui_state, bool memory, bool tx,
                            bool rx)
 {
@@ -1450,7 +1492,19 @@ void _ui_drawFmMain(ui_state_t *ui_state, bool memory)
     point_t big, small;
     char text[40], freq[16];
 
-#ifdef CONFIG_UI_STATUS_BAR
+#ifdef CONFIG_UI_TALL
+    {
+        static bool wasTx;
+        static long long txSince;
+        if (tx && !wasTx)
+            txSince = getTick();
+        wasTx = tx;
+        if (tx) {
+            _ui_drawFmTxTall(memory, rtx.txFrequency, getTick() - txSince);
+            return;
+        }
+    }
+#elif defined(CONFIG_UI_STATUS_BAR)
     /* Transmitting: the same card as DMR's, with how long */
     {
         static bool wasTx;
@@ -1708,7 +1762,7 @@ meter:
                     sql, 15, yellow_fab413);
 }
 
-#if defined(CONFIG_M17) && !(defined(CONFIG_UI_TALL) && defined(CONFIG_M17_CALLS))
+#ifdef CONFIG_M17
 /**
  * M17 main screen, laid out as the FM one: the settings in effect (CAN,
  * destination, power), then large the frequency or channel name, or while
@@ -1780,12 +1834,8 @@ void _ui_drawM17Main(ui_state_t *ui_state, bool memory)
     uint32_t mw = ch->power;
     if (ch->rx_only || ch->am)
         snprintf(p[n].text, sizeof(p[n].text), "RX only");
-    else if (mw % 1000 == 0)
-        snprintf(p[n].text, sizeof(p[n].text), "%luW",
-                 (unsigned long)(mw / 1000));
     else
-        snprintf(p[n].text, sizeof(p[n].text), "%lu.%luW",
-                 (unsigned long)(mw / 1000), (unsigned long)(mw % 1000 / 100));
+        _ui_powerText(p[n].text, sizeof(p[n].text), mw, "W");
     p[n++].color = mdMuted;
     point_t l1 = layout.line1_pos;
 #if CONFIG_SCREEN_HEIGHT > 127
@@ -2743,6 +2793,11 @@ void _ui_drawBcast(ui_state_t *ui_state)
     const bool am = bcastBands[band].am;
     const settings_t *set = &last_state.settings;
     const uint32_t unit = am ? 1000 : 100000;
+#ifdef CONFIG_BCAST_SSB
+    const bool ssb = bcastBands[band].side != 0;
+#else
+    const bool ssb = false;
+#endif
 
     bcast_get(&st);
     gfx_clearScreen();
@@ -2761,6 +2816,9 @@ void _ui_drawBcast(ui_state_t *ui_state)
         _ui_framePill(UI_PILL_SCAN);
 
     const uint32_t hz = (st.state != BCAST_OFF) ? st.hz
+#ifdef CONFIG_BCAST_SSB
+                      : ssb ? set->bcastSsbHz[band - BCAST_BAND_LSB]
+#endif
                       : am ? set->bcastKhz[band - 1] * unit
                            : set->bcastFreq * unit;
     const long long now = getTick();
@@ -2777,22 +2835,28 @@ void _ui_drawBcast(ui_state_t *ui_state)
         snprintf(t, sizeof(t), "%s", ui_state->bcast_note);
     else
         snprintf(t, sizeof(t), "%s", st.state == BCAST_SEEKING ? "Seeking"
+                                     : st.state == BCAST_STARTING ? "Starting"
                                      : st.channelBusy ? "Muted" : "Playing");
     gfxFull_text(TALL_RIGHT, 46, FULL_8PT, TEXT_ALIGN_RIGHT,
                  (typing || st.state == BCAST_SEEKING) ? yellow_fab413
                                                        : mdMuted, t);
 
     /* The station */
-    const color_t c = (st.state == BCAST_SEEKING || st.channelBusy)
+    const color_t c = (st.state == BCAST_SEEKING || st.channelBusy
+                       || st.state == BCAST_STARTING)
                           ? mdMuted : color_white;
     if (am)
         snprintf(t, sizeof(t), "%lu", (unsigned long)(hz / 1000));
     else
         snprintf(t, sizeof(t), "%lu.%lu", (unsigned long)(hz / 1000000),
                  (unsigned long)(hz % 1000000 / 100000));
-    gfxFull_text(6, 95, FULL_24PT, TEXT_ALIGN_LEFT, c, t);
-    gfxFull_text(14 + gfxFull_width(FULL_24PT, t), 95, FULL_12PT,
-                 TEXT_ALIGN_LEFT, c, am ? "kHz" : "MHz");
+    if (ssb) {
+        tall_freq(6, 95, FULL_24PT, hz, c);
+    } else {
+        gfxFull_text(6, 95, FULL_24PT, TEXT_ALIGN_LEFT, c, t);
+        gfxFull_text(14 + gfxFull_width(FULL_24PT, t), 95, FULL_12PT,
+                     TEXT_ALIGN_LEFT, c, am ? "kHz" : "MHz");
+    }
 
     /* Its signal: 60 dBuV fills the dots, 3 dB each */
     const int level = st.rssi > 57 ? 57 : st.rssi;
@@ -2803,8 +2867,10 @@ void _ui_drawBcast(ui_state_t *ui_state)
 
     /* The channel heard over it, else the stations saved */
     if (st.channelBusy) {
-        gfxFull_text(TALL_LEFT, 157, FULL_9PT, TEXT_ALIGN_LEFT, mdVoice,
-                     "Hearing the FM channel");
+        const bool tx = rtx_getCurrentStatus().opStatus == TX;
+        gfxFull_text(TALL_LEFT, 157, FULL_9PT, TEXT_ALIGN_LEFT,
+                     tx ? mdTx : mdVoice,
+                     tx ? "Transmitting on FM" : "Hearing the FM channel");
     } else {
         gfxFull_text(TALL_LEFT, 157, FULL_8PT, TEXT_ALIGN_LEFT, mdMuted,
                      "Saved stations");
@@ -2813,8 +2879,11 @@ void _ui_drawBcast(ui_state_t *ui_state)
     }
     for (int i = 0; i < BCAST_PRESETS; i++) {
         const int x = TALL_LEFT + (i % 3) * 76, y = 182 + (i / 3) * 26;
-        const uint16_t saved = am ? set->bcastAmPreset[i]
-                                  : set->bcastPreset[i];
+        const uint16_t saved =
+#ifdef CONFIG_BCAST_SSB
+            ssb ? (uint16_t)(set->bcastSsbPreset[i] / 1000) :
+#endif
+            am ? set->bcastAmPreset[i] : set->bcastPreset[i];
         const bool here = saved != 0 && saved == hz / unit;
         snprintf(t, sizeof(t), "%d", i + 1);
         gfxFull_text(x, y, FULL_8PT, TEXT_ALIGN_LEFT, mdMuted, t);
@@ -2829,7 +2898,8 @@ void _ui_drawBcast(ui_state_t *ui_state)
                      : saved ? color_white : mdMuted, t);
     }
     gfxFull_text(TALL_LEFT, 266, FULL_8PT, TEXT_ALIGN_LEFT, mdMuted,
-                 "Knob tunes, left and right seek");
+                 ssb ? "Knob 100 Hz, up, down 1 kHz"
+                     : "Knob tunes, left and right seek");
     gfxFull_text(TALL_LEFT, 284, FULL_8PT, TEXT_ALIGN_LEFT, mdMuted,
                  "* and # go through the saved");
     _ui_frameDraw(ui_state);
@@ -5124,14 +5194,6 @@ static color_t _ui_dpmrRecent(const struct dpmrStatusCall *r, char *dst,
 }
 #endif
 
-#if defined(CONFIG_UI_TALL) && defined(CONFIG_M17_CALLS)
-/** Who a call is to, in words where it is no callsign */
-static const char *_ui_m17Dst(const struct m17Call *c)
-{
-    return (c->dst[0] == '\0' || strcmp(c->dst, "ALL") == 0) ? "Everyone"
-                                                             : c->dst;
-}
-#endif
 
 /**
  * Recent DMR calls (in R mode dPMR's), newest first: who was called, the
@@ -5144,14 +5206,6 @@ void _ui_drawDmrRecent(ui_state_t *ui_state)
     const char *title = "DMR calls";
 
     dmr_getStatus(&ds);
-#ifdef CONFIG_M17_CALLS
-    struct m17Call m17[M17_CALLS];
-    const bool isM17 = (last_state.channel.mode == OPMODE_M17);
-    if (isM17) {
-        ds.nRecent = (uint8_t)m17Calls_get(m17, M17_CALLS);
-        title = "M17 calls";
-    }
-#endif
 #ifdef CONFIG_DPMR
     struct dpmrStatus ps;
     const bool dpmr = (last_state.channel.mode == OPMODE_DPMR);
@@ -5186,14 +5240,6 @@ void _ui_drawDmrRecent(ui_state_t *ui_state)
         char dst[32], age[16], line[64];
         long long last;
         bool lock = false;
-#ifdef CONFIG_M17_CALLS
-        if (isM17) {
-            snprintf(dst, sizeof(dst), "%s", _ui_m17Dst(&m17[n]));
-            snprintf(line, sizeof(line), "from %s   %s", m17[n].src,
-                     m17[n].text);
-            last = m17[n].last;
-        } else
-#endif
 #ifdef CONFIG_DPMR
         if (dpmr) {
             _ui_dpmrRecent(&ps.recent[n], dst, sizeof(dst), line,
@@ -5518,67 +5564,6 @@ void _ui_drawDvMain(ui_state_t *ui_state, bool memory)
 }
 #endif
 
-#if defined(CONFIG_UI_TALL) && defined(CONFIG_M17_CALLS)
-/**
- * M17's main screen, as the other digital modes'. During a call: who it is to
- * large, who talks, the relay it came through and the text sent with it. Else
- * the channel, its access number and the calls heard last.
- */
-void _ui_drawM17Main(ui_state_t *ui_state, bool memory)
-{
-    const long long now = getTick();
-    const rtxStatus_t rtx = rtx_getCurrentStatus();
-    const uint32_t hz = last_state.channel.rx_frequency;
-    struct m17Call heard[TALL_CALLS];
-    const unsigned n = (unsigned)m17Calls_get(heard, TALL_CALLS);
-    struct tallCall calls[TALL_CALLS];
-    for (unsigned i = 0; i < n; i++) {
-        snprintf(calls[i].dst, sizeof(calls[i].dst), "%s",
-                 _ui_m17Dst(&heard[i]));
-        snprintf(calls[i].src, sizeof(calls[i].src), "%s", heard[i].src);
-        calls[i].encrypted = false;
-        calls[i].last = heard[i].last;
-    }
-
-    const struct m17Call *c = &heard[0];
-    if (n > 0 && (c->active || now - c->last < M17_CALL_HANG_MS)) {
-        char place[32], state[24];
-        snprintf(place, sizeof(place), "CAN %u%s%s", c->can,
-                 c->via[0] != '\0' ? "   via " : "", c->via);
-        _ui_framePill(UI_PILL_CALL);
-        struct uiCallCard card = {
-            .label = (c->text[0] != '\0') ? c->text : "VOICE",
-            .labelColor = mdGroup,
-            .dst = _ui_m17Dst(c),
-            .dstColor = mdCalled,
-            .name = NULL,
-            .src = c->src,
-            .place = place,
-        };
-        _ui_mdCardState(&card, state, sizeof(state), NULL, c->active,
-                        now - c->start);
-        _ui_drawCallCard(&card);
-        _ui_tallMore(_ui_tunedHz(hz), last_state.rssi, "M17", c->active, calls,
-                     n);
-        return;
-    }
-
-    char can[8];
-    snprintf(can, sizeof(can), "%u", last_state.settings.m17_can);
-    const struct tallDigital screen = {
-        .hz = _ui_tunedHz(hz),
-        .locked = rtx.lsfOk,
-        .codeName = "CAN",
-        .code = last_state.settings.m17_can_rx ? can : NULL,
-        .codeSet = last_state.settings.m17_can_rx,
-        .signal = rtx.lsfOk ? "Heard" : NULL,
-        .lastName = "Rate",
-        .lastValue = "9600",
-        .width = "12.5k",
-    };
-    _ui_tallDigitalIdle(ui_state, memory, &screen, calls, n);
-}
-#endif
 
 #if defined(CONFIG_UI_TALL) && defined(CONFIG_REPLAY_COMPACT)
 static const char *_ui_replayMode(uint8_t mode)

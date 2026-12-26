@@ -72,6 +72,14 @@ bool fmData_run(bool off);
 /** @return whether it has the audio now */
 bool fmData_running(void);
 
+/**
+ * The buffer it has the audio in, for another who takes the ADC while this
+ * does not (audio_rt950.c).
+ * @return FM_DATA_BUFFER samples.
+ */
+#define FM_DATA_BUFFER 2880
+int16_t *fmData_buffer(void);
+
 /** Keep what is heard to play it again (core/replay.h), from now on or not */
 void fmData_record(bool on);
 

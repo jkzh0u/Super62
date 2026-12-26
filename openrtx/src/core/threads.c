@@ -146,6 +146,10 @@ void *ui_threadFunc(void *arg)
                                 || state.txTimedOut || state.settings.txOff
                                 || !txBand_rated(state.channel.tx_frequency)
                                 || rtx_cfg.am;
+#ifdef CONFIG_FM_TX_ONLY
+            if (state.channel.mode != OPMODE_FM)
+                rtx_cfg.txDisable = true;
+#endif
 
 #ifdef CONFIG_SCAN
             // Dual-Watch looking at, or stopped on, its frequency

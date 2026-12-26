@@ -150,6 +150,10 @@ typedef struct
     uint8_t  bcastBand;           // Band in use (core/bcast.h)
     uint16_t bcastKhz[3];         // Station of each AM band, kHz
     uint16_t bcastAmPreset[9];    // Saved AM stations, kHz, 0 empty
+#ifdef CONFIG_BCAST_SSB
+    uint32_t bcastSsbHz[2];       // Station of LSB and of USB, Hz
+    uint32_t bcastSsbPreset[9];   // Saved: Hz, + 1 if USB, 0 empty
+#endif
 #endif
 #endif
 #ifdef CONFIG_DTMF
@@ -403,6 +407,17 @@ static inline void settings_defaultKeys(settings_t *s)
     s->p2Long = P2_TG_HOLD + 1;
 }
 
+/** On a radio with more power than its case can cool for long, a key held by
+ * mistake does not transmit for more than 3 minutes */
+static inline void settings_defaultTx(settings_t *s)
+{
+#ifdef CONFIG_TX_GUARD
+    s->txTimeout = 4;
+#else
+    (void)s;
+#endif
+}
+
 /** A long press, an enum p2Key (p1Long, p2Long; 0 nothing) */
 /** Red's short press, an enum p2Key (0 stored: Channel / VFO) */
 static inline uint8_t settings_redShort(const settings_t *s)
@@ -500,6 +515,10 @@ static const settings_t default_settings =
     0,                            // FM
     { 1000, 999, 6000 },          // AM stations tuned first, kHz
     { 0 },                        // No AM stations saved
+#ifdef CONFIG_BCAST_SSB
+    { 7100000, 14200000 },        // LSB and USB stations tuned first
+    { 0 },                        // None of theirs saved
+#endif
 #endif
 #endif
 #ifdef CONFIG_DTMF

@@ -281,6 +281,12 @@ bool fmData_running(void)
     return stream >= 0;
 }
 
+_Static_assert(FM_DATA_BUFFER == 2 * HALF_SAMPLES, "fmData_buffer()");
+int16_t *fmData_buffer(void)
+{
+    return samples;
+}
+
 void fmData_record(bool on)
 {
     record = on;

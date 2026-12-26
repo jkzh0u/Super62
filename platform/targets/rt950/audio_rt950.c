@@ -62,15 +62,23 @@ void rt950_amplifier(bool rx, bool beep)
 static bool rxOn, beepOn, speechOn, adcOn;
 static void tapStop(void);
 static void tapSamples(const uint16_t *p, size_t n);
+static volatile bool sending; /* Its microphone is heard: no speaker */
 
 static void amplifier(void)
 {
-    rt950_amplifier(rxOn, beepOn || speechOn);
+    rt950_amplifier(rxOn && !sending, (beepOn || speechOn) && !sending);
+}
+
+void rt950_audioSending(bool on)
+{
+    sending = on;
+    amplifier();
 }
 
 /* DAC channel 1 on, without its output buffer; and a sample from DMA at each
- * overflow of TMR6 */
-#define DAC_ON 3u
+ * overflow of TMR6. Channel 2, the transmit amplifier's drive, is on in both:
+ * the register is written whole, and that one must not change under it */
+#define DAC_ON (3u | (1u << 16))
 #define DAC_PACED (DAC_ON | (1u << 2) | (1u << 12))
 
 /** Play a buffer of 12 bit samples round and round, TMR6 at `reload` */
@@ -105,6 +113,7 @@ void audio_init()
 {
     /* DAC channel 1 at half scale, so that a beep starts without a click */
     gpioDev_setMode(&GpioA, 4, ANALOG);
+    DAC_D2DTH8R = 0;
     DAC_CTRL = DAC_ON;
     DAC_D1DTH12R = 2048;
     gpioDev_setMode(&GpioA, 2, ANALOG);
@@ -175,7 +184,7 @@ void platform_beepStart(uint16_t freq, bool loud)
         return;
     }
     /* A beep never covers what is received */
-    if (rxOn || speechOn)
+    if (rxOn || speechOn || sending)
         return;
     int level = loud ? 1200 : 300;
     for (int i = 0; i < SINE_LEN; i++)
@@ -348,11 +357,12 @@ const struct audioDriver adcDriver = {
  * modes. In the RAM their receivers use: while the speaker has a receiver's
  * audio none of them runs, and audio_disconnect() stops this before one can.
  * Weather and APRS have the ADC while the speaker plays: adcData() then gives
- * the computer their samples, and this stays off.
+ * the computer their samples, and this stays off: so it uses their buffer.
  */
 #define TAP_DOWN 6    /* 48 kHz to 8 kHz, each the mean of six */
 #define TAP_HALF 768  /* 16 ms */
-static uint16_t tapBuf[2 * TAP_HALF] CONFIG_MODE_SECTION("fm");
+static uint16_t *tapBuf;
+_Static_assert(2 * TAP_HALF <= FM_DATA_BUFFER, "tapBuf");
 static volatile bool tapOn;
 static int32_t tapMiddle = 2048 * 1024; /* The level without a signal, x 1024 */
 
@@ -386,6 +396,7 @@ void rt950_tapPoll(bool wanted)
         tapStop();
     } else if (rxOn && !tapOn && !adcBusy) {
         tapMiddle = 2048 * 1024;
+        tapBuf = (uint16_t *)fmData_buffer();
         adcRun(tapBuf, 2 * TAP_HALF, TAP_RATE);
         tapOn = true;
     }

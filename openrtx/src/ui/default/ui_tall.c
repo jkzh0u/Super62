@@ -237,7 +237,6 @@ static const struct {
     { "Menu", "Contacts", "TETRA finder" },
     { "Menu", "Contacts", "Messages" },
     { "Menu", "Contacts", "Activity" },
-    { "Settings", "FM", "M17" },
     { "Settings", "FM", "TETRA" },
     { "Settings", "FM", "NXDN" },
     { "Settings", "FM", "P25" },
@@ -246,19 +245,11 @@ static const struct {
     { "General", "Callsign", "D-STAR to" },
     { "Sound", NULL, "Speaker boost" },
     { "Sound", NULL, "Startup sound" },
-    { "Sound", "Key beep", "Talk permit" },
-    { "Sound", "Key beep", "Roger beep" },
     { "Sound", "Key beep", "Scrambler" },
     { "Sound", "Key beep", "Voice squelch" },
-    { "Transmit", NULL, "Transmit" },
-    { "Transmit", "Direction", "Mic gain" },
-    { "Transmit", "Direction", "Talk permit" },
-    { "Transmit", "Direction", "Roger beep" },
-    { "Transmit", "Direction", "VOX" },
-    { "Transmit", "Direction", "VOX delay" },
-    { "Transmit", "Direction", "TX timeout" },
-    { "FM", "Tone scan", "# in TX" },
-    { "FM", "Tone scan", "Save calls" },
+    { "Transmit", "Roger beep", "VOX" },
+    { "Transmit", "Roger beep", "VOX delay" },
+    { "FM", "# in TX", "Save calls" },
 };
 #define LATER (sizeof(later) / sizeof(later[0]))
 _Static_assert(LATER <= 64, "one bit each in missing");
@@ -287,7 +278,7 @@ static const struct {
     { "Settings", "Display", "Brightness and when it", "goes dark" },
     { "Settings", "Sound", "Beeps and spoken menus", "" },
     { "Settings", "Custom Keys", "What the keys do", "" },
-    { "Settings", "Transmit", "Repeater shift", "" },
+    { "Settings", "Transmit", "Repeater shift, mic gain", "and time limit" },
     { "Settings", "Scan", "Where and how it scans,", "dual and triple watch" },
     { "Settings", "FM", "Squelch, width, power", "and tones" },
     { "Settings", "TETRA", "Calls, cells and what", "the screen shows" },
@@ -317,6 +308,11 @@ static const struct {
     { "Custom Keys", KEYROW_RED_LONG, "V/M, or Back, held", "" },
     { "Custom Keys", "Macro Latch", "Hold the side key to", "keep shortcuts open" },
     { "Custom Keys", "Auto lock", "Locks the keys after", "a time" },
+    { "Transmit", "Transmit", "Off: the PTT keys do", "nothing" },
+    { "Transmit", "Mic gain", "How loud others hear you", "" },
+    { "Transmit", "Talk permit", "A beep before you talk", "" },
+    { "Transmit", "Roger beep", "A beep when you let go", "" },
+    { "Transmit", "TX timeout", "Stops a PTT held too", "long" },
     { "Transmit", "Offset", "Between a repeater's two", "frequencies" },
     { "Transmit", "Direction", "Transmit above or below", "" },
     { "Scan", "Scan resume", "When to go on after a", "signal" },
@@ -330,11 +326,12 @@ static const struct {
     { "Scan", "Skipped", "Left out of scans", "" },
     { "FM", "Squelch", "How strong a signal must", "be to be heard" },
     { "FM", "Width", "25 kHz, 12.5 kHz or AM", "" },
-    { "FM", "Power", "For when it transmits", "" },
+    { "FM", "Power", "As your radio's factory", "set the three levels" },
     { "FM", "Tone mode", "Send a tone, wait for", "one, or both" },
     { "FM", "TX tone", "Sent with your voice, to", "open a repeater" },
     { "FM", "RX tone", "Silent unless this tone", "is received" },
     { "FM", "Tone scan", "Finds the tone of what", "is received" },
+    { "FM", "# in TX", "What # sends while you", "transmit" },
 };
 #define NOTES (sizeof(notes) / sizeof(notes[0]))
 
@@ -613,6 +610,17 @@ void tall_meter(int y, rssi_t rssi, uint8_t squelch, color_t colour,
     if (shown)
         tall_sLevel(text, sizeof(text), rssi);
     gfxFull_text(TALL_RIGHT, y + 9, FULL_8PT, TEXT_ALIGN_RIGHT, colour, text);
+}
+
+void tall_level(int y, unsigned level, const char *label, color_t colour)
+{
+    dots.y = y;
+    dots.lit = (uint8_t)(level * DOTS / 255);
+    dots.mark = 0;
+    dots.colour = colour;
+    gfxFull_paint(y - 3, 13, paintDots);
+    gfxFull_text(TALL_RIGHT, y + 9, FULL_8PT, TEXT_ALIGN_RIGHT, tallMuted,
+                 label);
 }
 
 void tall_squelch(uint8_t level, rssi_t rssi)

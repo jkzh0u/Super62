@@ -10,6 +10,9 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include "interfaces/platform.h"
+#ifdef PLATFORM_RT950
+#include "drivers/baseband/tx_cal_rt950.h"
+#endif
 
 /**
  * \brief Is a frequency in one of the radio's rated bands (hwInfo_t), the
@@ -21,6 +24,10 @@
  */
 static inline bool txBand_rated(uint32_t hz)
 {
+#ifdef PLATFORM_RT950
+    /* 10, 6 and 1.25 m as well */
+    return txCal_inBand(hz);
+#else
     const hwInfo_t *hw = platform_getHwInfo();
     if (hw->vhf_band && hz >= hw->vhf_minFreq * 1000000u
         && hz <= hw->vhf_maxFreq * 1000000u)
@@ -29,6 +36,7 @@ static inline bool txBand_rated(uint32_t hz)
         && hz <= hw->uhf_maxFreq * 1000000u)
         return true;
     return false;
+#endif
 }
 
 #ifdef PLATFORM_C62

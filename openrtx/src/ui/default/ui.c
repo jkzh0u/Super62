@@ -51,6 +51,7 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <math.h>
+#include "interfaces/radio.h"
 #include "ui/ui_default.h"
 #ifdef CONFIG_UI_TALL
 #include "core/heard.h"
@@ -151,9 +152,6 @@ extern void _ui_drawMainMEM(ui_state_t* ui_state);
 extern void _ui_drawMenuTop(ui_state_t* ui_state);
 extern void _ui_drawMenuBank(ui_state_t* ui_state);
 extern void _ui_drawMenuChannel(ui_state_t* ui_state);
-#ifdef CONFIG_M17_CALLS
-#include "protocols/M17/M17Calls.h"
-#endif
 #ifdef UI_CALL_HISTORY
 /* In ui_menu.c: Menu > Saved calls */
 extern void _ui_drawCallsMenu(ui_state_t *ui_state);
@@ -2958,18 +2956,6 @@ static void _ui_nxdnStrongestTick(bool *sync_rtx)
 
 static bool _ui_dmrKeys(kbd_msg_t msg)
 {
-#ifdef CONFIG_M17_CALLS
-    /* M17: 0 lists the calls heard */
-    if(state.channel.mode == OPMODE_M17)
-    {
-        if(msg.long_press || !(msg.keys & KEY_0))
-            return false;
-        ui_state.last_main_state = state.ui_screen;
-        ui_state.menu_selected = 0;
-        state.ui_screen = DMR_RECENT;
-        return true;
-    }
-#endif
 #if defined(CONFIG_CHLIST) && defined(CONFIG_TETRA) \
     && (defined(CONFIG_NXDN_RX) || defined(CONFIG_P25_RX))
     /* N and P mode: # and * pick the talkgroup filter */
@@ -6600,30 +6586,66 @@ static void _ui_bcastNote(const char *note)
 #endif
 #define BCAST_UNIT (BCAST_AM_NOW ? 1000u : 100000u)
 
-/** A saved station: of FM, or of all the AM bands */
-static uint16_t _ui_bcastSaved(int i)
+/* LSB or USB, with stations and saved ones of their own, to 10 Hz */
+#ifdef CONFIG_BCAST_SSB
+#define BCAST_SSB_NOW (bcast_band() >= BCAST_BAND_LSB)
+#else
+#define BCAST_SSB_NOW false
+#endif
+
+/** The station listened to, kept in the settings */
+static uint32_t _ui_bcastHz(void);
+
+/** A saved station, Hz: of FM, of all the AM bands, or of both sidebands,
+ * with 1 added if it is on the upper one; 0 if there is none */
+static uint32_t _ui_bcastSaved(int i)
 {
+#ifdef CONFIG_BCAST_SSB
+    if (BCAST_SSB_NOW)
+        return state.settings.bcastSsbPreset[i];
+#endif
 #ifdef CONFIG_BCAST_AM
     if (BCAST_AM_NOW)
-        return state.settings.bcastAmPreset[i];
+        return state.settings.bcastAmPreset[i] * 1000u;
 #endif
-    return state.settings.bcastPreset[i];
+    return state.settings.bcastPreset[i] * 100000u;
 }
 
-static void _ui_bcastSave(int i, uint16_t station)
+/** The station listened to, as it is saved */
+static uint32_t _ui_bcastToSave(void)
 {
-#ifdef CONFIG_BCAST_AM
-    if (BCAST_AM_NOW) {
-        state.settings.bcastAmPreset[i] = station;
+    uint32_t hz = _ui_bcastHz();
+#ifdef CONFIG_BCAST_SSB
+    if (bcast_band() == BCAST_BAND_USB)
+        hz++;
+#endif
+    return hz;
+}
+
+static void _ui_bcastSave(int i, uint32_t station)
+{
+#ifdef CONFIG_BCAST_SSB
+    if (BCAST_SSB_NOW) {
+        state.settings.bcastSsbPreset[i] = station;
         return;
     }
 #endif
-    state.settings.bcastPreset[i] = station;
+#ifdef CONFIG_BCAST_AM
+    if (BCAST_AM_NOW) {
+        state.settings.bcastAmPreset[i] = (uint16_t)(station / BCAST_UNIT);
+        return;
+    }
+#endif
+    state.settings.bcastPreset[i] = (uint16_t)(station / BCAST_UNIT);
 }
 
 /** The station last listened to in the band in use, Hz */
 static uint32_t _ui_bcastKept(void)
 {
+#ifdef CONFIG_BCAST_SSB
+    if (BCAST_SSB_NOW)
+        return state.settings.bcastSsbHz[bcast_band() - BCAST_BAND_LSB];
+#endif
 #ifdef CONFIG_BCAST_AM
     if (BCAST_AM_NOW)
         return state.settings.bcastKhz[bcast_band() - 1] * 1000u;
@@ -6633,6 +6655,12 @@ static uint32_t _ui_bcastKept(void)
 
 static void _ui_bcastKeep(uint32_t hz)
 {
+#ifdef CONFIG_BCAST_SSB
+    if (BCAST_SSB_NOW) {
+        state.settings.bcastSsbHz[bcast_band() - BCAST_BAND_LSB] = hz;
+        return;
+    }
+#endif
 #ifdef CONFIG_BCAST_AM
     if (BCAST_AM_NOW) {
         state.settings.bcastKhz[bcast_band() - 1] = (uint16_t)(hz / 1000u);
@@ -6642,7 +6670,6 @@ static void _ui_bcastKeep(uint32_t hz)
     state.settings.bcastFreq = (uint16_t)(hz / 100000u);
 }
 
-/** The station listened to, kept in the settings */
 static uint32_t _ui_bcastHz(void)
 {
     struct bcastStatus st;
@@ -6657,6 +6684,16 @@ static void _ui_bcastTune(uint32_t hz)
     hz = bcast_clamp(hz);
     _ui_bcastKeep(hz);
     bcast_tune(hz);
+}
+
+/** A step up (+1) or down (-1); in a sideband, of so many Hz */
+static void _ui_bcastMove(int dir, uint32_t hz)
+{
+    const uint32_t from = _ui_bcastHz();
+    if (!BCAST_SSB_NOW)
+        _ui_bcastTune(bcast_step(from, dir));
+    else
+        _ui_bcastTune((dir > 0) ? from + hz : from - hz);
 }
 
 #ifdef CONFIG_BCAST_AM
@@ -6675,7 +6712,7 @@ static void _ui_bcastBandFor(uint32_t hz)
     const struct bcastBand *b = &bcastBands[bcast_band()];
     if (hz >= b->lo && hz <= b->hi)
         return;
-    for (uint8_t i = 1; i < BCAST_BANDS; i++) {
+    for (uint8_t i = 1; i <= BCAST_BAND_SW; i++) {
         if (hz >= bcastBands[i].lo && hz <= bcastBands[i].hi) {
             _ui_bcastBand(i);
             return;
@@ -6758,7 +6795,7 @@ static bool _ui_bcastTyped(bool whole)
 /** The next saved station up (+1) or down (-1) from the one playing */
 static void _ui_bcastPreset(int dir)
 {
-    uint16_t now = (uint16_t)(_ui_bcastHz() / BCAST_UNIT);
+    const uint32_t now = _ui_bcastToSave();
     int idx = -1;
 
     for (int i = 0; i < BCAST_PRESETS; i++) {
@@ -6769,7 +6806,15 @@ static void _ui_bcastPreset(int dir)
         int i = ((idx < 0 ? (dir > 0 ? -1 : 0) : idx) + dir * k
                  + 2 * BCAST_PRESETS) % BCAST_PRESETS;
         if (_ui_bcastSaved(i) != 0) {
-            const uint32_t hz = (uint32_t)_ui_bcastSaved(i) * BCAST_UNIT;
+            uint32_t hz = _ui_bcastSaved(i);
+#ifdef CONFIG_BCAST_SSB
+            if (BCAST_SSB_NOW) {
+                const uint8_t side = BCAST_BAND_LSB + (hz & 1);
+                hz &= ~1u;
+                if (side != bcast_band())
+                    _ui_bcastBand(side);
+            } else
+#endif
 #ifdef CONFIG_BCAST_AM
             if (BCAST_AM_NOW)
                 _ui_bcastBandFor(hz);
@@ -6783,7 +6828,8 @@ static void _ui_bcastPreset(int dir)
 
 /**
  * Keys of the broadcast FM screen: up / down tune 100 kHz, held they seek;
- * numbers type a frequency, held they save the station there; * and #
+ * numbers type a frequency, held they save the station there; in a sideband
+ * the arrows move 1 kHz, held 10 kHz, left and right 10 Hz; * and #
  * go through the saved stations; red goes back. A number or arrow acts when
  * let go, so that holding it does only its long press.
  */
@@ -6811,8 +6857,7 @@ static void _ui_bcastKey(kbd_msg_t msg)
     if (pending != 0 && (msg.keys & pending) == 0) {
         ui_state.bcast_pending = 0;
         if (pending & (KEY_UP | KEY_DOWN)) {
-            _ui_bcastTune(bcast_step(_ui_bcastHz(),
-                                     (pending & KEY_UP) ? 1 : -1));
+            _ui_bcastMove((pending & KEY_UP) ? 1 : -1, 1000);
         } else {
             size_t n = strlen(ui_state.bcast_digits);
             if (n + 1 < sizeof(ui_state.bcast_digits)) {
@@ -6829,12 +6874,15 @@ static void _ui_bcastKey(kbd_msg_t msg)
         if (pending & (KEY_UP | KEY_DOWN)) {
             ui_state.bcast_pending = 0;
             ui_state.bcast_digits[0] = '\0';
-            bcast_seek((pending & KEY_UP) ? 1 : -1);
+            if (BCAST_SSB_NOW)
+                _ui_bcastMove((pending & KEY_UP) ? 1 : -1, 10000);
+            else
+                bcast_seek((pending & KEY_UP) ? 1 : -1);
         } else if (pending & KBD_NUM_MASK) {
             uint8_t n = (uint8_t)__builtin_ctz(pending);
             ui_state.bcast_pending = 0;
             if (n >= 1 && n <= BCAST_PRESETS) {
-                _ui_bcastSave(n - 1, (uint16_t)(_ui_bcastHz() / BCAST_UNIT));
+                _ui_bcastSave(n - 1, _ui_bcastToSave());
                 _ui_bcastNote(saved[n - 1]);
             }
         }
@@ -6858,14 +6906,17 @@ static void _ui_bcastKey(kbd_msg_t msg)
     } else if (msg.keys & KEY_ENTER) {
 #ifdef CONFIG_BCAST_AM
         if (ui_state.bcast_digits[0] == '\0') {
-            _ui_bcastBand((bcast_band() + 1) % BCAST_BANDS);
+            _ui_bcastBand((bcast_band() + 1) % bcast_bands());
             return;
         }
 #endif
         _ui_bcastTyped(true);
 #ifdef CONFIG_BCAST_AM
     } else if (msg.keys & (KEY_LEFT | KEY_RIGHT)) {
-        bcast_seek((msg.keys & KEY_RIGHT) ? 1 : -1);
+        if (BCAST_SSB_NOW)
+            _ui_bcastMove((msg.keys & KEY_RIGHT) ? 1 : -1, 10);
+        else
+            bcast_seek((msg.keys & KEY_RIGHT) ? 1 : -1);
 #endif
     }
 }
@@ -10884,6 +10935,10 @@ static void _ui_txTimeoutTick(long long now, bool ptt, bool *sync_rtx)
     if (state.txTimedOut && !stopped) {
         /* FM stopped it itself (OpMode_FM.cpp) */
         stopped = true;
+#ifdef CONFIG_TX_GUARD
+        /* Or the radio did, and says why */
+        _ui_keyNote(radio_txWhy() != NULL ? radio_txWhy() : "Time limit");
+#endif
         beep = true;
         return;
     }
@@ -10895,6 +10950,9 @@ static void _ui_txTimeoutTick(long long now, bool ptt, bool *sync_rtx)
         state.txTimedOut = true;
         *sync_rtx = true;
         beep = true;
+#ifdef CONFIG_TX_GUARD
+        _ui_keyNote("Time limit");
+#endif
     }
 }
 
@@ -11794,13 +11852,6 @@ void ui_updateFSM(bool *sync_rtx)
                         struct dpmrStatus ps;
                         dpmr_getStatus(&ps);
                         ds.nRecent = ps.nRecent;
-                    }
-                    #endif
-                    #ifdef CONFIG_M17_CALLS
-                    if(state.channel.mode == OPMODE_M17)
-                    {
-                        struct m17Call calls[M17_CALLS];
-                        ds.nRecent = (uint8_t)m17Calls_get(calls, M17_CALLS);
                     }
                     #endif
                     if(ui_state.menu_selected + 1 < ds.nRecent)
@@ -13402,11 +13453,6 @@ void ui_updateFSM(bool *sync_rtx)
         #ifdef CONFIG_TETRA
         // A TETRA call wakes the screen and keeps it on
         tetraCall = _ui_tetraCallActive();
-        #endif
-        #ifdef CONFIG_M17_CALLS
-        // So does an M17 call
-        if(state.channel.mode == OPMODE_M17)
-            tetraCall = tetraCall || rtx_getCurrentStatus().lsfOk;
         #endif
         #ifdef CONFIG_DMR_RX
         // So does a DMR call

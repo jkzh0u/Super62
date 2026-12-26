@@ -16,7 +16,7 @@
  *
  * Info has "radio=rt950", which the C62 does not send, "fw" the version,
  * "bd" the rate of the port and "sc" the CRC of the screen's list, once all
- * of it was sent. "txa" is missing: there is no transmitting.
+ * of it was sent. "txa" is missing: a computer doesn't make it transmit.
  *
  * The screen goes in packets of its own type, PCLINK_PATCH: a piece of the
  * display list that has changed (core/graphics.h; the items for a scaled
@@ -59,7 +59,6 @@
 #include "protocols/DPMR/DpmrCoding.h"
 #include "protocols/DPMR/DpmrStatus.h"
 #include "protocols/DV/DvStatus.h"
-#include "protocols/M17/M17Calls.h"
 #include "protocols/NXDN/NxdnStatus.h"
 #include "protocols/P25/P25Status.h"
 #ifdef CONFIG_TETRA
@@ -749,22 +748,6 @@ static uint32_t __attribute__((noinline)) roamedHz(uint8_t mode)
     return 0;
 }
 
-static void m17Fields(long long now)
-{
-    struct m17Call c;
-    const bool known = m17Calls_get(&c, 1) != 0;
-    const bool on = known && c.active;
-    field("rx", "%d", on);
-    field("call", "%d", on);
-    if (!known || (!on && now - c.last > M17_CALL_HANG_MS))
-        return;
-    field("ca", "%lu", (unsigned long)(now - c.start));
-    name("src", c.src);
-    name("dst", c.dst);
-    name("lk", c.via);
-    name("mt", c.text);
-}
-
 static void fmFields(void)
 {
     const channel_t *ch = &state.channel;
@@ -815,7 +798,7 @@ static bool statusPacket(long long now)
     const size_t timeLength = textLength;
     field("m", "%c", modeLetter(mode));
     field("r", "%d", (int)rtx_getRssi());
-    field("tx", "0");
+    field("tx", "%d", rtx_getCurrentStatus().opStatus == TX);
     if (bcast_playing())
         field("bc", "1");
     field("ad", "%lu", (unsigned long)audioDropped);
@@ -853,9 +836,6 @@ static bool statusPacket(long long now)
                 break;
             case OPMODE_DPMR:
                 dpmrFields(now);
-                break;
-            case OPMODE_M17:
-                m17Fields(now);
                 break;
             default:
                 fmFields();
@@ -1084,7 +1064,7 @@ static bool execute(enum rt950Serial from, char *cmd)
                 bt.wanted = bt.baud != BT_FAST;
             }
             break;
-        case 'a': /* The C62's: there is no transmitting */
+        case 'a': /* The C62's: a computer doesn't make this one transmit */
         case 'p':
             break;
         default:
@@ -1124,6 +1104,8 @@ static void readPort(enum rt950Serial from, long long now)
                     bt.wanted = answer;
                 }
                 lastCommand = now;
+                if (from == SERIAL_CABLE)
+                    rt950_plugIsComputer();
                 if (from == SERIAL_BLUETOOTH) {
                     bt.unsure = false;
                     bt.bad = 0;

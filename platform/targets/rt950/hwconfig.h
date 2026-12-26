@@ -38,8 +38,15 @@
 #define CONFIG_SPLASH_NUMBER "950"
 /* Screens laid out for the panel itself (ui/ui_tall.h) */
 #define CONFIG_UI_TALL
-/* No transmitting yet: its settings can't be chosen */
-#define CONFIG_NO_TX
+/* Three levels of power, each radio's as its factory set them, not watts */
+#define CONFIG_POWER_LEVELS
+/* Only FM is transmitted */
+#define CONFIG_FM_TX_ONLY
+/* The radio's own bounds on it: radio_txMustStop() */
+#define CONFIG_TX_GUARD
+/* Transmit > Talk permit and Roger beep; DTMF and 1750 Hz with the keypad */
+#define CONFIG_ROGER_BEEP
+#define CONFIG_DTMF
 
 /* FM */
 #define CONFIG_DCS
@@ -51,6 +58,8 @@
 /* The SI4732: broadcast FM, AM and short wave */
 #define CONFIG_BCAST_FM
 #define CONFIG_BCAST_AM
+/* With a personal update file: radio_rt950.cpp */
+#define CONFIG_BCAST_SSB
 
 /* Menu > Weather: the weather channels of the US and Canada */
 #define CONFIG_WEATHER
@@ -84,9 +93,6 @@
  */
 #define CONFIG_EXTRA_RAM
 #define CONFIG_DMR_SECTION ".bss.extra"
-#define CONFIG_CODEC2_STACK_SECTION ".bss.extra.codec"
-#define CONFIG_CODEC2_STACK_SIZE 17408 /* 15.7 KB used, seen in the emulator */
-#define CONFIG_CODEC2_POOL_SECTION ".bss.extra.codec"
 #define CONFIG_NXDN_RX
 #define CONFIG_NXDN_ROAM
 #define CONFIG_P25_RX
@@ -94,9 +100,6 @@
 #define CONFIG_DSTAR
 #define CONFIG_YSF
 #define CONFIG_DPMR
-/* M17 receive: as DMR, who is calling; the speech with the extra memory */
-#define CONFIG_M17
-#define CONFIG_M17_CALLS
 /* The calls heard played again, with the extra memory */
 #define CONFIG_REPLAY
 #define CONFIG_REPLAY_COMPACT
@@ -108,6 +111,9 @@
  * so do lists only the UI fills in and reads at once (rt950.ld) */
 #define CONFIG_MODE_SECTION(mode) \
     __attribute__((section(".bss.mode." mode)))
+/* The talk permit tones, made just before they are played: FM's */
+#define CONFIG_PERMIT_SECTION CONFIG_MODE_SECTION("fm")
+#define CONFIG_PERMIT_SAMPLES 2100
 #define CONFIG_UI_SCRATCH_SECTION(name) \
     __attribute__((section(".bss.scratch." name)))
 
@@ -195,6 +201,16 @@ void rt950_turnKnob(int turns);
 /* The FM audio received handed to pclink_pushSample() while wanted; call it
  * every few ms */
 void rt950_tapPoll(bool wanted);
+
+/* Transmitting: the interrupt that stops it if all else hangs, every ms; the
+ * microphone's peak, 0 to 255; and the speaker kept off meanwhile */
+void rt950_txTick(void);
+uint8_t rt950_micLevel(void);
+void rt950_audioSending(bool on);
+/* PTT of what is plugged in at the side is pressed */
+bool platform_plugPtt(void);
+/* A computer is on that socket, not a microphone: no PTT from there any more */
+void rt950_plugIsComputer(void);
 
 /* Speaker amplifier on for received audio or for a beep */
 void rt950_amplifier(bool rx, bool beep);
