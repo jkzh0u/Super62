@@ -93,7 +93,9 @@ void state_dstarRoute(char rpt[9], char ur[9])
 
 /* The start screen the radio draws: the sprite file wins over the badge, as
  * in ui_drawSplashScreen() of ui.c */
-#if __has_include("splash_image.h")
+#ifdef CONFIG_BOOT_SPLASH_MAP
+#include "ui/boot_splash.h"
+#elif __has_include("splash_image.h")
 #include "splash_image.h"
 #define LOCAL_SPLASH
 #endif
@@ -1053,7 +1055,12 @@ static void draw(const char *name, enum screen screen)
         ui.new_rx_frequency = inputHz;
         _ui_drawMainVFOInput(&ui);
     } else if (screen == SCREEN_SPLASH) {
-#ifdef LOCAL_SPLASH
+#ifdef CONFIG_BOOT_SPLASH_MAP
+        /* The first frame, then the flaps at rest */
+        bootSplash_draw(GIT_VERSION);
+        for (size_t i = 0; i < SPLASH_TILES; i++)
+            _splash_drawTile(&splash_tiles[i], _splash_frames());
+#elif defined(LOCAL_SPLASH)
         _ui_drawSplashImage();
 #else
         _ui_drawSplash();

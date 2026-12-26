@@ -64,12 +64,19 @@ void *ui_threadFunc(void *arg)
     bool        sync_rtx = true;
     long long   time     = 0;
 
+    #ifdef CONFIG_BOOT_SPLASH_MAP
+    // The rest of the splash animation, before the first screen is drawn over it
+    ui_splashFinish();
+    #endif
+
     // Load initial state and update the UI
     ui_saveState();
     ui_updateGUI();
 
     // Keep the splash screen for one second  before rendering the new UI screen
+    #ifndef CONFIG_BOOT_SPLASH_MAP
     sleepFor(1u, 0u);
+    #endif
     gfx_render();
 
     while(state.devStatus != SHUTDOWN)
