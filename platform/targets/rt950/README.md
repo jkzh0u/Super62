@@ -49,6 +49,7 @@ settings code, with drivers for this radio beside those of the C62.
 - Custom keys: what A/B/C, the lower side key and V/M do, pressed and held
 - GPS: position, locator, height, speed, time and satellites
 - The self test: the radio's chips, live readings, keys and registers
+- The console on a computer, over the programming cable or Bluetooth: see below
 - The stations heard last, on the main screen (until it is switched off)
 - Settings, and the frequency in use, kept when switched off
 
@@ -59,7 +60,6 @@ Not there yet:
 - TETRA's direct mode, saved calls and
   automatic frequency correction
 - Loading a channel list from a computer
-- Bluetooth
 
 Only a radio can show whether these work:
 
@@ -74,6 +74,8 @@ Only a radio can show whether these work:
 - Turning the extra memory on and off
 - Weather alerts and APRS: the level of the chip's audio with the speaker off
 - The processor's load and the battery use at 240 MHz
+- The console: whether the cable's and the Bluetooth module's pins, rates and
+  pauses are as described by others, and how FM sounds on it
 - The broadcast receiver's antenna and audio path, sideband, and the GPS
 
 ## Transmitting
@@ -103,6 +105,27 @@ within 25 kHz of 406.0 to 406.1 MHz, the distress beacons.
 
 `platform/drivers/baseband/tx_cal_rt950.c` decides whether and with what,
 `radio_rt950.cpp` does it.
+
+## The console
+
+The [Super62 console](https://jkzhou.ca/projects/c62/listen) takes this radio
+too, in Chrome or Edge, and knows it from a C62 by itself. It shows the calls,
+the radio's screen as it is and its settings, and presses its keys.
+
+- **Cable**: the programming cable, 115200 baud. With sound: FM, and the speech
+  of the digital modes. Not broadcast radio.
+- **Bluetooth**: turn it on in Settings > General > Bluetooth, then "Bluetooth"
+  on the page. No sound: the module only takes 1.6 KB a second.
+
+The console can't make the radio transmit. Once it has been connected over the
+cable, PTT of what is plugged in at the side does nothing until the radio is
+turned off and on: the cable's data may be on the same line, and would hold PTT
+when the computer goes to sleep. The radio's own PTT works.
+
+The radio only sends while a console asks it to, as its cable's socket is the
+speaker microphone's too. `pclink_rt950.c` says what goes over the link; the
+rest is the C62's (`platform/targets/c62/pclink_c62.h`). When the fonts change,
+`scripts/rt950/console_fonts.py` makes the console's copy of them.
 
 ## The extra memory
 

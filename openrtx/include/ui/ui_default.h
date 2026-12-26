@@ -466,6 +466,9 @@ enum settingsRadioItems
 #ifdef CONFIG_SCAN
     R_SCAN_SKIPPED, // How many channels the scan skips; pressed: none
 #endif
+#ifdef CONFIG_BLUETOOTH
+    R_BLUETOOTH,   // The Bluetooth module (settings.bluetooth)
+#endif
 };
 
 enum settingsM17Items

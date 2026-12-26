@@ -165,6 +165,16 @@ bool platform_pwrButtonStatus()
 #define PTT_STEADY_MS 20
 static volatile bool pttPressed;
 
+/* A computer has been heard on the side's socket: its line may be the plug's
+ * PTT too, and goes low when the cable loses its power. That PTT is dead from
+ * then on, until the radio is turned off and on. */
+static volatile bool plugIsComputer;
+
+void rt950_plugIsComputer(void)
+{
+    plugIsComputer = true;
+}
+
 /* The plug's PTT counts once a speaker microphone has been in for this long
  * with its PTT let go: the programming cable uses the same socket, and could
  * hold the line low, with nobody there */
@@ -187,7 +197,7 @@ static void plugTick(void)
         if (freeMs < PLUG_FREE_MS)
             freeMs = low ? 0 : freeMs + 1;
     }
-    plugPressed = low && freeMs >= PLUG_FREE_MS;
+    plugPressed = low && freeMs >= PLUG_FREE_MS && !plugIsComputer;
 }
 
 static void pttTick(void)

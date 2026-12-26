@@ -26,6 +26,23 @@ static const uint32_t matrix[4][4] = {
 static const struct gpioPin side1 = { &GpioE, 5 };
 static const struct gpioPin side2 = { &GpioA, 12 };
 
+/* From the computer (pclink_rt950.c): keys held until a tick, and turns */
+static volatile uint32_t remoteKeys;
+static volatile long long remoteUntil;
+static volatile int remoteTurns;
+
+void rt950_pressKeys(uint32_t keys, uint32_t ms)
+{
+    remoteKeys = 0;
+    remoteUntil = getTick() + ms;
+    remoteKeys = keys;
+}
+
+void rt950_turnKnob(int turns)
+{
+    remoteTurns = turns;
+}
+
 void kbd_init()
 {
     for (uint8_t i = 0; i < 4; i++) {
@@ -77,10 +94,18 @@ keyboard_t kbd_getKeys()
     if (!gpioPin_read(&side2))
         keys |= KEY_F2;
 
+    if (remoteKeys != 0) {
+        if (getTick() < remoteUntil)
+            keys |= remoteKeys;
+        else
+            remoteKeys = 0;
+    }
+
     /* A detent of the knob is a key pressed for one scan, then released */
     static int turns;
     static bool shown;
-    turns += rt950_knobTurns();
+    turns += rt950_knobTurns() + remoteTurns;
+    remoteTurns = 0;
     if (shown) {
         shown = false;
     } else if (turns != 0) {

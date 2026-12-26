@@ -75,7 +75,14 @@ static vpSequence_t vpCurrentSequence = {
     .c2DataLength = 0,
 };
 
+#ifdef CONFIG_VP_TOC_IN_FLASH
+/* Read where it is: it may not be aligned */
+static uint32_t tocEntry(uint16_t i);
+#else
 static uint32_t tableOfContents[VOICE_PROMPTS_TOC_SIZE];
+#define tocEntry(i) tableOfContents[i]
+#endif
+#define TOC_BYTES (VOICE_PROMPTS_TOC_SIZE * sizeof(uint32_t))
 static bool vpDataLoaded = false;
 static bool voicePromptActive = false;
 
@@ -117,6 +124,15 @@ static void loadVpHeader(vpHeader_t *header)
  * \internal
  * Load voice prompts' table of contents.
  */
+#ifdef CONFIG_VP_TOC_IN_FLASH
+static uint32_t tocEntry(uint16_t i)
+{
+    uint32_t at;
+    memcpy(&at, vpData + sizeof(vpHeader_t) + i * sizeof(at), sizeof(at));
+    return at;
+}
+#endif
+
 static void loadVpToC()
 {
 #ifdef VP_USE_FILESYSTEM
@@ -126,8 +142,10 @@ static void loadVpToC()
     if (vpDataOffset == (sizeof(vpHeader_t) + sizeof(tableOfContents)))
         vpDataLoaded = true;
 #else
+#ifndef CONFIG_VP_TOC_IN_FLASH
     uint8_t *tocPtr = vpData + sizeof(vpHeader_t);
     memcpy(&tableOfContents, tocPtr, sizeof(tableOfContents));
+#endif
     vpDataLoaded = true;
 #endif
 }
@@ -148,13 +166,13 @@ static void fetchCodec2Data(uint8_t *data, const size_t offset)
     if (vpFile == NULL)
         return;
 
-    size_t start = sizeof(vpHeader_t) + sizeof(tableOfContents)
+    size_t start = sizeof(vpHeader_t) + TOC_BYTES
                  + CODEC2_HEADER_SIZE;
 
     fseek(vpFile, start + offset, SEEK_SET);
     fread(data, 8, 1, vpFile);
 #else
-    uint8_t *dataPtr = vpData + sizeof(vpHeader_t) + sizeof(tableOfContents)
+    uint8_t *dataPtr = vpData + sizeof(vpHeader_t) + TOC_BYTES
                      + CODEC2_HEADER_SIZE;
 
     if ((dataPtr + 8) >= &_vpdata_end) {
@@ -558,9 +576,9 @@ void vp_tick()
             int promptNumber = vpCurrentSequence.buffer[vpCurrentSequence.pos];
 
             vpCurrentSequence.c2DataIndex = 0;
-            vpCurrentSequence.c2DataStart = tableOfContents[promptNumber];
-            vpCurrentSequence.c2DataLength = ((tableOfContents[promptNumber + 1]
-                                               - tableOfContents[promptNumber])
+            vpCurrentSequence.c2DataStart = tocEntry(promptNumber);
+            vpCurrentSequence.c2DataLength = ((tocEntry(promptNumber + 1)
+                                               - tocEntry(promptNumber))
                                               / 8 * 8);
         }
 

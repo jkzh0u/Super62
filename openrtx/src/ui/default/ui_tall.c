@@ -289,6 +289,7 @@ static const struct {
     { "General", "Boot message", "Shown when it starts", "" },
     { "General", "Step", "How far the knob moves", "the frequency" },
     { "General", "Low battery", "When to warn", "" },
+    { "General", "Bluetooth", "For the console on a", "computer" },
     { "Display", "Brightness", "While you use it", "" },
     { "Display", "Screen off timer", "Off after this long", "without a key" },
     { "Display", "Dim timer", "Dimmed after this long", "without a key" },

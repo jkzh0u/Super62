@@ -45,6 +45,16 @@ struct gpioPort {
 #define SPI2_STS REG32(0x40003808)
 #define SPI2_DT REG32(0x4000380C)
 
+/* Serial ports */
+struct usart {
+    volatile uint32_t sts;
+    volatile uint32_t dt;
+    volatile uint32_t baudr;
+    volatile uint32_t ctrl1;
+};
+#define USART1 ((struct usart *)0x40013800)
+#define UART4 ((struct usart *)0x40004C00)
+
 /* ADC1 */
 #define USART3_STS REG32(0x40004800)
 #define USART3_DT REG32(0x40004804)
@@ -121,6 +131,7 @@ struct timer {
 #define SCB_AIRCR REG32(0xE000ED0C)
 #define SCB_SHPR3 REG32(0xE000ED20)
 #define SCB_CPACR REG32(0xE000ED88)
+#define NVIC_ISER(n) REG32(0xE000E100 + 4 * (n))
 #define NVIC_ICER(n) REG32(0xE000E180 + 4 * (n))
 #define NVIC_ICPR(n) REG32(0xE000E280 + 4 * (n))
 

@@ -34,7 +34,8 @@ SRC := $(addprefix openrtx/src/core/, \
   $(addprefix platform/mcu/AT32F403A/, kernel.c startup.c) \
   $(addprefix platform/targets/rt950/, \
     main.c platform.c audio_rt950.c extra_ram_rt950.c gps_rt950.c rt950_flash.c \
-    selftest_rt950.c stubs.c)
+    pclink_rt950.c selftest_rt950.c serial_rt950.c stubs.c) \
+  platform/targets/c62/pclink_settings_c62.c
 
 SRC += openrtx/src/rtx/OpMode_DMR.cpp \
   $(addprefix openrtx/src/protocols/DMR/, \

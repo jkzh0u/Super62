@@ -78,6 +78,18 @@ void display_sendBand(uint16_t y, uint16_t rows, const uint16_t *pixels);
  */
 uint8_t *gfxScaled_item(uint8_t type, size_t n);
 
+/**
+ * The last frame rendered, as a list: for a copy of the screen elsewhere.
+ * The UI's thread changes it, so only a thread that runs before that one may
+ * read it, without sleeping meanwhile.
+ *
+ * @param len: set to its bytes.
+ * @param seq: set to a count that changes with each frame.
+ * @return the list; NULL while the next one is being drawn, or if the frame
+ * did not fit.
+ */
+const uint8_t *gfxScaled_frame(size_t *len, uint32_t *seq);
+
 /*
  * Drawing in the panel's own pixels, for screens made for it. They go in the
  * same list, in order with what the rest of the UI draws.

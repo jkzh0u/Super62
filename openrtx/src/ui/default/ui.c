@@ -425,6 +425,9 @@ const char *settings_radio_items[] =
 #ifdef CONFIG_SCAN
     "Skipped",
 #endif
+#ifdef CONFIG_BLUETOOTH
+    "Bluetooth",
+#endif
 };
 
 const char * settings_m17_items[] =
@@ -748,6 +751,9 @@ static const uint8_t rgGeneral[] = {
     R_DSTAR_RPT, R_DSTAR_UR,
 #endif
     R_BOOT_MSG, R_STEP, R_KEEP_FREQ, R_LOW_BAT,
+#ifdef CONFIG_BLUETOOTH
+    R_BLUETOOTH,
+#endif
 #ifdef CONFIG_M17
     R_MODE_M17,
 #endif
@@ -3422,6 +3428,11 @@ static void _ui_changeRadioSetting(uint8_t item, int step)
         case R_KEY_BEEP:
             state.settings.keyBeep = !state.settings.keyBeep;
             break;
+#ifdef CONFIG_BLUETOOTH
+        case R_BLUETOOTH:
+            state.settings.bluetooth = !state.settings.bluetooth;
+            break;
+#endif
         case R_TX_OFF:
             state.settings.txOff = !state.settings.txOff;
             break;
@@ -9356,6 +9367,10 @@ bool ui_requestMode(uint8_t mode)
         i++;
     if(i == UI_MODE_COUNT)
         return false;
+    #ifdef CONFIG_EXTRA_RAM
+    if(rtx_needsExtraRam(mode) && !platform_extraRam())
+        return false;
+    #endif
 
     requestedMode = mode;
     ui_pushEvent(EVENT_STATUS, 0);
@@ -9366,7 +9381,13 @@ uint8_t ui_modesBuiltIn(uint8_t *modes, uint8_t max)
 {
     uint8_t n = 0;
     for(size_t i = 0; (i < UI_MODE_COUNT) && (n < max); i++)
+    {
+        #ifdef CONFIG_EXTRA_RAM
+        if(rtx_needsExtraRam(uiModes[i]) && !platform_extraRam())
+            continue;
+        #endif
         modes[n++] = uiModes[i];
+    }
     return n;
 }
 

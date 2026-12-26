@@ -18,7 +18,11 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef __ZEPHYR__
 #include <zephyr/kernel.h>
+#else
+#include <pthread.h>
+#endif
 #include "core/state.h"
 #include "core/settings.h"
 #include "core/ui.h"
@@ -90,6 +94,9 @@ static const struct item items[] = {
     { "txto", NUMBER, 0, 5, 0 },
     { "alock", NUMBER, 0, 255, 0 },
     { "kbeep", ON, 0, 1, 0 },
+#ifdef CONFIG_BLUETOOTH
+    { "bt", ON, 0, 1, 0 },
+#endif
     { "txoff", ON, 0, 1, 0 },
     { "lowbat", NUMBER, 0, 50, 0 },
 #ifdef CONFIG_ROGER_BEEP
@@ -300,6 +307,10 @@ static uint32_t get(const settings_t *s, const struct item *it)
         return s->autoLock;
     if (!strcmp(k, "kbeep"))
         return s->keyBeep;
+#ifdef CONFIG_BLUETOOTH
+    if (!strcmp(k, "bt"))
+        return s->bluetooth;
+#endif
     if (!strcmp(k, "txoff"))
         return s->txOff;
     if (!strcmp(k, "kpl"))
@@ -526,6 +537,10 @@ static void set(settings_t *s, const struct item *it, uint32_t v)
         s->autoLock = (v == 0 || v >= 5) ? v : 5;
     else if (!strcmp(k, "kbeep"))
         s->keyBeep = v;
+#ifdef CONFIG_BLUETOOTH
+    else if (!strcmp(k, "bt"))
+        s->bluetooth = v;
+#endif
     else if (!strcmp(k, "txoff"))
         s->txOff = v;
     else if (!strcmp(k, "kpl"))
