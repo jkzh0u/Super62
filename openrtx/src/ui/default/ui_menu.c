@@ -7163,6 +7163,11 @@ static uint8_t _ui_keyMap(struct keyMapLine *l)
         KM("Long *", "Fast copy");
     } else if (mode == OPMODE_DPMR) {
         KM("*", "CC filter");
+#ifdef CONFIG_FAST_COPY_ALL
+        KM("Long *", "Fast copy");
+    } else if (mode == OPMODE_DSTAR || mode == OPMODE_YSF) {
+        KM("Long *", "Fast copy");
+#endif
     } else if (mode == OPMODE_NXDN || mode == OPMODE_P25) {
         KM("# / *", "TG filter");
         if (mode == OPMODE_NXDN)

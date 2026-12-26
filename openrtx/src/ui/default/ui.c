@@ -3994,6 +3994,9 @@ bool _ui_fastCopyReading(uint32_t *hz, uint8_t *mode)
  */
 #define FAST_COPY_TRIES 7
 #define FAST_COPY_TRY_MS 700
+/* D-STAR repeats its sync every 420 ms only, and decodes a few kHz off too:
+ * the first frequency, the likeliest, gets time for more than one */
+#define FAST_COPY_TRY_DSTAR_MS 1600
 static freq_t fastCopyTry[FAST_COPY_TRIES];
 static uint8_t fastCopyTries;    // Frequencies in fastCopyTry
 static uint8_t fastCopyTryNext;  // The one tried now
@@ -4033,12 +4036,18 @@ static void _ui_fastCopyRetry(bool *sync_rtx)
         return;
     struct fastCopyIds ids;
     _ui_fastCopyReadIds(fastCopyHz, fastCopyFrom.mode, &ids);
-    if(ids.codeKnown || ids.codeHeard || ids.dstKnown)
+    bool decoded = ids.codeKnown || ids.codeHeard || ids.dstKnown;
+#ifdef CONFIG_FAST_COPY_ALL
+    decoded = decoded || ids.locked;
+#endif
+    if(decoded)
     {
         fastCopyDecoded = true;
         return;
     }
-    if(getTick() - fastCopyTryAt < FAST_COPY_TRY_MS)
+    if(getTick() - fastCopyTryAt < ((fastCopyFrom.mode == OPMODE_DSTAR)
+                                    ? FAST_COPY_TRY_DSTAR_MS
+                                    : FAST_COPY_TRY_MS))
         return;
     fastCopyTryNext = (uint8_t)((fastCopyTryNext + 1) % fastCopyTries);
     _ui_fastCopyTune(fastCopyTry[fastCopyTryNext], sync_rtx);
@@ -4113,6 +4122,11 @@ static bool _ui_fastCopyMode(uint8_t mode)
         #ifdef CONFIG_P25_RX
         case OPMODE_P25:
         #endif
+        #ifdef CONFIG_FAST_COPY_ALL
+        case OPMODE_DSTAR:
+        case OPMODE_YSF:
+        case OPMODE_DPMR:
+        #endif
             return true;
         default:
             return false;
@@ -4120,7 +4134,7 @@ static bool _ui_fastCopyMode(uint8_t mode)
 }
 
 /**
- * Long * on the main screens, in FM, DMR, NXDN or P25: fast copy, reading
+ * Long * on the main screens, in the modes of _ui_fastCopyMode(): fast copy, reading
  * the frequency (and in FM the tone) of a radio transmitting next to this
  * one. A digital mode receives in FM while it measures.
  *
@@ -4167,6 +4181,10 @@ static bool _ui_fastCopyKey(kbd_msg_t msg, bool *sync_rtx)
         state.channel.rxDcs = 0;
         state.channel.txDcs = 0;
         state.channel.rx_only = 1; // No transmitting while it measures
+#ifdef CONFIG_FAST_COPY_ALL
+        // Any channel code is read; the setting comes back at the end
+        dpmrStatus_setCode(0);
+#endif
         *sync_rtx = true;
     }
     state.ui_screen = FAST_COPY;
@@ -4185,6 +4203,9 @@ static void _ui_fastCopyCancel(bool *sync_rtx)
         state.channel = fastCopyFrom;
         fastCopyDigital = false;
         fastCopyReading = false;
+#ifdef CONFIG_FAST_COPY_ALL
+        _ui_dpmrApplySettings();
+#endif
         *sync_rtx = true;
     }
     state.ui_screen = ui_state.last_main_state;
@@ -4243,6 +4264,9 @@ static void _ui_fastCopyApply(bool *sync_rtx)
                 _ui_nxdnApplySettings();
             #endif
         }
+#ifdef CONFIG_FAST_COPY_ALL
+        _ui_dpmrApplySettings();
+#endif
         *sync_rtx = true;
         return;
     }
@@ -7494,10 +7518,18 @@ static int _ui_memStore(uint8_t slot, const channel_t *ch,
     return result;
 }
 
+/* A slot's number, as the list shows it */
+#ifdef CONFIG_UI_TALL
+#define MEM_SLOT_MARK "#"
+#else
+#define MEM_SLOT_MARK "M"
+#endif
+
 /** Say what an action did, in the title: "Saved to M5" */
 static void _ui_memoryStatus(const char *what, uint8_t slot)
 {
-    sniprintf(memStatusText, sizeof(memStatusText), "%s M%u", what, slot + 1);
+    sniprintf(memStatusText, sizeof(memStatusText), "%s " MEM_SLOT_MARK "%u", what,
+              slot + 1);
     ui_state.mem_status = memStatusText;
 }
 
@@ -7556,6 +7588,52 @@ static void _ui_memCodesNow(uint8_t mode, struct memchCodes *c)
             break;
     }
 }
+
+#ifdef CONFIG_FAST_COPY_ALL
+/**
+ * * on the fast copy screen: what was found goes to the VFO as with green,
+ * and to the first empty slot. What was not read is not taken from the VFO:
+ * any code is received then.
+ */
+static void _ui_fastCopySave(bool *sync_rtx)
+{
+    struct fastCopyIds ids;
+    memset(&ids, 0, sizeof(ids));
+    if (fastCopyReading)
+        _ui_fastCopyReadIds(fastCopyHz, fastCopyFrom.mode, &ids);
+
+    _ui_fastCopyApply(sync_rtx);
+
+    uint8_t slot = 0;
+    while (slot < MEMCH_SLOTS && memch_used(slot))
+        slot++;
+    if (slot == MEMCH_SLOTS) {
+        _ui_keyNote("No empty channel left");
+        return;
+    }
+
+    channel_t ch = state.channel;
+    struct memchCodes codes;
+    ch.name[0] = '\0'; /* The slot is named by its frequency */
+    _ui_memCodesNow(ch.mode, &codes);
+    if (!ids.codeKnown) {
+        codes.rx &= MEMCH_NXDN96;
+        codes.tx = 0;
+    }
+    if (!ids.dstKnown || !ids.group)
+        codes.txTg = 0;
+    else if (ch.mode != OPMODE_DPMR)
+        sniprintf(ch.name, sizeof(ch.name), "TG %lu", (unsigned long)ids.dst);
+
+    if (_ui_memStore(slot, &ch, &codes) != 0) {
+        _ui_keyNote("Can't save it");
+        return;
+    }
+    _ui_memoryStatus("Saved to", slot);
+    ui_state.mem_status = NULL; /* Said on the main screen */
+    _ui_keyNote(memStatusText);
+}
+#endif
 
 #endif /* CONFIG_MEMCH_MENU */
 
@@ -12735,6 +12813,18 @@ void ui_updateFSM(bool *sync_rtx)
                         fastCopy_stop();
                     }
                 }
+                #ifdef CONFIG_FAST_COPY_ALL
+                else if(msg.keys == KEY_STAR)
+                {
+                    struct fastCopyResult r;
+                    fastCopy_get(&r);
+                    if(fastCopyReading || (r.state == FAST_COPY_FOUND))
+                    {
+                        _ui_fastCopySave(sync_rtx);
+                        fastCopy_stop();
+                    }
+                }
+                #endif
                 else if(msg.keys & KEY_ESC)
                 {
                     _ui_fastCopyCancel(sync_rtx);

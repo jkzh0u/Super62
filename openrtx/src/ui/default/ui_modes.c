@@ -1949,7 +1949,7 @@ void _ui_drawM17Main(ui_state_t *ui_state, bool memory)
 #ifdef CONFIG_FAST_COPY
 /**
  * Fast copy: what it is doing, and what it found. A screen of its own, from
- * a long * in FM, DMR, NXDN or P25.
+ * a long * in FM and the digital modes it reads (_ui_fastCopyMode()).
  */
 /**
  * What a digital copy has read so far on hz, in mode (also for ui.c, on
@@ -1984,6 +1984,22 @@ void _ui_fastCopyReadIds(uint32_t hz, uint8_t mode, struct fastCopyIds *ids)
             static struct p25Status st UI_SCRATCH(p25);
             p25_getStatus(&st);
             fastCopyIds_p25(&st, hz, ids);
+            break;
+        }
+#endif
+#ifdef CONFIG_FAST_COPY_ALL
+        case OPMODE_DSTAR:
+        case OPMODE_YSF: {
+            struct dvStatus st;
+            dv_getStatus(&st);
+            if (st.mode == mode)
+                fastCopyIds_dv(&st, hz, ids);
+            break;
+        }
+        case OPMODE_DPMR: {
+            static struct dpmrStatus st UI_SCRATCH(dpmr);
+            dpmr_getStatus(&st);
+            fastCopyIds_dpmr(&st, hz, ids);
             break;
         }
 #endif
@@ -2078,6 +2094,10 @@ static void _ui_drawFastCopyReading(uint32_t hz, uint8_t mode, point_t l1,
 #endif
 
 #ifdef CONFIG_UI_TALL
+/* What the keys do with what was found */
+#define FAST_COPY_LINE1 "Copy: use it in the VFO"
+#define FAST_COPY_LINE2 "*: also save it as a channel"
+
 /** The parts of the fast copy screen under its title */
 static void _ui_fastCopyTall(color_t colour, const char *state, uint32_t hz,
                              const char *info, color_t infoColour,
@@ -2106,6 +2126,8 @@ static const char *_ui_codeName(uint8_t mode)
             return "RAN";
         case OPMODE_P25:
             return "NAC";
+        case OPMODE_DPMR:
+            return "channel code";
         default:
             return "colour code";
     }
@@ -2123,14 +2145,29 @@ static void _ui_fastCopyTallRead(uint32_t hz, uint8_t mode)
         snprintf(info, sizeof(info), "NAC %03X", ids.code);
     else if (ids.codeKnown || ids.codeHeard)
         snprintf(info, sizeof(info), "%s %u%s",
-                 mode == OPMODE_DMR ? "Colour code" : _ui_codeName(mode),
+                 mode == OPMODE_DMR    ? "Colour code" :
+                 mode == OPMODE_DPMR   ? "Channel code" :
+                                         _ui_codeName(mode),
                  ids.code, ids.codeKnown ? "" : "?");
+    else if (ids.from[0] != '\0')
+        snprintf(info, sizeof(info), "%s", ids.from);
+    else if (ids.locked)
+        snprintf(info, sizeof(info), "%s received",
+                 mode == OPMODE_DSTAR ? "D-STAR" :
+                 mode == OPMODE_YSF   ? "YSF" :
+                                        "dPMR");
     else
         snprintf(info, sizeof(info), "Reading");
 
     more[0] = '\0';
     if (_ui_fastCopyTrying(&tryN, &tryOf))
         snprintf(more, sizeof(more), "Trying %u of %u", tryN, tryOf);
+    else if (ids.to[0] != '\0' && ids.via[0] != '\0')
+        snprintf(more, sizeof(more), "To %s via %s", ids.to, ids.via);
+    else if (ids.to[0] != '\0' && ids.codeKnown && ids.from[0] != '\0')
+        snprintf(more, sizeof(more), "%s to %s", ids.from, ids.to);
+    else if (ids.to[0] != '\0')
+        snprintf(more, sizeof(more), "To %s", ids.to);
     else if (ids.dstKnown && ids.srcKnown)
         snprintf(more, sizeof(more), "%s %lu from %lu",
                  ids.group ? "TG" : "To", (unsigned long)ids.dst,
@@ -2139,16 +2176,16 @@ static void _ui_fastCopyTallRead(uint32_t hz, uint8_t mode)
         snprintf(more, sizeof(more), "%s %lu", ids.group ? "TG" : "To",
                  (unsigned long)ids.dst);
 
-    /* Copied now, only the frequency would be kept */
-    const bool wait = !ids.codeKnown;
-    snprintf(note, sizeof(note),
-             wait ? "Wait for the %s, or" : "the %s in the VFO",
-             _ui_codeName(mode));
+    /* Copied now, only the frequency would be kept. D-STAR and YSF have
+     * nothing else to keep */
+    const bool dv = mode == OPMODE_DSTAR || mode == OPMODE_YSF;
+    const bool wait = dv ? !ids.locked && ids.from[0] == '\0' : !ids.codeKnown;
+    snprintf(note, sizeof(note), "Wait for the %s, or",
+             dv ? "signal" : _ui_codeName(mode));
     tall_footer("Copy", "Cancel");
-    _ui_fastCopyTall(mdVoice, "Found", hz, info,
-                     ids.codeKnown ? mdGroup : mdMuted, more,
-                     wait ? note : "Copy puts the frequency and",
-                     wait ? "copy the frequency alone" : note);
+    _ui_fastCopyTall(mdVoice, "Found", hz, info, wait ? mdMuted : mdGroup,
+                     more, wait ? note : FAST_COPY_LINE1,
+                     wait ? "copy the frequency alone" : FAST_COPY_LINE2);
 }
 #endif
 
@@ -2214,8 +2251,8 @@ void _ui_drawFastCopy(ui_state_t *ui_state)
             line2 = "other radio";
         } else {
             state = "Found";
-            line1 = "Copy puts the frequency and";
-            line2 = "the tone in the VFO";
+            line1 = FAST_COPY_LINE1;
+            line2 = FAST_COPY_LINE2;
             if (!r.toneFound)
                 snprintf(tone, sizeof(tone), "No tone");
             else if (r.tone & RTX_TONE_DCS)

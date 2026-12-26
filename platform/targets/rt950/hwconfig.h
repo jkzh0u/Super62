@@ -51,6 +51,8 @@
 #define CONFIG_TRIPLE_WATCH
 #define CONFIG_SPECTRUM
 #define CONFIG_FAST_COPY
+/* In D-STAR, YSF and dPMR too, and * saves what it found as a channel */
+#define CONFIG_FAST_COPY_ALL
 
 /* The SI4732: broadcast FM, AM and short wave */
 #define CONFIG_BCAST_FM

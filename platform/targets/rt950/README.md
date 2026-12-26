@@ -22,7 +22,7 @@ settings code, with drivers for this radio beside those of the C62.
   screen, not while scanning, nor for 1.5 seconds after the speaker was on, nor
   with anything plugged in at the side, which may be the programming cable
 - The shortcuts grid (hold the upper side key), the spectrum, scan, tone scan
-  and fast copy
+  and fast copy, in every mode but TETRA; * there saves what it found as a channel
 - Programming: up to 200 channels saved on the radio, and memory mode and scan
   with them
 - TETRA receive: calls in clear speech, who is calling, messages, talkgroup
