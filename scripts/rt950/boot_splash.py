@@ -42,6 +42,20 @@ FOOTER = 26
 # (what is on them, width, height of a capital)
 TILES = [('SUPERJKBZTFDA', 37, 34), ('9501234678', 52, 46)]
 
+HEAD = """\
+/*
+ * SPDX-FileCopyrightText: Copyright 2020-2026 OpenRTX Contributors
+ *
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+/* Written by scripts/rt950/boot_splash.py: edit that. */
+
+#ifndef BOOT_SPLASH_TALL_ART_H
+#define BOOT_SPLASH_TALL_ART_H
+
+"""
+
 
 def bold(size):
     font = ImageFont.truetype(FONT, size)
@@ -127,12 +141,7 @@ def main():
     out = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..',
                        'openrtx', 'include', 'ui', 'boot_splash_tall_art.h')
     with open(out, 'w') as f:
-        f.write('/*\n * SPDX-FileCopyrightText: Copyright 2020-2026 OpenRTX '
-                'Contributors\n *\n * SPDX-License-Identifier: '
-                'GPL-3.0-or-later\n */\n\n'
-                '/* Written by scripts/rt950/boot_splash.py: edit that. */\n\n'
-                '#ifndef BOOT_SPLASH_TALL_ART_H\n'
-                '#define BOOT_SPLASH_TALL_ART_H\n\n'
+        f.write(HEAD +
                 '#include <stdint.h>\n\n#define SPLASH_ART_BAND %d\n\n' % BAND)
         f.write('static const uint8_t splash_palette[][3] = {\n')
         for i in range(used):
