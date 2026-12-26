@@ -6,6 +6,7 @@
 #
 # Make the update file (.BTF) that the RT-950 Pro's bootloader takes, from a
 # firmware image. Usage: mkbtf.py IMAGE.bin OUT.BTF [--ssb-from RADTEL.BTF]
+# [--channels LIST]
 #
 # The file is the image's first 1 KB as it is, a 1 KB block with the key the
 # rest is encrypted with (all zeros: it is not), then the image from 1 KB on,
@@ -14,11 +15,18 @@
 # --ssb-from takes the patch that single sideband needs out of an update file
 # of Radtel's that you have, and puts it after the image. It is Radtel's and
 # the chip maker's: such a file is for your own radio, not to be passed on.
+# --channels puts a channel list after that: a text file of entries or a CSV
+# file of CHIRP's (scripts/chlist.py). The radio shows its channels and zones
+# along with those saved on it.
 # --image OUT.bin writes the image with it too, for the emulator.
 
 import argparse
 import struct
 import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import chlist  # noqa: E402
 
 BASE = 0x08003000
 END = 0x080F0000
@@ -80,6 +88,7 @@ def main():
     p.add_argument("bin")
     p.add_argument("btf")
     p.add_argument("--ssb-from", metavar="RADTEL.BTF")
+    p.add_argument("--channels", metavar="LIST")
     p.add_argument("--image", metavar="OUT.bin")
     args = p.parse_args()
     with open(args.bin, "rb") as f:
@@ -88,6 +97,12 @@ def main():
     if args.ssb_from:
         with open(args.ssb_from, "rb") as f:
             image += patch_block(find_patch(decrypt(f.read())))
+        image += b"\xff" * (-len(image) % KB)
+    if args.channels:
+        try:
+            image += chlist.load(args.channels)
+        except (chlist.ListError, OSError) as e:
+            sys.exit("the channel list: %s" % e)
         image += b"\xff" * (-len(image) % KB)
     if len(image) > END - BASE:
         sys.exit("the image is %d bytes, more than fits" % len(image))

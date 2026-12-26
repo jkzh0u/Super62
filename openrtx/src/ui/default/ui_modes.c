@@ -1471,6 +1471,11 @@ static void _ui_drawFmTall(const ui_state_t *ui_state, bool memory, bool rx,
             .signal = here,
             .level = sends ? (int)_ui_micBar() : -1,
         };
+#ifdef CONFIG_VOX_TAP
+        if (side == use && last_state.settings.voxLevel != 0 && !ch.am
+            && !platform_micPlugged())
+            snprintf(state, sizeof(state), "VOX ready");
+#endif
         if (sends) {
             char d[12];
             _ui_mdDuration(d, sizeof(d), txMs);
@@ -2093,17 +2098,33 @@ static void _ui_fastCopyTall(color_t colour, const char *state, uint32_t hz,
 }
 
 #ifdef CONFIG_DMR_RX
-/** DMR: reading the colour code and the call on the frequency found */
+/** What a mode calls its code */
+static const char *_ui_codeName(uint8_t mode)
+{
+    switch (mode) {
+        case OPMODE_NXDN:
+            return "RAN";
+        case OPMODE_P25:
+            return "NAC";
+        default:
+            return "colour code";
+    }
+}
+
+/** Reading the code and the call on the frequency found */
 static void _ui_fastCopyTallRead(uint32_t hz, uint8_t mode)
 {
     struct fastCopyIds ids;
-    char info[32], more[32];
+    char info[32], more[32], note[32];
     uint8_t tryN, tryOf;
 
     _ui_fastCopyReadIds(hz, mode, &ids);
-    if (ids.codeKnown || ids.codeHeard)
-        snprintf(info, sizeof(info), "Colour code %u%s", ids.code,
-                 ids.codeKnown ? "" : "?");
+    if (mode == OPMODE_P25 && ids.codeKnown)
+        snprintf(info, sizeof(info), "NAC %03X", ids.code);
+    else if (ids.codeKnown || ids.codeHeard)
+        snprintf(info, sizeof(info), "%s %u%s",
+                 mode == OPMODE_DMR ? "Colour code" : _ui_codeName(mode),
+                 ids.code, ids.codeKnown ? "" : "?");
     else
         snprintf(info, sizeof(info), "Reading");
 
@@ -2120,13 +2141,14 @@ static void _ui_fastCopyTallRead(uint32_t hz, uint8_t mode)
 
     /* Copied now, only the frequency would be kept */
     const bool wait = !ids.codeKnown;
+    snprintf(note, sizeof(note),
+             wait ? "Wait for the %s, or" : "the %s in the VFO",
+             _ui_codeName(mode));
     tall_footer("Copy", "Cancel");
     _ui_fastCopyTall(mdVoice, "Found", hz, info,
                      ids.codeKnown ? mdGroup : mdMuted, more,
-                     wait ? "Wait for the colour code, or"
-                          : "Copy puts the frequency and",
-                     wait ? "copy the frequency alone"
-                          : "the colour code in the VFO");
+                     wait ? note : "Copy puts the frequency and",
+                     wait ? "copy the frequency alone" : note);
 }
 #endif
 

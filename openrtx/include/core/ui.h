@@ -84,6 +84,12 @@ uint8_t ui_modesBuiltIn(uint8_t *modes, uint8_t max);
 void ui_settingsChanged(void);
 
 /**
+ * \brief Whether VOX may key the transmitter: on a main screen, not while
+ * scanning nor while a menu is open.
+ */
+bool ui_voxAllowed(void);
+
+/**
  * This function terminates the User Interface.
  */
 void ui_terminate();

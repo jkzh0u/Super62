@@ -142,13 +142,20 @@ from the firmware, so one firmware serves everyone:
 
     python3 scripts/chlist.py my_channels.h -o channels.bin
     python3 scripts/chlist.py --show channels.bin
+
+A .csv file of CHIRP's is taken too: its FM, NFM and AM channels with their
+shifts and tones. A column named Zone, which CHIRP does not have, puts each
+in that zone.
 """
 
 import argparse
 import ast
+import csv
+import io
 import re
 import struct
 import sys
+import unicodedata
 import zlib
 
 VERSION = 2
@@ -1321,6 +1328,90 @@ def show_zones(data, at, channel_names):
             f"{c + 1} {channel_names.get(c, '?')}" for c in chans))
 
 
+def csv_entries(text):
+    """The entries for a CSV file of CHIRP's, and what was left out of it:
+    [why, for each]."""
+    def tenths(v):
+        return str(round(float(v or 88.5) * 10))
+
+    def dcs(code, polarity):
+        code = f"{int(code or 23):03d}"
+        return f"D{code}{'I' if polarity == 'R' else 'N'}"
+
+    out, zone, left = [], "", []
+    rows = csv.DictReader(io.StringIO(text.lstrip("\ufeff")))
+    if not {"Name", "Frequency"} <= set(rows.fieldnames or ()):
+        raise ListError("not a CSV file of CHIRP's: no Name and Frequency")
+    for row in rows:
+        r = {k: (v or "").strip() for k, v in row.items()
+             if k and isinstance(v, str)}
+        if not r.get("Frequency"):
+            continue
+        name = unicodedata.normalize("NFKD", r["Name"])
+        name = "".join(c for c in name if " " <= c <= "~" and c not in '"\\')
+        name = name.strip()[:16].strip() or r["Frequency"].rstrip("0")
+        mode = r.get("Mode", "FM").upper() or "FM"
+        try:
+            rx = round(float(r["Frequency"]) * 1e6)
+            offset = round(float(r.get("Offset") or 0) * 1e6)
+            # What it sends, and what it opens to
+            send, hear = {
+                "": ("", ""), "Tone": ("Tone", ""), "TSQL": ("TSQL", "Tone"),
+                "DTCS": ("DTCS", "Same"),
+                "Cross": tuple((r.get("CrossMode") or "->").split("->")),
+            }[r.get("Tone", "")]
+            polarity = r.get("DtcsPolarity") or "NN"
+            tx_tone = {"": lambda: "0",
+                       "Tone": lambda: tenths(r.get("rToneFreq")),
+                       "TSQL": lambda: tenths(r.get("cToneFreq")),
+                       "DTCS": lambda: dcs(r.get("DtcsCode"), polarity[0]),
+                       }[send]()
+            rx_tone = {"": lambda: "0",
+                       "Tone": lambda: tenths(r.get("cToneFreq")),
+                       "DTCS": lambda: dcs(r.get("RxDtcsCode"), polarity[1]),
+                       "Same": lambda: dcs(r.get("DtcsCode"), polarity[1]),
+                       }[hear]()
+            tx = {"": rx, "+": rx + offset, "-": rx - offset,
+                  "split": offset, "off": 0}[r.get("Duplex", "")]
+            width = {"FM": "25000", "NFM": "12500", "AM": "AM",
+                     "NAM": "AM"}[mode]
+            for t in (tx_tone, rx_tone):
+                tone(t, 0)
+            if not 1 <= rx < 1 << 32 or not 0 <= tx < 1 << 32:
+                raise ValueError
+        except KeyError as e:
+            left.append(f"{name}: {e.args[0]} is not taken")
+            continue
+        except (ValueError, ListError):
+            left.append(f"{name}: a number or tone in it is not taken")
+            continue
+        if width == "AM":
+            tx, tx_tone, rx_tone = 0, "0", "0"
+        into = "".join(c for c in r.get("Zone", "")
+                       if " " <= c <= "~" and c not in '"\\')[:15].strip()
+        if into != zone:
+            zone = into
+            out.append(f'ZONE("{zone}")' if zone else "ZONE()")
+        out.append(f'FM_CHANNEL("{name}", {rx}, {tx}, {width}, {rx_tone}, '
+                   f'{tx_tone})')
+    return "\n".join(out) + "\n", left
+
+
+def load(path):
+    """The image of a list: a text file of entries, a CSV file of CHIRP's, or
+    an image already."""
+    with open(path, "rb") as f:
+        data = f.read()
+    if data[:4] == b"OCHL":
+        return data
+    text = data.decode("utf-8", "replace")
+    if path.lower().endswith(".csv"):
+        text, left = csv_entries(text)
+        for why in left:
+            print(f"left out: {why}", file=sys.stderr)
+    return build(parse(text))
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0],
                                  epilog=__doc__.split("\n\n", 1)[1],
@@ -1340,8 +1431,7 @@ def main():
             return
         if not args.list or not args.output:
             ap.error("give a list and -o IMAGE, or --show IMAGE")
-        with open(args.list, encoding="utf-8") as f:
-            image = build(parse(f.read()))
+        image = load(args.list)
         if len(image) > args.max_size:
             raise ListError(f"image of {len(image)} bytes: at most "
                             f"{args.max_size}")

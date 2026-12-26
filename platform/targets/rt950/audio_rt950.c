@@ -46,8 +46,11 @@ const struct audioDevice inputDevices[] = {
     { NULL, 0, 0, SOURCE_MCU },
 };
 
+static volatile bool amplifierOn;
+
 void rt950_amplifier(bool rx, bool beep)
 {
+    amplifierOn = rx || beep;
     if (rx || beep) {
         gpioPin_set(&amp1);
         gpioPin_set(&amp2);
@@ -55,6 +58,11 @@ void rt950_amplifier(bool rx, bool beep)
         gpioPin_clear(&amp1);
         gpioPin_clear(&amp2);
     }
+}
+
+bool rt950_amplifierOn(void)
+{
+    return amplifierOn;
 }
 
 /* Received audio to the speaker, a beep or speech to it, and received audio

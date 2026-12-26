@@ -1087,6 +1087,11 @@ static bool execute(enum rt950Serial from, char *cmd)
     return true;
 }
 
+bool rt950_computerOn(void)
+{
+    return active;
+}
+
 static void activate(enum rt950Serial from)
 {
     /* What was being sent is for another port, or old */

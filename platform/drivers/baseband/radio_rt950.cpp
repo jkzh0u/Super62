@@ -805,9 +805,7 @@ struct ssbHead {
     uint32_t len;
     uint32_t sum; /* Of its words */
 };
-extern "C" const uint8_t _image_end[];
 #define PATCH_MAX 32768u
-#define FLASH_END 0x080F0000u
 
 static struct si4732Patch ssbPatch(void)
 {
@@ -816,11 +814,12 @@ static struct si4732Patch ssbPatch(void)
     if (looked)
         return found;
     looked = true;
-    const uintptr_t at = ((uintptr_t)_image_end + 1023) & ~(uintptr_t)1023;
+    size_t room;
+    const uint8_t *at = static_cast<const uint8_t *>(rt950_appended(&room));
     struct ssbHead head;
-    if (at + sizeof(head) + PATCH_MAX > FLASH_END)
+    if (room < sizeof(head) + PATCH_MAX)
         return found;
-    memcpy(&head, reinterpret_cast<const void *>(at), sizeof(head));
+    memcpy(&head, at, sizeof(head));
     if (memcmp(head.magic, "SI4732SB", 8) != 0 || head.len == 0
         || head.len > PATCH_MAX || head.len % 8 != 0)
         return found;

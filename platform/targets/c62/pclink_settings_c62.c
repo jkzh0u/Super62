@@ -32,7 +32,9 @@
 #ifdef CONFIG_ROGER_BEEP
 #include "core/roger_beep.h"
 #endif
-#ifdef CONFIG_VOX
+/* Not the RT-950 Pro's: a computer does not make that one transmit */
+#if defined(CONFIG_VOX) && !defined(CONFIG_VOX_TAP)
+#define SET_VOX
 #include "core/vox.h"
 #endif
 #ifdef CONFIG_TETRA_CALLREC
@@ -103,7 +105,7 @@ static const struct item items[] = {
     { "tp", NUMBER, 0, TALK_PERMIT_STYLES - 1, 0 },
     { "rog", NUMBER, 0, ROGER_BEEP_STYLES - 1, 0 },
 #endif
-#ifdef CONFIG_VOX
+#ifdef SET_VOX
     { "vox", NUMBER, 0, VOX_LEVELS, 0 },
     { "voxd", NUMBER, 0, VOX_DELAYS - 1, 0 },
 #endif
@@ -341,7 +343,7 @@ static uint32_t get(const settings_t *s, const struct item *it)
     if (!strcmp(k, "dwf"))
         return s->dwFreq;
 #endif
-#ifdef CONFIG_VOX
+#ifdef SET_VOX
     if (!strcmp(k, "vox"))
         return s->voxLevel;
     if (!strcmp(k, "voxd"))
@@ -571,7 +573,7 @@ static void set(settings_t *s, const struct item *it, uint32_t v)
     else if (!strcmp(k, "dwf"))
         s->dwFreq = v;
 #endif
-#ifdef CONFIG_VOX
+#ifdef SET_VOX
     else if (!strcmp(k, "vox"))
         s->voxLevel = v;
     else if (!strcmp(k, "voxd"))

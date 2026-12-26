@@ -4,12 +4,14 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+#include <string.h>
 #include "interfaces/platform.h"
 #include "interfaces/audio.h"
 #include "interfaces/delays.h"
 #include "interfaces/nvmem.h"
 #include "peripherals/spi.h"
 #include "core/audio_path.h"
+#include "core/chlist.h"
 #include "at32f403a.h"
 #include "hwconfig.h"
 #include "kernel.h"
@@ -67,11 +69,41 @@ static const struct {
     { { &GpioB, 9 }, false },  /* Bluetooth off */
 };
 
+/* What scripts/rt950/mkbtf.py may put after the image, each from a whole KB
+ * on: Radtel's sideband patch, then a channel list (core/chlist.h) */
+extern const uint8_t _image_end[];
+#define KB_UP(at) (((at) + 1023) & ~(uintptr_t)1023)
+
+const void *rt950_appended(size_t *room)
+{
+    const uintptr_t at = KB_UP((uintptr_t)_image_end);
+    *room = at < RT950_APP_END ? RT950_APP_END - at : 0;
+    return (const void *)at;
+}
+
+static void channelListInit(void)
+{
+    size_t room;
+    const uint8_t *at = rt950_appended(&room);
+    uint32_t len;
+    if (room < 1024)
+        return;
+    if (memcmp(at, "SI4732SB", 8) == 0) {
+        memcpy(&len, at + 8, sizeof(len));
+        if (len > room - 1024)
+            return;
+        len = KB_UP(len + 16);
+        at += len;
+        room -= len;
+    }
+    chlist_open(at, room);
+}
+
 void platform_init()
 {
-    /* Ports A to E, pin remapping, ADC1, TMR8; TMR2, TMR4, TMR6, SPI2, DAC;
+    /* Ports A to E, pin remapping, ADC1 and 2, TMR8; TMR2, TMR4, TMR6, SPI2, DAC;
      * DMA1 and 2 */
-    CRM_APB2EN |= (0x1fu << 2) | (1u << 0) | (1u << 9) | (1u << 13);
+    CRM_APB2EN |= (0x1fu << 2) | (1u << 0) | (3u << 9) | (1u << 13);
     CRM_APB1EN |= (1u << 0) | (1u << 2) | (1u << 4) | (1u << 14) | (1u << 29);
     CRM_AHBEN |= 3u;
     /* The debug port keeps SWD only: PA15, PB3 and PB4 are used. TMR2
@@ -117,6 +149,21 @@ void platform_init()
     ADC1_SPT2 = 7u << 3; /* Longest sampling */
     ADC1_PSQ = 1u << 15;
 
+    /* The microphone's level on PA0: ADC2 channel 0, started by software, so
+     * that it never gets in the way of ADC1's samples */
+    gpioDev_setMode(&GpioA, 0, ANALOG);
+    ADC2_CTRL2 = (1u << 0) | (7u << 17) | (1u << 20);
+    delayUs(10);
+    ADC2_CTRL2 |= 1u << 3;
+    while (ADC2_CTRL2 & (1u << 3))
+        ;
+    ADC2_CTRL2 |= 1u << 2;
+    while (ADC2_CTRL2 & (1u << 2))
+        ;
+    ADC2_SPT2 = 7u;
+    ADC2_OSQ3 = 0;
+
+    channelListInit();
     rt950Flash_init();
     nvm_init();
 
@@ -232,6 +279,41 @@ bool platform_plugPtt(void)
 uint8_t platform_getMicLevel()
 {
     return rt950_micLevel();
+}
+
+/*
+ * VOX. PA0 has the envelope of the microphone, whether it is sending or not.
+ * It falls slowly, and is dead while the speaker's amplifier is on. What
+ * Radtel's firmware keys at is 21 of 255 at its easiest and 101 at its
+ * hardest, 10 a step; it goes on down to 8 less.
+ */
+#define VOX_AFTER_SPEAKER_MS 1500
+#define VOX_AFTER_START_MS 5000
+#define VOX_LESS 8
+
+bool platform_micPlugged(void)
+{
+    return !gpioPin_read(&micPlugged);
+}
+
+int8_t platform_voxLoud(uint8_t level, bool keyed)
+{
+    static long long freeAt = VOX_AFTER_START_MS;
+    const long long now = getTick();
+    /* Not from what is plugged in: that may be the programming cable. Nor
+     * while a computer is connected, whose keys can turn VOX on */
+    if (!keyed && (rt950_amplifierOn() || platform_micPlugged()
+                   || plugIsComputer || rt950_computerOn()))
+        freeAt = now + VOX_AFTER_SPEAKER_MS;
+    if (now < freeAt)
+        return -1;
+
+    ADC2_CTRL2 |= 1u << 22;
+    while (!(ADC2_STS & (1u << 1)))
+        ;
+    const int heard = (ADC2_ODT & 0xfff) >> 4;
+    const int from = 121 - 10 * level;
+    return heard >= (keyed ? from - VOX_LESS : from);
 }
 
 uint8_t platform_getVolumeLevel()

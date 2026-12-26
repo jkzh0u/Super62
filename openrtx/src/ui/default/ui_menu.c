@@ -929,7 +929,11 @@ int _ui_getRadioValueName(char *buf, uint8_t max_len, uint8_t index)
 #ifdef CONFIG_VOX
         case R_VOX:
             if (last_state.settings.voxLevel == 0)
+#ifdef CONFIG_UI_TALL
+                sniprintf(buf, max_len, "Off");
+#else
                 sniprintf(buf, max_len, "%s", currentLanguage->off);
+#endif
             else
                 sniprintf(buf, max_len, "%u", last_state.settings.voxLevel);
             return 0;
@@ -2552,13 +2556,26 @@ static int _ui_getMemFormValue(char *buf, uint8_t max_len, uint8_t index)
 #ifdef CONFIG_MEMZONE
 /* Menu > Zones */
 
-/** A zone, then New zone while there is room for one */
+/** In the list of zones: one of the channel list's, -1 if not. They are after
+ * the radio's own and New zone, which is there while there is room for one */
+static int _ui_zoneOfList(uint8_t index)
+{
+    const uint8_t n = memzone_count();
+    const uint8_t rows = (uint8_t)(n < MEMZONE_MAX ? n + 1 : n);
+    return (index >= rows && memUi->zones.page == ZP_LIST) ? index - rows + n
+                                                           : -1;
+}
+
 static int _ui_getZoneName(char *buf, uint8_t max_len, uint8_t index)
 {
     const uint8_t n = memzone_count();
-    if (index > n || index >= MEMZONE_MAX)
+    const int listed = _ui_zoneOfList(index);
+    if (listed < 0 ? index > n || index >= MEMZONE_MAX
+                   : (size_t)listed >= chlist_zoneCount())
         return -1;
-    const char *name = index < n ? memzone_name(index) : "New zone";
+    const char *name = listed >= 0 ? chlist_zoneName((size_t)listed)
+                     : index < n   ? memzone_name(index)
+                                   : "New zone";
     sniprintf(buf, max_len, "%s", name != NULL ? name : "?");
     return 0;
 }
@@ -2566,8 +2583,11 @@ static int _ui_getZoneName(char *buf, uint8_t max_len, uint8_t index)
 static int _ui_getZoneSize(char *buf, uint8_t max_len, uint8_t index)
 {
     buf[0] = '\0';
-    if (index < memzone_count())
-        sniprintf(buf, max_len, "%u ch", memzone_size(index));
+    const int listed = _ui_zoneOfList(index);
+    if (index < memzone_count() || listed >= 0)
+        sniprintf(buf, max_len, "%u ch",
+                  (unsigned)chlist_zoneSize(listed >= 0 ? (size_t)listed
+                                                        : index));
     return 0;
 }
 

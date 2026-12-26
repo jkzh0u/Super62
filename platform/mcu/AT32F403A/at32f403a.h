@@ -70,6 +70,12 @@ struct usart {
 #define ADC1_PSQ REG32(0x40012438)  /* The preempted group's channels */
 #define ADC1_PDT1 REG32(0x4001243C) /* ... and its first result */
 
+#define ADC2_STS REG32(0x40012800)
+#define ADC2_CTRL2 REG32(0x40012808)
+#define ADC2_SPT2 REG32(0x40012810)
+#define ADC2_OSQ3 REG32(0x40012834)
+#define ADC2_ODT REG32(0x4001284C)
+
 /* DMA1: its flags and channel 1 */
 #define DMA1_STS REG32(0x40020000)
 #define DMA1_CLR REG32(0x40020004)

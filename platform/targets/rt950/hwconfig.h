@@ -151,6 +151,10 @@
 #define CONFIG_BAT_LIION
 #define CONFIG_BAT_NCELLS 2
 
+/* Transmitting without PTT, by the level the board measures itself */
+#define CONFIG_VOX
+#define CONFIG_VOX_TAP
+
 /* Threads on stacks set aside at build time (core/threads.c) */
 #define CONFIG_STATIC_STACKS
 
@@ -222,9 +226,22 @@ void rt950_audioSending(bool on);
 bool platform_plugPtt(void);
 /* A computer is on that socket, not a microphone: no PTT from there any more */
 void rt950_plugIsComputer(void);
+/* A console is connected, over the cable or Bluetooth */
+bool rt950_computerOn(void);
 
 /* Speaker amplifier on for received audio or for a beep */
 void rt950_amplifier(bool rx, bool beep);
+bool rt950_amplifierOn(void);
+
+/* Where the application ends in the flash, and what is after the image */
+#define RT950_APP_END 0x080F0000u
+const void *rt950_appended(size_t *room);
+
+/* VOX: whether the microphone hears a voice loud enough for a level (core/
+ * vox.h), -1 while that can't be told; and whether one is plugged in, which
+ * VOX does not take */
+int8_t platform_voxLoud(uint8_t level, bool keyed);
+bool platform_micPlugged(void);
 
 #ifdef __cplusplus
 }

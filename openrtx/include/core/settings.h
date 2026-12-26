@@ -308,6 +308,8 @@ typedef struct
                                   // its place in the list + 1. 0: on their
                                   // frequency, dwFreq and twFreq
     uint8_t  sideZone[2];         // The zone each is in + 1, 0 for all
+    uint16_t listChannels;        // How many the channel list had: the saved
+                                  // channels come after them
 #endif
 }
 __attribute__((packed)) settings_t;

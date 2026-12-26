@@ -13,6 +13,7 @@
 #include "core/fast_copy.h"
 #include "core/spectrum.h"
 #include "core/vox.h"
+#include "core/ui.h"
 #include "core/bcast.h"
 #include "core/dtmf.h"
 #ifdef CONFIG_FM_DATA
@@ -154,7 +155,17 @@ static bool voxUpdate(const rtxStatus_t *status, bool sqlOpen)
     if(sqlOpen)
         lastRxOpen = now;
 
+    #ifdef CONFIG_VOX_TAP
+    // Only from the main screen: not while something is being set
+    if(!voxKeyed && (!ui_voxAllowed() || status->am || platform_getPttStatus()))
+        return false;
+    const int8_t heardMic = platform_voxLoud(level, voxKeyed);
+    if(heardMic < 0 && !voxKeyed)
+        return false; // Not known now: after the speaker was on
+    bool loud = heardMic > 0;
+    #else
     bool loud = platform_getMicLevel() >= vox_threshold(level);
+    #endif
     if(voxKeyed)
     {
         if(loud)
