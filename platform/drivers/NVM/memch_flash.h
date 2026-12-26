@@ -215,6 +215,7 @@ bool memch_read(uint16_t slot, channel_t *ch)
         ch->fm.rxToneEn = (r->flags & MEMCH_F_RX_TONE) ? 1 : 0;
         ch->fm.txToneEn = (r->flags & MEMCH_F_TX_TONE) ? 1 : 0;
         ch->fm.rxTone = r->rxTone & 0x7f;
+        ch->am = (r->rxTone & MEMCH_FM_AM) ? 1 : 0;
         ch->fm.txTone = r->txTone & 0x7f;
         ch->rxDcs = (r->flags & MEMCH_F_RX_DCS) ? 1 : 0;
         ch->txDcs = (r->flags & MEMCH_F_TX_DCS) ? 1 : 0;
@@ -265,7 +266,7 @@ int memch_write(uint16_t slot, const channel_t *ch,
                  | (ch->txDcs ? MEMCH_F_TX_DCS : 0)
                  | (ch->rxDcsInv ? MEMCH_F_RX_INV : 0)
                  | (ch->txDcsInv ? MEMCH_F_TX_INV : 0);
-        r.rxTone = ch->fm.rxTone;
+        r.rxTone = (uint8_t)(ch->fm.rxTone | (ch->am ? MEMCH_FM_AM : 0));
         r.txTone = ch->fm.txTone;
     } else if (memchHasCodes(ch->mode)) {
         struct memchCodes kept;

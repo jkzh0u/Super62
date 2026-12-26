@@ -292,6 +292,17 @@ void bk4819_init(const struct BK4819 *dev);
  * @param dev: pointer to device data.
  * @param freq
  */
+/**
+ * Retune a receiver that is on, for a sweep: as bk4819_set_freq(), with only
+ * the registers that matter. REG_37 stays as bk4819_rx_on() left it and
+ * REG_39 is written when it changes; REG_30 off and on starts the synthesizer
+ * and the strength measurement anew. Three registers mostly, for five.
+ *
+ * @param freq: frequency, Hz.
+ * @param high: REG_39 as last written here, -1 for not known.
+ */
+void bk4819_sweepFreq(const struct BK4819 *dev, uint32_t freq, int32_t *high);
+
 void bk4819_set_freq(const struct BK4819 *dev, uint32_t frq);
 
 /**
@@ -308,6 +319,17 @@ void bk4819_rx_on(const struct BK4819 *dev);
  * @param is_FM 0:AM 1:FM
  */
 void bk4819_set_modulation(const struct BK4819 *dev, bool is_FM);
+
+/**
+ * @brief Set the receiver up for AM: a lower AGC window and less gain at its
+ * lowest step, so that a strong signal is not clipped (its envelope is the
+ * audio), and no automatic frequency correction. After the Quansheng UV-K5
+ * firmware (egzumer, BK4819_InitAGC() and RADIO_SetModulation()).
+ *
+ * @param dev: pointer to device data.
+ * @param on: AM, else back as bk4819_init() leaves it.
+ */
+void bk4819_setAmReceive(const struct BK4819 *dev, bool on);
 
 /**
  * @brief Turn on TX

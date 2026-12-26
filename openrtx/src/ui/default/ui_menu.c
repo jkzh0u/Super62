@@ -14,6 +14,7 @@
 #include "core/utils.h"
 #include "rtx/rtx.h"
 #include "ui/ui_default.h"
+#include "ui/ui_small.h"
 #ifdef CONFIG_UI_TALL
 #include "ui/ui_tall.h"
 #endif
@@ -286,7 +287,7 @@ static void _ui_selectBar(point_t at, uint16_t h, color_t colour, bool full)
     (void)colour;
     tall_selected(at.y * 3 / 2, h * 3 / 2, !full);
 #else
-    gfx_drawRect(at, CONFIG_SCREEN_WIDTH, h, colour, full);
+    small_selected(at, h, colour, full);
 #endif
 }
 
@@ -843,6 +844,10 @@ int _ui_getRadioValueName(char *buf, uint8_t max_len, uint8_t index)
             sniprintf(buf, max_len, "%s",
                       last_state.settings.txOff ? "Off" : "On");
             return 0;
+        case R_BUSY_LOCKOUT:
+            sniprintf(buf, max_len, "%s",
+                      last_state.settings.busyLockout ? "On" : "Off");
+            return 0;
         case R_KEEP_FREQ:
             sniprintf(buf, max_len, "%s",
                       last_state.settings.vfoKeepFreq ? "Keep freq"
@@ -1285,8 +1290,7 @@ static void _ui_tonePickRow(point_t *pos, bool selected, const char *name,
 
     if (selected) {
         point_t r = { 0, (uint16_t)(pos->y - layout.menu_h + 3) };
-        gfx_drawRect(r, CONFIG_SCREEN_WIDTH, layout.menu_h, color_white,
-                     true);
+        small_selected(r, layout.menu_h, color_white, true);
         text = color_black;
         side = color_black;
     }
@@ -1544,121 +1548,26 @@ void _ui_drawToneScan(ui_state_t *ui_state)
     tall_footer(green, red);
 }
 #else
-void _ui_drawToneScan(ui_state_t *ui_state)
+/** Green on a tone the tone scan found: what to set, as a list */
+void _ui_drawToneScanSet(uint8_t sel, const char *tone)
 {
-    static const color_t muted = { 150, 150, 150, 255 };
-    static const color_t busy = { 255, 191, 0, 255 };
-    static const color_t good = { 60, 230, 90, 255 };
     static const char *const sets[] = { "TX and RX", "TX only", "RX only" };
-    const struct toneScanResult *r = &ui_state->tone_scan_res;
-    const uint16_t pad = layout.horizontal_pad;
-    const uint16_t width = CONFIG_SCREEN_WIDTH - 2 * pad;
-    point_t p = { pad, (uint16_t)(layout.line1_pos.y + 2) };
-    point_t hint = { pad, (uint16_t)(CONFIG_SCREEN_HEIGHT - 3) };
-    char tone[24], more[32];
+    point_t pos;
+    uint16_t rowH;
+    uint8_t fit;
 
-    gfx_clearScreen();
-    _ui_title(color_white, "Tone scan");
-
-    if (ui_state->tone_scan_why != NULL) {
-        gfx_print(p, FONT_SIZE_8PT, TEXT_ALIGN_LEFT, color_white, "%s",
-                  ui_state->tone_scan_why);
-        _ui_keysHint(hint, muted, NULL, "back");
-        return;
-    }
-
-    /* What was found, in words */
-    more[0] = '\0';
-    if (r->phase == TONE_SCAN_CTCSS) {
-        uint16_t t = ctcss_tone[r->index % CTCSS_FREQ_NUM];
-        sniprintf(tone, sizeof(tone), "CTCSS %u.%u", t / 10, t % 10);
-        sniprintf(more, sizeof(more), "Measured %u.%u Hz", r->tone / 10,
-                  r->tone % 10);
-    } else if (r->phase == TONE_SCAN_DCS) {
-        uint16_t code = dcs_code[r->index % DCS_CODE_NUM];
-        int alias = toneScan_dcsAlias(code);
-        sniprintf(tone, sizeof(tone), "DCS %03o N", code);
-        if (alias >= 0)
-            sniprintf(more, sizeof(more), "Same as DCS %03o I",
-                      (unsigned)alias);
-    } else if (r->phase == TONE_SCAN_ODD) {
-        sniprintf(tone, sizeof(tone), "%u.%u Hz", r->tone / 10,
-                  r->tone % 10);
-    }
-
-    if (ui_state->tone_scan_choose) {
-        gfx_print(p, FONT_SIZE_8PT, TEXT_ALIGN_LEFT, good, "%s", tone);
-        point_t row = { layout.line1_pos.x,
-                        (uint16_t)(p.y + layout.menu_h + 4) };
-        for (uint8_t i = 0; i < 3; i++)
-            _ui_tonePickRow(&row, i == ui_state->tone_scan_sel, sets[i], "",
-                            muted);
-        _ui_keysHint(hint, muted, "set it", "back");
-        return;
-    }
-
-    uint32_t hz = ui_state->tone_scan_hz;
-    gfx_print(p, FONT_SIZE_8PT, TEXT_ALIGN_LEFT, color_white, "%lu.%05lu",
-              (unsigned long)(hz / 1000000),
-              (unsigned long)(hz % 1000000 / 10));
-    if (r->phase != TONE_SCAN_NO_SIGNAL && r->rssi > -127)
-        gfx_print(p, FONT_SIZE_8PT, TEXT_ALIGN_RIGHT, muted, "%d dBm",
-                  (int)r->rssi);
-    p.y += 28;
-
-    const char *green = NULL, *red = "leave";
-    switch (r->phase) {
-        case TONE_SCAN_WAITING:
-            red = "stop";
-            gfx_print(p, FONT_SIZE_8PT, TEXT_ALIGN_LEFT, muted,
-                      "Waiting for a signal");
-            break;
-        case TONE_SCAN_LISTENING: {
-            red = "stop";
-            gfx_print(p, FONT_SIZE_10PT, TEXT_ALIGN_LEFT, busy, "Listening");
-            p.y += 8;
-            gfx_drawRect(p, width, 7, muted, false);
-            uint16_t fill = (uint16_t)((width - 2) * r->percent / 100);
-            if (fill != 0) {
-                point_t f = { (uint16_t)(p.x + 1), (uint16_t)(p.y + 1) };
-                gfx_drawRect(f, fill, 5, busy, true);
-            }
-            break;
+    gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER, color_white,
+              "Set %s", tone);
+    _ui_listRows(&pos, &rowH, &fit);
+    for (uint8_t i = 0; i < 3; i++) {
+        if (i == sel) {
+            point_t box = { 0, (uint16_t)(pos.y - rowH + 3) };
+            small_selected(box, rowH, color_white, true);
         }
-        case TONE_SCAN_CTCSS:
-        case TONE_SCAN_DCS:
-            /* As large as fits on the line */
-            gfx_print(p,
-                      (gfx_getTextWidth(FONT_SIZE_16PT, tone) <= width) ?
-                          FONT_SIZE_16PT :
-                          FONT_SIZE_12PT,
-                      TEXT_ALIGN_LEFT, good, "%s", tone);
-            p.y += 18;
-            gfx_print(p, FONT_SIZE_6PT, TEXT_ALIGN_LEFT, muted, "%s", more);
-            green = "use it";
-            break;
-        case TONE_SCAN_ODD:
-            gfx_print(p, FONT_SIZE_16PT, TEXT_ALIGN_LEFT, busy, "%s", tone);
-            p.y += 18;
-            gfx_print(p, FONT_SIZE_6PT, TEXT_ALIGN_LEFT, muted,
-                      "Not a standard tone");
-            green = "again";
-            break;
-        case TONE_SCAN_NO_TONE:
-            gfx_print(p, FONT_SIZE_16PT, TEXT_ALIGN_LEFT, color_white,
-                      "No tone");
-            p.y += 18;
-            gfx_print(p, FONT_SIZE_6PT, TEXT_ALIGN_LEFT, muted,
-                      "Carrier squelch");
-            green = "again";
-            break;
-        default:
-            gfx_print(p, FONT_SIZE_10PT, TEXT_ALIGN_LEFT, color_white,
-                      "No signal heard");
-            green = "again";
-            break;
+        gfx_print(pos, layout.menu_font, TEXT_ALIGN_LEFT,
+                  (i == sel) ? color_black : color_white, "%s", sets[i]);
+        pos.y += rowH;
     }
-    _ui_keysHint(hint, muted, green, red);
 }
 #endif
 #endif
@@ -2691,6 +2600,7 @@ static bool _ui_chlTransmits(uint8_t mode)
     return (mode == OPMODE_FM) || (mode == OPMODE_DMR)
         || (mode == OPMODE_NXDN) || (mode == OPMODE_P25)
         || (mode == OPMODE_DSTAR) || (mode == OPMODE_YSF)
+        || (mode == OPMODE_M17)
 #ifdef CONFIG_DPMR_TX
         || (mode == OPMODE_DPMR)
 #endif
@@ -3316,7 +3226,8 @@ static void _ui_chlFormName(char *buf, size_t max_len, uint16_t i)
             s = "Key";
             break;
         case CF_RX_ONLY:
-            s = "RX only";
+            /* An M17 channel transmits unless this is on */
+            s = (c->mode == OPMODE_M17) ? "TX inhibit" : "RX only";
             break;
         case CF_ZONES:
             s = "Zones";
@@ -4631,6 +4542,23 @@ void _ui_drawMenuProgram(ui_state_t* ui_state)
 }
 #endif
 
+#ifdef UI_TOOLS
+static int _ui_getToolsEntryName(char *buf, uint8_t max_len, uint8_t index)
+{
+    if(index >= TL_NUM) return -1;
+    sniprintf(buf, max_len, "%s", tools_items[index]);
+    return 0;
+}
+
+void _ui_drawMenuTools(ui_state_t* ui_state)
+{
+    gfx_clearScreen();
+    gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER,
+              color_white, "Tools");
+    _ui_drawMenuList(ui_state->menu_selected, _ui_getToolsEntryName);
+}
+#endif
+
 void _ui_drawMenuBackup(ui_state_t* ui_state)
 {
     (void) ui_state;
@@ -5107,6 +5035,362 @@ void _ui_drawSettingsAccessibility(ui_state_t* ui_state)
                            _ui_getAccessibilityValueName);
 }
 
+#if defined(CONFIG_TETRA) || defined(CONFIG_SCAN)
+/** "422.68750" */
+static void _ui_fullMhz(char *buf, size_t len, uint32_t hz)
+{
+    snprintf(buf, len, "%lu.%05lu", (unsigned long)(hz / 1000000),
+             (unsigned long)(hz % 1000000 / 10));
+}
+
+/** "412.0", "422.6875": MHz with the decimals it has, one at least */
+void _ui_shortMhz(char *buf, size_t len, uint32_t hz)
+{
+    _ui_fullMhz(buf, len, hz);
+    size_t n = strlen(buf);
+    while (n > 2 && buf[n - 1] == '0' && buf[n - 2] != '.')
+        buf[--n] = '\0';
+}
+
+/** "45 s", "2.5 min" */
+static void _ui_timeText(char *buf, size_t len, unsigned s)
+{
+    if (s < 100)
+        snprintf(buf, len, "%u s", s);
+    else
+        snprintf(buf, len, "%u.%u min", s / 60, s % 60 / 6);
+}
+
+/**
+ * A row of a list with frequencies in it, their last digits small.
+ *
+ * @param name, value: MAX_ENTRY_LEN long.
+ * @param digits: typed so far, MHz first, the row in an outline; NULL when
+ * not being typed.
+ */
+static void _ui_drawFreqRow(point_t pos, uint16_t rowH, char *name,
+                            char *value, bool selected, const char *digits)
+{
+    color_t color = color_white;
+
+    if (selected) {
+        point_t box = { 0, (uint16_t)(pos.y - rowH + 3) };
+        if (digits == NULL)
+            color = color_black;
+        small_selected(box, rowH, color_white, digits == NULL);
+        if (digits == NULL)
+            announceMenuItemIfNeeded(name, value, false);
+    }
+    if (digits != NULL) {
+        if (strlen(digits) > 3)
+            snprintf(value, MAX_ENTRY_LEN, "%.3s.%s_", digits, digits + 3);
+        else
+            snprintf(value, MAX_ENTRY_LEN, "%s_", digits);
+    }
+    size_t n = strlen(value);
+    if (digits == NULL && n >= 9 && value[n - 6] == '.') {
+        /* The two last digits a size smaller, as on the main screens */
+        fontSize_t tail = (fontSize_t)(layout.menu_font - 1);
+        uint16_t w = _ui_menuTextWidth(tail, value + n - 2);
+        gfx_print(pos, tail, TEXT_ALIGN_RIGHT, color, "%s", value + n - 2);
+        value[n - 2] = '\0';
+        w += _ui_menuTextWidth(layout.menu_font, value) + 1;
+        point_t at = { (uint16_t)(CONFIG_SCREEN_WIDTH - layout.horizontal_pad
+                                  - w), pos.y };
+        gfx_print(at, layout.menu_font, TEXT_ALIGN_LEFT, color, "%s", value);
+        value[0] = '\0';
+    }
+    _ui_printNameValue(pos, color, name, value);
+}
+#endif
+
+#ifdef CONFIG_SCAN
+/** A mode's name as the status bar has it, "" if there is none */
+static const char *_ui_modeShort(uint8_t mode)
+{
+    static const char *const names[] = { "",     "FM",  "DMR",    "M17", "TETRA",
+                                         "NXDN", "P25", "D-STAR", "YSF", "dPMR" };
+    return (mode < sizeof(names) / sizeof(names[0])) ? names[mode] : "";
+}
+
+/** The line under the rows of RANGE_SETUP: what the one selected does */
+static void _ui_rangeHelp(const struct rangeSetup *r, char *buf, size_t len)
+{
+    char a[12], b[12];
+
+    switch (r->row) {
+        case RS_START:
+            _ui_shortMhz(a, sizeof(a), r->lo);
+            _ui_shortMhz(b, sizeof(b), r->hi);
+            snprintf(buf, len, "%s%s-%s MHz",
+                     (r->copy && !r->sweeps) ? "Only " : "", a, b);
+            break;
+        case RS_STEP:
+            snprintf(buf, len, (r->typing != 0) ? "Up and down change it"
+                                                : "Between two channels");
+            break;
+        case RS_ALL:
+            snprintf(buf, len, "%s",
+                     !r->copy  ? "18-600 MHz, less FM radio" :
+                     r->sweeps ? "18-600, this band first" :
+                                 "Any frequency heard");
+            break;
+        case RS_CHANNELS:
+            snprintf(buf, len, "%s", (r->zone != NULL) ?
+                                         "Every channel of the zone" :
+                                         "Your saved channels");
+            break;
+        case RS_MODE:
+            snprintf(buf, len, (r->typing != 0) ? "Up and down change it"
+                                                : "For range and all");
+            break;
+        case RS_RESUME: {
+            static const char *const what[] = { "On when the signal ends",
+                                                "On after 5 seconds",
+                                                "The scan ends there" };
+            uint8_t v = last_state.settings.scanResume;
+            snprintf(buf, len, "%s", what[(v < SCAN_RESUME_NUM) ? v : 0]);
+            break;
+        }
+        case RS_FOUND:
+            snprintf(buf, len, "Where the scan stopped");
+            break;
+        default:
+            snprintf(buf, len, "Type MHz, 0: band edge");
+            break;
+    }
+}
+
+/**
+ * From where to where, before a VFO scan or a fast copy (keys: ui.c
+ * _ui_rangeKey()).
+ */
+void _ui_drawRangeSetup(ui_state_t *ui_state)
+{
+    static const color_t muted = { 150, 150, 150, 255 };
+    static const color_t warn = { 255, 191, 0, 255 };
+    const struct rangeSetup *r = &ui_state->range;
+    point_t pos;
+    uint16_t rowH;
+    uint8_t fit;
+
+    gfx_clearScreen();
+    gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER, color_white,
+              r->copy ? "Fast copy" : "Scan");
+    _ui_listRows(&pos, &rowH, &fit);
+    if (!r->copy) {
+        /* Six rows and the line under them */
+        pos.y -= 2;
+        rowH = 13;
+    }
+
+    /* Fast copy has the first ones only; the scan's go through a window */
+    uint8_t first = r->copy ? 0 : (uint8_t)_ui_listFirst(r->row, 6, RS_ROWS);
+    uint8_t last = r->copy ? RS_ALL : (uint8_t)(first + 5);
+    for (uint8_t row = first; row <= last; row++) {
+        char name[MAX_ENTRY_LEN] = "", value[MAX_ENTRY_LEN] = "", khz[12];
+        const char *typed = NULL;
+
+        switch (row) {
+            case RS_START:
+                snprintf(name, sizeof(name), "%s",
+                         !r->copy  ? "Scan range" :
+                         r->sweeps ? "Search range" : "Read in range");
+                if (r->ms != 0)
+                    _ui_timeText(value, sizeof(value), r->ms / 1000 + 1);
+                break;
+            case RS_FROM:
+            case RS_TO:
+                snprintf(name, sizeof(name), "%s",
+                         (row == RS_FROM) ? "  From" : "  To");
+                _ui_fullMhz(value, sizeof(value),
+                            (row == RS_FROM) ? r->lo : r->hi);
+                break;
+            case RS_STEP:
+                if (r->copy)
+                    continue;
+                snprintf(name, sizeof(name), "  Step");
+                freq_stepKhz(khz, sizeof(khz), r->step);
+                snprintf(value, sizeof(value), "%s%s kHz",
+                         r->vfoStep ? "VFO " : "", khz);
+                break;
+            case RS_CHANNELS:
+                snprintf(name, sizeof(name), "%s",
+                         (r->zone != NULL) ? "Scan zone" : "Scan channels");
+                if (r->zone != NULL)
+                    snprintf(value, sizeof(value), "%.9s", r->zone);
+                break;
+            case RS_MODE:
+                snprintf(name, sizeof(name), "Mode");
+                snprintf(value, sizeof(value), "%s", _ui_modeShort(r->mode));
+                break;
+            case RS_RESUME: {
+                static const char *const names[] = { "Carrier", "Time",
+                                                     "Stop" };
+                uint8_t v = last_state.settings.scanResume;
+                snprintf(name, sizeof(name), "On signal");
+                snprintf(value, sizeof(value), "%s",
+                         names[(v < SCAN_RESUME_NUM) ? v : 0]);
+                break;
+            }
+            case RS_FOUND:
+                snprintf(name, sizeof(name), "Found");
+                snprintf(value, sizeof(value), "%u",
+                         (unsigned)ui_state->found.n);
+                break;
+            default:
+                snprintf(name, sizeof(name), "%s",
+                         !r->copy  ? "Scan all" :
+                         r->sweeps ? "Search all" : "Read anywhere");
+                if (r->allMs != 0)
+                    _ui_timeText(value, sizeof(value), r->allMs / 1000 + 1);
+                break;
+        }
+        bool choice = (row == RS_STEP) || (row > RS_ALL);
+        if (row == r->typing && row != RS_START) {
+            if (!choice)
+                typed = r->digits;
+            else {
+                /* An outline, the value as it is */
+                point_t box = { 0, (uint16_t)(pos.y - rowH + 3) };
+                small_selected(box, rowH, color_white, false);
+            }
+        }
+        _ui_drawFreqRow(pos, rowH, name, value,
+                        row == r->row && !(choice && r->typing == row),
+                        typed);
+        pos.y += rowH;
+    }
+
+    if (!r->copy) {
+        /* Where the window is: there are rows above or below it */
+        static const color_t track = { 48, 48, 48, 255 };
+        const uint16_t h = 6 * 13;
+        point_t bar = { CONFIG_SCREEN_WIDTH - 2, (uint16_t)(pos.y - rowH + 3
+                                                            - h) };
+        gfx_drawRect(bar, 2, h, track, true);
+        bar.y = (uint16_t)(bar.y + h * first / RS_ROWS);
+        gfx_drawRect(bar, 2, (uint16_t)(h * 6 / RS_ROWS), muted, true);
+    }
+
+    /* Under them, or why it cannot start or did not take what was typed */
+    const char *no = (r->typing != 0)       ? NULL :
+                     (r->refused != NULL)   ? r->refused :
+                     (r->row < RS_ALL)      ? r->wrong :
+                                              NULL;
+    char help[48];
+    if (no != NULL)
+        snprintf(help, sizeof(help), "%s", no);
+    else
+        _ui_rangeHelp(r, help, sizeof(help));
+    pos.x = layout.horizontal_pad;
+    pos.y -= 2;
+    gfx_print(pos, FONT_SIZE_6PT, TEXT_ALIGN_LEFT, (no != NULL) ? warn : muted,
+              "%s", help);
+#ifdef CONFIG_UI_STATUS_BAR
+    if (r->typing != 0)
+        _ui_drawFooter("Set", (r->typing == RS_FROM || r->typing == RS_TO) ?
+                                  "Cancel" : NULL);
+    else
+        _ui_drawFooter((r->row == RS_START || r->row == RS_ALL
+                        || r->row == RS_CHANNELS)               ? "Start" :
+                       (r->row == RS_FOUND)                     ? "Open" :
+                                                                  "Change",
+                       "Back");
+#endif
+}
+
+/** How long ago, in one unit: "12s", "5m", "3h" */
+static void _ui_foundAgo(char *buf, size_t len, long long ms)
+{
+    long s = (ms > 0) ? (long)(ms / 1000) : 0;
+    if (s < 60)
+        snprintf(buf, len, "%lds", s);
+    else if (s < 3600)
+        snprintf(buf, len, "%ldm", s / 60);
+    else
+        snprintf(buf, len, "%ldh", s / 3600);
+}
+
+/**
+ * VFO scan > Found: the frequencies the scan stopped on, newest first, two
+ * lines each: the frequency and mode; the last call there, how long ago
+ * (keys: ui.c _ui_scanFoundKey()).
+ */
+void _ui_drawScanFound(ui_state_t *ui_state)
+{
+    static const color_t muted = { 150, 150, 150, 255 };
+    static const color_t selBg = { 70, 70, 70, 255 };
+    const struct scanFound *f = &ui_state->found;
+    const uint8_t shown = 3;
+    const uint16_t rowH = 25;
+    uint16_t pad = layout.horizontal_pad;
+    uint16_t width = CONFIG_SCREEN_WIDTH - 2 * pad;
+    long long now = getTick();
+
+    gfx_clearScreen();
+    gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER, color_white,
+              "Found");
+    if (f->n == 0) {
+        point_t p = { pad, (uint16_t)(layout.line1_pos.y + 2) };
+        gfx_print(p, FONT_SIZE_8PT, TEXT_ALIGN_LEFT, muted,
+                  "Nothing found yet");
+        p.y += 16;
+        gfx_print(p, FONT_SIZE_6PT, TEXT_ALIGN_LEFT, muted,
+                  "Where a VFO scan stops");
+        p.y += 10;
+        gfx_print(p, FONT_SIZE_6PT, TEXT_ALIGN_LEFT, muted,
+                  "stays until power off");
+    }
+
+    uint8_t sel = ui_state->menu_selected;
+    if (f->n > 0 && sel >= f->n)
+        sel = (uint8_t)(f->n - 1);
+    uint8_t first = (sel >= shown) ? (uint8_t)(sel - shown + 1) : 0;
+    uint16_t y = (uint16_t)(layout.line1_pos.y - 10);
+    for (uint8_t i = first; i < f->n && i < first + shown; i++) {
+        const struct scanFoundEntry *e = &f->e[i];
+        char mhz[16], ago[12], who[SCAN_FOUND_WHO];
+
+        if (i == sel) {
+            point_t box = { pad, y };
+            gfx_drawRect(box, width, rowH - 1, selBg, true);
+        }
+        point_t t = { (uint16_t)(pad + 2), (uint16_t)(y + 10) };
+        _ui_fullMhz(mhz, sizeof(mhz), e->hz);
+        gfx_print(t, FONT_SIZE_8PT, TEXT_ALIGN_LEFT, color_white, "%s", mhz);
+        gfx_print(t, FONT_SIZE_8PT, TEXT_ALIGN_RIGHT, color_white, "%s",
+                  _ui_modeShort(e->mode));
+        point_t u = { (uint16_t)(pad + 2), (uint16_t)(y + 21) };
+        _ui_foundAgo(ago, sizeof(ago), now - e->when);
+        if (e->who[0] != '\0')
+            snprintf(who, sizeof(who), "%s", e->who);
+        else
+            snprintf(who, sizeof(who), "%u time%s", (unsigned)e->times,
+                     (e->times == 1) ? "" : "s");
+        /* What does not fit beside the time is cut: who talks first, whole,
+         * as part of an ID would look like another one */
+        char *from = strstr(who, " from ");
+        if (from != NULL
+            && _ui_menuTextWidth(FONT_SIZE_6PT, who) + 6
+                       + _ui_menuTextWidth(FONT_SIZE_6PT, ago)
+                   > width - 4)
+            *from = '\0';
+        while (who[0] != '\0'
+               && _ui_menuTextWidth(FONT_SIZE_6PT, who) + 6
+                          + _ui_menuTextWidth(FONT_SIZE_6PT, ago)
+                      > width - 4)
+            who[strlen(who) - 1] = '\0';
+        gfx_print(u, FONT_SIZE_6PT, TEXT_ALIGN_LEFT, muted, "%s", who);
+        gfx_print(u, FONT_SIZE_6PT, TEXT_ALIGN_RIGHT, muted, "%s", ago);
+        y = (uint16_t)(y + rowH);
+    }
+#ifdef CONFIG_UI_STATUS_BAR
+    _ui_drawFooter((f->n > 0) ? "Tune" : NULL, "Back");
+#endif
+}
+#endif
+
 #ifdef CONFIG_TETRA
 /*
  * The TETRA finder: the two hunts (with how far the one running has got),
@@ -5188,39 +5472,14 @@ static int _ui_getFinderEntryName(char *buf, uint8_t max_len, uint8_t index)
     }
 }
 
-/** "422.68750" */
-static void _ui_huntMhz(char *buf, size_t len, uint32_t hz)
-{
-    snprintf(buf, len, "%lu.%05lu", (unsigned long)(hz / 1000000),
-             (unsigned long)(hz % 1000000 / 10));
-}
-
-/** "412.0", "422.6875": MHz with the decimals it has, one at least */
-static void _ui_huntShortMhz(char *buf, size_t len, uint32_t hz)
-{
-    _ui_huntMhz(buf, len, hz);
-    size_t n = strlen(buf);
-    while (n > 2 && buf[n - 1] == '0' && buf[n - 2] != '.')
-        buf[--n] = '\0';
-}
-
-/** "45 s", "2.5 min" */
-static void _ui_huntTime(char *buf, size_t len, unsigned s)
-{
-    if (s < 100)
-        snprintf(buf, len, "%u s", s);
-    else
-        snprintf(buf, len, "%u.%u min", s / 60, s % 60 / 6);
-}
-
 /** What a hunt of a width takes: "6 s-2.3 min", "1.8-4.0 min" */
 static void _ui_huntTakes(char *buf, size_t len, uint32_t width)
 {
     unsigned least, most;
     char a[24], b[24];
     tetraHunt_estimate(width, &least, &most);
-    _ui_huntTime(a, sizeof(a), least);
-    _ui_huntTime(b, sizeof(b), most);
+    _ui_timeText(a, sizeof(a), least);
+    _ui_timeText(b, sizeof(b), most);
     /* The unit once, when it is the same */
     char *unit = strchr(a, ' ');
     if (unit != NULL && strstr(b, unit) != NULL)
@@ -5255,8 +5514,8 @@ static bool _ui_finderRange(char *buf, size_t len, bool limits)
     }
     if (limits) {
         char a[12], b[12];
-        _ui_huntShortMhz(a, sizeof(a), lo);
-        _ui_huntShortMhz(b, sizeof(b), hi);
+        _ui_shortMhz(a, sizeof(a), lo);
+        _ui_shortMhz(b, sizeof(b), hi);
         snprintf(buf, len, "Scans %s-%s", a, b);
         return true;
     }
@@ -5295,7 +5554,7 @@ static int _ui_getFinderValueName(char *buf, uint8_t max_len, uint8_t index)
             if (hz == 0)
                 sniprintf(buf, max_len, "Auto");
             else
-                _ui_huntMhz(buf, max_len, hz);
+                _ui_fullMhz(buf, max_len, hz);
             return 0;
         }
         case TF_AUTO:
@@ -5362,40 +5621,11 @@ static void _ui_drawFinderRows(const ui_state_t *ui_state, point_t *pos,
         char name[MAX_ENTRY_LEN] = "", value[MAX_ENTRY_LEN] = "";
         bool typing = (row == sel) && (ui_state->tf_typing == row)
                    && (row != 0);
-        color_t color = color_white;
 
         _ui_getFinderEntryName(name, sizeof(name), row);
         _ui_getFinderValueName(value, sizeof(value), row);
-        if (row == sel) {
-            point_t box = { 0, (uint16_t)(pos->y - rowH + 3) };
-            if (!typing)
-                color = color_black;
-            _ui_selectBar(box, rowH, color_white, !typing);
-            if (!typing)
-                announceMenuItemIfNeeded(name, value, false);
-        }
-        if (typing) {
-            const char *d = ui_state->tf_digits;
-            if (strlen(d) > 3)
-                snprintf(value, sizeof(value), "%.3s.%s_", d, d + 3);
-            else
-                snprintf(value, sizeof(value), "%s_", d);
-        }
-        size_t n = strlen(value);
-        if (!typing && n >= 9 && value[n - 6] == '.') {
-            /* The two last digits a size smaller, as on the main screens */
-            fontSize_t tail = (fontSize_t)(layout.menu_font - 1);
-            uint16_t w = _ui_menuTextWidth(tail, value + n - 2);
-            gfx_print(*pos, tail, TEXT_ALIGN_RIGHT, color, "%s", value + n - 2);
-            value[n - 2] = '\0';
-            w += _ui_menuTextWidth(layout.menu_font, value) + 1;
-            point_t at = { (uint16_t)(CONFIG_SCREEN_WIDTH
-                                      - layout.horizontal_pad - w), pos->y };
-            gfx_print(at, layout.menu_font, TEXT_ALIGN_LEFT, color, "%s",
-                      value);
-            value[0] = '\0';
-        }
-        _ui_printNameValue(*pos, color, name, value);
+        _ui_drawFreqRow(*pos, rowH, name, value, row == sel,
+                        typing ? ui_state->tf_digits : NULL);
         pos->y += rowH;
     }
 #ifdef CONFIG_UI_STATUS_BAR
@@ -5517,8 +5747,8 @@ void _ui_drawTetraHunt(ui_state_t* ui_state)
         if (h->hz != 0)
             tall_freq(6, 111, FULL_24PT, h->hz, color_white);
         if (h->hi > h->lo) {
-            _ui_huntShortMhz(mhz, sizeof(mhz), h->lo);
-            _ui_huntShortMhz(mhz2, sizeof(mhz2), h->hi);
+            _ui_shortMhz(mhz, sizeof(mhz), h->lo);
+            _ui_shortMhz(mhz2, sizeof(mhz2), h->hi);
             snprintf(t, sizeof(t), "%s to %s MHz", mhz, mhz2);
             gfxFull_text(TALL_LEFT, 142, FULL_8PT, TEXT_ALIGN_LEFT, tallMuted,
                          t);
@@ -5571,7 +5801,7 @@ void _ui_drawTetraHunt(ui_state_t* ui_state)
     if (country != NULL) {
         snprintf(t, sizeof(t), "%s", country);
     } else if (ts.nNets == 0 && h->resultHz != 0) {
-        _ui_huntMhz(mhz, sizeof(mhz), h->resultHz);
+        _ui_fullMhz(mhz, sizeof(mhz), h->resultHz);
         snprintf(t, sizeof(t), "Back on %s", mhz);
     }
     gfxFull_text(TALL_LEFT, 80, FULL_8PT, TEXT_ALIGN_LEFT, tallMuted, t);
@@ -5591,7 +5821,7 @@ void _ui_drawTetraHunt(ui_state_t* ui_state)
         char name[24], level[12];
         if (r < ts.nNets) {
             _ui_huntCellName(name, sizeof(name), &ts, r);
-            _ui_huntMhz(mhz, sizeof(mhz), ts.net[r].freq);
+            _ui_fullMhz(mhz, sizeof(mhz), ts.net[r].freq);
             snprintf(level, sizeof(level), "%d dBm", (int)ts.net[r].rssi);
             row.left = mhz;
             row.sub = name;
@@ -5646,14 +5876,14 @@ void _ui_drawTetraHunt(ui_state_t* ui_state)
         gfx_print(p, FONT_SIZE_10PT, TEXT_ALIGN_LEFT, busy, "%s", what);
         p.y += 20;
         if (h->hz != 0) {
-            _ui_huntMhz(mhz, sizeof(mhz), h->hz);
+            _ui_fullMhz(mhz, sizeof(mhz), h->hz);
             gfx_print(p, FONT_SIZE_10PT, TEXT_ALIGN_LEFT, color_white,
                       "%s", mhz);
         }
         p.y += 15;
         if (h->hi > h->lo) {
-            _ui_huntShortMhz(mhz, sizeof(mhz), h->lo);
-            _ui_huntShortMhz(mhz2, sizeof(mhz2), h->hi);
+            _ui_shortMhz(mhz, sizeof(mhz), h->lo);
+            _ui_shortMhz(mhz2, sizeof(mhz2), h->hi);
             gfx_print(p, FONT_SIZE_6PT, TEXT_ALIGN_LEFT, muted,
                       "%s-%s MHz", mhz, mhz2);
         }
@@ -5764,7 +5994,7 @@ void _ui_drawTetraHunt(ui_state_t* ui_state)
             const struct tetraStatusNet *n = &ts.net[r];
             char name[16];
             _ui_huntCellName(name, sizeof(name), &ts, r);
-            _ui_huntMhz(mhz, sizeof(mhz), n->freq);
+            _ui_fullMhz(mhz, sizeof(mhz), n->freq);
             gfx_print(t, FONT_SIZE_6PT, TEXT_ALIGN_LEFT, color_white,
                       "%s  %s", name, mhz);
             point_t rt = { (uint16_t)(pad + 2), t.y };
@@ -5776,7 +6006,7 @@ void _ui_drawTetraHunt(ui_state_t* ui_state)
         }
     }
     if (ts.nNets == 0 && h->resultHz != 0) {
-        _ui_huntMhz(mhz, sizeof(mhz), h->resultHz);
+        _ui_fullMhz(mhz, sizeof(mhz), h->resultHz);
         p.y += 12;
         gfx_print(p, FONT_SIZE_6PT, TEXT_ALIGN_LEFT, muted, "back on %s",
                   mhz);
@@ -5840,7 +6070,7 @@ void _ui_drawTetraHistory(ui_state_t* ui_state)
         snprintf(name, sizeof(name), "%u-%u%s%s", (unsigned)e->mcc,
                  (unsigned)e->mnc, country ? " " : "", country ? country : "");
         _ui_huntAgo(ago, sizeof(ago), now - e->when);
-        _ui_huntMhz(mhz, sizeof(mhz), e->freq);
+        _ui_fullMhz(mhz, sizeof(mhz), e->freq);
         if (e->la != 0)
             snprintf(where, sizeof(where), "LA %u  %s", (unsigned)e->la, mhz);
         else
@@ -5907,7 +6137,7 @@ void _ui_drawTetraHistory(ui_state_t* ui_state)
                   country ? " " : "", country ? country : "");
         /* The place and frequency; how long ago on the right */
         _ui_huntAgo(ago, sizeof(ago), now - e->when);
-        _ui_huntMhz(mhz, sizeof(mhz), e->freq);
+        _ui_fullMhz(mhz, sizeof(mhz), e->freq);
         char where[32];
         if (e->la != 0)
             snprintf(where, sizeof(where), "LA %u  %s", (unsigned)e->la, mhz);

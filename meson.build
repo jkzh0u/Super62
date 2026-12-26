@@ -45,6 +45,7 @@ openrtx_src = ['openrtx/src/core/state.c',
                'openrtx/src/core/chan.c',
                'openrtx/src/core/gps.c',
                'openrtx/src/core/dsp.cpp',
+               'openrtx/src/core/mic_agc.c',
                'openrtx/src/core/cps.c',
                'openrtx/src/core/crc.c',
                'openrtx/src/core/datetime.c',
@@ -82,6 +83,8 @@ ui_src_default = ['openrtx/src/ui/default/ui.c',
                   'openrtx/src/ui/default/ui_main.c',
                   'openrtx/src/ui/default/ui_menu.c',
                   'openrtx/src/ui/default/ui_modes.c',
+                  'openrtx/src/ui/default/ui_small.c',
+                  'openrtx/src/core/heard.c',
                   'openrtx/src/ui/default/ui_strings.c']
 
 ##
@@ -361,6 +364,11 @@ dsp_fir_test = executable('dsp_fir_test',
                           sources : unit_test_src + ['tests/unit/dsp_fir.cpp'],
                           kwargs  : unit_test_opts)
 
+mic_agc_test = executable('mic_agc_test',
+                          sources : ['openrtx/src/core/mic_agc.c',
+                                     'tests/unit/mic_agc.cpp'],
+                          kwargs  : unit_test_opts)
+
 heard_test = executable('heard_test',
                          sources : ['tests/unit/heard.cpp', 'openrtx/src/core/heard.c'],
                          kwargs  : unit_test_opts)
@@ -617,7 +625,7 @@ bk4819_ctcss_test = executable('bk4819_ctcss_test',
 # The C62's radio driver, included by its test
 radio_c62_args = linux_cpp_args + ['-DCONFIG_DMR_TX', '-DCONFIG_NXDN_TX',
                                    '-DCONFIG_P25_TX', '-DCONFIG_DV_TX',
-                                   '-DCONFIG_DPMR_TX']
+                                   '-DCONFIG_DPMR_TX', '-DCONFIG_SCAN_LOOK']
 radio_c62_test = executable('radio_c62_test',
                             sources : ['openrtx/src/core/cps.c',
                                        'platform/drivers/baseband/BK4819.c',
@@ -877,10 +885,54 @@ scan_skip_test = executable('scan_skip_test',
                                        'tests/unit/scan_skip.cpp'],
                             kwargs  : unit_test_opts)
 
+# The scan's quick look at many channels
+scan_look_test = executable('scan_look_test',
+                            sources : ['openrtx/src/core/scan_look.c',
+                                       'tests/unit/scan_look.cpp'],
+                            kwargs  : unit_test_opts + {
+                              'c_args' : linux_c_args + ['-DCONFIG_SCAN_LOOK'],
+                              'cpp_args' : linux_cpp_args
+                                           + ['-DCONFIG_SCAN_LOOK']})
+
+# The VFO scan's range and its sweep, on a simulated band
+scan_sweep_test = executable('scan_sweep_test',
+                             sources : ['openrtx/src/core/scan_look.c',
+                                        'tests/unit/scan_sweep.cpp'],
+                             kwargs  : unit_test_opts + {
+                               'c_args' : linux_c_args + ['-DCONFIG_SCAN_LOOK'],
+                               'cpp_args' : linux_cpp_args
+                                            + ['-DCONFIG_SCAN_LOOK']})
+
 # Range scan and Dual-Watch
 scan_watch_test = executable('scan_watch_test',
                              sources : ['tests/unit/scan_watch.cpp'],
                              kwargs  : unit_test_opts)
+
+# Tuning steps, the 8.33 kHz raster, AM in the air band
+freq_step_test = executable('freq_step_test',
+                            sources : ['tests/unit/freq_step.cpp'],
+                            kwargs  : unit_test_opts)
+
+# Transmit > Busy lockout
+busy_lockout_test = executable('busy_lockout_test',
+                               sources : ['tests/unit/busy_lockout.cpp'],
+                               kwargs  : unit_test_opts)
+
+# The memory scan across modes, zones
+scan_found_test = executable('scan_found_test',
+                            sources : ['tests/unit/scan_found.cpp'],
+                            kwargs  : unit_test_opts)
+scan_zone_test = executable('scan_zone_test',
+                            sources : ['tests/unit/scan_zone.cpp'],
+                            kwargs  : unit_test_opts)
+
+# A list channel's edits
+chedits_am_test = executable('chedits_am_test',
+                             sources : ['openrtx/src/core/chedits.c',
+                                        'tests/unit/chedits_am.cpp'],
+                             kwargs  : unit_test_opts + {
+                                 'c_args' : unit_test_opts['c_args']
+                                            + ['-DCONFIG_CHEDITS']})
 
 tetra_focus_test = executable('tetra_focus_test',
                               sources : ['openrtx/src/protocols/TETRA/TetraFocus.c',
@@ -921,6 +973,7 @@ test('UI Check Standby Test', ui_check_standby_test)
 test('M17 Packet Frame Test', m17_packet_test)
 test('DSP Oversampling Test', dsp_oversampling_test)
 test('DSP FIR Decimator Test', dsp_fir_test)
+test('Microphone Gain Test', mic_agc_test)
 test('GFX Text Test',        gfx_text_test)
 test('Heard Test',           heard_test)
 test('TETRA Follow Test',    tetra_follow_test)
@@ -955,6 +1008,13 @@ test('Fast Copy CC Test',   fast_copy_cc_test)
 test('Tone Scan Test',      tone_scan_test)
 test('Scan Skip', scan_skip_test)
 test('Scan Watch Test', scan_watch_test)
+test('Scan Look Test', scan_look_test)
+test('Scan Sweep Test', scan_sweep_test)
+test('Frequency Step Test', freq_step_test)
+test('Busy Lockout Test', busy_lockout_test)
+test('Scan Found Test', scan_found_test)
+test('Scan Zone Test', scan_zone_test)
+test('Channel Edits AM Test', chedits_am_test)
 test('DMR Talker Alias Test', dmr_alias_test)
 test('D-STAR Receiver Test', dstar_rx_test)
 test('YSF Receiver Test',    ysf_rx_test)

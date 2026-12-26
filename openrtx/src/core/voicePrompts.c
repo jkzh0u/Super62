@@ -637,6 +637,16 @@ void vp_alert(uint16_t freq, uint16_t duration)
     beepSpkOutput();
 }
 
+void vp_refused()
+{
+    if (currentBeepDuration != 0 || voicePromptActive)
+        return;
+    if (state.settings.vpLevel < vpBeep && !state.settings.keyBeep)
+        return;
+    vp_alert(BEEP_REFUSED, LONG_BEEP);
+    beepPttHeld = true;
+}
+
 void vp_alarm()
 {
     // Where a small speaker is loudest; ticks of 25 ms

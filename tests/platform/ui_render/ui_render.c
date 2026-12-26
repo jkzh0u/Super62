@@ -34,6 +34,7 @@
 #include <zlib.h>
 #include "hwconfig.h"
 #include "ui/ui_default.h"
+#include "core/heard.h"
 #include "rtx/rtx.h"
 #include "core/graphics.h"
 #include "interfaces/display.h"
@@ -111,6 +112,8 @@ void _ui_drawTetraFinder(ui_state_t *ui_state);
 void _ui_drawTetraHunt(ui_state_t *ui_state);
 void _ui_drawTetraHistory(ui_state_t *ui_state);
 void _ui_drawFastCopy(ui_state_t *ui_state);
+void _ui_drawRangeSetup(ui_state_t *ui_state);
+void _ui_drawScanFound(ui_state_t *ui_state);
 void _ui_drawToneScan(ui_state_t *ui_state);
 void _ui_drawSpectrum(ui_state_t *ui_state);
 void _ui_drawBcast(ui_state_t *ui_state);
@@ -143,6 +146,7 @@ void _ui_drawSettingsDpmr(ui_state_t *ui_state);
 void _ui_drawSettingsReset2Defaults(ui_state_t *ui_state);
 void _ui_drawMenuInfo(ui_state_t *ui_state);
 void _ui_drawMenuProgram(ui_state_t *ui_state);
+void _ui_drawMenuTools(ui_state_t *ui_state);
 #ifdef CONFIG_MIC_TEST
 void _ui_drawMicTest(ui_state_t *ui_state);
 #endif
@@ -161,12 +165,14 @@ static int scale = 4;
 state_t state;
 bool macro_latched;
 const uint32_t freq_steps[] = { 1000,  5000,  6250,  7500,  10000, 12500,
-                                15000, 20000, 25000, 50000, 100000, 3125 };
+                                15000, 20000, 25000, 50000, 100000, 3125, 8333 };
 const size_t n_freq_steps = sizeof(freq_steps) / sizeof(freq_steps[0]);
 
 void freq_stepKhz(char *buf, size_t len, uint32_t st)
 {
-    if (st % 1000 == 0)
+    if (st == 8333)
+        snprintf(buf, len, "8.33");
+    else if (st % 1000 == 0)
         snprintf(buf, len, "%lu", (unsigned long)(st / 1000));
     else if (st % 10 == 0)
         snprintf(buf, len, "%lu.%02lu", (unsigned long)(st / 1000),
@@ -751,7 +757,7 @@ rtxStatus_t rtx_getCurrentStatus()
     s.opMode = last_state.channel.mode;
     /* A receive only NXDN or dPMR channel: PTT does nothing
      * (OpMode_NXDN.cpp, OpMode_DPMR.cpp) */
-    s.opStatus = (pttStatus && ((last_state.channel.mode != OPMODE_NXDN
+    s.opStatus = (pttStatus && !last_state.txBusy && ((last_state.channel.mode != OPMODE_NXDN
                                  && last_state.channel.mode != OPMODE_DPMR)
                       || !last_state.channel.rx_only)) ? TX :
                  (fmRxOpen ? RX : OFF);
@@ -919,6 +925,8 @@ enum screen {
     SCREEN_HUNT,
     SCREEN_HISTORY,
     SCREEN_FAST_COPY,
+    SCREEN_RANGE,
+    SCREEN_FOUND,
     SCREEN_SPECTRUM,
     SCREEN_BCAST,
     SCREEN_SAVED,
@@ -939,6 +947,11 @@ static const char *bcastDigits = "";
 
 /* FM scan shown on the next scenes: 0 off, 1 scanning, 2 paused */
 static int scanShown;
+static uint32_t scanLo = 137000000, scanHi = 174000000;
+/* The screen before a VFO scan or a fast copy (struct rangeSetup) */
+static struct rangeSetup rangeShown;
+static struct scanFound foundShown;
+static uint8_t foundSel;
 static bool dwHold; /* Dual-Watch stopped on its frequency */
 /* The spectrum view shown */
 static uint32_t specCenter;
@@ -993,6 +1006,10 @@ static uint8_t finderTyping;
 static const char *finderDigits = "";
 static const char *finderStatusNote;
 
+/* In ui_modes.c: a key's result in words, on the top banner */
+extern const char *keyNoteText;
+extern long long keyNoteUntil;
+
 static void draw(const char *name, enum screen screen)
 {
     static ui_state_t ui;
@@ -1005,6 +1022,12 @@ static void draw(const char *name, enum screen screen)
     ui.scan_on = scanShown != 0;
     ui.scan_stopped = scanShown == 2;
     ui.scan_dir = 1;
+    ui.scan_lo = scanLo;
+    ui.scan_hi = scanHi;
+    ui.range = rangeShown;
+    ui.found = foundShown;
+    if (screen == SCREEN_FOUND)
+        ui.menu_selected = foundSel;
     ui.dw.phase = dwHold ? DW_HOLD : DW_IDLE;
     last_state.dwSide = dwOnB;
     ui.spec_center = specCenter;
@@ -1032,6 +1055,10 @@ static void draw(const char *name, enum screen screen)
         _ui_drawTetraHistory(&ui);
     else if (screen == SCREEN_FAST_COPY)
         _ui_drawFastCopy(&ui);
+    else if (screen == SCREEN_RANGE)
+        _ui_drawRangeSetup(&ui);
+    else if (screen == SCREEN_FOUND)
+        _ui_drawScanFound(&ui);
     else if (screen == SCREEN_SPECTRUM)
         _ui_drawSpectrum(&ui);
     else if (screen == SCREEN_MESSAGES) {
@@ -1063,7 +1090,7 @@ static void draw(const char *name, enum screen screen)
         _ui_drawDmrRecent(&ui);
     } else
         _ui_drawMainVFO(&ui);
-    if (replay.playing)
+    if (replay.playing || keyNoteUntil != 0)
         _ui_drawReplay();
     gfx_render();
     dumpList();
@@ -1075,6 +1102,33 @@ static void scene(const char *name, bool memoryMode)
     /* Memory mode's number: its place in the list here, as an example */
     last_state.channel_number = last_state.channel_index + 1;
     draw(name, memoryMode ? SCREEN_MEM : SCREEN_VFO);
+}
+
+/** Memory mode in a zone with a key's note, which must fit the banner */
+static void noteScene(const char *name, const char *text)
+{
+    /* Letter by letter: a long text is measured as if it wrapped. In the
+     * small font, which _ui_drawReplay() takes for a long one */
+    unsigned w = 0;
+    for (const char *c = text; *c != '\0'; c++)
+        w += gfx_getTextWidth(FONT_SIZE_6PT, (char[2]){ *c, '\0' });
+
+    if (w > CONFIG_SCREEN_WIDTH)
+        fprintf(stderr, "note too wide, %u px: %s\n", w, text);
+    keyNoteText = text;
+    keyNoteUntil = INT64_MAX;
+    scene(name, true);
+    keyNoteUntil = 0;
+}
+
+/** PTT held and refused by the busy lockout */
+static void busyScene(const char *name, bool memoryMode)
+{
+    pttStatus = true;
+    last_state.txBusy = true;
+    scene(name, memoryMode);
+    pttStatus = false;
+    last_state.txBusy = false;
 }
 
 static void tetraScenes(unsigned mcc, unsigned mnc, uint32_t group,
@@ -1499,6 +1553,11 @@ static void tetraScenes(unsigned mcc, unsigned mnc, uint32_t group,
     tetra.txStart = now - 3000;
     tetra.callAlarm = true;
     scene("tetra-10-alarm", false);
+    /* An emergency on an ordinary talkgroup, told by its priority */
+    tetra.callDst = group;
+    tetra.callEmergency = true;
+    scene("tetra-10b-emergency", false);
+    tetra.callEmergency = false;
     tetra.call = false;
     tetra.callAlarm = false;
 
@@ -1531,6 +1590,7 @@ static void m17Scenes(void)
     m17Call = true;
     fmRxOpen = true;
     scene("m17-2-call", false);
+    busyScene("m17-busy", false);
     m17Call = false;
     fmRxOpen = false;
     last_state.rssi = -127;
@@ -1538,6 +1598,96 @@ static void m17Scenes(void)
     scene("m17-3-tx", false);
     pttStatus = false;
     last_state.channel = saved;
+}
+
+/** The screen before a VFO scan (long 0) and a fast copy (long *) */
+static void rangeScenes(void)
+{
+    struct rangeSetup scan = { .row = RS_START, .lo = 137000000,
+                               .hi = 174000000, .step = 12500,
+                               .vfoStep = true, .ms = 2975, .allMs = 45120,
+                               .mode = OPMODE_DMR };
+    rangeShown = scan;
+    draw("range-1-scan", SCREEN_RANGE);
+    draw("range-9-found-none", SCREEN_FOUND);
+    long long now = getTick();
+    scanFound_stop(&foundShown, 146520000, OPMODE_FM, now - 7300000);
+    scanFound_stop(&foundShown, 446006250, OPMODE_DMR, now - 400000);
+    scanFound_stop(&foundShown, 145670000, OPMODE_DSTAR, now - 65000);
+    scanFound_heard(&foundShown, 145670000, OPMODE_DSTAR, true,
+                    "from VE3ABC/ID51", now - 65000);
+    scanFound_stop(&foundShown, 462700000, OPMODE_DMR, now - 12000);
+    scanFound_heard(&foundShown, 462700000, OPMODE_DMR, true,
+                    "TG 16777215 from 16777215", now - 12000);
+    draw("range-9b-found", SCREEN_FOUND);
+    foundSel = 3;
+    draw("range-9c-found-last", SCREEN_FOUND);
+    rangeShown.row = RS_FOUND;
+    draw("range-9d-found-row", SCREEN_RANGE);
+    rangeShown.row = RS_CHANNELS;
+    rangeShown.zone = "Home";
+    draw("range-9e-zone-row", SCREEN_RANGE);
+    rangeShown.row = rangeShown.typing = RS_MODE;
+    draw("range-9f-mode-change", SCREEN_RANGE);
+    rangeShown.typing = 0;
+    rangeShown.zone = NULL;
+    rangeShown.row = RS_RESUME;
+    draw("range-9g-resume", SCREEN_RANGE);
+    rangeShown.row = RS_START;
+    rangeShown.lo = 446006250;
+    rangeShown.hi = 446193750;
+    rangeShown.step = 6250;
+    rangeShown.vfoStep = false;
+    rangeShown.ms = 22;
+    draw("range-2-scan-digits", SCREEN_RANGE);
+    rangeShown.row = RS_FROM;
+    draw("range-3-from", SCREEN_RANGE);
+    rangeShown.typing = RS_FROM;
+    strcpy(rangeShown.digits, "4462");
+    draw("range-4-typing", SCREEN_RANGE);
+    rangeShown.row = RS_TO;
+    rangeShown.typing = RS_TO;
+    strcpy(rangeShown.digits, "446123456");
+    draw("range-4b-typing-all", SCREEN_RANGE);
+    rangeShown.typing = 0;
+    rangeShown.refused = "Only 18 to 600 MHz";
+    draw("range-5-refused", SCREEN_RANGE);
+    rangeShown.refused = NULL;
+    rangeShown.lo = 470000000;
+    rangeShown.ms = 0;
+    rangeShown.row = RS_START;
+    rangeShown.wrong = "To is below From";
+    draw("range-6-backward", SCREEN_RANGE);
+    rangeShown = scan;
+    rangeShown.row = RS_STEP;
+    rangeShown.step = 3125;
+    draw("range-7-step", SCREEN_RANGE);
+    rangeShown.typing = RS_STEP;
+    draw("range-7b-step-change", SCREEN_RANGE);
+    rangeShown.typing = 0;
+    rangeShown.row = RS_ALL;
+    rangeShown.step = 1000;
+    rangeShown.allMs = 6 * 60 * 1000;
+    draw("range-8-all", SCREEN_RANGE);
+
+    struct rangeSetup copy = { .copy = true, .sweeps = true, .row = RS_START,
+                               .lo = 400000000, .hi = 480000000, .ms = 8443,
+                               .allMs = 61375 };
+    rangeShown = copy;
+    draw("range-c1-copy-dmr", SCREEN_RANGE);
+    rangeShown.row = RS_ALL;
+    draw("range-c2-copy-dmr-all", SCREEN_RANGE);
+    rangeShown.sweeps = false;
+    rangeShown.ms = rangeShown.allMs = 0;
+    draw("range-c3-copy-fm", SCREEN_RANGE);
+    rangeShown.row = RS_START;
+    draw("range-c4-copy-fm-range", SCREEN_RANGE);
+    rangeShown.lo = 446006250;
+    rangeShown.hi = 446193750;
+    memset(&fastCopy, 0, sizeof(fastCopy));
+    fastCopy.state = FAST_COPY_FREQ;
+    draw("range-c5-copy-listening-range", SCREEN_FAST_COPY);
+    memset(&rangeShown, 0, sizeof(rangeShown));
 }
 
 static void fmScenes(void)
@@ -1586,6 +1736,25 @@ static void fmScenes(void)
     last_state.channel.tx_frequency = 118700000;
     last_state.channel.am = 1;
     scene("fm-1e-am", false);
+    /* The air band's 8.33 kHz step */
+    {
+        uint8_t was = last_state.step_index;
+        last_state.step_index = 12;
+        last_state.channel.rx_frequency = 118016670;
+        last_state.channel.tx_frequency = 118016670;
+        scene("fm-1e-am-833", false);
+        last_state.step_index = was;
+    }
+    /* PTT held on a busy channel, Busy lockout on */
+    last_state.channel.am = 0;
+    pttStatus = true;
+    last_state.txBusy = true;
+    last_state.channel.rx_frequency = 462662500;
+    last_state.channel.tx_frequency = 462662500;
+    scene("fm-1f-busy", false);
+    scene("fm-1g-busy-memory", true);
+    pttStatus = false;
+    last_state.txBusy = false;
     last_state.channel.am = 0;
     last_state.channel.rx_frequency = 462662500;
     last_state.channel.tx_frequency = 462662500;
@@ -1617,6 +1786,18 @@ static void fmScenes(void)
     last_state.rssi = -72;
     fmRxOpen = true;
     scene("fm-2-receiving", false);
+#ifndef CONFIG_UI_TALL
+    {
+        long long t = getTick();
+        heard_update(true, 462562500, "GMRS 1", -88, t - 75000);
+        heard_update(false, 462562500, "GMRS 1", -127, t - 74000);
+        heard_update(true, 146940000, "", -70, t - 9000);
+        heard_update(false, 146940000, "", -127, t - 8000);
+        fmRxOpen = false;
+        scene("fm-2b-last-heard", false);
+        fmRxOpen = true;
+    }
+#endif
 
     /* A repeater: shift and tones */
     last_state.channel.rx_frequency = 443150000;
@@ -1669,6 +1850,8 @@ static void fmScenes(void)
     last_state.channel.rxDcs = 0;
     last_state.channel.txDcs = 0;
 
+    rangeScenes();
+
     /* Fast copy: listening, frequency found, found with a tone or code */
     memset(&fastCopy, 0, sizeof(fastCopy));
     fastCopy.state = FAST_COPY_FREQ;
@@ -1701,6 +1884,27 @@ static void fmScenes(void)
     scanShown = 1;
     scene("fm-7-scanning-memory", true);
     scene("fm-7b-scanning-vfo", false);
+    /* A range with all its digits, and everything */
+    scanLo = 146006250;
+    scanHi = 146993750;
+    scene("fm-7b2-scanning-range", false);
+    scanLo = 18000000;
+    scanHi = 600000000;
+    scene("fm-7b3-scanning-everything", false);
+    {
+        uint8_t mode = last_state.channel.mode;
+        const uint8_t digital[] = { OPMODE_DMR, OPMODE_NXDN, OPMODE_P25,
+                                    OPMODE_M17, OPMODE_DSTAR, OPMODE_DPMR };
+        for (unsigned k = 0; k < sizeof(digital); k++) {
+            char name[40];
+            last_state.channel.mode = digital[k];
+            snprintf(name, sizeof(name), "scan-vfo-mode-%u", digital[k]);
+            scene(name, false);
+        }
+        last_state.channel.mode = mode;
+    }
+    scanLo = 137000000;
+    scanHi = 174000000;
     last_state.rssi = -72;
     fmRxOpen = true;
     scanShown = 2;
@@ -1709,6 +1913,24 @@ static void fmScenes(void)
     last_state.rssi = -124;
     scene("fm-7d-scan-paused", true);
     scanShown = 0;
+
+    /* In a zone: no VFO for red, and what the keys that would leave it say */
+    last_state.bank_enabled = true;
+    scene("zone-1-fm", true);
+    noteScene("zone-2-note-vfo", "Cannot go to VFO in zone");
+    noteScene("zone-2b-note-fast-copy", "Cannot fast copy in zone");
+    noteScene("zone-2c-note-spectrum", "No spectrum view in zone");
+    noteScene("zone-2d-note-scan", "Scan TTC Subway: 128 ch");
+    noteScene("zone-2e-note-scan-none", "Nothing to scan in zone");
+    last_state.settings.redShort = P2_ZONES + 1;
+    scene("zone-3-red-zones", true);
+    last_state.settings.redShort = P2_SPECTRUM + 1;
+    scene("zone-3b-red-spectrum", true);
+    last_state.settings.redShort = 0;
+    scanShown = 1;
+    scene("zone-4-scanning", true);
+    scanShown = 0;
+    last_state.bank_enabled = false;
 
     /* Dual-Watch on, then stopped on 462.5625 with a signal there */
     last_state.settings.dwEnabled = 1;
@@ -1848,6 +2070,7 @@ static void nxdnScenes(void)
     nxdnCallEvent(NXDN_CALL_START, 240, 31415, NXDN_CIPHER_NONE, false,
                   now - 7000);
     scene("nxdn-3-call", true);
+    busyScene("nxdn-busy", true);
     nxdnStatus_setHold(200);
     scene("nxdn-3c-call-held", true);
     nxdnStatus_setHold(0);
@@ -2010,6 +2233,7 @@ static void dpmrScenes(void)
 
     dpmrCallEvent(DPMR_CALL_START, other, one, false, false, now - 50000);
     scene("dpmr-2-call", true);
+    busyScene("dpmr-busy", true);
     dpmrCallEvent(DPMR_CALL_END, other, one, false, false, now - 45000);
     dpmrCallEvent(DPMR_CALL_START, group, one, false, true, now - 30000);
     scene("dpmr-3-group-late", false);
@@ -2096,6 +2320,7 @@ static void dvScenes(void)
     dvStatus_set(&dv);
     last_state.rssi = -85;
     scene("dstar-2-call", true);
+    busyScene("dstar-busy", true);
 
     dv.call.active = false;
     dv.call.last = now - 40000;
@@ -2169,6 +2394,7 @@ static void p25Scenes(void)
 
     p25CallEvent(P25_CALL_START, 1201, 1612345, false, false, now - 7000);
     scene("p25-3-call", true);
+    busyScene("p25-busy", true);
     scene("p25-3b-call-vfo", false);
     draw("p25-3c-call-typing", SCREEN_VFO_INPUT);
     p25CallEvent(P25_CALL_END, 1201, 1612345, false, false, now - 6000);
@@ -2301,6 +2527,21 @@ static void dmrScenes(void)
     last_state.rssi = -88;
     scene("dmr-2-idle", false);
     scene("dmr-2b-idle-memory", true);
+    {
+        /* Scanning with the radio's list of calls, the lines moved down */
+        uint32_t lo = scanLo, hi = scanHi;
+        int shown = scanShown;
+        scanLo = 460000000;
+        scanHi = 480000000;
+        scanShown = 1;
+        scene("dmr-2b2-scanning", false);
+        scanLo = lo;
+        scanHi = hi;
+        scanShown = shown;
+    }
+    last_state.bank_enabled = true;
+    scene("zone-1b-dmr", true);
+    last_state.bank_enabled = false;
     /* A colour code filter: in the header */
     last_state.settings.dmrColourCode = 2;
     scene("dmr-2c-idle-memory-cc", true);
@@ -2309,6 +2550,7 @@ static void dmrScenes(void)
     dmrCallEvent(DMR_CALL_START, 1, 3020, 3021234, true, false, false,
                  now - 14000);
     scene("dmr-3-group-call", false);
+    busyScene("dmr-busy", false);
     memset(&ev, 0, sizeof(ev));
     ev.type = DMR_EV_ALIAS;
     ev.u.alias.slot = 1;
@@ -2618,12 +2860,14 @@ static void tonePickKinds(ui_state_t *ui_state)
 static struct toneScanResult toneRes;
 static const char *toneWhy;
 static bool toneChoose;
+static const char *toneDigits = "";
 static void toneScanView(ui_state_t *ui_state)
 {
     ui_state->tone_scan_hz = 462562500;
     ui_state->tone_scan_res = toneRes;
     ui_state->tone_scan_why = toneWhy;
     ui_state->tone_scan_choose = toneChoose;
+    strcpy(ui_state->tone_scan_digits, toneDigits);
     _ui_drawToneScan(ui_state);
 }
 
@@ -2631,6 +2875,11 @@ static void toneScanScenes(void)
 {
     toneRes = (struct toneScanResult){ TONE_SCAN_WAITING, 0, 0, 0, -118 };
     menu("tone-scan-1-waiting", toneScanView, 0);
+    toneDigits = "4627";
+    menu("tone-scan-1b-typing", toneScanView, 0);
+    toneDigits = "462712500";
+    menu("tone-scan-1c-typed", toneScanView, 0);
+    toneDigits = "";
     toneRes = (struct toneScanResult){ TONE_SCAN_LISTENING, 0, 0, 38, -87 };
     menu("tone-scan-2-listening", toneScanView, 0);
     toneRes = (struct toneScanResult){ TONE_SCAN_CTCSS, 12, 1003, 0, -87 };
@@ -3146,7 +3395,8 @@ static void menuScenes(void)
     _ui_callListMode(OPMODE_TETRA);
     menu("history-3-saved-calls", callsMenu, 0);
     menu("menu-01c-channels-analog", channelsOfFm, 0);
-    menu("menu-02-top-field-test", _ui_drawMenuTop, M_FIELD_TEST);
+    menu("menu-02-tools", _ui_drawMenuTools, 0);
+    menu("menu-02b-tools-end", _ui_drawMenuTools, TL_NUM - 1);
     menu("menu-03-settings", _ui_drawMenuSettings, 0);
     menu("menu-04-display", _ui_drawSettingsDisplay, 0);
     /* The display dimmed after 15 s, the dim timer selected */
@@ -3164,7 +3414,7 @@ static void menuScenes(void)
     /* Range scan from 462.5500 to 462.7250, Dual-Watch on 146.5200 */
     last_state.settings.scanRangeLo = 462550000;
     last_state.settings.scanRangeHi = 462725000;
-    last_state.settings.scanRangeStep = 12; /* 3.125 kHz, the last step */
+    last_state.settings.scanRangeStep = 12; /* 3.125 kHz */
     last_state.settings.dwEnabled = 1;
     last_state.settings.dwFreq = 146520000;
     menu("menu-05c-radio-scan", _ui_drawSettingsRadio, R_SCAN_LO - 2);
@@ -3388,6 +3638,8 @@ static void fastCopyReadScenes(void)
     fastCopy.state = FAST_COPY_FREQ;
     fastCopy.mode = OPMODE_DMR;
     fastCopy.sweepHz = 452375000;
+    fastCopy.lo = 400000000;
+    fastCopy.hi = 480000000;
     fastCopy.bestRssi = -104;
     fastCopy.bestHz = 459025000;
     fastCopy.percent = 37;

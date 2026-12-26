@@ -14,6 +14,7 @@
 #include <mbelib-neo/mbelib.h>
 #include "core/audio_path.h"
 #include "core/audio_stream.h"
+#include "core/mic_agc.h"
 #include "core/roger_beep.h"
 #include "hwconfig.h" /* CONFIG_DMR_SECTION */
 #include "protocols/DMR/DmrCrypt.h"
@@ -53,31 +54,11 @@
  * the gain's headroom
  */
 #define HPF_HZ 120.0f
-/* Above this, the level is eased toward full scale rather than clipped */
-#define SOFT_KNEE 0.7f
 /*
- * Automatic gain on the microphone, as the decoder's on the speaker
- * (DmrSpeech.c): down at once to keep the loudest of the last half second
- * at AGC_PEAK, up by 2% a frame at most (slow, so the noise between words
- * is not pumped up), between AGC_MIN and AGC_MAX. Speech peaks at a few
- * thousand: a gain of a few times.
+ * Then the automatic gain with the user's setting, a limiter and a noise gate
+ * (core/mic_agc.h): the loudest of the last half second at this, of full scale
  */
-#define AGC_PEAK 0.5f
-#define AGC_MIN 1.0f
-#define AGC_MAX 32.0f
-#define AGC_START 8.0f
-#define AGC_RISE 1.02f
-#define AGC_PEAKS 25
-/*
- * Noise gate: when the loudest of the last half second (before the gain) is
- * below this, a fraction of full scale (about -50 dBFS: the microphone's
- * own noise, a peak of a few counts to a hundred), the frame is silence.
- * Without it the gain rose to AGC_MAX on the noise of an idle microphone
- * and the vocoder encoded that as a whirling, watery sound (2026-12-20).
- * Speech, even whispered, peaks far above. The half second keeps the gate
- * open through the pauses of speech; it opens on the first loud frame.
- */
-#define GATE_PEAK 0.003f
+#define MIC_TARGET 0.5f
 #define QUEUE_FRAMES \
     48 /* 960 ms: the speech left at the end and a roger beep */
 /*
@@ -180,9 +161,7 @@ static volatile uint32_t statMicPeak; /* Before the gain */
 static volatile uint64_t statMicSquares;
 static volatile uint32_t statMicSamples;
 static volatile float statGain;
-static float agcPeaks[AGC_PEAKS];
-static unsigned agcPos;
-static float agcGain;
+static struct micAgc agc;
 static volatile float micTrim = 1.0f; /* Settings > Transmit > Mic gain */
 
 #ifdef __ZEPHYR__
@@ -292,17 +271,6 @@ static float highPass(float acc)
     return out;
 }
 
-/** A level eased above SOFT_KNEE toward full scale, never past it */
-static float softLimit(float v)
-{
-    float a = (v < 0) ? -v : v;
-    if (a <= SOFT_KNEE)
-        return v;
-    float over = (a - SOFT_KNEE) / (1.0f - SOFT_KNEE);
-    float eased = SOFT_KNEE + (1.0f - SOFT_KNEE) * over / (1.0f + over);
-    return (v < 0) ? -eased : eased;
-}
-
 /** Encode the frame in in[] as it is (no gain), and queue it */
 static void encodeRaw(bool quiet);
 
@@ -318,40 +286,9 @@ static void encode(void)
         statMicSamples++;
     }
 
-    /* The gain for this frame, from its peak and the last half second's */
-    float max = 0;
-    for (unsigned i = 0; i < FRAME_SAMPLES; i++) {
-        float a = (in[i] < 0) ? -in[i] : in[i];
-        if (a > max)
-            max = a;
-    }
-    agcPeaks[agcPos] = max;
-    agcPos = (agcPos + 1) % AGC_PEAKS;
-    for (unsigned i = 0; i < AGC_PEAKS; i++)
-        if (agcPeaks[i] > max)
-            max = agcPeaks[i];
-    if (max < GATE_PEAK) {
-        /* Nothing but the microphone's noise: silence, the gain kept */
-        for (unsigned i = 0; i < FRAME_SAMPLES; i++)
-            in[i] = 0.0f;
-        encodeRaw(false);
-        return;
-    }
-    float want = (max > 0) ? AGC_PEAK / max : AGC_MAX;
-    if (want > AGC_MAX)
-        want = AGC_MAX;
-    if (want < AGC_MIN)
-        want = AGC_MIN;
-    if (want < agcGain)
-        agcGain = want;
-    else if (want > AGC_RISE * agcGain)
-        agcGain *= AGC_RISE;
-    else
-        agcGain = want;
-    statGain = agcGain;
-
-    for (unsigned i = 0; i < FRAME_SAMPLES; i++)
-        in[i] = softLimit(in[i] * agcGain * micTrim);
+    /* Idle, the gate gives silence, and the gain is the last one speech had */
+    if (micAgc_process(&agc, micTrim, in, FRAME_SAMPLES))
+        statGain = agc.last;
 
     encodeRaw(false);
 }
@@ -620,9 +557,8 @@ static bool start(enum codec want)
     lateRun = 0;
     statMicPeak = statMicSamples = 0;
     statMicSquares = 0;
-    memset(agcPeaks, 0, sizeof(agcPeaks));
-    agcPos = 0;
-    agcGain = statGain = AGC_START;
+    micAgc_init(&agc, MIC_TARGET, 0.0f);
+    statGain = agc.gain;
     tailLen = 0;
     finishRequest = false;
     finished = false;
@@ -661,9 +597,7 @@ static bool start(enum codec want)
 
 void dmrTxVoice_setMicGain(int8_t steps)
 {
-    static const float trim[9] = { 0.25f, 0.354f, 0.5f, 0.708f, 1.0f,
-                                   1.413f, 2.0f, 2.825f, 4.0f };
-    micTrim = (steps >= -4 && steps <= 4) ? trim[steps + 4] : 1.0f;
+    micTrim = micAgc_trim(steps);
 }
 
 bool dmrTxVoice_start(void)

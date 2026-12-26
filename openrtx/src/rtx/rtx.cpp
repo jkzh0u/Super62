@@ -5,6 +5,8 @@
  */
 
 #include "core/state.h"
+#include "core/busy_lockout.h"
+#include "core/scan_look.h"
 #include "interfaces/platform.h"
 #include "interfaces/radio.h"
 #include "hwconfig.h"
@@ -13,6 +15,7 @@
 #include "interfaces/delays.h"
 #include "rtx/rtx.h"
 #include "core/audio_codec.h"
+#include "interfaces/audio.h"
 #ifdef CONFIG_DMR_TX_VOICE
 #include "protocols/DMR/DmrTxVoice.h"
 #endif
@@ -155,6 +158,16 @@ bool rtx_txBlocked(bool transmitting)
     return state.txTimedOut;
 }
 
+static struct busyLockout lockout;
+
+bool rtx_busyLockout(bool keyed, bool transmitting, bool busy)
+{
+    bool refused = busyLockout_refuses(&lockout, state.settings.busyLockout,
+                                       keyed, transmitting, busy, getTick());
+    state.txBusy = refused;
+    return refused;
+}
+
 void rtx_terminate()
 {
     rtxStatus.opStatus = OFF;
@@ -209,7 +222,29 @@ void rtx_task()
 #ifdef CONFIG_DMR_TX_VOICE
         dmrTxVoice_setMicGain(micGain);
 #endif
+#ifdef CONFIG_FM_MIC_GAIN
+        audio_setFmMicGain(micGain);
+#endif
     }
+
+#ifdef CONFIG_SCAN_LOOK
+    // The scan is looking through other channels, and the same mode is given
+    // another one (the channel shown moved on): set up once it is over. Now,
+    // the look would lose some 10 ms to it each time
+    static bool waiting = false;
+    if(currMode->getID() == rtxStatus.opMode && scanLook_keeps())
+    {
+        waiting = waiting || reconfigure;
+        reconfigure = false;
+    }
+    else if(waiting)
+    {
+        waiting = false;
+        reconfigure = true;
+    }
+    if(reconfigure)
+        scanLook_retuned();
+#endif
 
     if(reconfigure)
     {
@@ -234,6 +269,10 @@ void rtx_task()
 
             currMode->disable();
             rtxStatus.opStatus = OFF;
+            // The next mode decides anew (TETRA never asks)
+            lockout.keyed = false;
+            lockout.refused = false;
+            state.txBusy = false;
 
             uint8_t mode = rtxStatus.opMode;
             #ifdef CONFIG_EXTRA_RAM
@@ -288,6 +327,17 @@ void rtx_task()
         radio_updateConfiguration();
     }
 
+    bool looking = false;
+#ifdef CONFIG_SCAN_LOOK
+    // The scan tunes through other channels: no signal of this one
+    looking = scanLook_active();
+    if(looking)
+    {
+        rssi = -127;
+        reinitFilter = true;
+    }
+#endif
+
     /*
      * RSSI update block, run only when radio is in RX mode.
      *
@@ -303,7 +353,11 @@ void rtx_task()
      * switched back from TX/OFF to RX. This provides a workaround for some
      * radios reporting a full-scale RSSI value when transmitting.
      */
-    if(rtxStatus.opStatus == RX)
+    if(looking)
+    {
+        // Read again once the scan is back on a channel
+    }
+    else if(rtxStatus.opStatus == RX)
     {
 
         if(!reconfigure)
@@ -330,6 +384,19 @@ void rtx_task()
         // Reinit required if current operating status is TX or OFF
         reinitFilter = true;
     }
+
+#ifdef CONFIG_SCAN_LOOK
+    // The digital modes wait meanwhile (FM closes its audio first, and calls
+    // it itself). A new configuration goes to the mode before
+    if(looking && !reconfigure && (currMode != &fmMode)
+       && (rtxStatus.opStatus == RX))
+    {
+        // Over: the next pass reads the RSSI before the mode goes on
+        if(!scanLook_run())
+            sleepFor(0u, 10u);
+        return;
+    }
+#endif
 
     /*
      * Forward the periodic update step to the currently active opMode handler.

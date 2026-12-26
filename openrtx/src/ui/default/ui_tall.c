@@ -234,7 +234,6 @@ void tall_title(color_t colour, const char *text)
 static const struct {
     const char *menu, *after, *name;
 } later[] = {
-    { "Menu", "Contacts", "TETRA finder" },
     { "Menu", "Contacts", "Messages" },
     { "Menu", "Contacts", "Activity" },
     { "Settings", "FM", "M17" },

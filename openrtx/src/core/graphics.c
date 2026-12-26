@@ -403,7 +403,25 @@ void gfx_clearScreen()
 #ifdef CONFIG_GFX_DISPLAY_LIST
     dlReset();
 #endif
-#ifndef CONFIG_GFX_SCALED
+#if defined(CONFIG_GFX_SCALED)
+#elif defined(CONFIG_UI_STATUS_BAR) && defined(CONFIG_PIX_FMT_RGB565)
+    // Near black, what the default UI's blocks are drawn on (ui/ui_small.h)
+    const color_t back = { 8, 8, 8, 255 };
+    const rgb565_t pixel = _true2highColor(back);
+    for (size_t i = 0; i < FB_SIZE; i++)
+        framebuffer[i] = pixel;
+#ifdef CONFIG_GFX_DISPLAY_LIST
+    uint8_t *p = dlItem(GFX_DL_RECT, 13);
+    if (p != NULL) {
+        p = dlPut16(p, 0);
+        p = dlPut16(p, 0);
+        p = dlPut16(p, CONFIG_SCREEN_WIDTH);
+        p = dlPut16(p, CONFIG_SCREEN_HEIGHT);
+        *p++ = 1;
+        dlColour(p, back);
+    }
+#endif
+#else
     // Set the whole framebuffer to 0x00 = make the screen black
     memset(framebuffer, 0x00, FB_SIZE * sizeof(PIXEL_T));
 #endif

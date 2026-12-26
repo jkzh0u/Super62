@@ -158,6 +158,7 @@ void tetraCallRec_frame(const uint8_t *bits, uint8_t bfi)
         return;
 
     bool known = tetraStatus_callNow(&id, &dst, &talker, &group, &la);
+    bool alarm = tetraStatus_alarmCall();
     long long now = getTick();
 
     pthread_mutex_lock(&mutex);
@@ -168,7 +169,7 @@ void tetraCallRec_frame(const uint8_t *bits, uint8_t bfi)
         finish();
 
     if (!recording) {
-        if (pending || !wanted(dst)) {
+        if (pending || (!alarm && !wanted(dst))) {
             /* Both buffers busy, or a call not to keep */
             pthread_mutex_unlock(&mutex);
             return;

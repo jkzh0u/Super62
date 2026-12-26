@@ -321,6 +321,14 @@ void vp_beep(uint16_t freq, uint16_t duration);
 void vp_alert(uint16_t freq, uint16_t duration);
 
 /**
+ * A low, soft beep: PTT is refused, the channel is busy (Busy lockout). Only
+ * with key beeps, or voice prompts at Beep or above. As every beep it is
+ * played on the speaker alone, and gives way to a call being heard; PTT held
+ * doesn't stop it.
+ */
+void vp_refused();
+
+/**
  * The warning that must be heard (transmit timeout, low battery): four loud
  * tones, high and low in turn, 0.7 s in all. Takes the place of a beep being
  * played. A PTT already held doesn't stop it, pressing PTT anew does.

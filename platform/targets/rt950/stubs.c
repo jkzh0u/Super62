@@ -9,9 +9,16 @@
 #include <malloc.h>
 #include "core/memory_profiling.h"
 #include "interfaces/audio.h"
+#include "interfaces/radio.h"
 
 /* The microphone is not used yet */
 void audio_setMicMonitor(bool on)
+{
+    (void)on;
+}
+
+/* For the C62's threads, all of one priority: not done here */
+void radio_sweepPriority(bool on)
 {
     (void)on;
 }

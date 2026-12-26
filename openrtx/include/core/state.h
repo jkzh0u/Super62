@@ -54,7 +54,8 @@ typedef struct {
     bool backup_eflash;
     bool restore_eflash;
     bool txDisable;
-    bool txTimedOut;     /**< Transmit > TX timeout passed: off until PTT lets go */
+    bool txTimedOut;     // Transmit > TX timeout passed: off until PTT lets go
+    bool txBusy;         // Transmit > Busy lockout: off until PTT lets go
     uint8_t dwSide;      // Dual-Watch: the main side, 0 A (the channel), 1 B
                          // (Watch freq), 2 C (Triple-Watch's)
     uint8_t step_index;
@@ -87,7 +88,7 @@ extern const size_t n_freq_steps;
 
 /**
  * A frequency step in kHz as text, without the unit: "12.5", "6.25", "5",
- * "3.125".
+ * "3.125", "8.33".
  *
  * @param buf: where to write the text.
  * @param len: size of buf.

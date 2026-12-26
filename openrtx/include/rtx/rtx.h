@@ -140,6 +140,18 @@ rtxStatus_t rtx_getCurrentStatus();
 bool rtx_txBlocked(bool transmitting);
 
 /**
+ * \brief Transmit > Busy lockout (core/busy_lockout.h), called by the modes
+ * that transmit on every pass in which they are not blocked otherwise. Sets
+ * state.txBusy while PTT is refused.
+ *
+ * @param keyed: PTT or VOX asks for a transmission allowed here.
+ * @param transmitting: the mode is transmitting now.
+ * @param busy: the channel is in use.
+ * @return true if the mode must not transmit.
+ */
+bool rtx_busyLockout(bool keyed, bool transmitting, bool busy);
+
+/**
  * High-level code is in charge of calling this function periodically, since it
  * contains all the RTX management functionalities.
  */

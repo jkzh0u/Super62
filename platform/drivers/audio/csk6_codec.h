@@ -71,6 +71,13 @@ void csk6codec_setRoute(enum AudioSource source, enum AudioSink sink,
 void csk6codec_setMicMonitor(bool on);
 
 /**
+ * The level of the microphone routed to the transmitter (FM).
+ *
+ * @param steps: of 3 dB, -4 to 4; 0 the usual level.
+ */
+void csk6codec_setFmMicGain(int8_t steps);
+
+/**
  * @return the microphone level, 0 to 255: the peak of the last 10 ms,
  * falling over about 0.15 s. 0 while the microphone is not captured.
  */
