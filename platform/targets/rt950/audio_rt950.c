@@ -59,15 +59,23 @@ void rt950_amplifier(bool rx, bool beep)
 /* Received audio to the speaker, a beep or speech to it, and received audio
  * to the ADC alone or as well */
 static bool rxOn, beepOn, speechOn, adcOn;
+static volatile bool sending; /* Its microphone is heard: no speaker */
 
 static void amplifier(void)
 {
-    rt950_amplifier(rxOn, beepOn || speechOn);
+    rt950_amplifier(rxOn && !sending, (beepOn || speechOn) && !sending);
+}
+
+void rt950_audioSending(bool on)
+{
+    sending = on;
+    amplifier();
 }
 
 /* DAC channel 1 on, without its output buffer; and a sample from DMA at each
- * overflow of TMR6 */
-#define DAC_ON 3u
+ * overflow of TMR6. Channel 2, the transmit amplifier's drive, is on in both:
+ * the register is written whole, and that one must not change under it */
+#define DAC_ON (3u | (1u << 16))
 #define DAC_PACED (DAC_ON | (1u << 2) | (1u << 12))
 
 /** Play a buffer of 12 bit samples round and round, TMR6 at `reload` */
@@ -102,6 +110,7 @@ void audio_init()
 {
     /* DAC channel 1 at half scale, so that a beep starts without a click */
     gpioDev_setMode(&GpioA, 4, ANALOG);
+    DAC_D2DTH8R = 0;
     DAC_CTRL = DAC_ON;
     DAC_D1DTH12R = 2048;
     gpioDev_setMode(&GpioA, 2, ANALOG);
@@ -171,7 +180,7 @@ void platform_beepStart(uint16_t freq, bool loud)
         return;
     }
     /* A beep never covers what is received */
-    if (rxOn || speechOn)
+    if (rxOn || speechOn || sending)
         return;
     int level = loud ? 1200 : 300;
     for (int i = 0; i < SINE_LEN; i++)

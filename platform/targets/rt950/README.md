@@ -16,6 +16,8 @@ settings code, with drivers for this radio beside those of the C62.
 ## What it does
 
 - FM receive, with CTCSS and DCS, step, squelch and the channel knob
+- FM transmit (below), with CTCSS and DCS, the repeater's shift, DTMF, 1750 Hz,
+  roger beep, talk permit and a time limit. Digital modes only receive.
 - The shortcuts grid (hold the upper side key), the spectrum, scan, tone scan
   and fast copy
 - Programming: up to 200 channels saved on the radio, and memory mode and scan
@@ -29,8 +31,6 @@ settings code, with drivers for this radio beside those of the C62.
   fast copy. TETRA and DMR share their memory: one runs at a time.
 - With the extra memory on (below): the sound of DMR calls, and NXDN, P25,
   D-STAR, YSF and dPMR receive with who is calling and their speech
-- M17 receive: who is calling whom, the text sent with a call and the calls
-  heard last; its speech with the extra memory on
 - Menu > Replay, with the extra memory on: the last calls heard, up to eight,
   to hear again. Only those of the mode in use: about 25 seconds of FM or
   TETRA, 17 of NXDN, P25 or YSF, and 25 to 100 of the others. A custom key can
@@ -52,9 +52,8 @@ settings code, with drivers for this radio beside those of the C62.
 
 Not there yet:
 
-- **Transmit.** PTT does nothing and the power amplifiers are never switched
-  on, although the settings still list power, offset and TX tones. Settings
-  and menus this radio doesn't have yet are greyed out and marked "later".
+- Transmitting in digital modes and APRS, VOX, the voice scrambler. Settings and
+  menus this radio doesn't have yet are greyed out and marked "later".
 - TETRA's direct mode, saved calls and
   automatic frequency correction
 - Loading a channel list from a computer
@@ -62,6 +61,8 @@ Not there yet:
 
 Only a radio can show whether these work:
 
+- **Transmit**: power, deviation, the microphone's level, the tones, harmonics
+  and heat
 - TETRA: whether the receiver chip's audio is clean enough to decode, and how
   the speech sounds. The chip's audio pin also feeds the speaker amplifier.
 - DMR and the other digital modes: whether the receiver chip's audio decodes.
@@ -73,11 +74,37 @@ Only a radio can show whether these work:
 - The processor's load and the battery use at 240 MHz
 - The broadcast receiver's antenna and audio path, and the GPS
 
+## Transmitting
+
+**Not yet tried on a radio.** The first time: Settings > FM > Power on Low, a
+dummy load on the antenna connector, a few seconds, and a second receiver
+nearby. Whoever transmits needs the licence for it.
+
+It transmits FM only, on 28 to 29.7, 50 to 54, 136 to 174, 220 to 225 and 400 to
+480 MHz, and there only where the radio's own factory settings allow it. Never
+within 25 kHz of 406.0 to 406.1 MHz, the distress beacons.
+
+- The drive for Low, Mid and High is what the factory measured for this very
+  radio, read from its flash (0x00F000), never written. If it is missing or
+  makes no sense the radio does not transmit and says "No calibration".
+- 220 to 225 MHz is always on Low.
+- Order: receiver off, antenna relay, transmit path, chip, then the amplifier's
+  drive in four steps. It ends the other way round, the drive first.
+- PTT held while switching on does nothing until it is let go.
+- It stops by itself after 3 minutes (Settings > Transmit > TX timeout), when it
+  has sent for long on High ("Cooling down"), and when the battery is below 6.2
+  or above 9 V.
+- If the part of the firmware that transmits hangs, an interrupt switches the
+  amplifier off within 2 seconds.
+
+`platform/drivers/baseband/tx_cal_rt950.c` decides whether and with what,
+`radio_rt950.cpp` does it.
+
 ## The extra memory
 
 The processor starts with 96 KB of memory and 256 KB of flash at full speed. A
 setting inside it, which stays when the radio is off, makes that 224 KB and
-128 KB. NXDN, P25, D-STAR, YSF, dPMR, the sound of DMR and M17, and replay need the extra
+128 KB. NXDN, P25, D-STAR, YSF, dPMR, the sound of DMR, and replay need the extra
 128 KB; everything else works without, in the same firmware.
 
 Only **Settings > Extra memory** changes it: it says what it does and wants 950

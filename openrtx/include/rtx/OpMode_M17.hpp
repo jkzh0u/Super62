@@ -100,7 +100,6 @@ private:
      */
     void rxState(rtxStatus_t *const status);
 
-    #ifndef CONFIG_NO_TX
     /**
      * Function handling the TX operating state.
      *
@@ -108,7 +107,6 @@ private:
      * current RTX status.
      */
     void txState(rtxStatus_t *const status);
-    #endif
 
     /**
      * Compare two callsigns in plain text form.
@@ -136,14 +134,10 @@ private:
     bool invertRxPhase;                ///< RX signal phase inversion setting.
     pathId rxAudioPath;                ///< Audio path ID for RX
     pathId txAudioPath;                ///< Audio path ID for TX
-    #ifndef CONFIG_NO_TX
     M17::Modulator    modulator;    ///< M17 modulator.
-    #endif
     M17::Demodulator  demodulator;  ///< M17 demodulator.
     M17::FrameDecoder decoder;      ///< M17 frame decoder
-    #ifndef CONFIG_NO_TX
     M17::FrameEncoder encoder;      ///< M17 frame encoder
-    #endif
     uint16_t gpsTimer;                 ///< GPS data transmission interval timer
     M17::MetaText metaText;            ///< M17 metatext accumulator
 };

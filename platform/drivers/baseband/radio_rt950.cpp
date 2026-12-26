@@ -8,8 +8,10 @@
  * Radio of the Radtel RT-950 Pro: two BK4829s, one for 64 to 300 MHz and one
  * for the bands above and below, each with its own receive path.
  *
- * Receive only. radio_enableTx() does nothing: the amplifier's drive, the
- * calibration and the filters have not been worked out on a radio.
+ * Transmitting, FM only, follows what Radtel's firmware V0.30 does with the
+ * same pins and registers. The order matters: the amplifier is only driven
+ * once the chip has been seen to transmit on the right frequency, into the
+ * right path, with the receiver's path off. See "Transmit" below.
  *
  * The register values that differ from the BK4819's are those that Radtel's
  * firmware writes.
@@ -20,6 +22,10 @@
 #include "interfaces/delays.h"
 #include "drivers/baseband/BK4819.h"
 #include "drivers/baseband/SI4732.h"
+#include "tx_cal_rt950.h"
+#include "rt950_flash.h"
+#include "interfaces/platform.h"
+#include "core/state.h"
 #include "peripherals/spi.h"
 #include "at32f403a.h"
 #include "core/cps.h"
@@ -156,9 +162,11 @@ static void chipInit(const struct BK4819 *dev)
     BK4819_writeReg(dev, REG(0x30), POWER_OFF);
 }
 
+static int16_t trim; /* The factory's correction of the crystal */
+
 static void tune(const struct BK4819 *dev, uint32_t hz)
 {
-    uint32_t steps = (hz + 5) / 10;
+    uint32_t steps = txCal_steps(hz, trim);
     BK4819_writeReg(dev, REG(0x38), (uint16_t)steps);
     BK4819_writeReg(dev, REG(0x39), (uint16_t)(steps >> 16));
     BK4819_writeReg(dev, REG(0x37), 0x9f1f);
@@ -222,6 +230,7 @@ void radio_init(const rtxStatus_t *rtxState)
 void radio_terminate()
 {
     radio_disableRtx();
+    gpioPin_clear(&relayHf);
 }
 
 void radio_setOpmode(const enum opmode mode)
@@ -288,18 +297,374 @@ void radio_enableRx()
     radioStatus = RX;
 }
 
+/* ---- Transmit ---- */
+
+static const struct gpioPin sendVhf = { &GpioB, 1 };
+static const struct gpioPin sendUhf = { &GpioE, 7 };
+static const struct gpioPin sendHf = { &GpioE, 14 };
+/* High: the microphones; low: the receivers' audio, to repeat it */
+static const struct gpioPin micSource = { &GpioA, 15 };
+/* High: the microphone plugged in at the side; low: the radio's own */
+static const struct gpioPin micPlugged = { &GpioE, 1 };
+
+/* The amplifier's drive, 0 to 255: DAC channel 2 on PA5. A single store, for
+ * the interrupt as well */
+static inline void drive(uint8_t level)
+{
+    DAC_D2DTH8R = level;
+}
+
+static void sendPathsOff()
+{
+    gpioPin_clear(&sendVhf);
+    gpioPin_clear(&sendUhf);
+    gpioPin_clear(&sendHf);
+}
+
+/*
+ * Bounds that hold whatever the settings and the rest of the firmware do.
+ * The time at each level counts as heat, high power whole, and leaves again
+ * at half the pace: 5 minutes of high power at most, 20 of low, then a rest
+ * until half of it is gone.
+ */
+#define HEAT_MAX_MS 300000
+#define BATTERY_MIN_MV 6200
+#define BATTERY_MAX_MV 9010
+#define BATTERY_LOW_MS 500
+/* The rtx thread has to be heard from while the amplifier is driven; the
+ * longest it is busy, with the beep at the end, is under a second */
+#define SILENCE_MAX_MS 2000
+
+static volatile bool driven;       /* The amplifier is, or may be */
+static volatile uint16_t silentMs; /* Since the rtx thread last said so */
+static volatile bool cutOff;       /* The interrupt had to stop it */
+static enum txLevel level;
+static const char *why; /* The last time it did not transmit, or stopped */
+
+/** Every ms, from the tick's interrupt: the last resort */
+extern "C" void rt950_txTick(void)
+{
+    if (!driven || ++silentMs < SILENCE_MAX_MS)
+        return;
+    drive(0);
+    sendPathsOff();
+    driven = false;
+    cutOff = true;
+}
+
+bool radio_txMustStop()
+{
+    static long long last;
+    static long long lowSince;
+    static uint32_t heat;
+    static bool resting;
+
+    const long long now = getTick();
+    const uint32_t ms = (now - last > 1000) ? 1000 : (uint32_t)(now - last);
+    last = now;
+    silentMs = 0;
+
+    if (radioStatus == TX) {
+        heat += (level == TX_HIGH) ? ms : (level == TX_MID) ? ms / 2 : ms / 4;
+        if (heat >= HEAT_MAX_MS)
+            resting = true;
+    } else {
+        heat = (heat > ms / 2) ? heat - ms / 2 : 0;
+        if (heat < HEAT_MAX_MS / 2)
+            resting = false;
+    }
+
+    /* It sags while transmitting: for a moment is no reason to stop */
+    const uint16_t mV = platform_getVbat();
+    if (mV >= BATTERY_MIN_MV && mV <= BATTERY_MAX_MV)
+        lowSince = 0;
+    else if (lowSince == 0)
+        lowSince = now;
+
+    if (resting || cutOff) {
+        why = resting ? "Cooling down" : "Stopped";
+        return true;
+    }
+    if (lowSince != 0
+        && (radioStatus != TX || now - lowSince >= BATTERY_LOW_MS)) {
+        why = (mV > BATTERY_MAX_MV) ? "Supply too high" : "Battery too low";
+        return true;
+    }
+    return false;
+}
+
+const char *radio_txWhy()
+{
+    return why;
+}
+
+static bool calRead(uint32_t address, void *data, size_t len)
+{
+    return rt950Flash_ops.read(nullptr, address, data, len) == 0;
+}
+
+/** What modulates it: the settings' microphone gain, in steps of 3 dB */
+static void setMicrophone(const struct BK4819 *dev)
+{
+    /* REG_7D's gain goes by halves of a dB up to 63; REG_2C's, by about one,
+     * takes the rest */
+    int gain = 0x3a + 6 * state.settings.micGain;
+    int more = 0;
+    if (gain > 0x3f) {
+        more = (gain - 0x3f) / 2;
+        gain = 0x3f;
+    }
+    if (gain < 0)
+        gain = 0;
+    if (more > 8)
+        more = 8;
+    BK4819_writeReg(dev, REG(0x7d), 0xe900 | (uint16_t)gain);
+    BK4819_writeReg(dev, REG(0x2c), (uint16_t)(0x22 + more));
+}
+
+static void setTxTone(const struct txCal &cal)
+{
+    if (!config->txToneEn) {
+        BK4819_writeReg(chip, REG(0x51), 0);
+        return;
+    }
+#ifdef CONFIG_DCS
+    if (config->txTone & RTX_TONE_DCS) {
+        /* Always the code word itself: REG_51 bit 13 sets the polarity, and
+         * it is clear for an inverted code */
+        const uint32_t cw = dcsCodeWord(config->txTone & 0x1ff, false);
+        const bool inverted = (config->txTone & RTX_TONE_DCS_INV) != 0;
+        BK4819_writeReg(chip, REG(0x51),
+                        (inverted ? 0x8000 : 0xa000) | cal.dcs);
+        BK4819_writeReg(chip, REG(0x07), 2775);
+        BK4819_writeReg(chip, REG(0x08), cw & 0xfff);
+        BK4819_writeReg(chip, REG(0x08), 0x8000 | ((cw >> 12) & 0xfff));
+        return;
+    }
+#endif
+    BK4819_writeReg(chip, REG(0x51), 0x9000 | cal.ctcss);
+    bk4819_enable_tx_ctcss(chip, config->txTone);
+}
+
+#define POWER_TX_MIC 0xc1fe
+#define POWER_TX_TONES 0xc3fa
+#define DEVIATION 0x050a       /* REG_40's low 12 bits, for speech */
+#define DEVIATION_TONES 0x043c /* The same for the tone generators */
+
+static uint16_t rxReg51; /* REG_51 as the receiver had it */
+
+static void setDeviation(uint16_t value)
+{
+    BK4819_writeReg(chip, REG(0x40),
+                    (BK4819_readReg(chip, 0x40) & 0xf000) | value);
+}
+
+/** Set a frequency's chip to transmit there. @return true if it does */
+static bool keyChip(const struct txCal &cal)
+{
+    const uint32_t steps = txCal_steps(config->txFrequency, trim);
+    const bool wide = config->bandwidth == BW_25;
+    const uint16_t filter = wide ? 0x3028 : 0x4008;
+
+    rxReg51 = BK4819_readReg(chip, 0x51);
+    BK4819_writeReg(chip, REG(0x37), 0x9d1f);
+    BK4819_writeReg(chip, REG(0x30), POWER_OFF);
+    delayUs(50);
+    BK4819_writeReg(chip, REG(0x36), 0); /* Its own amplifier off */
+    BK4819_writeReg(chip, REG(0x70), 0); /* No tones */
+    BK4819_writeReg(chip, REG(0x47), 0x6142);
+    BK4819_writeReg(chip, REG(0x38), (uint16_t)steps);
+    BK4819_writeReg(chip, REG(0x39), (uint16_t)(steps >> 16));
+    BK4819_writeReg(chip, REG(0x43), filter);
+    setTxTone(cal);
+    BK4819_writeReg(chip, REG(0x2b), 0); /* All of the audio filters */
+    setMicrophone(chip);
+    setDeviation(DEVIATION);
+    BK4819_writeReg(chip, REG(0x50), 0x3b18);
+
+    /* Bit 15 going up calibrates the synthesizer */
+    BK4819_writeReg(chip, REG(0x30), wide ? POWER_AF : POWER_OFF);
+    delayUs(50);
+    BK4819_writeReg(chip, REG(0x30), POWER_TX_MIC);
+
+    if (BK4819_readReg(chip, 0x30) != POWER_TX_MIC
+        || BK4819_readReg(chip, 0x38) != (uint16_t)steps
+        || BK4819_readReg(chip, 0x39) != (uint16_t)(steps >> 16)
+        || BK4819_readReg(chip, 0x43) != filter)
+        return false;
+    const uint16_t bias = (cal.level == TX_HIGH) ? 0x7f : 0x57;
+    BK4819_writeReg(chip, REG(0x36), bias);
+    return BK4819_readReg(chip, 0x36) == bias;
+}
+
+/** From transmitting, or a failed attempt at it, to neither */
+static void unkey()
+{
+    if (driven) {
+        drive(0);
+        sleepFor(0, 100); /* The amplifier's supply runs down */
+    }
+    BK4819_writeReg(chip, REG(0x36), 0);
+    BK4819_writeReg(chip, REG(0x30), POWER_OFF);
+    sendPathsOff();
+    driven = false;
+    BK4819_writeReg(chip, REG(0x70), 0);
+    BK4819_writeReg(chip, REG(0x51), rxReg51);
+    BK4819_SetAF(chip, 0);
+    gpioPin_clear(&micPlugged);
+    rt950_audioSending(false);
+    cutOff = false;
+    radioStatus = OFF;
+}
+
 void radio_enableTx()
 {
-    /* See the top of this file */
+    struct txCal cal;
+    if (opmode != OPMODE_FM || config->am || config->txDisable
+        || radio_txMustStop())
+        return;
+    switch (txCal_get(calRead, config->txFrequency,
+                      txCal_level(config->txPower), &cal)) {
+        case TX_ALLOWED:
+            why = nullptr;
+            break;
+        case TX_NO_CAL:
+            why = "No calibration";
+            return;
+        case TX_EMERGENCY:
+            why = "Distress channel";
+            return;
+        default:
+            why = "Closed on this radio";
+            return;
+    }
+
+    /* The speaker's amplifier takes the microphone's line */
+    rt950_audioSending(true);
+    gpioPin_set(&micSource);
+    if (platform_plugPtt())
+        gpioPin_set(&micPlugged);
+    else
+        gpioPin_clear(&micPlugged);
+
+    /* The receiver off, its path too, and the relay at rest before there is
+     * any power */
+    drive(0);
+    BK4819_writeReg(&rt950_vhf, REG(0x30), POWER_OFF);
+    BK4819_writeReg(&rt950_uhf, REG(0x30), POWER_OFF);
+    pathsOff();
+    const uint32_t hz = config->txFrequency;
+    const bool low = hz < 64000000;
+    if (low)
+        gpioPin_set(&relayHf);
+    else
+        gpioPin_clear(&relayHf);
+    sleepFor(0, 10);
+    chip = chipFor(hz);
+    sendPathsOff();
+    gpioPin_set(low                ? &sendHf
+                : (hz < 300000000) ? &sendVhf
+                                   : &sendUhf);
+
+    if (!keyChip(cal)) {
+        unkey();
+        why = "Radio chip fault";
+        return;
+    }
+
+    level = cal.level;
+    radioStatus = TX;
+    silentMs = 0;
+    driven = true;
+    /* The pin was held low until the first time (platform.c) */
+    gpioDev_setMode(&GpioA, 5, ANALOG);
+    for (unsigned i = 1; i <= 4; i++) {
+        drive((uint8_t)(cal.drive * i / 4));
+        sleepFor(0, 1);
+    }
+}
+
+/** The end of a tone or code, so that receivers close without a crash */
+static void sendTail()
+{
+    if (!config->txToneEn)
+        return;
+    uint16_t value = BK4819_readReg(chip, 0x52) & 0x1fff;
+    const bool dcs = (config->txTone & RTX_TONE_DCS) != 0;
+    /* DCS: 134.4 Hz; CTCSS: its phase shifted by 120 degrees */
+    BK4819_writeReg(chip, REG(0x52), value | 0x8000 | (dcs ? 0 : 1u << 13));
+    sleepFor(0, 200);
+    BK4819_writeReg(chip, REG(0x52), value);
+}
+
+/** The microphone, or the tone generators in its place */
+static void sendTones(bool on)
+{
+    setDeviation(on ? DEVIATION_TONES : DEVIATION);
+    BK4819_writeReg(chip, REG(0x30), on ? POWER_TX_TONES : POWER_TX_MIC);
+    BK4819_writeReg(chip, REG(0x47), 0x6142);
+}
+
+#ifdef CONFIG_ROGER_BEEP
+void radio_setTxTone(uint16_t hz)
+{
+    static bool on;
+    if (radioStatus != TX) {
+        on = false;
+        return;
+    }
+    if (hz == 0) {
+        BK4819_writeReg(chip, REG(0x70), 0);
+        sendTones(false);
+        on = false;
+        return;
+    }
+    if (!on)
+        sendTones(true);
+    on = true;
+    BK4819_writeReg(chip, REG(0x71), bk4819_toneWord(hz));
+    BK4819_writeReg(chip, REG(0x70), 0x9700);
+}
+#endif
+
+#ifdef CONFIG_DTMF
+void radio_setTxDtmf(uint16_t low, uint16_t high)
+{
+    if (radioStatus != TX)
+        return;
+    if (low == 0) {
+        BK4819_writeReg(chip, REG(0x70), 0);
+        sendTones(false);
+        return;
+    }
+    BK4819_writeReg(chip, REG(0x71), bk4819_toneWord(low));
+    BK4819_writeReg(chip, REG(0x72), high ? bk4819_toneWord(high) : 0);
+    sendTones(true);
+    /* A pair, each at the level of 0x45, or 1750 Hz at a lone tone's */
+    BK4819_writeReg(chip, REG(0x70), high ? 0xc5c5 : 0x9700);
+}
+#endif
+
+uint8_t rt950_micLevel(void)
+{
+    /* Peak of what is sent, 15 bits */
+    if (radioStatus != TX)
+        return 0;
+    const uint16_t peak = BK4819_readReg(chip, 0x64) >> 7;
+    return (peak > 255) ? 255 : (uint8_t)peak;
 }
 
 void radio_disableRtx()
 {
+    if (radioStatus == TX) {
+        if (!cutOff)
+            sendTail();
+        unkey();
+    }
     BK4819_SetAF(chip, 0);
     bk4819_disable_ctdcss(chip);
     BK4819_writeReg(chip, REG(0x30), POWER_OFF);
-    pathsOff();
-    gpioPin_clear(&relayHf);
+    pathsOff(); /* The relay stays: it is not to click at each key-up */
     radioStatus = OFF;
 }
 
@@ -569,4 +934,5 @@ extern "C" void rt950_radioInit(void)
     gpioPin_setMode(&rt950_uhf.scn, OUTPUT);
     chipInit(&rt950_vhf);
     chipInit(&rt950_uhf);
+    trim = txCal_trim(calRead);
 }

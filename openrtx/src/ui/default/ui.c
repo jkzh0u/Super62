@@ -51,6 +51,7 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <math.h>
+#include "interfaces/radio.h"
 #include "ui/ui_default.h"
 #ifdef CONFIG_UI_TALL
 #include "core/heard.h"
@@ -151,9 +152,6 @@ extern void _ui_drawMainMEM(ui_state_t* ui_state);
 extern void _ui_drawMenuTop(ui_state_t* ui_state);
 extern void _ui_drawMenuBank(ui_state_t* ui_state);
 extern void _ui_drawMenuChannel(ui_state_t* ui_state);
-#ifdef CONFIG_M17_CALLS
-#include "protocols/M17/M17Calls.h"
-#endif
 #ifdef UI_CALL_HISTORY
 /* In ui_menu.c: Menu > Saved calls */
 extern void _ui_drawCallsMenu(ui_state_t *ui_state);
@@ -2952,18 +2950,6 @@ static void _ui_nxdnStrongestTick(bool *sync_rtx)
 
 static bool _ui_dmrKeys(kbd_msg_t msg)
 {
-#ifdef CONFIG_M17_CALLS
-    /* M17: 0 lists the calls heard */
-    if(state.channel.mode == OPMODE_M17)
-    {
-        if(msg.long_press || !(msg.keys & KEY_0))
-            return false;
-        ui_state.last_main_state = state.ui_screen;
-        ui_state.menu_selected = 0;
-        state.ui_screen = DMR_RECENT;
-        return true;
-    }
-#endif
 #if defined(CONFIG_CHLIST) && defined(CONFIG_TETRA) \
     && (defined(CONFIG_NXDN_RX) || defined(CONFIG_P25_RX))
     /* N and P mode: # and * pick the talkgroup filter */
@@ -10863,6 +10849,10 @@ static void _ui_txTimeoutTick(long long now, bool ptt, bool *sync_rtx)
     if (state.txTimedOut && !stopped) {
         /* FM stopped it itself (OpMode_FM.cpp) */
         stopped = true;
+#ifdef CONFIG_TX_GUARD
+        /* Or the radio did, and says why */
+        _ui_keyNote(radio_txWhy() != NULL ? radio_txWhy() : "Time limit");
+#endif
         beep = true;
         return;
     }
@@ -10874,6 +10864,9 @@ static void _ui_txTimeoutTick(long long now, bool ptt, bool *sync_rtx)
         state.txTimedOut = true;
         *sync_rtx = true;
         beep = true;
+#ifdef CONFIG_TX_GUARD
+        _ui_keyNote("Time limit");
+#endif
     }
 }
 
@@ -11773,13 +11766,6 @@ void ui_updateFSM(bool *sync_rtx)
                         struct dpmrStatus ps;
                         dpmr_getStatus(&ps);
                         ds.nRecent = ps.nRecent;
-                    }
-                    #endif
-                    #ifdef CONFIG_M17_CALLS
-                    if(state.channel.mode == OPMODE_M17)
-                    {
-                        struct m17Call calls[M17_CALLS];
-                        ds.nRecent = (uint8_t)m17Calls_get(calls, M17_CALLS);
                     }
                     #endif
                     if(ui_state.menu_selected + 1 < ds.nRecent)
@@ -13381,11 +13367,6 @@ void ui_updateFSM(bool *sync_rtx)
         #ifdef CONFIG_TETRA
         // A TETRA call wakes the screen and keeps it on
         tetraCall = _ui_tetraCallActive();
-        #endif
-        #ifdef CONFIG_M17_CALLS
-        // So does an M17 call
-        if(state.channel.mode == OPMODE_M17)
-            tetraCall = tetraCall || rtx_getCurrentStatus().lsfOk;
         #endif
         #ifdef CONFIG_DMR_RX
         // So does a DMR call

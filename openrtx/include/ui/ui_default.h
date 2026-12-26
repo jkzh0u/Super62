@@ -1467,4 +1467,10 @@ void ui_drawTypingCursorBox(const ui_state_t *ui_state, fontSize_t font,
                             const char *buf, point_t start, uint16_t max_x,
                             int16_t clip_top, int16_t clip_bot);
 
+/**
+ * A transmit power for the screen: watts, or with CONFIG_POWER_LEVELS the name
+ * of the level it stands for (1, 2.5 and 5 W).
+ */
+void _ui_powerText(char *buf, size_t len, uint32_t mW, const char *unit);
+
 #endif /* UI_DEFAULT_H */

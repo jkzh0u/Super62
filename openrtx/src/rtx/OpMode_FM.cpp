@@ -429,6 +429,18 @@ void OpMode_FM::update(rtxStatus_t *const status, const bool newCfg)
         txAudioPath = audioPath_request(SOURCE_MIC, SINK_RTX, PRIO_TX);
         radio_enableTx();
 
+        #ifdef CONFIG_TX_GUARD
+        if(radio_getStatus() != TX)
+        {
+            // The radio refused, or did not do as told: as after a timeout,
+            // not again until PTT is let go
+            state.txTimedOut = true;
+            audioPath_release(txAudioPath);
+            enterRx = true;
+            status->opStatus = OFF;
+            return;
+        }
+        #endif
         status->opStatus = TX;
         #ifdef CONFIG_DTMF
         dtmf_clear();

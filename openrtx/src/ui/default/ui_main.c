@@ -4007,6 +4007,9 @@ void _ui_frameDraw(ui_state_t *ui_state)
 #if defined(CONFIG_DPMR) && !defined(CONFIG_DPMR_TX)
                  || last_state.channel.mode == OPMODE_DPMR /* TX not built */
 #endif
+#ifdef CONFIG_FM_TX_ONLY
+                 || last_state.channel.mode != OPMODE_FM || last_state.channel.am
+#endif
                  || !txBand_rated(last_state.channel.tx_frequency)
 #ifdef CONFIG_SCAN
                  || (last_state.watchHz != 0 && !last_state.watchTxOk)

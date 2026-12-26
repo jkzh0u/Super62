@@ -125,7 +125,6 @@ enum replayKind {
     REPLAY_AMBE,    /**< AMBE+2's 49 bits: DMR, NXDN, YSF, dPMR, P25 */
     REPLAY_DSTAR,   /**< D-STAR's AMBE, 49 bits */
     REPLAY_IMBE,    /**< P25's, 88 bits */
-    REPLAY_CODEC2,  /**< M17's, 64 bits */
 };
 #define REPLAY_FRAME_BYTES 11 /**< The longest, IMBE's */
 

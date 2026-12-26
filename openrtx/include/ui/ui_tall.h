@@ -103,6 +103,14 @@ void tall_list(uint8_t selected, tallEntry name, tallEntry value, bool edit);
 void tall_meter(int y, rssi_t rssi, uint8_t squelch, color_t colour,
                 bool shown);
 
+/**
+ * The same dots for how loud the microphone is.
+ *
+ * @param y: top of the dots.
+ * @param level: 0 to 255.
+ */
+void tall_level(int y, unsigned level, const char *label, color_t colour);
+
 /** S level as text */
 void tall_sLevel(char *buf, size_t len, rssi_t rssi);
 

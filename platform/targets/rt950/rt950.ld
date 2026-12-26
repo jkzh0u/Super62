@@ -105,12 +105,10 @@ SECTIONS
         .mode_tetra { *(.bss.mode.tetra) }
         /* The samples are all the digital modes' but TETRA's; after them the
          * modes with receivers in the extra memory keep calls to replay */
-        .mode_dmr { _mode = .; *(.bss.mode.samples) _mode_free = .; *(.bss.mode.dmr) }
-        .mode_m17 { . += 5760; *(.bss.mode.m17) }
+        .mode_dmr { *(.bss.mode.samples) _mode_free = .; *(.bss.mode.dmr) }
         .mode_fm { *(.bss.mode.fm) }
     } > RAM
     _mode_end = .;
-    ASSERT(_mode_free - _mode == 5760, "M17's receiver over the samples")
     OVERLAY : {
         .scratch_calls { *(.bss.scratch.calls) }
         .scratch_test { *(.bss.scratch.test) }
@@ -132,18 +130,15 @@ SECTIONS
         /* AMBE's tables, after all of these */
         .extra_ambe { . += 35456; _extra_ambe = .; *ambe3600x2450.c.o(.bss.extra) }
         .extra_dstar { . += 35456; *ambe3600x2400.c.o(.bss.extra) }
-        /* M17 has neither: Codec2 */
-        .extra_m17 { *(.bss.extra.codec) }
     } > EXTRA
     ASSERT(SIZEOF(.extra_nxdn) <= 24K && SIZEOF(.extra_p25) <= 24K,
            "IMBE's table over the receivers that use it")
-    ASSERT(SIZEOF(.extra_dv) <= 35456 && SIZEOF(.extra_imbe) <= 35456
-           && SIZEOF(.extra_m17) <= SIZEOF(.extra_ambe),
-           "A receiver over AMBE's tables, or Codec2 past them")
+    ASSERT(SIZEOF(.extra_dv) <= 35456 && SIZEOF(.extra_imbe) <= 35456,
+           "A receiver over AMBE's tables")
     /* The AMBE and IMBE modes' speech; the others have the player of the
      * calls kept at its end, and all before that to keep them in */
     OVERLAY : {
-        .extra_speech { _extra_speech = .; *DmrSpeech.c.o(.bss.extra) }
+        .extra_speech { *DmrSpeech.c.o(.bss.extra) }
         .extra_player { . += 48K; _extra_player = .; *(.bss.extra.player) }
     } > EXTRA
     ASSERT(SIZEOF(.extra_player) <= SIZEOF(.extra_speech),

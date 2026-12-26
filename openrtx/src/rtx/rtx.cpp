@@ -9,7 +9,6 @@
 #include "interfaces/radio.h"
 #include "hwconfig.h"
 #include <string.h>
-#include <new>
 #include "interfaces/delays.h"
 #include "rtx/rtx.h"
 #include "core/audio_codec.h"
@@ -50,13 +49,7 @@ static OpMode  *currMode;               // Pointer to currently active opMode ha
 static OpMode     noMode;               // Empty opMode handler for opmode::NONE
 static OpMode_FM  fmMode;               // FM mode handler
 #ifdef CONFIG_M17
-#ifdef CONFIG_MODE_SECTION
-// In the RAM the digital modes share: made anew each time M17 is chosen
-alignas(OpMode_M17) static uint8_t m17Room[sizeof(OpMode_M17)]
-    CONFIG_MODE_SECTION("m17");
-#else
 static OpMode_M17 m17Mode;              // M17 mode handler
-#endif
 #endif
 #ifdef CONFIG_TETRA
 static OpMode_TETRA tetraMode;          // TETRA mode handler
@@ -135,6 +128,15 @@ extern "C" const uint8_t n_tx_timeouts __attribute__((weak));
 bool rtx_txBlocked(bool transmitting)
 {
     static long long since;
+    #ifdef CONFIG_TX_GUARD
+    if(radio_txMustStop())
+    {
+        // Again only once PTT has been let go; the UI says why
+        if(transmitting || platform_getPttStatus())
+            state.txTimedOut = true;
+        return true;
+    }
+    #endif
     if(state.settings.txOff)
         return true;
     if(!transmitting)
@@ -247,11 +249,7 @@ void rtx_task()
                 case OPMODE_NONE: currMode = &noMode;  break;
                 case OPMODE_FM:   currMode = &fmMode;  break;
                 #ifdef CONFIG_M17
-                #ifdef CONFIG_MODE_SECTION
-                case OPMODE_M17:  currMode = new(m17Room) OpMode_M17(); break;
-                #else
                 case OPMODE_M17:  currMode = &m17Mode; break;
-                #endif
                 #endif
                 #ifdef CONFIG_TETRA
                 case OPMODE_TETRA: currMode = &tetraMode; break;

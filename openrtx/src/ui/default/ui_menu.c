@@ -2053,13 +2053,7 @@ int _ui_getFMValueName(char* buf, uint8_t max_len, uint8_t index)
             break;
 
         case FM_POWER:
-            if (ch->power % 1000 == 0)
-                sniprintf(buf, max_len, "%lu W",
-                          (unsigned long)(ch->power / 1000));
-            else
-                sniprintf(buf, max_len, "%lu.%lu W",
-                          (unsigned long)(ch->power / 1000),
-                          (unsigned long)(ch->power % 1000 / 100));
+            _ui_powerText(buf, max_len, ch->power, " W");
             break;
 
         case FM_TONE_MODE:
@@ -2452,6 +2446,10 @@ static int _ui_getMemFormValue(char *buf, uint8_t max_len, uint8_t index)
                                                                : "12.5 kHz");
             break;
         case MF_POWER:
+#ifdef CONFIG_POWER_LEVELS
+            _ui_powerText(buf, max_len, ch->power, "");
+            break;
+#endif
             sniprintf(buf, max_len, "%lu.%lu W",
                       (unsigned long)(ch->power / 1000),
                       (unsigned long)(ch->power % 1000 / 100));
@@ -6586,14 +6584,7 @@ static bool _ui_drawMacroGrid(ui_state_t *ui_state)
     sniprintf(sql, sizeof(sql), "%u", last_state.settings.sqlLevel);
 
     if(ch->power > 0)
-    {
-        unsigned int w = ch->power / 1000;
-        unsigned int d = (ch->power % 1000) / 100;
-        if(d == 0)
-            sniprintf(power, sizeof(power), "%uW", w);
-        else
-            sniprintf(power, sizeof(power), "%u.%uW", w, d);
-    }
+        _ui_powerText(power, sizeof(power), ch->power, "W");
 
     switch(ch->mode)
     {

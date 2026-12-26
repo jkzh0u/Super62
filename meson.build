@@ -608,6 +608,11 @@ pa_curve_test = executable('pa_curve_test',
                           sources : ['tests/unit/pa_curve.cpp'],
                           kwargs  : unit_test_opts)
 
+tx_cal_rt950_test = executable('tx_cal_rt950_test',
+                              sources : ['platform/drivers/baseband/tx_cal_rt950.c',
+                                         'tests/unit/tx_cal_rt950.cpp'],
+                              kwargs  : unit_test_opts)
+
 bk4819_ctcss_test = executable('bk4819_ctcss_test',
                                sources : ['openrtx/src/core/cps.c',
                                           'platform/drivers/baseband/BK4819.c',
@@ -983,6 +988,7 @@ test('Crypt TX Test', crypt_tx_test)
 test('Voice Squelch Test', vsc_test)
 test('Codec2 Pool Test', codec2_pool_test)
 test('C62 PA Curve Test', pa_curve_test)
+test('RT-950 Transmit Calibration Test', tx_cal_rt950_test)
 test('BK4819 CTCSS Test', bk4819_ctcss_test)
 test('C62 Radio Test',    radio_c62_test)
 test('M17 Baseband Replay Test', m17_replay_test, timeout : 120) # ~40 s in CI with coverage

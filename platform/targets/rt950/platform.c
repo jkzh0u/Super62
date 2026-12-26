@@ -30,6 +30,10 @@ static const struct gpioPin pwrHold = { &GpioA, 11 };
 static const struct gpioPin pwrSwitch = { &GpioE, 0 }; /* Low: on */
 static const struct gpioPin ledRed = { &GpioC, 13 };
 static const struct gpioPin ledGreen = { &GpioC, 14 };
+/* Low: pressed. The two on the radio, and the one of what is plugged in */
+static const struct gpioPin pttA = { &GpioE, 3 };
+static const struct gpioPin pttB = { &GpioE, 2 };
+static const struct gpioPin pttPlug = { &GpioE, 6 };
 static const struct gpioPin knobA = { &GpioB, 4 };
 static const struct gpioPin knobB = { &GpioB, 5 };
 
@@ -87,6 +91,9 @@ void platform_init()
     gpioPin_clear(&ledGreen);
     gpioPin_setMode(&ledRed, OUTPUT);
     gpioPin_setMode(&ledGreen, OUTPUT);
+    gpioPin_setMode(&pttA, INPUT_PULL_UP);
+    gpioPin_setMode(&pttB, INPUT_PULL_UP);
+    gpioPin_setMode(&pttPlug, INPUT_PULL_UP);
     gpioPin_setMode(&knobA, INPUT_PULL_UP);
     gpioPin_setMode(&knobB, INPUT_PULL_UP);
 
@@ -150,19 +157,42 @@ bool platform_pwrButtonStatus()
     return offReads < 10;
 }
 
+/* PTT for 20 ms without a bounce; and nothing from one that is stuck, or
+ * held when the radio is turned on, until it has been let go */
+#define PTT_STEADY_MS 20
+static volatile bool pttPressed;
+
+static void pttTick(void)
+{
+    static uint8_t steady;
+    static bool seenFree;
+    const bool now = !gpioPin_read(&pttA) || !gpioPin_read(&pttB)
+                  || !gpioPin_read(&pttPlug);
+    if (now == (pttPressed || !seenFree)) {
+        steady = 0;
+        return;
+    }
+    if (++steady < PTT_STEADY_MS)
+        return;
+    steady = 0;
+    if (!now)
+        seenFree = true;
+    pttPressed = now;
+}
+
 bool platform_getPttStatus()
 {
-    /*
-     * Never pressed: this port does not transmit. The filters, the power
-     * calibration and the amplifier's drive have not been worked out on a
-     * radio, and radio_enableTx() refuses too.
-     */
-    return false;
+    return pttPressed;
+}
+
+bool platform_plugPtt(void)
+{
+    return !gpioPin_read(&pttPlug);
 }
 
 uint8_t platform_getMicLevel()
 {
-    return 0;
+    return rt950_micLevel();
 }
 
 uint8_t platform_getVolumeLevel()
@@ -203,6 +233,8 @@ static volatile int8_t knobSteps;
 void platform_tick(void)
 {
     rt950_gpsTick();
+    rt950_txTick();
+    pttTick();
 
     /* Steps of the two contacts, two to a detent */
     static const int8_t step[16] = { 0, -1, 1, 0,  1, 0, 0,  -1,

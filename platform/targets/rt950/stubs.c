@@ -7,8 +7,38 @@
 /* What the core asks for and this radio has not got */
 
 #include <malloc.h>
+#include "core/audio_codec.h"
 #include "core/memory_profiling.h"
 #include "interfaces/audio.h"
+
+/* Codec2, for voice prompts: not built, for want of RAM */
+
+void codec_init()
+{
+}
+
+void codec_setMicGain(int8_t steps)
+{
+    (void)steps;
+}
+
+bool codec_startDecode(const pathId path)
+{
+    (void)path;
+    return false;
+}
+
+void codec_stop(const pathId path)
+{
+    (void)path;
+}
+
+int codec_pushFrame(const uint8_t *frame, const bool blocking)
+{
+    (void)frame;
+    (void)blocking;
+    return -1;
+}
 
 /* The microphone is not used yet */
 void audio_setMicMonitor(bool on)

@@ -11,6 +11,7 @@
 #include "core/roger_beep.h"
 #include "hwconfig.h"
 #include "interfaces/delays.h"
+#include "rtx/rtx.h"
 
 /* A tone (or silence, hz 0) for a time */
 struct step {
@@ -317,29 +318,49 @@ void rogerBeep_play(uint8_t style, rogerBeepTone tone)
 #define LOCAL_MAX_SAMPLES                                                    \
     ((ROGER_BEEP_MAX_SAMPLES > TALK_PERMIT_MAX_SAMPLES)                      \
          ? ROGER_BEEP_MAX_SAMPLES : TALK_PERMIT_MAX_SAMPLES)
-#ifdef CONFIG_DMR_SECTION
+#ifdef CONFIG_PERMIT_SECTION
+/* Less of it, and only FM's: a longer beep is cut short in its preview */
+#undef LOCAL_MAX_SAMPLES
+#define LOCAL_MAX_SAMPLES CONFIG_PERMIT_SAMPLES
+#define PERMIT_SAMPLES CONFIG_PERMIT_SAMPLES
+static int16_t permitSound[LOCAL_MAX_SAMPLES] CONFIG_PERMIT_SECTION;
+#elif defined(CONFIG_DMR_SECTION)
 static int16_t permitSound[LOCAL_MAX_SAMPLES]
     __attribute__((section(CONFIG_DMR_SECTION)));
 #else
 static int16_t permitSound[LOCAL_MAX_SAMPLES];
 #endif
 
+#ifndef CONFIG_PERMIT_SECTION
+#define CONFIG_PERMIT_SECTION
+#define PERMIT_SAMPLES TALK_PERMIT_MAX_SAMPLES
+#define PERMIT_READY() true
+#else
+#define PERMIT_READY() (rtx_getCurrentStatus().opMode == OPMODE_FM)
+#endif
+
 static void playLocal(size_t n, uint8_t quieter, bool (*stop)(void));
 
 void talkPermit_playLocal(uint8_t style)
 {
-    size_t n = talkPermit_render(style, permitSound, TALK_PERMIT_MAX_SAMPLES);
+    if (!PERMIT_READY())
+        return;
+    size_t n = talkPermit_render(style, permitSound, PERMIT_SAMPLES);
     playLocal(n, 1, NULL);
 }
 
 void talkPermit_preview(uint8_t style, bool (*stop)(void))
 {
-    size_t n = talkPermit_render(style, permitSound, TALK_PERMIT_MAX_SAMPLES);
+    if (!PERMIT_READY())
+        return;
+    size_t n = talkPermit_render(style, permitSound, PERMIT_SAMPLES);
     playLocal(n, 2, stop);
 }
 
 void rogerBeep_preview(uint8_t style, bool (*stop)(void))
 {
+    if (!PERMIT_READY())
+        return;
     size_t n = rogerBeep_render(style, permitSound, LOCAL_MAX_SAMPLES);
     playLocal(n, 2, stop);
 }
@@ -347,7 +368,8 @@ void rogerBeep_preview(uint8_t style, bool (*stop)(void))
 /** Play the first n samples of permitSound, quieter by halvings */
 static void playLocal(size_t n, uint8_t quieter, bool (*stop)(void))
 {
-    static stream_sample_t buf[2 * 240]; /* Two halves of 30 ms */
+    /* Two halves of 30 ms */
+    static stream_sample_t buf[2 * 240] CONFIG_PERMIT_SECTION;
     const size_t half = sizeof(buf) / sizeof(buf[0]) / 2;
 
     if (n == 0)
