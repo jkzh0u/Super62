@@ -15,6 +15,9 @@
 #include "core/vox.h"
 #include "core/bcast.h"
 #include "core/dtmf.h"
+#ifdef CONFIG_FM_DATA
+#include "core/fm_data.h"
+#endif
 #ifdef CONFIG_REMOTE_AUDIO
 #include "interfaces/remote_audio.h"
 #endif
@@ -162,12 +165,19 @@ void OpMode_FM::disable()
     #ifdef CONFIG_FAST_COPY
     fastCopy_halt();
     #endif
+    #ifdef CONFIG_FM_DATA
+    fmData_stop();
+    #endif
     audioPath_release(rxAudioPath);
     audioPath_release(txAudioPath);
     audioOpen = false;
     afOn      = false;
     #ifdef CONFIG_REPLAY
+    #ifdef CONFIG_REPLAY_COMPACT
+    fmData_record(false);
+    #else
     audio_setRxRecord(false);
+    #endif
     #endif
     #ifdef CONFIG_BCAST_FM
     bcast_halt();
@@ -221,6 +231,9 @@ void OpMode_FM::update(rtxStatus_t *const status, const bool newCfg)
     #endif
     if(borrow)
     {
+        #ifdef CONFIG_FM_DATA
+        fmData_run(true);
+        #endif
         if(audioOpen)
         {
             audioPath_release(rxAudioPath);
@@ -302,7 +315,12 @@ void OpMode_FM::update(rtxStatus_t *const status, const bool newCfg)
     // Audio control
     if(status->opStatus == RX)
     {
-        bool want = chanOpen || bcastPlay;
+        bool silent = false;
+        #ifdef CONFIG_FM_DATA
+        // Alerts and packets are received without the speaker too
+        silent = fmData_silent();
+        #endif
+        bool want = (chanOpen && !silent) || bcastPlay;
         if(!audioOpen && want)
         {
             rxAudioPath = audioPath_request(SOURCE_RTX, SINK_SPK, PRIO_RX);
@@ -334,12 +352,20 @@ void OpMode_FM::update(rtxStatus_t *const status, const bool newCfg)
         }
         #endif
 
-        sqlOpen = chanOpen && audioOpen;
+        sqlOpen = chanOpen && (audioOpen || silent);
     }
 
     #ifdef CONFIG_REPLAY
     // Instant replay keeps what is heard of the channel
+    #ifdef CONFIG_REPLAY_COMPACT
+    // From the audio itself: not while the speaker has the replay
+    struct replayStatus replay;
+    replay_get(&replay);
+    fmData_record(sqlOpen && (status->opStatus == RX) && !replay.playing
+                  && replay_possible());
+    #else
     audio_setRxRecord(sqlOpen && (status->opStatus == RX));
+    #endif
     /* What it is, for the call history: the channel or the frequency */
     static bool tagged;
     if(sqlOpen && (status->opStatus == RX) && !tagged)
@@ -403,6 +429,18 @@ void OpMode_FM::update(rtxStatus_t *const status, const bool newCfg)
         txAudioPath = audioPath_request(SOURCE_MIC, SINK_RTX, PRIO_TX);
         radio_enableTx();
 
+        #ifdef CONFIG_TX_GUARD
+        if(radio_getStatus() != TX)
+        {
+            // The radio refused, or did not do as told: as after a timeout,
+            // not again until PTT is let go
+            state.txTimedOut = true;
+            audioPath_release(txAudioPath);
+            enterRx = true;
+            status->opStatus = OFF;
+            return;
+        }
+        #endif
         status->opStatus = TX;
         #ifdef CONFIG_DTMF
         dtmf_clear();
@@ -487,6 +525,12 @@ void OpMode_FM::update(rtxStatus_t *const status, const bool newCfg)
             platform_ledOff(RED);
             break;
     }
+
+    #ifdef CONFIG_FM_DATA
+    // The receiver's audio for data; with it the update rate is the same
+    if(fmData_run((status->opStatus != RX) || bcastPlay))
+        return;
+    #endif
 
     // Sleep thread for 30ms for 33Hz update rate
     sleepFor(0u, 30u);

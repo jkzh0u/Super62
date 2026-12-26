@@ -5,6 +5,7 @@
  */
 
 #include "core/state.h"
+#include "interfaces/platform.h"
 #include "interfaces/radio.h"
 #include "hwconfig.h"
 #include <string.h>
@@ -13,6 +14,9 @@
 #include "core/audio_codec.h"
 #ifdef CONFIG_DMR_TX_VOICE
 #include "protocols/DMR/DmrTxVoice.h"
+#endif
+#ifdef CONFIG_REPLAY_COMPACT
+#include "core/replay.h"
 #endif
 #include "rtx/OpMode_FM.hpp"
 #include "rtx/OpMode_M17.hpp"
@@ -124,6 +128,15 @@ extern "C" const uint8_t n_tx_timeouts __attribute__((weak));
 bool rtx_txBlocked(bool transmitting)
 {
     static long long since;
+    #ifdef CONFIG_TX_GUARD
+    if(radio_txMustStop())
+    {
+        // Again only once PTT has been let go; the UI says why
+        if(transmitting || platform_getPttStatus())
+            state.txTimedOut = true;
+        return true;
+    }
+    #endif
     if(state.settings.txOff)
         return true;
     if(!transmitting)
@@ -224,7 +237,14 @@ void rtx_task()
             currMode->disable();
             rtxStatus.opStatus = OFF;
 
-            switch(rtxStatus.opMode)
+            uint8_t mode = rtxStatus.opMode;
+            #ifdef CONFIG_EXTRA_RAM
+            // Its memory isn't there: never touch it
+            if(rtx_needsExtraRam(mode) && !platform_extraRam())
+                mode = OPMODE_NONE;
+            #endif
+
+            switch(mode)
             {
                 case OPMODE_NONE: currMode = &noMode;  break;
                 case OPMODE_FM:   currMode = &fmMode;  break;
@@ -255,6 +275,10 @@ void rtx_task()
                 default:   currMode = &noMode;
             }
 
+            #ifdef CONFIG_REPLAY_COMPACT
+            // The calls kept are the mode's own, in memory it leaves free
+            replay_setMode(mode);
+            #endif
             currMode->enable();
         }
 

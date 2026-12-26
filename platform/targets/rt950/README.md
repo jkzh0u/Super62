@@ -1,0 +1,204 @@
+<!--
+ - SPDX-FileCopyrightText: Copyright 2020-2026 OpenRTX Contributors
+ -
+ - SPDX-License-Identifier: GPL-3.0-or-later
+-->
+
+# Super950: this firmware on the Radtel RT-950 Pro
+
+**Not yet run on a radio.** Everything below was seen in simulation only (the
+RT-950 Pro emulator of the Super950 repository). Back up the radio's flash
+before trying it.
+
+It is Super62 with another radio underneath: the same menus, screens and
+settings code, with drivers for this radio beside those of the C62.
+
+## What it does
+
+- FM receive, with CTCSS and DCS, step, squelch and the channel knob
+- FM transmit (below), with CTCSS and DCS, the repeater's shift, DTMF, 1750 Hz,
+  roger beep, talk permit and a time limit. Digital modes only receive.
+- The shortcuts grid (hold the upper side key), the spectrum, scan, tone scan
+  and fast copy
+- Programming: up to 200 channels saved on the radio, and memory mode and scan
+  with them
+- Dual and triple watch: the channel or VFO and one or two more frequencies
+  (Settings > Scan > Watch; * picks A, # B and C)
+- TETRA receive: calls in clear speech, who is calling, messages, talkgroup
+  activity, the cell finder and the field test
+- DMR receive: who is calling and which talkgroup, the timeslot,
+  colour code and kind of station, the calls heard last, talkgroup hold, and
+  fast copy. TETRA and DMR share their memory: one runs at a time.
+- With the extra memory on (below): the sound of DMR calls, and NXDN, P25,
+  D-STAR, YSF and dPMR receive with who is calling and their speech
+- Menu > Replay, with the extra memory on: the last calls heard, up to eight,
+  to hear again. Only those of the mode in use: about 25 seconds of FM or
+  TETRA, 17 of NXDN, P25 or YSF, and 25 to 100 of the others. A custom key can
+  play the last one.
+- The main screen says what the channel is set to: tone, shift, step, width,
+  power and squelch; in DMR and TETRA the colour code, timeslot or load
+- A guide to the keys at the bottom of the main screen, which follows Custom
+  Keys. A key's name is amber if it is to be held.
+- Broadcast radio through the SI4732: FM, AM and short wave, with presets and
+  seek
+- Single sideband, 0.5 to 30 MHz, as the bands LSB and USB in Menu > Broadcast,
+  with a personal update file (below)
+- Weather: the seven weather channels of the US and Canada; it opens on the
+  strongest. Alerts (SAME) are shown with their areas and how long they hold;
+  \# keeps the speaker off until one comes, \* clears it
+- APRS: the stations heard, where they are and how far, their messages and
+  weather. Left and right pick the region's frequency, \# the speaker
+- Custom keys: what A/B/C, the lower side key and V/M do, pressed and held
+- GPS: position, locator, height, speed, time and satellites
+- The self test: the radio's chips, live readings, keys and registers
+- The stations heard last, on the main screen (until it is switched off)
+- Settings, and the frequency in use, kept when switched off
+
+Not there yet:
+
+- Transmitting in digital modes and APRS, VOX, the voice scrambler. Settings and
+  menus this radio doesn't have yet are greyed out and marked "later".
+- TETRA's direct mode, saved calls and
+  automatic frequency correction
+- Loading a channel list from a computer
+- Bluetooth
+
+Only a radio can show whether these work:
+
+- **Transmit**: power, deviation, the microphone's level, the tones, harmonics
+  and heat
+- TETRA: whether the receiver chip's audio is clean enough to decode, and how
+  the speech sounds. The chip's audio pin also feeds the speaker amplifier.
+- DMR and the other digital modes: whether the receiver chip's audio decodes.
+  The filter in front of them is chosen from simulation.
+- Whether the raw signal is heard under the decoded speech: both reach the same
+  amplifier
+- Turning the extra memory on and off
+- Weather alerts and APRS: the level of the chip's audio with the speaker off
+- The processor's load and the battery use at 240 MHz
+- The broadcast receiver's antenna and audio path, sideband, and the GPS
+
+## Transmitting
+
+**Not yet tried on a radio.** The first time: Settings > FM > Power on Low, a
+dummy load on the antenna connector, a few seconds, and a second receiver
+nearby. Whoever transmits needs the licence for it.
+
+It transmits FM only, on 28 to 29.7, 50 to 54, 136 to 174, 220 to 225 and 400 to
+480 MHz, and there only where the radio's own factory settings allow it. Never
+within 25 kHz of 406.0 to 406.1 MHz, the distress beacons.
+
+- The drive for Low, Mid and High is what the factory measured for this very
+  radio, read from its flash (0x00F000), never written. If it is missing or
+  makes no sense the radio does not transmit and says "No calibration".
+- 220 to 225 MHz is always on Low.
+- Order: receiver off, antenna relay, transmit path, chip, then the amplifier's
+  drive in four steps. It ends the other way round, the drive first.
+- PTT held while switching on does nothing until it is let go.
+- The socket's PTT counts only with a speaker microphone in it, half a second
+  after it was let go: the programming cable, in the same socket, could hold it.
+- It stops by itself after 3 minutes (Settings > Transmit > TX timeout), when it
+  has sent for long on High ("Cooling down"), and when the battery is below 6.2
+  or above 9 V.
+- If the part of the firmware that transmits hangs, an interrupt switches the
+  amplifier off within 2 seconds.
+
+`platform/drivers/baseband/tx_cal_rt950.c` decides whether and with what,
+`radio_rt950.cpp` does it.
+
+## The extra memory
+
+The processor starts with 96 KB of memory and 256 KB of flash at full speed. A
+setting inside it, which stays when the radio is off, makes that 224 KB and
+128 KB. NXDN, P25, D-STAR, YSF, dPMR, the sound of DMR, and replay need the extra
+128 KB; everything else works without, in the same firmware.
+
+Only **Settings > Extra memory** changes it: it says what it does and wants 950
+typed. Neither flashing nor starting this firmware does. The radio restarts, and
+the same page turns it off again.
+
+**Not yet tried on a radio.** What can go wrong:
+
+- That part of the flash can only be erased whole, so the page writes back what
+  else was in it. It takes less than a tenth of a second. If the power fails in
+  just that time, the memory stays at 96 KB and the processor's read protection
+  is on. By the manual the radio still works, but turning the protection off
+  later, with a programmer, erases the whole flash, the bootloader too.
+- The page keeps the read protection as it found it, for that reason. It doesn't
+  start with a low battery, or where part of the flash is locked.
+- Other firmware sees the setting too: with it on, half as much of its code runs
+  at full speed. Turn it off before going back to Radtel's.
+
+`platform/targets/rt950/extra_ram_rt950.c` does it; `rt950.ld` says what is in
+which memory.
+
+## Keys
+
+| Key | Does |
+|---|---|
+| MENU | green |
+| BACK, V/M | red |
+| A/B/C | the C62's P1: picks A, B or C; held, Dual-Watch on and off |
+| Upper side key | shortcuts, while held |
+| Lower side key | the C62's P2: monitor while held |
+| Knob, arrows | tune, move |
+
+Settings > Custom Keys changes A/B/C, the lower side key and V/M.
+
+In the spectrum the knob, left and right move the marker, up and down the view,
+\* and # zoom, A/B/C puts the marker on the strongest signal, the lower side key
+listens to it and MENU tunes to it.
+
+## Build
+
+    make -C platform/targets/rt950 -j
+
+Needs `arm-none-eabi-gcc` with newlib, and python3. The result is
+`build_rt950/super950.BTF`, for the radio's own update mode, and
+`super950.bin`, the same image without the update file's header (it starts at
+0x08003000). `TETRA=0` leaves TETRA out.
+
+    scripts/c62/ui_render.sh -r screens
+
+draws the screens on a computer.
+
+### Single sideband
+
+The broadcast receiver chip needs a patch of its own firmware for it. The patch
+is not free software and is not in here, but in Radtel's update files. With one of
+those that you have:
+
+    python3 scripts/rt950/mkbtf.py build_rt950/super950.bin \
+        super950-sideband.BTF --ssb-from RADTEL.BTF
+
+makes an update file with both, for your own radio: don't pass it on. Without the
+patch the LSB and USB bands are not offered.
+
+They take about three seconds to start. The knob tunes 100 Hz, up and down 1 kHz
+(held 10 kHz), left and right 10 Hz; or type the kHz.
+
+## How it fits together
+
+- `platform/mcu/AT32F403A`: start-up and a small preemptive kernel with the
+  part of pthread.h that OpenRTX uses
+- `platform/targets/rt950`, and the files named `rt950` or `at32` in
+  `platform/drivers`: this radio
+- `openrtx/src/core/graphics_scaled.c`: the screens. The UI is laid out at 160
+  x 213 and drawn half as large again; it uses Super62's own font in the next
+  sizes up (`scripts/generate_scaled_fonts.py`). A frame buffer would not fit in
+  96 KB of memory, so the drawing calls are kept and drawn in bands.
+- `openrtx/src/ui/default/ui_tall.c`: the main screen, menus, pickers, shortcuts
+  and spectrum as laid out for this screen, in its own pixels
+
+In the radio's flash, only 0x0C8000 to 0x0DFFFF is written. The calibration
+(0x00F000), the bootloader's fonts and the update area are left alone.
+
+## Sources and licence
+
+GPL-3.0-or-later, as OpenRTX. The TETRA receiver and speech decoder built in are
+GPL-3.0 too; TETRA's decryption code, which is AGPL, is not built. The decoder of the other digital modes' speech is mbelib-neo
+(GPL-2.0-or-later); such decoders may be covered by patents, see
+`lib/mbelib-neo/README.OpenRTX`. Pins and register values were taken as facts
+from Ferrite's description of the radio and of Radtel's firmware. No code of
+Ferrite is in here: its licence (PolyForm Noncommercial) can't be combined with
+the GPL in one firmware.

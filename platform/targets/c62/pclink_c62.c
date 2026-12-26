@@ -764,7 +764,7 @@ static bool statusPacket(long long now)
             if (state.watchHz != 0 && state.watchTxOk)
                 field("wf", "%lu", (unsigned long)state.watchHz);
             /* B the main side (Dual-Watch A/B), and tuned to it now */
-            if (state.dwOnB)
+            if (state.dwSide != 0)
                 field("dwb", "%u", state.watchHz != 0 ? 2u : 1u);
 #endif
         }

@@ -10,6 +10,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include "hwconfig.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -106,6 +107,57 @@ void replay_setTag(const struct replayTag *tag);
  * @return false if there is no such transmission.
  */
 bool replay_info(uint8_t index, struct replayInfo *out);
+
+#ifdef CONFIG_REPLAY_COMPACT
+/*
+ * For radios without the room for 30 seconds of samples (replay_compact.c):
+ * the digital modes' speech is kept as it came, coded, and FM's and TETRA's
+ * at 4 bits a sample, in memory the mode in use leaves free. So only the
+ * calls of that mode are kept, and gone once another is chosen.
+ */
+
+/** FM's and TETRA's: this many samples each time (replay_record()) */
+#define REPLAY_BLOCK 240
+
+/** A frame of a voice coder, 20 ms of speech */
+enum replayKind {
+    REPLAY_SILENCE, /**< A frame too garbled to be heard */
+    REPLAY_AMBE,    /**< AMBE+2's 49 bits: DMR, NXDN, YSF, dPMR, P25 */
+    REPLAY_DSTAR,   /**< D-STAR's AMBE, 49 bits */
+    REPLAY_IMBE,    /**< P25's, 88 bits */
+};
+#define REPLAY_FRAME_BYTES 11 /**< The longest, IMBE's */
+
+/**
+ * The radio's: memory a mode leaves free for as long as it is in use.
+ *
+ * @return NULL if there is none.
+ */
+void *platform_replayMemory(uint8_t mode, size_t *size);
+
+/** Another mode takes over: forget all (rtx thread, before its enable()) */
+void replay_setMode(uint8_t mode);
+
+/** @return false if what is received can't be kept in this mode (UI) */
+bool replay_possible(void);
+
+/** Keep a frame (the thread that decodes). */
+void replay_frame(uint8_t mode, enum replayKind kind, const uint8_t *bytes);
+
+/* For the thread that decodes the AMBE and IMBE modes: it plays them too */
+
+/** @return true if a transmission is to be played */
+bool replay_asked(void);
+
+/** Begin to play it. @return false if it is not there any more */
+bool replay_begin(void);
+
+/** Its next frame. @return false at its end, or once stopped or replaced */
+bool replay_next(enum replayKind *kind, uint8_t bytes[REPLAY_FRAME_BYTES]);
+
+/** The speaker is free again */
+void replay_end(void);
+#endif
 
 /** Stop playing (UI). */
 void replay_stop(void);

@@ -1,0 +1,171 @@
+/*
+ * SPDX-FileCopyrightText: Copyright 2020-2026 OpenRTX Contributors
+ *
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+#ifndef HWCONFIG_H
+#define HWCONFIG_H
+
+#include "drivers/baseband/BK4819.h"
+#include "drivers/GPIO/gpio_at32.h"
+
+/*
+ * Radtel RT-950 Pro. The UI is laid out on 160 x 213 and drawn at one and a
+ * half times that, the 240 x 320 of the panel (core/graphics_scaled.h):
+ * there is no room for a framebuffer in the 96 KB of RAM.
+ */
+#define CONFIG_SCREEN_WIDTH 160
+#define CONFIG_SCREEN_HEIGHT 213
+#define CONFIG_PIX_FMT_RGB565
+#define CONFIG_GFX_SCALED
+#define CONFIG_GFX_DISPLAY_LIST
+/* The start screen, the longest, takes 3.2 KB */
+#define GFX_DL_MAX 5120
+
+#define CONFIG_SCREEN_BRIGHTNESS
+
+/* The UI, as on the C62: see platform/targets/c62/hwconfig.h */
+#define CONFIG_KEY_REPEAT
+#define CONFIG_UI_MACRO_GRID
+#define CONFIG_UI_FM_SCREEN
+#define CONFIG_UI_STATUS_BAR
+#define CONFIG_BATTERY_PERCENT_ICON
+#define CONFIG_VOLUME_NOT_READ
+#define CONFIG_SPLASH_NUMBER "950"
+/* Screens laid out for the panel itself (ui/ui_tall.h) */
+#define CONFIG_UI_TALL
+/* Three levels of power, each radio's as its factory set them, not watts */
+#define CONFIG_POWER_LEVELS
+/* Only FM is transmitted */
+#define CONFIG_FM_TX_ONLY
+/* The radio's own bounds on it: radio_txMustStop() */
+#define CONFIG_TX_GUARD
+/* Transmit > Talk permit and Roger beep; DTMF and 1750 Hz with the keypad */
+#define CONFIG_ROGER_BEEP
+#define CONFIG_DTMF
+
+/* FM */
+#define CONFIG_DCS
+#define CONFIG_SCAN
+#define CONFIG_TRIPLE_WATCH
+#define CONFIG_SPECTRUM
+#define CONFIG_FAST_COPY
+
+/* The SI4732: broadcast FM, AM and short wave */
+#define CONFIG_BCAST_FM
+#define CONFIG_BCAST_AM
+/* With a personal update file: radio_rt950.cpp */
+#define CONFIG_BCAST_SSB
+
+/* Menu > Weather: the weather channels of the US and Canada */
+#define CONFIG_WEATHER
+/* Its alerts, and Menu > APRS: data heard in FM (core/fm_data.h) */
+#define CONFIG_FM_DATA
+
+/* Settings > Custom Keys: A/B/C (P1), the lower side key (P2) and V/M */
+#define CONFIG_PROG_KEYS
+#define CONFIG_P1_KEY
+
+/* The GPS module on USART3 (gps_rt950.c) */
+#define CONFIG_GPS
+
+/* Menu > Self test (selftest_rt950.c) */
+#define CONFIG_SELFTEST
+
+/* DMR receive: who is calling; the speech with the extra memory */
+#define CONFIG_DMR_RX
+#define CONFIG_DMR_VOICE
+/*
+ * Built in, but only there on a radio with the extra memory turned on
+ * (extra_ram_rt950.c): what is in these sections is in it.
+ */
+#define CONFIG_EXTRA_RAM
+#define CONFIG_DMR_SECTION ".bss.extra"
+#define CONFIG_NXDN_RX
+#define CONFIG_NXDN_ROAM
+#define CONFIG_P25_RX
+#define CONFIG_P25_ROAM
+#define CONFIG_DSTAR
+#define CONFIG_YSF
+#define CONFIG_DPMR
+/* The calls heard played again, with the extra memory */
+#define CONFIG_REPLAY
+#define CONFIG_REPLAY_COMPACT
+#define CONFIG_REPLAY_SECTION ".bss.extra"
+#define CONFIG_REPLAY_PLAYER_SECTION ".bss.extra.player"
+/* The board takes the lows off what is received */
+#define CONFIG_DMR_RESTORE
+/* One digital mode runs at a time: their receivers share the same RAM, and
+ * so do lists only the UI fills in and reads at once (rt950.ld) */
+#define CONFIG_MODE_SECTION(mode) \
+    __attribute__((section(".bss.mode." mode)))
+/* The talk permit tones, made just before they are played: FM's */
+#define CONFIG_PERMIT_SECTION CONFIG_MODE_SECTION("fm")
+#define CONFIG_PERMIT_SAMPLES 2100
+#define CONFIG_UI_SCRATCH_SECTION(name) \
+    __attribute__((section(".bss.scratch." name)))
+
+#ifdef CONFIG_TETRA
+/*
+ * TETRA receive (make TETRA=0 leaves it out): Super62's receiver, less
+ * what the 96 KB of RAM have no room for. No direct mode, saved calls or
+ * decryption.
+ */
+#define CONFIG_TETRA_SPEECH
+#define CONFIG_TETRA_FOLLOW
+#define CONFIG_TETRA_ROAM
+#define CONFIG_TETRA_NO_DMO
+/* The board and the chip take the lows and highs off what is received */
+#define CONFIG_TETRA_RESTORE
+#endif
+
+/* Settings and channels saved on the radio */
+#define CONFIG_MEMCH
+#define CONFIG_MEMCH_MENU
+#define CONFIG_NVM_SAVE_ON_CHANGE
+#define CONFIG_SETTINGS_NR_GAP
+
+#define CONFIG_BAT_LIION
+#define CONFIG_BAT_NCELLS 2
+
+/* Threads on stacks set aside at build time (core/threads.c) */
+#define CONFIG_STATIC_STACKS
+
+/*
+ * The two BK4829s, on one bit-banged bus. They are close to the BK4819: its
+ * driver works them. Each has its own bands (radio_rt950.cpp).
+ */
+extern const struct BK4819 rt950_vhf; /* 64 to 300 MHz */
+extern const struct BK4819 rt950_uhf; /* From 300 MHz, and below 64 MHz */
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* Start both */
+void rt950_radioInit(void);
+
+/* Keys turned since the last call: detents, clockwise positive */
+int rt950_knobTurns(void);
+
+/* The GPS: take what has arrived, every ms; characters since power on */
+void rt950_gpsTick(void);
+uint32_t rt950_gpsHeard(void);
+
+/* Transmitting: the interrupt that stops it if all else hangs, every ms; the
+ * microphone's peak, 0 to 255; and the speaker kept off meanwhile */
+void rt950_txTick(void);
+uint8_t rt950_micLevel(void);
+void rt950_audioSending(bool on);
+/* PTT of what is plugged in at the side is pressed */
+bool platform_plugPtt(void);
+
+/* Speaker amplifier on for received audio or for a beep */
+void rt950_amplifier(bool rx, bool beep);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* HWCONFIG_H */

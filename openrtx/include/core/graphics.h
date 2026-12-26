@@ -137,6 +137,10 @@ uint32_t gfx_frameSeq(void);
 #define GFX_DL_CIRCLE 3
 #define GFX_DL_PIXELS 4
 #define GFX_DL_TEXT 5
+/* Only of a scaled screen, in the panel's own pixels (graphics_scaled.h) */
+#define GFX_DL_FULL_RECT 6
+#define GFX_DL_FULL_TEXT 7
+#define GFX_DL_FULL_PAINT 8
 #ifndef GFX_DL_MAX
 #define GFX_DL_MAX 2048 /**< Bytes of a frame's list */
 #endif

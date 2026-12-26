@@ -12,6 +12,9 @@
 #include <stdio.h>
 #include <stdint.h>
 #include "ui/ui_default.h"
+#ifdef CONFIG_UI_TALL
+#include "ui/ui_tall.h"
+#endif
 #include "ui/splash_badge.h"
 #include <string.h>
 #include "ui/ui_strings.h"
@@ -22,6 +25,91 @@
 /* Room left on the top bar between its left part (status, lock) and its
  * right part (signal, battery), set by _ui_drawMainTop() */
 static uint16_t topFreeLeft, topFreeRight = CONFIG_SCREEN_WIDTH;
+
+/**
+ * Width of a text in pixels. gfx_getTextWidth() stops counting at the
+ * screen width, so a text a little too wide would seem to fit: measure it
+ * a few letters at a time.
+ */
+static uint16_t _ui_tetraTextWidth(fontSize_t font, const char *text)
+{
+    char part[5];
+    uint16_t width = 0;
+    size_t len = strlen(text);
+
+    for (size_t i = 0; i < len; i += sizeof(part) - 1) {
+        snprintf(part, sizeof(part), "%s", text + i);
+        width += gfx_getTextWidth(font, part);
+    }
+    return width;
+}
+
+/**
+ * Print "prefix name suffix" into out, shortening the name until the text
+ * fits a width in pixels.
+ */
+static void _ui_tetraFit(char *out, size_t len, fontSize_t font,
+                         uint16_t width, const char *prefix, const char *name,
+                         const char *suffix)
+{
+    int n = (int)strlen(name);
+
+    for (;;) {
+        snprintf(out, len, "%s%.*s%s", prefix, n, name, suffix);
+        if (n == 0 || _ui_tetraTextWidth(font, out) <= width)
+            return;
+        n--;
+        while (n > 0 && name[n - 1] == ' ')
+            n--;
+    }
+}
+
+/* Scrolling of a name too long for its room: still at the start, then a
+ * letter at a time, still at the end, and again */
+#define SCROLL_PAUSE_MS 1500
+#define SCROLL_STEP_MS  300
+
+/**
+ * The first letter of a name to show, scrolled by the time, when only
+ * shown letters of it fit (the rest hidden).
+ */
+static int _ui_scrollStart(int hidden)
+{
+    if (hidden <= 0)
+        return 0;
+    long long period = 2 * SCROLL_PAUSE_MS + (long long)hidden * SCROLL_STEP_MS;
+    long long t = getTick() % period - SCROLL_PAUSE_MS;
+    if (t <= 0)
+        return 0;
+    int start = (int)(t / SCROLL_STEP_MS);
+    return start > hidden ? hidden : start;
+}
+
+/**
+ * As _ui_tetraFit, but a name too long scrolls through instead of being
+ * cut: the part of it shown moves on with the time.
+ */
+static void _ui_scrollFit(char *out, size_t len, fontSize_t font,
+                          uint16_t width, const char *prefix,
+                          const char *name, const char *suffix)
+{
+    int total = (int)strlen(name);
+
+    _ui_tetraFit(out, len, font, width, prefix, name, suffix);
+    int shown = (int)strlen(out) - (int)strlen(prefix) - (int)strlen(suffix);
+    if (shown >= total || shown <= 0)
+        return;
+
+    /* As many letters as fit from where it starts now */
+    int start = _ui_scrollStart(total - shown);
+    int n = total - start;
+    for (;;) {
+        snprintf(out, len, "%s%.*s%s", prefix, n, name + start, suffix);
+        if (n <= 1 || _ui_tetraTextWidth(font, out) <= width)
+            return;
+        n--;
+    }
+}
 
 #ifdef CONFIG_TETRA
 #include "protocols/TETRA/TetraIds.h"
@@ -95,24 +183,6 @@ static bool tetraAlarmScreen;
 static color_t _ui_tetraColor(color_t c)
 {
     return tetraAlarmScreen ? color_white : c;
-}
-
-/**
- * Width of a text in pixels. gfx_getTextWidth() stops counting at the
- * screen width, so a text a little too wide would seem to fit: measure it
- * a few letters at a time.
- */
-static uint16_t _ui_tetraTextWidth(fontSize_t font, const char *text)
-{
-    char part[5];
-    uint16_t width = 0;
-    size_t len = strlen(text);
-
-    for (size_t i = 0; i < len; i += sizeof(part) - 1) {
-        snprintf(part, sizeof(part), "%s", text + i);
-        width += gfx_getTextWidth(font, part);
-    }
-    return width;
 }
 
 /**
@@ -308,77 +378,10 @@ static void _ui_tetraAge(char *buf, size_t len, long long ms)
         snprintf(buf, len, "%lldh", s / 3600);
 }
 
-/**
- * Print "prefix name suffix" into out, shortening the name until the text
- * fits a width in pixels.
- */
-static void _ui_tetraFit(char *out, size_t len, fontSize_t font,
-                         uint16_t width, const char *prefix, const char *name,
-                         const char *suffix)
-{
-    int n = (int)strlen(name);
-
-    for (;;) {
-        snprintf(out, len, "%s%.*s%s", prefix, n, name, suffix);
-        if (n == 0 || _ui_tetraTextWidth(font, out) <= width)
-            return;
-        n--;
-        while (n > 0 && name[n - 1] == ' ')
-            n--;
-    }
-}
-
 #ifdef CONFIG_UI_STATUS_BAR
 static void _ui_frameNoteHeld(void);
 static void _ui_frameNoteZone(void);
 #endif
-
-/* Scrolling of a name too long for its room: still at the start, then a
- * letter at a time, still at the end, and again */
-#define SCROLL_PAUSE_MS 1500
-#define SCROLL_STEP_MS  300
-
-/**
- * The first letter of a name to show, scrolled by the time, when only
- * shown letters of it fit (the rest hidden).
- */
-static int _ui_scrollStart(int hidden)
-{
-    if (hidden <= 0)
-        return 0;
-    long long period = 2 * SCROLL_PAUSE_MS + (long long)hidden * SCROLL_STEP_MS;
-    long long t = getTick() % period - SCROLL_PAUSE_MS;
-    if (t <= 0)
-        return 0;
-    int start = (int)(t / SCROLL_STEP_MS);
-    return start > hidden ? hidden : start;
-}
-
-/**
- * As _ui_tetraFit, but a name too long scrolls through instead of being
- * cut: the part of it shown moves on with the time.
- */
-static void _ui_scrollFit(char *out, size_t len, fontSize_t font,
-                          uint16_t width, const char *prefix,
-                          const char *name, const char *suffix)
-{
-    int total = (int)strlen(name);
-
-    _ui_tetraFit(out, len, font, width, prefix, name, suffix);
-    int shown = (int)strlen(out) - (int)strlen(prefix) - (int)strlen(suffix);
-    if (shown >= total || shown <= 0)
-        return;
-
-    /* As many letters as fit from where it starts now */
-    int start = _ui_scrollStart(total - shown);
-    int n = total - start;
-    for (;;) {
-        snprintf(out, len, "%s%.*s%s", prefix, n, name + start, suffix);
-        if (n <= 1 || _ui_tetraTextWidth(font, out) <= width)
-            return;
-        n--;
-    }
-}
 
 /**
  * Print "prefix name" in the top bar, in a small font: centred on the
@@ -888,9 +891,15 @@ static void _ui_drawTetraInfo(bool memory)
                     : (ts.tunedHz != 0)  ? ts.tunedHz
                                          : last_state.channel.rx_frequency;
         _ui_tetraLocation(&ts, cell, sizeof(cell));
+#ifdef CONFIG_UI_TALL
+        /* _ui_tallCallMore() has the frequency */
+        (void)hz;
+        snprintf(place, sizeof(place), "%.24s", cell);
+#else
         snprintf(place, sizeof(place), "%.24s  %lu.%05lu", cell,
                  (unsigned long)(hz / 1000000),
                  (unsigned long)(hz % 1000000 / 10));
+#endif
 
         struct uiCallCard c = {
             /* Joined mid-call, the called party not heard yet: neither a
@@ -1329,12 +1338,198 @@ static void _ui_drawTetraLine1(ui_state_t *ui_state)
               _ui_tetraColor(tetraMuted), "%s", demod[i]);
 }
 
+#ifdef CONFIG_UI_TALL
+/** The calls heard last, from a row down to the guide */
+static void _ui_tallCalls(int y, const struct tetraStatus *ts)
+{
+    long long now = getTick();
+    const color_t muted = _ui_tetraColor(tetraMuted);
+
+    tall_section(y + 18, muted, "Last calls");
+    y += 38;
+    if (ts->recent.count == 0)
+        gfxFull_text(TALL_LEFT, y, FULL_8PT, TEXT_ALIGN_LEFT, muted,
+                     "Nothing yet");
+    for (unsigned i = 0; i < ts->recent.count && y < TALL_GUIDE_Y - 3;
+         i++, y += 20) {
+        const struct tetraCallEntry *e = &ts->recent.entry[i];
+        const uint32_t ssi = (e->dst != 0) ? e->dst : e->src;
+        char t[24];
+        _ui_tetraSsiName(t, sizeof(t), ssi, (e->dst != 0) && e->group);
+        tall_fit(t, FULL_8PT, 104);
+        gfxFull_text(TALL_LEFT, y, FULL_8PT, TEXT_ALIGN_LEFT,
+                     _ui_tetraColor(ssi == tetraIds_held() ? tetraHeld
+                                                           : color_white), t);
+        if (e->encrypted)
+            snprintf(t, sizeof(t), "encrypted");
+        else if (e->src != 0 && e->dst != 0)
+            _ui_tetraSsiName(t, sizeof(t), e->src, false);
+        else
+            t[0] = '\0';
+        tall_fit(t, FULL_8PT, 72);
+        gfxFull_text(118, y, FULL_8PT, TEXT_ALIGN_LEFT,
+                     e->encrypted ? _ui_tetraColor(tetraWarn) : muted, t);
+        _ui_tetraAge(t, sizeof(t), now - e->time);
+        gfxFull_text(TALL_RIGHT, y, FULL_8PT, TEXT_ALIGN_RIGHT, muted, t);
+    }
+}
+
+/** Below a call's card: the signal and its frequency */
+static void _ui_tallCallMore(const struct tetraStatus *ts)
+{
+    char t[24];
+    const uint32_t hz = (ts->followHz != 0) ? ts->followHz
+                      : (ts->tunedHz != 0)  ? ts->tunedHz
+                                            : last_state.channel.rx_frequency;
+    tall_meter(140, last_state.rssi, 0, _ui_tetraColor(tetraVoice), true);
+    snprintf(t, sizeof(t), "%lu.%05lu", (unsigned long)(hz / 1000000),
+             (unsigned long)(hz % 1000000 / 10));
+    gfxFull_text(TALL_RIGHT, 181, FULL_8PT, TEXT_ALIGN_RIGHT,
+                 _ui_tetraColor(tetraMuted), t);
+    if (ts->callEncrypted)
+        gfxFull_text(TALL_LEFT, 203, FULL_8PT, TEXT_ALIGN_LEFT,
+                     _ui_tetraColor(tetraWarn), "Can't be heard");
+    else
+        gfxFull_text(TALL_LEFT, 203, FULL_8PT, TEXT_ALIGN_LEFT,
+                     _ui_tetraColor(ts->voice ? tetraVoice : tetraMuted),
+                     ts->voice ? "Clear speech" : "No one talks");
+    if (ts->followHz != 0)
+        gfxFull_text(TALL_RIGHT, 203, FULL_8PT, TEXT_ALIGN_RIGHT,
+                     _ui_tetraColor(tetraMuted), "followed");
+}
+
+/** The main screen with no call on a tall screen (ui/ui_tall.h) */
+static void _ui_tallTetraIdle(const struct tetraStatus *ts, bool memory)
+{
+    const int width = TALL_RIGHT - TALL_LEFT;
+    const bool hunting = ts->searching && ts->huntPercent <= 100;
+    const uint32_t hz = (ts->tunedHz != 0) ? ts->tunedHz
+                                           : last_state.channel.rx_frequency;
+    char big[CPS_STR_SIZE + 8], t[64];
+    color_t colour = tetraStation;
+    long long now = getTick();
+
+    if (ts->searching || !ts->sync)
+        _ui_framePill(UI_PILL_SCAN);
+
+    tall_block(29, 122, false);
+
+    /* The channel, and what it does */
+    if (memory)
+        snprintf(t, sizeof(t), "Ch %u  %s", last_state.channel_number,
+                 last_state.channel.name);
+    else
+        snprintf(t, sizeof(t), "VFO");
+    tall_fit(t, FULL_8PT, 130);
+    gfxFull_text(TALL_LEFT, 46, FULL_8PT, TEXT_ALIGN_LEFT, tetraMuted, t);
+    const bool moved = ts->sync && ts->sysinfo && _ui_tetraMoveShown(ts, now);
+    const char *doing = hunting       ? "Finding a cell"
+                      : ts->searching ? "Scanning"
+                      : moved         ? "New cell"
+                      : ts->sync      ? "On a cell"
+                                      : "Listening";
+    gfxFull_text(TALL_RIGHT, 46, FULL_8PT, TEXT_ALIGN_RIGHT,
+                 ts->searching ? tetraTalk
+                 : ts->sync    ? tetraVoice
+                               : tetraMuted, doing);
+
+    if (hunting) {
+        snprintf(big, sizeof(big), "%u%%", (unsigned)ts->huntPercent);
+        colour = tetraTalk;
+    } else if (!ts->sync) {
+        snprintf(big, sizeof(big), "No cell");
+        colour = tetraMuted;
+    } else if (!ts->sysinfo) {
+        _ui_tetraNetText(ts->mcc, ts->mnc, big, sizeof(big));
+    } else {
+        _ui_tetraLocation(ts, big, sizeof(big));
+        if (moved)
+            colour = tetraVoice;
+    }
+    enum fullFont font = tall_largest(big, FULL_24PT, width);
+    tall_fit(big, font, width);
+    gfxFull_text(6, 95, font, TEXT_ALIGN_LEFT, colour, big);
+
+    tall_freq(TALL_LEFT, 120, FULL_9PT, hz, tetraMuted);
+    tall_meter(132, last_state.rssi, 0, ts->sync ? tetraVoice : tetraMuted,
+               true);
+
+    /* A message just in, how well it decodes (switched on the keypad), else
+     * what is listened to and what the cell says of itself */
+    const bool message = _ui_tetraSdsShown(ts, now);
+    if (message) {
+        tall_block(155, 46, false);
+        _ui_tetraSsiName(t, sizeof(t), ts->sdsSrc, false);
+        tall_fit(t, FULL_8PT, width - 60);
+        gfxFull_text(TALL_LEFT, 173, FULL_8PT, TEXT_ALIGN_LEFT, tetraMuted,
+                     "Message");
+        gfxFull_text(TALL_RIGHT, 173, FULL_8PT, TEXT_ALIGN_RIGHT, tetraMuted,
+                     t);
+        snprintf(t, sizeof(t), "%s", ts->sds);
+        tall_fit(t, FULL_10PT, width);
+        gfxFull_text(TALL_LEFT, 191, FULL_10PT, TEXT_ALIGN_LEFT, tetraText, t);
+    } else if (tetraShowSignal) {
+        char error[8], off[16], lost[8];
+        snprintf(error, sizeof(error), "%u%%", ts->phaseErr);
+        snprintf(off, sizeof(off), "%+d Hz", ts->carrierHz);
+        snprintf(lost, sizeof(lost), "%u", ts->overruns);
+        const struct tallDetail d[] = {
+            { "Error", error, color_white },
+            { "Off", off, color_white },
+            { "Lost", lost, color_white },
+        };
+        tall_details(155, d, 3);
+    } else {
+        static const char *const loads[] = { "-", "Low", "Medium", "High" };
+        const bool cell = ts->sync && ts->cell;
+        const uint8_t load = (cell && ts->load < 4) ? ts->load : 0;
+        const size_t f = tetraIds_selectedFilter();
+        const char *label = "Group";
+        char group[32] = "All", code[8] = "-";
+        color_t groupColour = tetraMuted;
+        if (tetraIds_held() != 0) {
+            label = "Held";
+            _ui_tetraSsiName(group, sizeof(group), tetraIds_held(),
+                             _ui_tetraIsGroup(tetraIds_held()));
+            groupColour = tetraHeld;
+            _ui_frameDropHeld();
+        } else if (f != 0 && f < tetraIds_filterCount()
+                   && tetraIds_filterApplies(f)) {
+            snprintf(group, sizeof(group), "%s", tetraIds_filterName(f));
+            groupColour = tetraTalk;
+        }
+        if (cell)
+            snprintf(code, sizeof(code), "%u", ts->colourCode);
+        const struct tallDetail d[] = {
+            { label, group, groupColour },
+            { "Colour", code, cell ? color_white : tetraMuted },
+            { "Load", loads[load], load != 0 ? color_white : tetraMuted },
+        };
+        tall_details(155, d, 3);
+    }
+    if (!last_state.settings.tetraLastCallOff && !message)
+        _ui_tallCalls(155 + TALL_DETAILS_H(1) + 2, ts);
+}
+#endif
+
 /**
  * TETRA main screen, in VFO or memory mode: the call, else line 1 and the
  * station.
  */
 static void _ui_drawTetraMain(ui_state_t *ui_state, bool memory)
 {
+#ifdef CONFIG_UI_TALL
+    struct tetraStatus ts;
+    _ui_tetraGet(&ts);
+    (void)ui_state;
+    if (_ui_tetraCallShown(&ts)) {
+        _ui_drawTetraInfo(memory);
+        _ui_tallCallMore(&ts);
+    } else {
+        _ui_tallTetraIdle(&ts, memory);
+    }
+    return;
+#endif
     _ui_drawTetraInfo(memory);
     /* Line 1 a little lower: room for the header above it */
 #if defined(CONFIG_UI_STATUS_BAR) && defined(CONFIG_CHLIST)
@@ -1489,6 +1684,41 @@ static void _ui_activityLine(char *buf, size_t len,
  * Activity: talkgroups and radios called since power on, the busiest
  * first, with their talk time. Menu > Activity.
  */
+#ifdef CONFIG_UI_TALL
+void _ui_drawTetraActivity(ui_state_t *ui_state)
+{
+    const uint8_t count = tetraStatus_activityCount();
+    const long long now = getTick();
+    int y = TALL_LIST_Y;
+
+    gfx_clearScreen();
+    tall_title(color_white, "Activity");
+    tall_footer(count != 0 ? "Open" : NULL, "Back");
+    if (count == 0) {
+        tall_wrap(60, FULL_9PT, 20, tetraMuted,
+                  "Talkgroups heard since power on come here, the busiest "
+                  "first");
+        return;
+    }
+    if (ui_state->activity_sel >= count)
+        ui_state->activity_sel = count - 1;
+    unsigned n = _ui_listFirst(ui_state->activity_sel, TALL_ROWS(y), count);
+    for (struct tetraActivityEntry e;
+         y + TALL_ROW_H <= TALL_FOOT_Y && n < count
+         && tetraStatus_activity((uint8_t)n, &e); n++, y += TALL_ROW_H) {
+        char name[24], talk[12], line[40];
+        _ui_tetraSsiName(name, sizeof(name), e.dst, e.group);
+        _ui_activityTime(talk, sizeof(talk), e.talkMs);
+        _ui_activityLine(line, sizeof(line), &e, now);
+        const struct tallRow r = {
+            .left = name, .leftColour = color_white,
+            .right = talk, .rightColour = color_white,
+            .sub = line, .subColour = e.talking ? tetraVoice : tetraMuted,
+        };
+        tall_row(y, n == ui_state->activity_sel, &r);
+    }
+}
+#else
 void _ui_drawTetraActivity(ui_state_t *ui_state)
 {
     const uint16_t rowH = layout.menu_h + 9;
@@ -1549,11 +1779,70 @@ void _ui_drawTetraActivity(ui_state_t *ui_state)
         pos.y += rowH;
     }
 }
+#endif
 
 /**
  * One talkgroup's activity: talk time, calls, transmissions, and a bar for
  * the talk time of each of the last 24 hours.
  */
+#ifdef CONFIG_UI_TALL
+void _ui_drawTetraActivityDetail(ui_state_t *ui_state)
+{
+    static const int base = 262, height = 100, step = 9;
+    const int left = (TALL_W - TETRA_ACTIVITY_HOURS * step) / 2;
+    struct tetraActivityEntry e;
+    char t[48], talk[12];
+    unsigned peak = 300;
+
+    gfx_clearScreen();
+    tall_footer(NULL, "Back");
+    if (!tetraStatus_activity(ui_state->activity_sel, &e)) {
+        tall_title(color_white, "Activity");
+        gfxFull_text(TALL_LEFT, 60, FULL_9PT, TEXT_ALIGN_LEFT, tetraMuted,
+                     "Gone");
+        return;
+    }
+    snprintf(t, sizeof(t), "%u/%u", ui_state->activity_sel + 1,
+             tetraStatus_activityCount());
+    tall_footerCentre(t);
+    _ui_tetraSsiName(t, sizeof(t), e.dst, e.group);
+    tall_title(e.group ? tetraGroup : color_white, t);
+
+    _ui_activityTime(talk, sizeof(talk), e.talkMs);
+    gfxFull_text(TALL_LEFT, 72, FULL_18PT, TEXT_ALIGN_LEFT, color_white,
+                 talk);
+    gfxFull_text(TALL_RIGHT, 72, FULL_8PT, TEXT_ALIGN_RIGHT, tetraMuted,
+                 "talk time");
+    snprintf(t, sizeof(t), "%u call%s, %u transmission%s", e.calls,
+             e.calls == 1 ? "" : "s", e.talks, e.talks == 1 ? "" : "s");
+    gfxFull_text(TALL_LEFT, 98, FULL_8PT, TEXT_ALIGN_LEFT, tetraMuted, t);
+    _ui_tetraAge(talk, sizeof(talk), getTick() - e.last);
+    snprintf(t, sizeof(t), "Last heard %s ago", talk);
+    gfxFull_text(TALL_LEFT, 117, FULL_8PT, TEXT_ALIGN_LEFT,
+                 e.talking ? tetraVoice : tetraMuted,
+                 e.talking ? "Talking now" : t);
+    tall_rule(130);
+
+    /* The last 24 hours, the oldest on the left, scaled to the busiest
+     * hour, at least 5 minutes */
+    for (unsigned k = 0; k < TETRA_ACTIVITY_HOURS; k++)
+        if (e.hourSec[k] > peak)
+            peak = e.hourSec[k];
+    gfxFull_rect(left, base, TETRA_ACTIVITY_HOURS * step, 1, tetraMuted);
+    for (unsigned k = 0; k < TETRA_ACTIVITY_HOURS; k++) {
+        if (e.hourSec[k] == 0)
+            continue;
+        int h = (int)(e.hourSec[k] * (unsigned)height / peak);
+        if (h == 0)
+            h = 1;
+        gfxFull_rect(left + (int)(TETRA_ACTIVITY_HOURS - 1 - k) * step,
+                     base - h, step - 2, h, k == 0 ? tetraTalk : tetraGroup);
+    }
+    gfxFull_text(left, 281, FULL_8PT, TEXT_ALIGN_LEFT, tetraMuted, "24 h ago");
+    gfxFull_text(TALL_W - left, 281, FULL_8PT, TEXT_ALIGN_RIGHT, tetraMuted,
+                 "now");
+}
+#else
 void _ui_drawTetraActivityDetail(ui_state_t *ui_state)
 {
     struct tetraActivityEntry e;
@@ -1634,11 +1923,43 @@ void _ui_drawTetraActivityDetail(ui_state_t *ui_state)
     point_t c = { 0, labelY };
     gfx_print(c, FONT_SIZE_6PT, TEXT_ALIGN_CENTER, tetraMuted, "%s", line);
 }
+#endif
 
 /**
  * Messages (SDS) received, newest first: on each, the sender and how long
  * ago, then the start of the text. Menu > Messages.
  */
+#ifdef CONFIG_UI_TALL
+void _ui_drawTetraMessages(ui_state_t *ui_state)
+{
+    const uint8_t count = tetraStatus_messageCount();
+    const long long now = getTick();
+    int y = TALL_LIST_Y;
+
+    gfx_clearScreen();
+    tall_title(color_white, "Messages");
+    tall_footer(count != 0 ? "Open" : NULL, "Back");
+    if (count == 0) {
+        tall_wrap(60, FULL_9PT, 20, tetraMuted,
+                  "Text and status messages heard come here");
+        return;
+    }
+    unsigned n = _ui_listFirst(ui_state->msg_sel, TALL_ROWS(y), count);
+    for (struct tetraMessage m;
+         y + TALL_ROW_H <= TALL_FOOT_Y && n < count
+         && tetraStatus_message((uint8_t)n, &m); n++, y += TALL_ROW_H) {
+        char name[24], age[12];
+        _ui_tetraSsiName(name, sizeof(name), m.src, false);
+        _ui_tetraAge(age, sizeof(age), now - m.time);
+        const struct tallRow r = {
+            .left = name, .leftColour = color_white,
+            .right = age, .rightColour = tetraMuted,
+            .sub = m.text, .subColour = tetraMuted,
+        };
+        tall_row(y, n == ui_state->msg_sel, &r);
+    }
+}
+#else
 void _ui_drawTetraMessages(ui_state_t *ui_state)
 {
     const uint16_t rowH = layout.menu_h + 9;
@@ -1697,11 +2018,47 @@ void _ui_drawTetraMessages(ui_state_t *ui_state)
         pos.y += rowH;
     }
 }
+#endif
 
 /**
  * One message in full: from, to and when, then its text wrapped on as many
  * lines as it takes. Up / Down go to the next and previous ones.
  */
+#ifdef CONFIG_UI_TALL
+void _ui_drawTetraMessage(ui_state_t *ui_state)
+{
+    struct tetraMessage m;
+    char name[24], t[48];
+
+    gfx_clearScreen();
+    tall_footer(NULL, "Back");
+    if (!tetraStatus_message(ui_state->msg_sel, &m)) {
+        tall_title(color_white, "Message");
+        gfxFull_text(TALL_LEFT, 60, FULL_9PT, TEXT_ALIGN_LEFT, tetraMuted,
+                     "Gone");
+        return;
+    }
+    snprintf(t, sizeof(t), "Message %u/%u", ui_state->msg_sel + 1,
+             tetraStatus_messageCount());
+    tall_title(color_white, t);
+
+    /* From, to and when */
+    _ui_tetraSsiName(name, sizeof(name), m.src, false);
+    gfxFull_text(TALL_LEFT, 54, FULL_10PT, TEXT_ALIGN_LEFT, color_white,
+                 name);
+    _ui_tetraAge(t, sizeof(t), getTick() - m.time);
+    gfxFull_text(TALL_RIGHT, 54, FULL_8PT, TEXT_ALIGN_RIGHT, tetraMuted, t);
+    _ui_tetraSsiName(name, sizeof(name), m.dst, false);
+    if (m.repeats > 0)
+        snprintf(t, sizeof(t), "to %s, sent %u times", name, m.repeats + 1);
+    else
+        snprintf(t, sizeof(t), "to %s", name);
+    tall_fit(t, FULL_8PT, TALL_RIGHT - TALL_LEFT);
+    gfxFull_text(TALL_LEFT, 74, FULL_8PT, TEXT_ALIGN_LEFT, tetraMuted, t);
+    tall_rule(84);
+    tall_wrap(107, FULL_9PT, 20, color_white, m.text);
+}
+#else
 void _ui_drawTetraMessage(ui_state_t *ui_state)
 {
     struct tetraMessage m;
@@ -1763,6 +2120,7 @@ void _ui_drawTetraMessage(ui_state_t *ui_state)
         pos.y += 12;
     }
 }
+#endif
 
 /**
  * Recent calls, newest first.
@@ -1772,7 +2130,7 @@ void _ui_drawTetraMessage(ui_state_t *ui_state)
 static struct uiCall callList[UI_CALLS_MAX]
     __attribute__((section(CONFIG_UI_CALLS_SECTION)));
 #else
-static struct uiCall callList[UI_CALLS_MAX];
+static struct uiCall callList[UI_CALLS_MAX] UI_SCRATCH(calls);
 #endif
 
 /* The mode whose calls are listed */
@@ -2159,7 +2517,7 @@ void _ui_drawTetraRecent(ui_state_t *ui_state)
     static const color_t alarm = { 240, 60, 50, 255 };
     const uint16_t rowH = layout.menu_h + 9;
     uint16_t count = _ui_callTrack(ui_state);
-    uint32_t playSeq = 0;
+    uint32_t playSeq __attribute__((unused)) = 0;
     uint16_t played = 0, length = 0;
     bool playing = false;
 #ifdef CONFIG_TETRA_CALLREC
@@ -2288,7 +2646,10 @@ void _ui_drawTetraRecent(ui_state_t *ui_state)
     }
 #endif /* CONFIG_UI_STATUS_BAR */
 
-#ifdef CONFIG_UI_STATUS_BAR
+#ifdef CONFIG_UI_TALL
+    uint16_t rows = TALL_ROWS(TALL_BAR_H + 6);
+    (void)rowH;
+#elif defined(CONFIG_UI_STATUS_BAR)
     /* Rows from under the status bar to the footer */
     uint16_t rows = (UI_FOOTER_Y - layout.top_h - 2) / rowH;
 #else
@@ -2320,6 +2681,41 @@ void _ui_drawTetraRecent(ui_state_t *ui_state)
         color_t small = selected ? color_black : tetraMuted;
         char name[24], when[24], who[24], len[12], fitted[32];
 
+#ifdef CONFIG_UI_TALL
+        _ui_callParty(name, sizeof(name), c, c->dst != 0);
+        if (c->saved || c->tick == 0)
+            _ui_callWhen(when, sizeof(when), c, now);
+        else
+            _ui_tetraAge(when, sizeof(when), now - c->tick);
+        /* Who talked, and how often it was heard */
+        who[0] = '\0';
+        if (c->src != 0 && c->dst != 0)
+            _ui_callParty(who, sizeof(who), c, false);
+        if (c->encrypted)
+            snprintf(fitted, sizeof(fitted), "encrypted");
+        else
+            snprintf(fitted, sizeof(fitted), "from %s",
+                     (who[0] != '\0') ? who : "unknown");
+        if (c->heard > 1) {
+            const size_t l = strlen(fitted);
+            snprintf(fitted + l, sizeof(fitted) - l, "   %ux", c->heard);
+        }
+        if (c->saved) {
+            uint32_t sec = (uint32_t)((uint64_t)c->frames
+                                      * callStore_slotUs(c->mode) / 1000000);
+            snprintf(len, sizeof(len), "%lu:%02lu", (unsigned long)(sec / 60),
+                     (unsigned long)(sec % 60));
+        }
+        const struct tallRow r = {
+            .left = name, .leftColour = ink,
+            .right = c->saved ? len : when,
+            .rightColour = !c->saved ? small : on ? green : tetraVoice,
+            .sub = fitted, .subColour = small,
+            .lock = c->encrypted,
+        };
+        tall_row(TALL_BAR_H + 6 + (n - first) * TALL_ROW_H, selected, &r);
+        continue;
+#endif
         if (selected) {
             point_t bar = { 0, (uint16_t)(pos.y - layout.menu_h + 3) };
             gfx_drawRect(bar, CONFIG_SCREEN_WIDTH, rowH, color_white, true);
@@ -2536,7 +2932,7 @@ void _ui_drawTetraRecentDetail(ui_state_t *ui_state)
     }
 
     // Top bar: playing, a delete waiting, or what the call was
-    uint32_t playSeq = 0;
+    uint32_t playSeq __attribute__((unused)) = 0;
     uint16_t played = 0, length = 0;
     bool playing = false;
 #ifdef CONFIG_TETRA_CALLREC
@@ -2651,7 +3047,7 @@ struct fieldTestRow {
     color_t color;
 };
 
-static struct fieldTestRow fieldTest[FIELD_TEST_ROWS];
+static struct fieldTestRow fieldTest[FIELD_TEST_ROWS] UI_SCRATCH(test);
 static uint8_t fieldTestRows;
 
 /** Add a line to the field test screen */
@@ -2838,8 +3234,14 @@ void _ui_drawTetraFieldTest(ui_state_t *ui_state)
     struct tetraStatus ts;
 
     gfx_clearScreen();
+#ifndef CONFIG_UI_TALL
     gfx_print(layout.top_pos, layout.top_font, TEXT_ALIGN_CENTER, color_white,
               "TETRA test");
+#else
+    tall_title(color_white, "TETRA test");
+    tall_footer(last_state.channel.mode == OPMODE_TETRA ? "Best signal" : NULL,
+                "Back");
+#endif
     if (last_state.channel.mode != OPMODE_TETRA) {
         gfx_print(layout.line2_pos, layout.line2_font, TEXT_ALIGN_CENTER,
                   tetraMuted, "Use in TETRA mode");
@@ -2849,6 +3251,19 @@ void _ui_drawTetraFieldTest(ui_state_t *ui_state)
     _ui_tetraGet(&ts);
     _ui_fieldTestFill(&ts, last_state.rssi, getTick());
 
+#ifdef CONFIG_UI_TALL
+    const uint8_t fits = (TALL_FOOT_Y - 36) / 19;
+    const uint8_t most = fieldTestRows > fits ? fieldTestRows - fits : 0;
+    if (ui_state->menu_selected > most)
+        ui_state->menu_selected = most;
+    for (uint8_t i = 0; i < fits && ui_state->menu_selected + i < fieldTestRows;
+         i++) {
+        const struct fieldTestRow *r = &fieldTest[ui_state->menu_selected + i];
+        gfxFull_text(TALL_LEFT, 50 + i * 19, FULL_8PT, TEXT_ALIGN_LEFT,
+                     r->color, r->text);
+    }
+    return;
+#endif
     // Rows that fit, scrolled without going past the last one
     uint16_t rowH = gfx_getFontHeight(FIELD_TEST_FONT) + 3;
     point_t pos = { layout.horizontal_pad,
@@ -3004,6 +3419,8 @@ static struct {
     const char *red;
     char centre[16];
     int mic; /* -1: none */
+    uint16_t guideY;    /* The guide to the keys, instead of the footer */
+    uint8_t guideRows;  /* 0: none */
 } frame = { .mic = -1 };
 
 /* The main screen drawn is the memory one (red goes back to VFO) */
@@ -3110,6 +3527,12 @@ void _ui_frameKeys(const char *green, const char *red)
 void _ui_frameCentre(const char *text)
 {
     snprintf(frame.centre, sizeof(frame.centre), "%s", text);
+}
+
+void _ui_frameGuide(uint16_t y, uint8_t rows)
+{
+    frame.guideY = y;
+    frame.guideRows = rows;
 }
 
 void _ui_frameMic(unsigned level)
@@ -3348,6 +3771,28 @@ void _ui_drawStatusBar(ui_state_t *ui_state)
     };
     static const char *const pillText[] = { "IDLE", "RX", "CALL", "SCAN",
                                             "TX", "NO TX" };
+#ifdef CONFIG_UI_TALL
+    {
+        static const color_t held = { 255, 80, 170, 255 };
+        struct tallStatus s = {
+            .tag = pillText[frame.pill],
+            .tagBg = pillBg[frame.pill],
+            .tagText = (frame.pill >= UI_PILL_TX) ? color_white : color_black,
+            .mode = (frame.mode != NULL) ? frame.mode
+                  : (last_state.channel.mode == OPMODE_FM
+                     && last_state.channel.am)
+                  ? "AM" : _ui_frameModeName(last_state.channel.mode),
+            .note = frame.note,
+            .noteColour = frame.noteHeld ? held
+                        : frame.noteZone ? tallBlue
+                        : frame.noteActive ? yellow_fab413 : tallMuted,
+            .keyLock = ui_state->input_locked,
+            .privacy = frame.lock,
+        };
+        tall_status(&s);
+        return;
+    }
+#endif
     const fontSize_t font = FONT_SIZE_6PT;
     const uint16_t h = layout.top_h;
 
@@ -3478,6 +3923,10 @@ bool _ui_frameCentreFits(const char *text, const char *green,
 
 void _ui_drawFooter(const char *green, const char *red)
 {
+#ifdef CONFIG_UI_TALL
+    tall_footer(green, red);
+    return;
+#endif
     const fontSize_t font = FONT_SIZE_6PT;
     const uint16_t baseline = CONFIG_SCREEN_HEIGHT - 3;
 
@@ -3499,6 +3948,40 @@ void _ui_drawFooter(const char *green, const char *red)
         gfx_drawRect(sq, 4, 4, keyRed, true);
     }
 }
+
+#ifdef CONFIG_PROG_KEYS
+/** A key's action (enum p2Key) in a word, NULL for nothing */
+static const char *_ui_keyActLabel(uint8_t act)
+{
+    switch (act) {
+        case P2_SCAN:
+            return (last_state.channel.mode == OPMODE_TETRA) ? "Search"
+                                                             : "Scan";
+        case P2_NONE:     return NULL;
+        case P2_REPLAY:   return "Replay";
+        case P2_MONITOR:  return "Monitor";
+        case P2_REVERSE:  return "Reverse";
+        case P2_DUAL_WATCH: return "D-Watch";
+        case P2_POWER:    return "Power";
+        case P2_LOCK:     return "Lock";
+        case P2_SPECTRUM: return "Scope";
+        case P2_TORCH:    return "Torch";
+        case P2_TG_HOLD:  return "Hold";
+        case P2_DW_SWAP:  return "A/B";
+        case P2_STEP:     return "Step";
+        case P2_ZONES:    return "Zones";
+        case P2_KEEP_FREQ: return "Keep f";
+        case P2_TETRA_FINDER: return "Finder";
+        case P2_TONE_SCAN: return "Tone";
+        case P2_SKIP:     return "Skip";
+#ifdef CONFIG_WEATHER
+        case P2_WEATHER:  return "Weather";
+#endif
+        default:          break;
+    }
+    return frameMemory ? "VFO" : "Memory";
+}
+#endif
 
 /** What red does on the main screen now */
 static const char *_ui_frameRedLabel(const ui_state_t *ui_state)
@@ -3522,35 +4005,62 @@ static const char *_ui_frameRedLabel(const ui_state_t *ui_state)
     if (frame.pill == UI_PILL_CALL && last_state.channel.mode != OPMODE_M17
         && last_state.channel.mode != OPMODE_TETRA)
         return "Stop";
-#ifdef CONFIG_REPLAY
+#ifdef CONFIG_PROG_KEYS
     /* Red's own short action (settings.redShort) */
-    switch (settings_redShort(&last_state.settings)) {
-        case P2_CHAN_VFO: break;
-        case P2_SCAN:
-            return (last_state.channel.mode == OPMODE_TETRA) ? "Search"
-                                                             : "Scan";
-        case P2_NONE:     return NULL;
-        case P2_REPLAY:   return "Replay";
-        case P2_MONITOR:  return "Monitor";
-        case P2_REVERSE:  return "Reverse";
-        case P2_DUAL_WATCH: return "D-Watch";
-        case P2_POWER:    return "Power";
-        case P2_LOCK:     return "Lock";
-        case P2_SPECTRUM: return "Scope";
-        case P2_TORCH:    return "Torch";
-        case P2_TG_HOLD:  return "Hold";
-        case P2_DW_SWAP:  return "A/B";
-        case P2_STEP:     return "Step";
-        case P2_ZONES:    return "Zones";
-        case P2_KEEP_FREQ: return "Keep f";
-        case P2_TETRA_FINDER: return "Finder";
-        case P2_TONE_SCAN: return "Tone";
-        case P2_SKIP:     return "Skip";
-        default:          break;
-    }
+    return _ui_keyActLabel(settings_redShort(&last_state.settings));
 #endif
     return frameMemory ? "VFO" : "Memory";
 }
+
+#ifdef CONFIG_UI_TALL
+/** One of the programmable keys for the guide: what holding it does, or
+ * pressing it if that is nothing */
+static struct tallKey _ui_guideKey(const char *key, uint8_t shortAct,
+                                   uint8_t longAct)
+{
+    const bool hold = longAct != P2_NONE;
+    const uint8_t act = hold ? longAct : shortAct;
+    struct tallKey k = { key, _ui_keyActLabel(act), tallMuted };
+
+    /* These two last as long as the key is held */
+    if (hold || act == P2_MONITOR || act == P2_REVERSE)
+        k.colour = yellow_fab413;
+    if (act == P2_DUAL_WATCH)
+        k.label = "Watch";
+    /* For FM only */
+    if (last_state.channel.mode != OPMODE_FM
+        && (act == P2_DUAL_WATCH || act == P2_DW_SWAP || act == P2_SPECTRUM
+            || act == P2_TONE_SCAN))
+        k.label = NULL;
+    return k;
+}
+
+/** The guide to the keys of the main screens, as they are set */
+static void _ui_drawGuide(const ui_state_t *ui_state, const char *green,
+                          const char *red, bool dim)
+{
+    static const color_t back = { 255, 82, 82, 255 };
+    const settings_t *s = &last_state.settings;
+    const bool scan = ui_state->scan_on;
+    const bool fm = last_state.channel.mode == OPMODE_FM;
+    struct tallKey k[2 * TALL_GUIDE_COLS] = {
+        { "OK", green, tallGreen },
+        { "BACK", red, back },
+        { NULL, scan ? "Next" : frameMemory ? "Channel" : "Tune", tallMuted },
+        _ui_guideKey("A/B/C", settings_p1Short(s), settings_keyLong(s->p1Long)),
+        { "PF1", "Quick", yellow_fab413 },
+        _ui_guideKey("PF2", s->p2Key % P2_KEYS, settings_keyLong(s->p2Long)),
+        { "5", "Mode", yellow_fab413 },
+        { "0", fm ? "Scan" : "Calls", fm ? yellow_fab413 : tallMuted },
+    };
+    /* A key's press stops a scan, whatever else it does */
+    for (unsigned i = 3; scan && i < 2 * TALL_GUIDE_COLS; i++)
+        k[i].label = NULL;
+    tall_guide(frame.guideY,
+               (TALL_H - 2 - frame.guideY) / frame.guideRows, k,
+               frame.guideRows * TALL_GUIDE_COLS, dim);
+}
+#endif
 
 void _ui_frameDraw(ui_state_t *ui_state)
 {
@@ -3565,6 +4075,9 @@ void _ui_frameDraw(ui_state_t *ui_state)
                  || last_state.txTimedOut || last_state.settings.txOff
 #if defined(CONFIG_DPMR) && !defined(CONFIG_DPMR_TX)
                  || last_state.channel.mode == OPMODE_DPMR /* TX not built */
+#endif
+#ifdef CONFIG_FM_TX_ONLY
+                 || last_state.channel.mode != OPMODE_FM || last_state.channel.am
 #endif
                  || !txBand_rated(last_state.channel.tx_frequency)
 #ifdef CONFIG_SCAN
@@ -3593,6 +4106,15 @@ void _ui_frameDraw(ui_state_t *ui_state)
         green = frame.green;
         red = frame.red;
     }
+#ifdef CONFIG_UI_TALL
+    if (frame.guideRows != 0 && !frame.keysSet) {
+        _ui_drawGuide(ui_state, green, red,
+                      rtx.opStatus == TX || ui_state->input_locked);
+        memset(&frame, 0, sizeof(frame));
+        frame.mic = -1;
+        return;
+    }
+#endif
     _ui_drawFooter(green, red);
 
     /* The middle of the footer: the microphone, or a short text */
@@ -3605,6 +4127,10 @@ void _ui_frameDraw(ui_state_t *ui_state)
         gfx_drawRect(p, w, h, track, true);
         if (frame.mic > 0)
             gfx_drawRect(p, (uint16_t)(w * frame.mic / 255), h, mic, true);
+#ifdef CONFIG_UI_TALL
+    } else if (frame.centre[0] != '\0') {
+        tall_footerCentre(frame.centre);
+#endif
     } else if (frame.centre[0] != '\0') {
         point_t p = { 0, CONFIG_SCREEN_HEIGHT - 3 };
         gfx_print(p, FONT_SIZE_6PT, TEXT_ALIGN_CENTER, footText, "%s",
@@ -3659,6 +4185,75 @@ static void _ui_cardFit(char *text, fontSize_t font, uint16_t width)
         text[--n] = '\0';
 }
 
+#ifdef CONFIG_UI_TALL
+void _ui_drawCallCard(const struct uiCallCard *c)
+{
+    const color_t muted = c->plain ? color_white : tallMuted;
+    const int width = TALL_RIGHT - TALL_LEFT;
+    const bool named = (c->name != NULL) && (c->name[0] != '\0');
+    char t[48];
+
+    /* Blocks behind it, but not on the red of an alarm */
+    const int lines = (c->where != NULL)
+                    + (c->info != NULL && c->info[0] != '\0');
+    const int second = (lines > 1) ? 182 : 160;
+    if (!c->plain) {
+        tall_block(29, second - 4 - 29, false);
+        if (c->place != NULL)
+            tall_block(second, c->noMast ? 31 : 50, false);
+    }
+
+    /* What it is; how long */
+    gfxFull_text(TALL_LEFT, 46, FULL_8PT, TEXT_ALIGN_LEFT, c->labelColor,
+                 (c->label != NULL) ? c->label : "");
+    if (c->state != NULL)
+        gfxFull_text(TALL_RIGHT, 46, FULL_8PT, TEXT_ALIGN_RIGHT, c->stateColor,
+                     c->state);
+
+    /* Who is called, by name when there is one, in the largest font it
+     * fits; then who talks */
+    snprintf(t, sizeof(t), "%s",
+             named ? c->name : ((c->dst != NULL) ? c->dst : ""));
+    const size_t len = strlen(t);
+    const bool unknown = len == 0 || t[len - 1] == '-';
+    if (unknown)
+        snprintf(t, sizeof(t), "Not known yet");
+    enum fullFont big = tall_largest(t, (named || unknown) ? FULL_18PT
+                                                           : FULL_24PT, width);
+    tall_fit(t, big, width);
+    gfxFull_text(TALL_LEFT - 2, 93, big, TEXT_ALIGN_LEFT,
+                 unknown ? muted : c->dstColor, t);
+    gfxFull_text(TALL_LEFT, 122, FULL_8PT, TEXT_ALIGN_LEFT, muted, "from");
+    const int x = TALL_LEFT + gfxFull_width(FULL_8PT, "from") + 8;
+    snprintf(t, sizeof(t), "%s", (c->src != NULL) ? c->src : "unknown");
+    tall_fit(t, FULL_10PT, TALL_RIGHT - x);
+    gfxFull_text(x, 122, FULL_10PT, TEXT_ALIGN_LEFT,
+                 (c->src != NULL) ? color_white : muted, t);
+
+    /* Where a saved call was heard, and a line more */
+    int y = 146;
+    if (c->where != NULL) {
+        snprintf(t, sizeof(t), "%s", c->where);
+        tall_fit(t, FULL_8PT, width);
+        gfxFull_text(TALL_LEFT, y, FULL_8PT, TEXT_ALIGN_LEFT, muted, t);
+        y += 18;
+    }
+    if (c->info != NULL && c->info[0] != '\0') {
+        snprintf(t, sizeof(t), "%s", c->info);
+        tall_fit(t, FULL_8PT, width);
+        gfxFull_text(TALL_LEFT, y, FULL_8PT, TEXT_ALIGN_LEFT, muted, t);
+        y += 18;
+    }
+    if (c->place != NULL) {
+        if (c->plain)
+            gfxFull_rect(0, second, TALL_W, 1, color_white);
+        snprintf(t, sizeof(t), "%s", c->place);
+        tall_fit(t, FULL_9PT, c->noMast ? width : 146);
+        gfxFull_text(TALL_LEFT, second + 21, FULL_9PT, TEXT_ALIGN_LEFT,
+                     c->noMast ? muted : color_white, t);
+    }
+}
+#else
 void _ui_drawCallCard(const struct uiCallCard *c)
 {
     static const color_t grey = { 150, 150, 150, 255 };
@@ -3767,6 +4362,7 @@ void _ui_drawCallCard(const struct uiCallCard *c)
     }
 }
 #endif
+#endif
 
 #ifdef CONFIG_UI_STATUS_BAR
 /** The splash's badge, its top left at x, y, each pixel scale wide */
@@ -3809,7 +4405,8 @@ void _ui_drawSplash(void)
     const uint16_t width = CONFIG_SCREEN_WIDTH - left - 2;
     const uint16_t cx = left + width / 2;
     fontSize_t big = FONT_SIZE_16PT;
-    while (big > FONT_SIZE_5PT && gfx_getTextWidth(big, "Super62") > width)
+    while (big > FONT_SIZE_5PT
+           && gfx_getTextWidth(big, "Super" CONFIG_SPLASH_NUMBER) > width)
         big--;
     fontSize_t small = FONT_SIZE_8PT;
     while (small > FONT_SIZE_5PT
@@ -3817,12 +4414,12 @@ void _ui_drawSplash(void)
         small--;
     const uint16_t hs = gfx_getFontHeight(small);
     uint16_t w1 = gfx_getTextWidth(big, "Super");
-    uint16_t w2 = gfx_getTextWidth(big, "62");
+    uint16_t w2 = gfx_getTextWidth(big, CONFIG_SPLASH_NUMBER);
     uint16_t x = (uint16_t)(cx - (w1 + w2) / 2);
     uint16_t y = by + 30; /* Baseline */
     gfx_print((point_t){ x, y }, big, TEXT_ALIGN_LEFT, red, "Super");
     gfx_print((point_t){ (uint16_t)(x + w1), y }, big, TEXT_ALIGN_LEFT,
-              color_white, "62");
+              color_white, CONFIG_SPLASH_NUMBER);
     gfx_drawRect((point_t){ (uint16_t)(cx - 24), (uint16_t)(y + 6) }, 48, 1,
                  red, true);
     y += 9 + hs + 4;
@@ -4546,6 +5143,10 @@ static void _ui_mainFrame(ui_state_t *ui_state, bool memory)
 {
 #ifdef CONFIG_UI_STATUS_BAR
     frameMemory = memory;
+#ifdef CONFIG_UI_TALL
+    if (frame.guideRows == 0)
+        _ui_frameGuide(TALL_GUIDE_Y, 2);
+#endif
     _ui_frameDraw(ui_state);
 #else
     (void)ui_state;
@@ -4620,6 +5221,20 @@ static void _ui_drawMainVFOBody(ui_state_t* ui_state)
  */
 static void _ui_drawFreqEntry(const ui_state_t *ui_state)
 {
+#ifdef CONFIG_UI_TALL
+    char typed[FREQ_DIGITS + 2];
+    size_t len = 0;
+    uint32_t digit = 100000000;
+    for (uint8_t i = 1; i <= ui_state->input_position; i++, digit /= 10) {
+        if (i == 4)
+            typed[len++] = '.';
+        typed[len++] = (char)('0' + ui_state->new_rx_frequency / digit % 10);
+    }
+    typed[len] = '\0';
+    tall_typing("Frequency, MHz", typed,
+                (uint8_t)(FREQ_DIGITS - ui_state->input_position));
+    return;
+#endif
     const fontSize_t font = FONT_SIZE_16PT;
     point_t pos = layout.line3_pos;
 #if CONFIG_SCREEN_HEIGHT > 127
@@ -4701,6 +5316,13 @@ static void _ui_drawChannelEntry(const ui_state_t *ui_state)
     if (ui_state->ch_entry_digits == 0)
         return;
 
+#ifdef CONFIG_UI_TALL
+    char typed[8];
+    snprintf(typed, sizeof(typed), "%u", ui_state->ch_entry);
+    tall_typing("Channel", typed, 0);
+    _ui_drawFooter("Go", "Cancel");
+    return;
+#endif
 #ifdef CONFIG_UI_STATUS_BAR
     /* The whole body, as the frequency typed in VFO mode, and its keys */
     point_t body = { 0, (int16_t)layout.top_h };

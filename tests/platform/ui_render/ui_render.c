@@ -837,12 +837,28 @@ static void pngChunk(FILE *f, const char *type, const uint8_t *data,
     fwrite(b, 1, 4, f);
 }
 
+#ifdef CONFIG_GFX_SCALED
+#include "core/graphics_scaled.h"
+#define PNG_WIDTH GFX_SCALED_WIDTH
+#define PNG_HEIGHT GFX_SCALED_HEIGHT
+static uint16_t panel[GFX_SCALED_WIDTH * GFX_SCALED_HEIGHT];
+
+void display_sendBand(uint16_t y, uint16_t rows, const uint16_t *pixels)
+{
+    memcpy(&panel[y * GFX_SCALED_WIDTH], pixels,
+           rows * GFX_SCALED_WIDTH * sizeof(uint16_t));
+}
+#else
+#define PNG_WIDTH CONFIG_SCREEN_WIDTH
+#define PNG_HEIGHT CONFIG_SCREEN_HEIGHT
+#endif
+
 void display_render(void *fb)
 {
     static const uint8_t signature[8] = { 137, 80, 78, 71, 13, 10, 26, 10 };
     const uint16_t *px = fb;
-    uint32_t w = CONFIG_SCREEN_WIDTH * scale;
-    uint32_t h = CONFIG_SCREEN_HEIGHT * scale;
+    uint32_t w = PNG_WIDTH * scale;
+    uint32_t h = PNG_HEIGHT * scale;
     size_t rowLen = 1 + 3 * (size_t)w;
     uint8_t *raw = malloc(rowLen * h);
     uLongf zlen = compressBound(rowLen * h);
@@ -854,7 +870,7 @@ void display_render(void *fb)
         uint8_t *row = raw + rowLen * y;
         row[0] = 0; /* no filter */
         for (uint32_t x = 0; x < w; x++) {
-            uint16_t p = px[(y / scale) * CONFIG_SCREEN_WIDTH + x / scale];
+            uint16_t p = px[(y / scale) * PNG_WIDTH + x / scale];
             uint8_t r = (p >> 11) & 0x1f, g = (p >> 5) & 0x3f, b = p & 0x1f;
             row[1 + 3 * x] = (r << 3) | (r >> 2);
             row[2 + 3 * x] = (g << 2) | (g >> 4);
@@ -934,7 +950,10 @@ static uint16_t chEntry;
 /* First line shown of a scrolling screen */
 static uint8_t scroll;
 
-#ifdef CONFIG_GFX_DISPLAY_LIST
+#ifdef CONFIG_GFX_SCALED
+/* The panel holds the picture: gfx_render() sent it what changed */
+#define dumpList() display_render(panel)
+#elif defined(CONFIG_GFX_DISPLAY_LIST)
 /* Next to the picture: the frame's drawing list and its pixels (.dl, .raw;
  * a .dl of one 0xff byte when it couldn't be told as a list) */
 static void dumpList(void)
@@ -987,8 +1006,11 @@ static void draw(const char *name, enum screen screen)
     ui.scan_stopped = scanShown == 2;
     ui.scan_dir = 1;
     ui.dw.phase = dwHold ? DW_HOLD : DW_IDLE;
-    last_state.dwOnB = dwOnB;
+    last_state.dwSide = dwOnB;
     ui.spec_center = specCenter;
+#ifdef CONFIG_UI_TALL
+    ui.spec_marker = SPECTRUM_BINS / 2;
+#endif
     ui.spec_zoom = specZoom;
     strncpy(ui.spec_digits, specTyped, sizeof(ui.spec_digits) - 1);
     ui.tf_typing = finderTyping;
@@ -1582,6 +1604,11 @@ static void fmScenes(void)
     scene("fm-1g-dual-watch-b", false);
     dwOnB = false;
     last_state.watchHz = 0;
+#ifdef CONFIG_UI_TALL
+    last_state.settings.dwEnabled = 2;
+    last_state.settings.twFreq = 446000000;
+    scene("fm-1j-triple-watch", false);
+#endif
     last_state.settings.dwEnabled = 0;
     last_state.settings.dwFreq = 0;
     last_state.channel.rx_frequency = 146520000;
@@ -1716,6 +1743,9 @@ static void fmScenes(void)
             sweep.rssi[12] = -80;
         memset(&u, 0, sizeof(u));
         u.spec_center = specCenter;
+#ifdef CONFIG_UI_TALL
+        u.spec_marker = SPECTRUM_BINS / 2;
+#endif
         u.spec_zoom = specZoom;
         _ui_drawSpectrum(&u);
     }

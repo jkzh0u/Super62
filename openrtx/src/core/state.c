@@ -108,6 +108,14 @@ static void state_sanitiseSettings(void)
         s->p1Key = P1_TORCH;
     if (s->p2Key >= P2_KEYS)
         s->p2Key = P2_REPLAY;
+#if !defined(CONFIG_REPLAY) || defined(CONFIG_REPLAY_COMPACT)
+    if (!settings_keyActExists(s->p2Key))
+        s->p2Key = P2_MONITOR;
+    if (s->p1Short != 0 && !settings_keyActExists((uint8_t)(s->p1Short - 1)))
+        s->p1Short = 0;
+    if (s->p1Long != 0 && !settings_keyActExists((uint8_t)(s->p1Long - 1)))
+        s->p1Long = 0;
+#endif
     if (s->bootSound >= 6)
         s->bootSound = 0;
     if (s->txTimeout > 5)
@@ -133,7 +141,8 @@ static void state_sanitiseSettings(void)
         s->redLong = 0;
     if (s->scanRangeStep > n_freq_steps)
         s->scanRangeStep = 0;
-    s->dwEnabled = (s->dwEnabled != 0);
+    if (s->dwEnabled > DW_MAX)
+        s->dwEnabled = 1;
 
     s->callsign[sizeof(s->callsign) - 1] = '\0';
     s->m17_dest[sizeof(s->m17_dest) - 1] = '\0';
@@ -152,6 +161,7 @@ void state_init()
     if (nvm_readSettings(&state.settings) < 0) {
         state.settings = default_settings;
         settings_defaultKeys(&state.settings);
+        settings_defaultTx(&state.settings);
     }
 
 #ifdef CONFIG_P25_TX
@@ -204,7 +214,7 @@ void state_init()
     state.emergency = false;
     state.txDisable = false;
     state.txTimedOut = false;
-    state.dwOnB = false;
+    state.dwSide = 0;
     state.step_index = 5; // Default frequency step 12.5kHz
 
     state_sanitiseSettings();
@@ -422,5 +432,6 @@ void state_resetSettingsAndVfo()
 {
     state.settings = default_settings;
     settings_defaultKeys(&state.settings);
+    settings_defaultTx(&state.settings);
     state.channel = cps_getDefaultChannel();
 }

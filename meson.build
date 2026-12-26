@@ -361,6 +361,10 @@ dsp_fir_test = executable('dsp_fir_test',
                           sources : unit_test_src + ['tests/unit/dsp_fir.cpp'],
                           kwargs  : unit_test_opts)
 
+heard_test = executable('heard_test',
+                         sources : ['tests/unit/heard.cpp', 'openrtx/src/core/heard.c'],
+                         kwargs  : unit_test_opts)
+
 gfx_text_test = executable('gfx_text_test',
                             sources : unit_test_src + ['tests/unit/gfx_text.cpp'],
                             kwargs  : unit_test_opts)
@@ -604,6 +608,11 @@ pa_curve_test = executable('pa_curve_test',
                           sources : ['tests/unit/pa_curve.cpp'],
                           kwargs  : unit_test_opts)
 
+tx_cal_rt950_test = executable('tx_cal_rt950_test',
+                              sources : ['platform/drivers/baseband/tx_cal_rt950.c',
+                                         'tests/unit/tx_cal_rt950.cpp'],
+                              kwargs  : unit_test_opts)
+
 bk4819_ctcss_test = executable('bk4819_ctcss_test',
                                sources : ['openrtx/src/core/cps.c',
                                           'platform/drivers/baseband/BK4819.c',
@@ -820,6 +829,14 @@ dpmr_rx_test = executable('dpmr_rx_test',
                                      'tests/unit/dpmr_rx.cpp'],
                           kwargs  : unit_test_opts)
 
+# Weather alerts (SAME) and APRS: made-up audio with noise and damage
+afsk_test = executable('afsk_test',
+                       sources : ['openrtx/src/protocols/AFSK/Afsk.c',
+                                  'openrtx/src/protocols/AFSK/Aprs.c',
+                                  'openrtx/src/protocols/AFSK/Same.c',
+                                  'tests/unit/afsk.cpp'],
+                       kwargs  : unit_test_opts)
+
 # dPMR transmit: frames against another encoder's, and through the NXDN48
 # modulator into the receiver
 dpmr_tx_test = executable('dpmr_tx_test',
@@ -910,6 +927,7 @@ test('M17 Packet Frame Test', m17_packet_test)
 test('DSP Oversampling Test', dsp_oversampling_test)
 test('DSP FIR Decimator Test', dsp_fir_test)
 test('GFX Text Test',        gfx_text_test)
+test('Heard Test',           heard_test)
 test('TETRA Follow Test',    tetra_follow_test)
 test('CPS Builtin Test',     cps_builtin_test)
 test('TETRA IDs Test',       tetra_ids_test)
@@ -947,6 +965,7 @@ test('D-STAR Receiver Test', dstar_rx_test)
 test('YSF Receiver Test',    ysf_rx_test)
 test('dPMR Receive Test',    dpmr_rx_test, timeout : 120) # ~40 s in Docker
 test('dPMR Transmit Test',   dpmr_tx_test)
+test('Weather Alerts and APRS Test', afsk_test)
 test('D-STAR and YSF Transmit Test', dv_tx_test)
 test('D-STAR Reference Test', dstar_ref_test)
 test('NXDN Scrambler Test',  nxdn_crypt_test)
@@ -969,6 +988,7 @@ test('Crypt TX Test', crypt_tx_test)
 test('Voice Squelch Test', vsc_test)
 test('Codec2 Pool Test', codec2_pool_test)
 test('C62 PA Curve Test', pa_curve_test)
+test('RT-950 Transmit Calibration Test', tx_cal_rt950_test)
 test('BK4819 CTCSS Test', bk4819_ctcss_test)
 test('C62 Radio Test',    radio_c62_test)
 test('M17 Baseband Replay Test', m17_replay_test, timeout : 120) # ~40 s in CI with coverage

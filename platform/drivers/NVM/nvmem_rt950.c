@@ -1,0 +1,183 @@
+/*
+ * SPDX-FileCopyrightText: Copyright 2020-2026 OpenRTX Contributors
+ *
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+/*
+ * Radtel RT-950 Pro nonvolatile memory, as the C62's (nvmem_c62.c): settings
+ * and VFO in an emulated EEPROM, then the saved channels, in a part of the
+ * SPI flash that no other firmware of this radio uses (rt950_flash.h).
+ */
+
+#include <stddef.h>
+#include <stdio.h>
+#include <string.h>
+#include "interfaces/nvmem.h"
+#include "core/chlist.h"
+#include "core/crc.h"
+#include "core/memch.h"
+#include "core/nvmem_access.h"
+#include "core/nvmem_device.h"
+#include "core/utils.h"
+#include "drivers/NVM/eeep.h"
+#include "hwconfig.h"
+#include "rt950_flash.h"
+#include "rtx/rtx.h"
+
+#define BUILD_ASSERT _Static_assert
+
+#define EEEP_SIZE (16 * 1024)
+
+/* eeep record ids, as on the C62 */
+#define EEEP_VFO 0x0001
+#define EEEP_SETTINGS 0x0002
+
+static const struct nvmInfo eflashInfo = {
+    .write_size = 1,
+    .erase_size = 4096,
+    .erase_cycles = 100000,
+    .device_info = NVM_FLASH | NVM_WRITE | NVM_ERASE,
+};
+static const struct nvmDevice eflash = {
+    .priv = NULL,
+    .ops = &rt950Flash_ops,
+    .info = &eflashInfo,
+};
+EEEP_DEVICE_DEFINE(eeep)
+
+static const struct nvmPartition memPartitions[] = {
+    {
+        .offset = RT950_STORE,
+        .size = EEEP_SIZE,
+    },
+};
+
+static const struct nvmDescriptor memAreas[] = {
+    {
+        .name = "SPI flash",
+        .dev = &eflash,
+        .baseAddr = 0x00000000,
+        .size = 0x400000,
+        .nbPart = ARRAY_SIZE(memPartitions),
+        .partitions = memPartitions,
+    },
+    {
+        .name = "Virtual EEPROM",
+        .dev = &eeep,
+        .baseAddr = 0x00000000,
+        .size = 0xFFFFFFFF,
+        .nbPart = 0,
+        .partitions = NULL,
+    },
+};
+
+const struct nvmTable nvmTab = {
+    .areas = memAreas,
+    .nbAreas = ARRAY_SIZE(memAreas),
+};
+
+#define MEMCH_BANK_SIZE (8 * 1024)
+#define MEMCH_BANK0 (RT950_STORE + EEEP_SIZE)
+#define MEMCH_MAGIC 0x48434d4fu /* "OMCH", the C62's */
+#define MEMCH_VERSION 1
+
+BUILD_ASSERT(MEMCH_BANK0 + 2 * MEMCH_BANK_SIZE <= RT950_STORE_END,
+             "saved channels outside the store");
+
+#include "drivers/NVM/memch_flash.h"
+
+#ifdef CONFIG_NXDN_RX
+/* The NXDN trunk table, after them */
+#define NXDN_BANK_SIZE (4 * 1024)
+#define NXDN_BANK0 (MEMCH_BANK0 + 2 * MEMCH_BANK_SIZE)
+#define NXDN_MAGIC 0x4e44584eu /* "NXDN", the C62's */
+#define NXDN_SCRATCH __attribute__((section(CONFIG_DMR_SECTION)))
+
+BUILD_ASSERT(NXDN_BANK0 + 2 * NXDN_BANK_SIZE <= RT950_STORE_END,
+             "NXDN table outside the store");
+
+#include "drivers/NVM/nxdn_flash.h"
+#endif
+
+/* CRCs of what is stored, to skip writes of unchanged data */
+static uint16_t settingsCrc;
+static uint16_t vfoCrc;
+static bool ready;
+
+void nvm_init()
+{
+    ready = eeep_init(&eeep, 0, 0) == 0;
+    memchLoad();
+}
+
+void nvm_terminate()
+{
+    eeep_terminate(&eeep);
+}
+
+void nvm_readCalibData(void *buf)
+{
+    (void)buf;
+}
+
+void nvm_readHwInfo(hwInfo_t *info)
+{
+    (void)info;
+}
+
+int nvm_readVfoChannelData(channel_t *channel)
+{
+    if (!ready)
+        return -1;
+
+    memset(channel, 0x00, sizeof(channel_t));
+    if (nvm_read(1, 0, EEEP_VFO, channel, sizeof(channel_t)) < 0)
+        return -1;
+
+    vfoCrc = crc_ccitt(channel, sizeof(channel_t));
+    return 0;
+}
+
+int nvm_readSettings(settings_t *settings)
+{
+    if (!ready)
+        return -1;
+
+    memset(settings, 0x00, sizeof(settings_t));
+    if (nvm_read(1, 0, EEEP_SETTINGS, settings, sizeof(settings_t)) < 0)
+        return -1;
+
+    settingsCrc = crc_ccitt(settings, sizeof(settings_t));
+    return 0;
+}
+
+int nvm_writeSettings(const settings_t *settings)
+{
+    if (!ready)
+        return -1;
+
+    uint16_t crc = crc_ccitt(settings, sizeof(settings_t));
+    if (crc == settingsCrc)
+        return 0;
+    if (nvm_write(1, 0, EEEP_SETTINGS, settings, sizeof(settings_t)) < 0)
+        return -1;
+
+    settingsCrc = crc;
+    return 0;
+}
+
+int nvm_writeSettingsAndVfo(const settings_t *settings, const channel_t *vfo)
+{
+    if (!ready)
+        return -1;
+
+    uint16_t crc = crc_ccitt(vfo, sizeof(channel_t));
+    if (crc != vfoCrc) {
+        if (nvm_write(1, 0, EEEP_VFO, vfo, sizeof(channel_t)) < 0)
+            return -1;
+        vfoCrc = crc;
+    }
+
+    return nvm_writeSettings(settings);
+}

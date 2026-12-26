@@ -36,6 +36,9 @@
 #include "drivers/audio/baseband_dump_c62.h"
 #endif
 #include "core/state.h"
+#ifdef CONFIG_DMR_RESTORE
+#include "core/lows_restore.h"
+#endif
 #ifdef PLATFORM_C62
 #include "drivers/audio/csk6_codec.h"
 #endif
@@ -89,6 +92,9 @@
  * DMR's (OpMode_DMR.cpp, the same size): one mode runs at a time
  */
 extern int16_t dmrBaseband[2 * HALF_SAMPLES];
+#ifdef CONFIG_DMR_RESTORE
+static struct lowsRestore lows;
+#endif
 #define baseband dmrBaseband
 #ifdef CONFIG_DMR_SECTION
 static struct nxdnLink receiver __attribute__((section(CONFIG_DMR_SECTION)));
@@ -969,11 +975,19 @@ void OpMode_NXDN::enable()
     static bool initialised;
 
     if (!initialised) {
+#ifdef CONFIG_MODE_SECTION
+        trunk = {};
+#ifdef CONFIG_NXDN_ROAM
+        roam = {};
+#endif
+#endif
         nxdnLink_init(&receiver, onEvent, NULL);
 #ifdef PLATFORM_C62
         keyring_loadText(c62KeysText);
 #endif
+#ifndef CONFIG_MODE_SECTION /* Its memory is the other modes' too */
         initialised = true;
+#endif
     }
     freq = 0;
     homeFreq = 0;
@@ -1024,6 +1038,9 @@ void OpMode_NXDN::disable()
 
 void OpMode_NXDN::startSampling()
 {
+#ifdef CONFIG_DMR_RESTORE
+    lows = {};
+#endif
     basebandPath = audioPath_request(SOURCE_RTX, SINK_MCU, PRIO_RX);
     basebandId = audioStream_start(basebandPath, baseband, 2 * HALF_SAMPLES,
                                    NXDN_DEMOD_IN_RATE,
@@ -1467,6 +1484,10 @@ void OpMode_NXDN::update(rtxStatus_t *const rtx, const bool newCfg)
         settle -= (block.len < settle) ? block.len : settle;
         return;
     }
+#ifdef CONFIG_DMR_RESTORE
+    if (!lowsRestore_block(&lows, block.data, block.len))
+        return;
+#endif
 
 #if defined(__ZEPHYR__) && defined(CONFIG_TETRA_LOG)
     uint32_t start = k_cycle_get_32();

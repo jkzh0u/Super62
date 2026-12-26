@@ -7,6 +7,7 @@
 #ifndef RADIO_H
 #define RADIO_H
 
+#include "hwconfig.h"
 #include <stdbool.h>
 #include <stdint.h>
 #include "rtx/rtx.h"
@@ -212,6 +213,15 @@ void radio_bcastPower(uint32_t hz);
 /** @param hz: frequency to tune, Hz. */
 void radio_bcastTune(uint32_t hz);
 
+#ifdef CONFIG_BCAST_SSB
+/** Can it receive a single sideband? */
+bool radio_bcastSsb(void);
+
+/** What the next radio_bcastPower() and radio_bcastTune() are for.
+ * @param side: -1 the lower sideband, 1 the upper one, 0 neither. */
+void radio_bcastSide(int8_t side);
+#endif
+
 /** @param mute: true to mute the broadcast receiver's audio. */
 void radio_bcastMute(bool mute);
 
@@ -276,6 +286,20 @@ void radio_setScrambler(uint8_t code);
  * @param hz: tone frequency, Hz; 0 turns the tone off.
  */
 void radio_setTxTone(uint16_t hz);
+#endif
+
+#ifdef CONFIG_TX_GUARD
+/**
+ * Bounds of the radio's own on transmitting: how hot it may have become, its
+ * battery. To be called on every pass, transmitting or not (rtx_txBlocked()).
+ *
+ * @return true if it may not transmit now, or must stop.
+ */
+bool radio_txMustStop();
+
+/** Why it did not transmit the last time, or stopped, for the screen; NULL if
+ * the radio had no part in it. */
+const char *radio_txWhy();
 #endif
 
 /**

@@ -94,6 +94,14 @@ enum opstatus
 };
 
 
+/** Whether a mode needs the extra memory where there
+ * is one (CONFIG_EXTRA_RAM, platform_extraRam()) */
+static inline bool rtx_needsExtraRam(uint8_t mode)
+{
+    return mode == OPMODE_NXDN || mode == OPMODE_P25 || mode == OPMODE_DSTAR
+        || mode == OPMODE_YSF || mode == OPMODE_DPMR;
+}
+
 /**
  * Initialise rtx stage.
  * @param m: pointer to the mutex protecting the shared configuration data

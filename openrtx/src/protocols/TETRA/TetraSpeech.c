@@ -36,7 +36,11 @@
 #define SILENCE_FRAMES 34   /* About one second of 30 ms frames */
 #define ALERT_FRAMES 30     /* Three beeps of 150 ms, 150 ms apart */
 #define ALERT_LEVEL 6000    /* Peak of the alert tone */
+#ifdef CONFIG_STATIC_STACKS
+#define THREAD_STACK 2560 /* 1.1 KB used, measured in simulation */
+#else
 #define THREAD_STACK 4096
+#endif
 #define FOLLOW_HOLD_MS 1000 /* Keep following a timeslot this long */
 
 struct frame {
@@ -250,6 +254,29 @@ static void playBurst(void)
     platform_ledOff(GREEN);
 }
 
+#ifdef CONFIG_STATIC_STACKS
+/* A stack set aside: the thread stays, and rests while speech is stopped */
+static uint64_t speechStack[THREAD_STACK / 8];
+static volatile bool resting = true;
+
+static void *playback(void *arg)
+{
+    (void)arg;
+    for (;;) {
+        if (stopRequest) {
+            resting = true;
+            sleepFor(0, 20);
+        } else if (queued() >= PREBUFFER_FRAMES || alertFrames != 0) {
+            resting = false;
+            playBurst();
+        } else {
+            resting = false;
+            sleepFor(0, 10);
+        }
+    }
+    return NULL;
+}
+#else
 static void *playback(void *arg)
 {
     (void)arg;
@@ -261,6 +288,7 @@ static void *playback(void *arg)
     }
     return NULL;
 }
+#endif
 
 void tetraSpeech_start(void)
 {
@@ -276,6 +304,19 @@ void tetraSpeech_start(void)
     tagged = false;
 #endif
 
+#ifdef CONFIG_STATIC_STACKS
+    static bool created;
+    if (!created) {
+        pthread_attr_init(&attr);
+        pthread_attr_setstack(&attr, speechStack, sizeof(speechStack));
+        /* Before the rtx thread: it decodes for longer than the speaker can
+         * wait, and a frame of speech takes little */
+        struct sched_param first = { .sched_priority = 0 };
+        pthread_attr_setschedparam(&attr, &first);
+        created = pthread_create(&thread, &attr, playback, NULL) == 0;
+    }
+    running = created;
+#else
     pthread_attr_init(&attr);
 #ifdef __ZEPHYR__
     heapStack = malloc(THREAD_STACK);
@@ -299,6 +340,7 @@ void tetraSpeech_start(void)
         heapStack = NULL;
     }
 #endif
+#endif
 }
 
 void tetraSpeech_stop(void)
@@ -307,7 +349,12 @@ void tetraSpeech_stop(void)
         return;
 
     stopRequest = true;
+#ifdef CONFIG_STATIC_STACKS
+    while (!resting)
+        sleepFor(0, 5);
+#else
     pthread_join(thread, NULL);
+#endif
     running = false;
 #ifdef __ZEPHYR__
     free(heapStack);

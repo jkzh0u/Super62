@@ -49,6 +49,9 @@
 #include "protocols/DMR/DmrStatus.h"
 #include "core/state.h"
 #include "core/replay.h"
+#ifdef CONFIG_DMR_RESTORE
+#include "core/lows_restore.h"
+#endif
 #ifdef CONFIG_CHLIST
 #include "core/chlist.h"
 #include "core/keyring.h"
@@ -89,12 +92,22 @@
  * Large state: static, there is only one DMR mode. The sample buffer is
  * also NXDN's (OpMode_NXDN.cpp): one mode runs at a time, and RAM is short
  */
+#ifdef CONFIG_MODE_SECTION
+int16_t dmrBaseband[2 * HALF_SAMPLES] CONFIG_MODE_SECTION("samples");
+#else
 int16_t dmrBaseband[2 * HALF_SAMPLES];
+#endif
 #define baseband dmrBaseband
-#ifdef CONFIG_DMR_SECTION
+#ifdef CONFIG_MODE_SECTION
+/* In the same RAM as another mode's: set up at every start */
+static struct dmrLink receiver CONFIG_MODE_SECTION("dmr");
+#elif defined(CONFIG_DMR_SECTION)
 static struct dmrLink receiver __attribute__((section(CONFIG_DMR_SECTION)));
 #else
 static struct dmrLink receiver;
+#endif
+#ifdef CONFIG_DMR_RESTORE
+static struct lowsRestore lows;
 #endif
 #ifdef CONFIG_DMR_TX
 /*
@@ -508,6 +521,9 @@ OpMode_DMR::~OpMode_DMR()
 void OpMode_DMR::reset()
 {
     settle = SETTLE_SAMPLES;
+#ifdef CONFIG_DMR_RESTORE
+    lows = {};
+#endif
     dmrLink_reset(&receiver);
     dmrStatus_reset(freq);
 #ifdef CONFIG_TETRA_LOG
@@ -530,7 +546,9 @@ void OpMode_DMR::enable()
 #ifdef PLATFORM_C62
         keyring_loadText(c62KeysText);
 #endif
+#ifndef CONFIG_MODE_SECTION
         initialised = true;
+#endif
     }
     freq = 0;
     reset();
@@ -1193,6 +1211,11 @@ void OpMode_DMR::update(rtxStatus_t *const rtx, const bool newCfg)
         settle -= (block.len < settle) ? block.len : settle;
         return;
     }
+
+#ifdef CONFIG_DMR_RESTORE
+    if (!lowsRestore_block(&lows, block.data, block.len))
+        return;
+#endif
 
 #if defined(__ZEPHYR__) && defined(CONFIG_TETRA_LOG)
     uint32_t start = k_cycle_get_32();
