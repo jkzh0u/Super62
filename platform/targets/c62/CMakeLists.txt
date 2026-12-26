@@ -462,6 +462,7 @@ if(C62_DMR)
     ${OPENRTX_ROOT}/openrtx/src/protocols/DMR/DmrVoice.c
     ${OPENRTX_ROOT}/openrtx/src/protocols/DMR/DmrSpeech.c
     ${OPENRTX_ROOT}/openrtx/src/protocols/DMR/DmrCrypt.c
+    ${OPENRTX_ROOT}/openrtx/src/protocols/DMR/DmrTrunk.c
     ${OPENRTX_ROOT}/openrtx/src/protocols/NXDN/NxdnCrypt.c
     ${OPENRTX_ROOT}/openrtx/src/core/keyring.c
     ${OPENRTX_ROOT}/openrtx/src/rtx/OpMode_DMR.cpp)

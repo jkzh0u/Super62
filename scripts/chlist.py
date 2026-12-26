@@ -26,6 +26,8 @@ openrtx/include/protocols/TETRA/TetraIds.h:
                                                    # timeslot, TX(hz) for a
                                                    # repeater's input, RX_ONLY
                                                    # to not transmit
+                                                   # CC / TRUNK, LCN(n): a
+                                                   # Tier III system's
     NXDN_CHANNEL("Name", frequency_hz)             # NXDN48, receive only;
                                                    # then TX to transmit,
                                                    # TX(hz) for a repeater's
@@ -95,7 +97,10 @@ makes it receive only. CC(n), 0 to 15, after the key gives it a colour
 code: received only (and sent) on it, in place of Settings > DMR's.
 TS(n), 1 or 2, sets the timeslot sent on it (Settings > DMR > TX timeslot,
 used with C62_DMR_TX_TDMA_DIRECT). RS(n), 1, 2 or BOTH, the timeslot heard
-on it (Settings > DMR > Slot). NXDN_CHANNEL is an NXDN48 channel, 12.5 kHz filter,
+on it (Settings > DMR > Slot). CC or TRUNK after the key marks a DMR Tier III
+system's control channel or one of its traffic channels (both receive only),
+and LCN(n), 1 to 4094, beside either, its logical channel number: D mode
+follows the system's grants to it. NXDN_CHANNEL is an NXDN48 channel, 12.5 kHz filter,
 for N mode, receive only unless TX follows the frequency. CC after the
 frequency marks a trunked system's control channel, TRUNK one of its
 traffic channels (both receive only): N mode roams between the control
@@ -574,6 +579,7 @@ def parse(text):
         dmr_ts = 0
         dmr_rs = 0
         dmr_kid = None
+        dmr_lcn = 0
         if name == "DMR_CHANNEL":
             rest = []
             for a in args[want:]:
@@ -581,7 +587,14 @@ def parse(text):
                 t = re.fullmatch(r"TS\((.+)\)", a.strip())
                 r = re.fullmatch(r"RS\((.+)\)", a.strip())
                 k = re.fullmatch(r"KID\((.+)\)", a.strip())
-                if k:
+                n = re.fullmatch(r"LCN\((.+)\)", a.strip())
+                if n:
+                    # A Tier III logical channel number
+                    dmr_lcn = number(n.group(1), line)
+                    if not 1 <= dmr_lcn <= 4094:
+                        raise ListError(f"line {line}: logical channel "
+                                        f"{dmr_lcn}: 1 to 4094")
+                elif k:
                     # The number of the channel's own key
                     dmr_kid = number(k.group(1), line)
                     if not 0 <= dmr_kid <= 255:
@@ -694,7 +707,8 @@ def parse(text):
                     "YSF_CHANNEL", "M17_CHANNEL") and len(args) == want + 1:
             tx_word = args[-1].strip()
             words = ("TX", "RX_ONLY", "CC", "TRUNK") \
-                if name == "NXDN_CHANNEL" else ("TX", "RX_ONLY")
+                if name in ("DMR_CHANNEL", "NXDN_CHANNEL") \
+                else ("TX", "RX_ONLY")
             if tx_word not in words:
                 raise ListError(f"line {line}: {tx_word!r}: "
                                 + ", ".join(words[:-1]) + " or " + words[-1])
@@ -767,12 +781,17 @@ def parse(text):
                 raise ListError(f"line {line}: KID(n) needs a key")
             # The colour code + 1 in rxTone, the timeslot sent in txTone; 0
             # for none (Settings > DMR's)
+            # A trunked system's channels never transmit; the logical
+            # channel number in the 2 spare bytes
+            flags = {"RX_ONLY": RX_ONLY, "CC": RX_ONLY | CONTROL,
+                     "TRUNK": RX_ONLY | TRAFFIC}.get(tx_word, 0)
+            if dmr_lcn and not flags & (CONTROL | TRAFFIC):
+                raise ListError(f"line {line}: LCN(n) needs CC or TRUNK")
             channels.append((freq, p25_txhz or freq, string(args[0], line),
-                             OPMODES["OPMODE_DMR"], BW_12_5,
-                             RX_ONLY if tx_word == "RX_ONLY" else 0,
+                             OPMODES["OPMODE_DMR"], BW_12_5, flags,
                              (0 if dmr_cc is None else dmr_cc + 1)
                              | dmr_rs << 5, dmr_ts,
-                             0, 0))
+                             0, dmr_lcn))
         elif name == "NXDN_CHANNEL":
             freq = number(args[1], line)
             if not 1 <= freq < 1 << 32:
@@ -1183,6 +1202,8 @@ def show(data):
                 extra += " control"
             if flags & TRAFFIC:
                 extra += " traffic"
+            if mode == OPMODES["OPMODE_DMR"] and ext:
+                extra += f" LCN{ext}"
             if nxdn96:
                 extra += " NXDN96"
             if mode == OPMODES["OPMODE_DMR"] and rxt & 0x1f:

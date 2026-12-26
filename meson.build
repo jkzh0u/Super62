@@ -518,6 +518,13 @@ dmr_rx_test = executable('dmr_rx_test',
                                     'tests/unit/dmr_rx.cpp'],
                          kwargs  : unit_test_opts)
 
+# DMR Tier III: the CSBKs and the follower
+dmr_trunk_test = executable('dmr_trunk_test',
+                            sources : ['openrtx/src/protocols/DMR/DmrFec.c',
+                                       'openrtx/src/protocols/DMR/DmrTrunk.c',
+                                       'tests/unit/dmr_trunk.cpp'],
+                            kwargs  : unit_test_opts)
+
 # NXDN receiver: coding, physical and link layers, with a simulated
 # transmitter
 nxdn_rx_test = executable('nxdn_rx_test',
@@ -982,6 +989,7 @@ test('Startup Sound Test',   startup_sound_test)
 test('TETRA Log Test',       tetra_log_test)
 test('TETRA Focus Test',     tetra_focus_test)
 test('DMR Receive Test',     dmr_rx_test)
+test('DMR Trunk Test',      dmr_trunk_test)
 test('NXDN Receive Test',    nxdn_rx_test)
 test('P25 Receive Test',     p25_rx_test)
 test('P25 Transmit Test',    p25_tx_test)
