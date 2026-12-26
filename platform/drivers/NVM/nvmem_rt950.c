@@ -29,11 +29,12 @@
 
 #define EEEP_SIZE (16 * 1024)
 
-/* eeep record ids, as on the C62 */
+/* eeep record ids. The settings are not in 0x0002, as on the C62: test builds
+ * left some there with their fields in other places */
 #define EEEP_VFO 0x0001
-#define EEEP_SETTINGS 0x0002
+#define EEEP_SETTINGS 0x0004
 /* A record holds 254 bytes: what the settings have past those */
-#define EEEP_SETTINGS_MORE 0x0003
+#define EEEP_SETTINGS_MORE 0x0005
 #define EEEP_RECORD_MAX 254
 #define SETTINGS_FIRST \
     (sizeof(settings_t) < EEEP_RECORD_MAX ? sizeof(settings_t) \
