@@ -1319,6 +1319,193 @@ void _ui_drawAprsDetail(ui_state_t *ui_state)
     }
     _ui_frameDraw(ui_state);
 }
+
+/* ---- Menu > Pagers ---- */
+
+/** Where the message chosen is in the list, 0 if it is not there */
+uint8_t _ui_pagerIndex(const ui_state_t *ui_state)
+{
+    struct pocsagPage p;
+    uint16_t id;
+    if (ui_state->pager_id != 0)
+        for (uint8_t i = 0; fmData_page(i, &p, NULL, &id); i++)
+            if (id == ui_state->pager_id)
+                return i;
+    return 0;
+}
+
+/** The frequency listened to */
+uint32_t _ui_pagerHz(const ui_state_t *ui_state)
+{
+    return ui_state->pager_here ? last_state.channel.rx_frequency : PAGER_HZ;
+}
+
+void _ui_drawPagerList(ui_state_t *ui_state)
+{
+    const uint8_t on = _ui_pagerIndex(ui_state);
+    const uint8_t rows = TALL_ROWS(60);
+    const uint8_t first = on < rows ? 0 : (uint8_t)(on - rows + 1);
+    const uint32_t hz = _ui_pagerHz(ui_state);
+    struct pocsagPage p;
+    uint32_t age;
+    char t[24], sub[POCSAG_TEXT];
+    const bool any = fmData_page(0, &p, NULL, NULL);
+
+    gfx_clearScreen();
+    _ui_frameMode("Pagers");
+    _ui_frameKeys(any ? "Read" : NULL, "Back");
+
+    snprintf(t, sizeof(t), "%lu.%04lu", (unsigned long)(hz / 1000000),
+             (unsigned long)(hz % 1000000 / 100));
+    gfxFull_text(TALL_LEFT, 48, FULL_10PT, TEXT_ALIGN_LEFT,
+                 fmData_paging() ? mdVoice : color_white, t);
+    gfxFull_text(TALL_RIGHT, 48, FULL_8PT, TEXT_ALIGN_RIGHT, mdMuted,
+                 ui_state->pager_sound ? "#  Speaker on" : "#  Speaker off");
+    if (!any) {
+        gfxFull_text(TALL_LEFT, 92, FULL_10PT, TEXT_ALIGN_LEFT, color_white,
+                     fmData_paging() ? "Receiving" : "Listening");
+        gfxFull_text(TALL_LEFT, 116, FULL_8PT, TEXT_ALIGN_LEFT, mdMuted,
+                     ui_state->pager_here
+                         ? "On the main screen's frequency."
+                         : "The amateur pager channel.");
+        gfxFull_text(TALL_LEFT, 134, FULL_8PT, TEXT_ALIGN_LEFT, mdMuted,
+                     ui_state->pager_here ? "Left, right: amateur pagers."
+                                          : "Left, right: main frequency.");
+    }
+    for (uint8_t i = 0; i < rows; i++) {
+        char address[12];
+        if (!fmData_page((uint8_t)(first + i), &p, &age, NULL))
+            break;
+        snprintf(address, sizeof(address), "%lu", (unsigned long)p.address);
+        snprintf(sub, sizeof(sub), "%s",
+                 p.kind == POCSAG_TONE ? "Beep only" : p.text);
+        tall_fit(sub, FULL_8PT, TALL_RIGHT - TALL_LEFT - 8);
+        _ui_mdAge(t, sizeof(t), (long long)age * 1000);
+        const struct tallRow row = {
+            .left = address, .leftColour = color_white,
+            .right = t,      .rightColour = mdMuted,
+            .sub = sub,      .subColour = mdMuted,
+        };
+        tall_row(60 + i * TALL_ROW_H, first + i == on, &row);
+    }
+    _ui_frameDraw(ui_state);
+}
+
+void _ui_drawPagerDetail(ui_state_t *ui_state)
+{
+    struct pocsagPage p;
+    uint32_t age;
+    char t[40];
+
+    gfx_clearScreen();
+    _ui_frameMode("Pagers");
+    _ui_frameKeys(NULL, "Back");
+    if (!fmData_page(_ui_pagerIndex(ui_state), &p, &age, NULL)) {
+        _ui_frameDraw(ui_state);
+        return;
+    }
+
+    tall_block(29, 86, false);
+    gfxFull_text(TALL_LEFT, 46, FULL_8PT, TEXT_ALIGN_LEFT, mdMuted, "To pager");
+    _ui_mdAge(t, sizeof(t), (long long)age * 1000);
+    gfxFull_text(TALL_RIGHT, 46, FULL_8PT, TEXT_ALIGN_RIGHT, mdMuted, t);
+    snprintf(t, sizeof(t), "%lu", (unsigned long)p.address);
+    gfxFull_text(TALL_LEFT, 79, FULL_18PT, TEXT_ALIGN_LEFT, color_white, t);
+    snprintf(t, sizeof(t), "%u baud  Function %u", p.baud, p.function + 1);
+    gfxFull_text(TALL_LEFT, 104, FULL_8PT, TEXT_ALIGN_LEFT, mdMuted, t);
+
+    if (p.kind == POCSAG_TONE) {
+        gfxFull_text(TALL_LEFT, 142, FULL_10PT, TEXT_ALIGN_LEFT, color_white,
+                     "Beep only");
+    } else {
+        tall_section(137, mdMuted,
+                     p.kind == POCSAG_NUMBER ? "Number" : "Message");
+        tall_wrap(159, FULL_10PT, 20, color_white, p.text);
+        if (p.cut)
+            gfxFull_text(TALL_LEFT, 285, FULL_8PT, TEXT_ALIGN_LEFT, mdMuted,
+                         "Parts of it were not received.");
+    }
+    _ui_frameDraw(ui_state);
+}
+
+#ifdef CONFIG_FM_SSTV
+/* ---- Menu > Pictures ---- */
+
+#define PICTURE_Y 58
+
+uint32_t _ui_sstvHz(const ui_state_t *ui_state)
+{
+    return ui_state->sstv_at == 0   ? last_state.channel.rx_frequency
+           : ui_state->sstv_at == 1 ? 145800000
+                                    : 144500000;
+}
+
+static void _ui_paintPicture(void)
+{
+    const struct sstv *s = fmData_sstv();
+    if (s == NULL)
+        return;
+    for (int y = 0; y < s->rows; y++)
+        gfxFull_pixels(0, PICTURE_Y + y, SSTV_WIDTH,
+                       &s->picture[y * SSTV_WIDTH]);
+}
+
+void _ui_drawPictures(ui_state_t *ui_state)
+{
+    static const char *const places[SSTV_PLACES] = { "Main frequency",
+                                                     "Space station",
+                                                     "Europe" };
+    const struct sstv *s = fmData_sstv();
+    const uint32_t hz = _ui_sstvHz(ui_state);
+    char t[40];
+
+    gfx_clearScreen();
+    _ui_frameMode("Pictures");
+    _ui_frameKeys(NULL, "Back");
+    snprintf(t, sizeof(t), "%lu.%04lu", (unsigned long)(hz / 1000000),
+             (unsigned long)(hz % 1000000 / 100));
+    gfxFull_text(TALL_LEFT, 48, FULL_10PT, TEXT_ALIGN_LEFT, color_white, t);
+    gfxFull_text(TALL_RIGHT, 48, FULL_8PT, TEXT_ALIGN_RIGHT, mdMuted,
+                 ui_state->sstv_sound ? "#  Speaker on" : "#  Speaker off");
+
+    if (!platform_extraRam()) {
+        tall_wrap(92, FULL_10PT, 20, mdMuted,
+                  "A picture needs the extra memory. Turn it on in "
+                  "Settings > Extra memory.");
+        _ui_frameDraw(ui_state);
+        return;
+    }
+
+    const bool any = s != NULL && s->name != NULL;
+    const bool now = any && s->state == SSTV_RECEIVING;
+    if (any) {
+        gfxFull_paint(PICTURE_Y, SSTV_ROWS, _ui_paintPicture);
+    } else {
+        gfxFull_text(TALL_LEFT, 92, FULL_10PT, TEXT_ALIGN_LEFT, color_white,
+                     s != NULL && s->state == SSTV_HEADER ? "Receiving"
+                                                          : "Listening");
+        tall_wrap(116, FULL_8PT, 18, mdMuted,
+                  "A picture is drawn here as it comes in. One that has begun "
+                  "already is not shown.");
+        tall_wrap(180, FULL_8PT, 18, mdMuted, "Left, right: other frequencies.");
+    }
+
+    if (any)
+        gfxFull_text(TALL_LEFT, 270, FULL_9PT, TEXT_ALIGN_LEFT, color_white,
+                     s->name);
+    if (now)
+        snprintf(t, sizeof(t), "%u%%",
+                 s->rows ? (unsigned)s->row * 100 / s->rows : 0u);
+    else
+        snprintf(t, sizeof(t), "%s",
+                 !any ? "" : s->broken ? "Signal lost" : "Complete");
+    gfxFull_text(TALL_RIGHT, 270, FULL_9PT, TEXT_ALIGN_RIGHT,
+                 now ? mdVoice : mdMuted, t);
+    snprintf(t, sizeof(t), "%s", places[ui_state->sstv_at % SSTV_PLACES]);
+    gfxFull_text(TALL_LEFT, 288, FULL_8PT, TEXT_ALIGN_LEFT, mdMuted, t);
+    _ui_frameDraw(ui_state);
+}
+#endif
 #endif
 
 void _ui_drawWeather(ui_state_t *ui_state)

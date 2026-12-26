@@ -125,6 +125,9 @@ enum uiScreen
     WEATHER,          /* The weather channels */
     APRS_LIST,        /* APRS stations heard, and one of them */
     APRS_DETAIL,
+    PAGER_LIST,       /* Pager messages heard, and one of them */
+    PAGER_DETAIL,
+    PICTURES,         /* SSTV */
     REPLAY_LIST       /* Menu > Replay: the calls kept to hear again */
 };
 
@@ -167,6 +170,13 @@ static inline uint32_t weather_hz(uint8_t channel)
 {
     return 162400000u + channel * 25000u;
 }
+
+/* Where radio amateurs' pagers are (DAPNET), all over the world */
+#define PAGER_HZ 439987500
+
+/* Where pictures are looked for: the main screen's frequency, the space
+ * station's and Europe's */
+#define SSTV_PLACES 3
 
 /* APRS's frequency, by where in the world (settings.aprsArea) */
 #define APRS_AREAS 10
@@ -251,6 +261,10 @@ enum menuItems
 #endif
 #ifdef CONFIG_FM_DATA
     M_APRS,
+    M_PAGERS,
+#ifdef CONFIG_FM_SSTV
+    M_PICTURES,
+#endif
 #endif
 #ifdef UI_TOOLS
     M_TOOLS,
@@ -1150,6 +1164,11 @@ typedef struct ui_state_t
     bool weather_quiet;  /* Silent until an alert */
     bool aprs_sound;     /* APRS's packets heard too */
     char aprs_call[10];  /* The station chosen, empty for the last one */
+    bool pager_sound;    /* What pagers are sent heard too */
+    bool pager_here;     /* On the main screen's frequency, not PAGER_HZ */
+    uint16_t pager_id;   /* The message chosen, 0 for the last one */
+    uint8_t sstv_at;     /* Where pictures are looked for (_ui_sstvHz()) */
+    bool sstv_sound;     /* Their tones heard too */
     uint32_t data_news;  /* fmData_news() when last looked at */
 #endif
 #ifdef CONFIG_SPECTRUM

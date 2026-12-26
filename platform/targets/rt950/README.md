@@ -80,6 +80,14 @@ settings code, with drivers for this radio beside those of the C62.
   \# keeps the speaker off until one comes, \* clears it
 - APRS: the stations heard, where they are and how far, their messages and
   weather. Left and right pick the region's frequency, \# the speaker
+- Pagers: messages of POCSAG at 512, 1200 and 2400 baud, the last 24. Left and
+  right switch between the amateurs' frequency (439.9875 MHz) and the main
+  screen's, \# the speaker. In many places only messages meant for everyone, or
+  for you, may be read.
+- Pictures (SSTV): Martin, Scottie, Robot and PD, drawn as they come in, on the
+  main screen's frequency, the space station's (145.800 MHz) or 144.500 MHz.
+  With the extra memory; the calls kept to replay make way for them, and a
+  picture is gone once its screen is left.
 - Custom keys: what A/B/C, the lower side key and V/M do, pressed and held
 - GPS: position, locator, height, speed, time and satellites
 - The self test: the radio's chips, live readings, keys and registers
@@ -149,7 +157,8 @@ within 25 kHz of 406.0 to 406.1 MHz, the distress beacons.
 
 The [Super62 console](https://jkzhou.ca/projects/c62/listen) takes this radio
 too, in Chrome or Edge, and knows it from a C62 by itself. It shows the calls,
-the radio's screen as it is and its settings, and presses its keys.
+the radio's screen as it is and its settings, and presses its keys. The spectrum's
+waterfall and the pictures received are on the radio only.
 
 - **Cable**: the programming cable, 115200 baud. With sound: FM, and the speech
   of the digital modes. Not broadcast radio.

@@ -86,6 +86,8 @@
 #define CONFIG_SIDES
 /* Its alerts, and Menu > APRS: data heard in FM (core/fm_data.h) */
 #define CONFIG_FM_DATA
+/* And Menu > Pictures: SSTV, with the extra memory */
+#define CONFIG_FM_SSTV
 
 /* Settings > Custom Keys: A/B/C (P1), the lower side key (P2) and V/M */
 #define CONFIG_PROG_KEYS

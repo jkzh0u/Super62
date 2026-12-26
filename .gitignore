@@ -49,7 +49,7 @@ subprojects/.wraplock
 *.map
 
 # Python byte-compiled
-*/__pycache__
+__pycache__/
 
 # Python virtual environments
 .venv/

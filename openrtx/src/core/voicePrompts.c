@@ -40,7 +40,7 @@ static const uint32_t VOICE_PROMPTS_DATA_VERSION = 0x1000; // v1000 OpenRTX
 #endif
 #define CODEC2_HEADER_SIZE 7
 #define VP_SEQUENCE_BUF_SIZE 128
-#define BEEP_SEQ_BUF_SIZE 256
+#define BEEP_SEQ_BUF_SIZE 32
 
 typedef struct {
     uint32_t magic;
@@ -755,8 +755,13 @@ void vp_beepSeries(const uint16_t *beepSeries)
     if (beepSeries == NULL)
         return;
 
-    memcpy(beepSeriesBuffer, beepSeries,
-           BEEP_SEQ_BUF_SIZE * sizeof(beepData_t));
+    // Up to its end, a duration of 0
+    for (unsigned i = 0; i < BEEP_SEQ_BUF_SIZE; i++) {
+        beepSeriesBuffer[i].freq = beepSeries[2 * i];
+        beepSeriesBuffer[i].duration = beepSeries[2 * i + 1];
+        if (beepSeries[2 * i + 1] == 0)
+            break;
+    }
     // Always ensure that the array is terminated!
     beepSeriesBuffer[BEEP_SEQ_BUF_SIZE - 1].freq = 0;
     beepSeriesBuffer[BEEP_SEQ_BUF_SIZE - 1].duration = 0;
