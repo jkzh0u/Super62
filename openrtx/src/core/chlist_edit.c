@@ -133,10 +133,10 @@ int che_open(void)
         m->spare = c.spare;
         m->zones[0] = m->zones[1] = 0;
 #ifdef CONFIG_CHEDITS
-        uint8_t bw, rt, tt, tf;
+        uint8_t bw = m->bandwidth, rt, tt, tf;
         if (m->mode == 1 /* OPMODE_FM */
             && chedits_peek((uint16_t)i, m->rxHz, &bw, &rt, &tt, &tf)) {
-            m->bandwidth = (uint8_t)((m->bandwidth & ~1) | bw);
+            m->bandwidth = (uint8_t)((m->bandwidth & ~3) | bw);
             m->rxTone = rt;
             m->txTone = tt;
             m->toneFlags = tf;

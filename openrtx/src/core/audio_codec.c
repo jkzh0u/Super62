@@ -7,6 +7,7 @@
 #include "core/audio_stream.h"
 #include "core/audio_codec.h"
 #include "core/codec2_pool.h"
+#include "core/mic_agc.h"
 #include <pthread.h>
 #include "core/threads.h"
 // codec2 system library has a weird include prefix
@@ -51,8 +52,17 @@
 #define CONFIG_MIC_GAIN 1
 #endif
 
-/* Settings > Transmit > Mic gain, 1/256 */
-static volatile int32_t micTrim = 256;
+/*
+ * The microphone's automatic gain (core/mic_agc.h) brings M17's speech to
+ * this peak, of full scale, as in the other digital modes: below where
+ * mic_agc.c starts rounding peaks off. The fixed CONFIG_MIC_GAIN squeezed
+ * speech close to the microphone, heard as clipping on a recording
+ * (2026-12-24). CONFIG_MIC_GAIN is still the gain while nobody speaks.
+ */
+#define MIC_TARGET 0.5f
+
+/* Settings > Transmit > Mic gain */
+static volatile float micTrim = 1.0f;
 
 #ifndef CONFIG_MIC_OVERSAMPLE
 #define CONFIG_MIC_OVERSAMPLE 1
@@ -110,9 +120,7 @@ void codec_terminate()
 
 void codec_setMicGain(int8_t steps)
 {
-    static const int16_t trim[9] = { 64, 91, 128, 181, 256,
-                                     362, 512, 724, 1024 };
-    micTrim = (steps >= -4 && steps <= 4) ? trim[steps + 4] : 256;
+    micTrim = micAgc_trim(steps);
 }
 
 bool codec_startEncode(const pathId path)
@@ -312,12 +320,32 @@ static void codecStopped(void)
     pthread_mutex_unlock(&data_mutex);
 }
 
+/** Bring a frame of microphone samples to its level, for the encoder */
+static void micLevel(struct micAgc *agc, int16_t *pcm, size_t n)
+{
+    // The encoding thread only, and not on its stack: codec2 uses most of it
+#ifdef CONFIG_CODEC2_STACK_SECTION
+    static float x[CODEC2_FRAME_SAMPLES]
+        __attribute__((section(CONFIG_CODEC2_STACK_SECTION), aligned(4)));
+#else
+    static float x[CODEC2_FRAME_SAMPLES];
+#endif
+    if (n > CODEC2_FRAME_SAMPLES)
+        n = CODEC2_FRAME_SAMPLES;
+    for (size_t i = 0; i < n; i++)
+        x[i] = (float)pcm[i] / 32768.0f;
+    micAgc_process(agc, micTrim, x, n);
+    for (size_t i = 0; i < n; i++)
+        pcm[i] = (int16_t)(x[i] * 32767.0f);
+}
+
 static void *encodeFunc(void *arg)
 {
     streamId iStream;
     pathId iPath = *((pathId *)arg);
     struct CODEC2 *codec2;
     struct dcBlock dcBlock;
+    struct micAgc agc;
 #if CONFIG_MIC_OVERSAMPLE > 1
 #ifdef CONFIG_CODEC2_STACK_SECTION
     // Not on the stack (16 kB, codec2 uses most of it): 1.5 kB of filter
@@ -354,6 +382,7 @@ static void *encodeFunc(void *arg)
         goto exit;
 
     dsp_resetState(dcBlock);
+    micAgc_init(&agc, MIC_TARGET, (float)CONFIG_MIC_GAIN);
 #if CONFIG_MIC_OVERSAMPLE > 1
     dsp_firDecimatorInit(&decimator, CONFIG_MIC_OVERSAMPLE);
 #endif
@@ -386,13 +415,11 @@ static void *encodeFunc(void *arg)
                 continue;
 #endif
 
-            sample = dsp_dcBlockFilter(&dcBlock, sample);
-            // Wrapped round in 16 bits (every peak above full scale /
-            // CONFIG_MIC_GAIN, 13 on the C62, a loud crack of the opposite
-            // sign), then cut flat: now the peaks are rounded off
-            audio.data[outIdx++] =
-                dsp_softClip((int32_t)sample * CONFIG_MIC_GAIN * micTrim / 256);
+            audio.data[outIdx++] = dsp_dcBlockFilter(&dcBlock, sample);
         }
+        // Once a fixed gain: quiet speech stayed quiet, and a louder setting
+        // only pushed close speech further into clipping
+        micLevel(&agc, (int16_t *)audio.data, outIdx);
 
         // CODEC2 encodes 160 speech samples (20 ms), into 8 bytes: here we
         // write the new encoded data into a buffer of 16 bytes, writing the

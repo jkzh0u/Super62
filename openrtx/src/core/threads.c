@@ -10,6 +10,7 @@
 #include "core/state.h"
 #include "core/threads.h"
 #include "core/tx_band.h"
+#include "core/airband.h"
 #include "core/graphics.h"
 #include "interfaces/platform.h"
 #include "interfaces/delays.h"
@@ -132,6 +133,7 @@ void *ui_threadFunc(void *arg)
             rtx_cfg.am = (state.channel.mode == OPMODE_FM)
                          && state.channel.am;
             if (rtx_cfg.am) {
+                rtx_cfg.bandwidth = BW_25;
                 rtx_cfg.rxToneEn = false;
                 rtx_cfg.txToneEn = false;
             }
@@ -149,7 +151,14 @@ void *ui_threadFunc(void *arg)
                 rtx_cfg.txFrequency = state.watchHz;
                 rtx_cfg.rxToneEn = false;
                 rtx_cfg.txToneEn = false;
-                if (!state.watchTxOk || !txBand_rated(state.watchHz))
+                // B has no mode of its own: AM in the air band
+                rtx_cfg.am = airBand_watchAm(state.watchHz,
+                                             state.channel.rx_frequency,
+                                             state.channel.am);
+                rtx_cfg.bandwidth = rtx_cfg.am ? BW_25
+                                               : state.channel.bandwidth;
+                if (!state.watchTxOk || !txBand_rated(state.watchHz)
+                    || rtx_cfg.am)
                     rtx_cfg.txDisable = true;
             }
 #endif

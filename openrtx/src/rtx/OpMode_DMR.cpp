@@ -657,6 +657,23 @@ static bool voxUpdate(const rtxStatus_t *rtx, bool busy)
 #endif
 
 /**
+ * For the busy lockout: a call is on in the timeslot sent in (either one if
+ * this build sends in none, or for a radio heard directly). A repeater that
+ * only idles, as after an over, is not busy: one can answer.
+ */
+static bool slotBusy(void)
+{
+    uint8_t ours = dmrTx_slot(state.settings.dmrTxSlot ? 2 : 1);
+    for (unsigned i = 0; i < 2; i++) {
+        const struct dmrLinkSlot *s = &receiver.slot[i];
+        if (s->active
+            && (ours == 0 || s->call.slot == 0 || s->call.slot == ours))
+            return true;
+    }
+    return false;
+}
+
+/**
  * @param rtx: the rtx status.
  * @return true while PTT or VOX keys the transmitter.
  */
@@ -674,6 +691,14 @@ static bool txKeyed(const rtxStatus_t *rtx)
 #ifdef CONFIG_VOX
     vox = voxUpdate(rtx, receiver.locked);
 #endif
+    /* Busy lockout: decided as it is keyed, held until let go */
+    if (rtx_busyLockout((ptt || vox) && !rtx->txDisable, rtx->opStatus == TX,
+                        slotBusy())) {
+#ifdef CONFIG_VOX
+        dmrTxVoxBlocked();
+#endif
+        return false;
+    }
     if ((rtx->opStatus != TX) && (ptt || vox))
         txByPtt = ptt;
     return ptt || vox;

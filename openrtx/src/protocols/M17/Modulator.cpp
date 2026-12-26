@@ -82,6 +82,11 @@ bool Modulator::start()
     if(outPath < 0)
         return false;
 
+    // The stream plays the buffer's first half while the preamble goes to the
+    // second: it still held the last transmission's last frame, sent again
+    // ahead of the preamble (seen on an SDR recording, 2026-12-24)
+    memset(baseband_buffer, 0x00, 2*FRAME_SAMPLES * sizeof(int16_t));
+
     outStream = audioStream_start(outPath, baseband_buffer,
                                   2*FRAME_SAMPLES, TX_SAMPLE_RATE,
                                   STREAM_OUTPUT | BUF_CIRC_DOUBLE);

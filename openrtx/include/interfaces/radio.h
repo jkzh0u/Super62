@@ -197,6 +197,19 @@ void radio_fastCopyStop();
  * @return the signal strength, dBm.
  */
 rssi_t radio_fastCopySweepRssi(uint32_t hz, bool wide);
+
+/** Readings of radio_fastCopySettle() */
+#define FAST_COPY_SETTLE_N 5
+
+/**
+ * How fast the signal strength comes up after a retune, on a radio just found
+ * (for the log: how short the sweep's settling time could be).
+ *
+ * @param hz: its frequency, Hz.
+ * @param out: dBm read 300, 600, 900, 1200 and 1500 us after the retune, each
+ * the strongest of several (DMR is sent in bursts).
+ */
+void radio_fastCopySettle(uint32_t hz, rssi_t out[FAST_COPY_SETTLE_N]);
 #endif
 
 #ifdef CONFIG_BCAST_FM
@@ -254,6 +267,48 @@ rssi_t radio_spectrumRssi(uint32_t hz);
 
 /** Done. Reception is set up again with radio_enableRx(). */
 void radio_spectrumStop();
+#endif
+
+#if defined(CONFIG_FAST_COPY) || defined(CONFIG_SCAN_LOOK)
+/**
+ * While a sweep runs, the thread that calls this (rtx) before the others:
+ * all of them have the lowest priority with no time slicing, so each settling
+ * would else last until a screen redraw is over. The sweep sleeps most of the
+ * time, and the UI draws then.
+ *
+ * @param raise: true to go first, false to be as before.
+ */
+void radio_sweepPriority(bool raise);
+#endif
+
+#ifdef CONFIG_SCAN_LOOK
+/** Channel scan's quick look (core/scan_look.h): get ready to tune around. */
+void radio_scanLookStart();
+
+/**
+ * Tune to a frequency to read its signal strength with radio_getRssi(),
+ * which needs SCAN_LOOK_SETTLE_US to be right.
+ *
+ * @param hz: frequency, Hz.
+ * @param wide: 25 kHz channel filter, else 12.5 kHz.
+ */
+void radio_scanLookTune(uint32_t hz, bool wide);
+
+/**
+ * The same for the VFO scan's sweep (core/scan_sweep.h).
+ *
+ * @param hz: frequency, Hz.
+ * @param coarse: through the widest filter, for several steps at once; else
+ * the 12.5 kHz one.
+ */
+void radio_scanSweepTune(uint32_t hz, bool coarse);
+
+/** Done, the receiver about to be set up by someone else: only what that
+ * would leave as the look had it is put back. */
+void radio_scanLookDrop();
+
+/** Done: receive again as configured. */
+void radio_scanLookStop();
 #endif
 
 #ifdef CONFIG_FM_SCRAMBLER

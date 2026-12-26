@@ -895,7 +895,8 @@ static void _ui_drawTetraInfo(bool memory)
         struct uiCallCard c = {
             /* Joined mid-call, the called party not heard yet: neither a
              * group nor a private call, not claimed to be one */
-            .label = ts.callAlarm      ? "ALARM CALL" :
+            .label = ts.callEmergency  ? "EMERGENCY" :
+                     ts.callAlarm      ? "ALARM CALL" :
                      ts.callDst == 0   ? "CALL" :
                      group             ? "GROUP CALL" :
                      !ts.callKindKnown ? "CALL" :
@@ -3345,9 +3346,10 @@ void _ui_drawStatusBar(ui_state_t *ui_state)
         { 245, 181, 36, 255 },  /* Scan */
         { 229, 72, 77, 255 },   /* TX */
         { 110, 36, 40, 255 },   /* No TX */
+        { 200, 30, 36, 255 },   /* Busy lockout: as _ui_frameBusy's band */
     };
     static const char *const pillText[] = { "IDLE", "RX", "CALL", "SCAN",
-                                            "TX", "NO TX" };
+                                            "TX", "NO TX", "BUSY" };
     const fontSize_t font = FONT_SIZE_6PT;
     const uint16_t h = layout.top_h;
 
@@ -3500,6 +3502,17 @@ void _ui_drawFooter(const char *green, const char *red)
     }
 }
 
+/** Memory mode in a zone, which keeps to its channels (ui.c
+ * _ui_zoneLocked()): no way to the VFO */
+static bool _ui_frameZoneLocked(void)
+{
+#ifdef CONFIG_CHLIST
+    return frameMemory && last_state.bank_enabled;
+#else
+    return false;
+#endif
+}
+
 /** What red does on the main screen now */
 static const char *_ui_frameRedLabel(const ui_state_t *ui_state)
 {
@@ -3536,7 +3549,8 @@ static const char *_ui_frameRedLabel(const ui_state_t *ui_state)
         case P2_DUAL_WATCH: return "D-Watch";
         case P2_POWER:    return "Power";
         case P2_LOCK:     return "Lock";
-        case P2_SPECTRUM: return "Scope";
+        /* Would leave the zone, as the VFO: locked */
+        case P2_SPECTRUM: return _ui_frameZoneLocked() ? NULL : "Scope";
         case P2_TORCH:    return "Torch";
         case P2_TG_HOLD:  return "Hold";
         case P2_DW_SWAP:  return "A/B";
@@ -3549,7 +3563,41 @@ static const char *_ui_frameRedLabel(const ui_state_t *ui_state)
         default:          break;
     }
 #endif
+    if (_ui_frameZoneLocked())
+        return NULL;
     return frameMemory ? "VFO" : "Memory";
+}
+
+/**
+ * PTT held and refused as the channel is busy: a red band over the middle of
+ * the main screen, whatever the mode shows there, until PTT is let go.
+ */
+static void _ui_frameBusy(void)
+{
+    static const color_t red = { 200, 30, 36, 255 };
+    /* Between line 1 and the rule of the call card: no line is cut */
+    const uint16_t h = 63;
+    const uint16_t top = layout.top_h + 21;
+    point_t band = { 0, top };
+    gfx_drawRect(band, CONFIG_SCREEN_WIDTH, h, red, true);
+    gfx_drawRect(band, CONFIG_SCREEN_WIDTH, 2, color_white, true);
+    band.y = top + h - 2;
+    gfx_drawRect(band, CONFIG_SCREEN_WIDTH, 2, color_white, true);
+
+    static const char text[] = "CHANNEL BUSY";
+    static const fontSize_t fonts[] = { FONT_SIZE_16PT, FONT_SIZE_12PT,
+                                        FONT_SIZE_10PT, FONT_SIZE_8PT };
+    fontSize_t big = FONT_SIZE_8PT;
+    for (size_t i = 0; i < sizeof(fonts) / sizeof(fonts[0]); i++) {
+        big = fonts[i];
+        if (_ui_frameTextWidth(big, text) <= CONFIG_SCREEN_WIDTH - 6)
+            break;
+    }
+    point_t p = { 0, (uint16_t)(top + 31) };
+    gfx_print(p, big, TEXT_ALIGN_CENTER, color_white, "%s", text);
+    p.y = top + 50;
+    gfx_print(p, FONT_SIZE_8PT, TEXT_ALIGN_CENTER, color_white,
+              "Release PTT");
 }
 
 void _ui_frameDraw(ui_state_t *ui_state)
@@ -3559,10 +3607,15 @@ void _ui_frameDraw(ui_state_t *ui_state)
     /* What the radio does, from what the body told and what is known */
     if (rtx.opStatus == TX)
         frame.pill = UI_PILL_TX;
+    /* PTT held, refused as the channel is busy */
+    else if (platform_getPttStatus() && last_state.txBusy)
+        frame.pill = UI_PILL_BUSY;
     /* PTT held on a channel, or at a moment, the radio may not transmit */
     else if (platform_getPttStatus()
              && (last_state.channel.rx_only || last_state.txDisable
                  || last_state.txTimedOut || last_state.settings.txOff
+                 || (last_state.channel.mode == OPMODE_FM
+                     && last_state.channel.am)
 #if defined(CONFIG_DPMR) && !defined(CONFIG_DPMR_TX)
                  || last_state.channel.mode == OPMODE_DPMR /* TX not built */
 #endif
@@ -3581,6 +3634,8 @@ void _ui_frameDraw(ui_state_t *ui_state)
         && rtx_rxSquelchOpen())
         _ui_framePill(UI_PILL_RX);
 
+    if (frame.pill == UI_PILL_BUSY)
+        _ui_frameBusy();
     _ui_drawStatusBar(ui_state);
 
     const char *green = "Menu";
@@ -3729,7 +3784,7 @@ void _ui_drawCallCard(const struct uiCallCard *c)
         gfx_print(p, FONT_SIZE_8PT, TEXT_ALIGN_LEFT, muted, "unknown");
     }
 
-    /* A saved call: where it was heard */
+    /* The frequency it is, or was, heard on */
     if (c->where != NULL) {
         p.x = left;
         y += gfx_getFontHeight(FONT_SIZE_8PT) + 1;
@@ -3737,16 +3792,6 @@ void _ui_drawCallCard(const struct uiCallCard *c)
         snprintf(buf, sizeof(buf), "%s", c->where);
         _ui_cardFit(buf, FONT_SIZE_6PT, width);
         _ui_freqTailLine(p, FONT_SIZE_6PT, muted, buf);
-    }
-
-    /* A small line more, under the rest (DMR's tier) */
-    if (c->info != NULL && c->info[0] != '\0') {
-        p.x = left;
-        y += gfx_getFontHeight(FONT_SIZE_8PT) + 1;
-        p.y = y;
-        snprintf(buf, sizeof(buf), "%s", c->info);
-        _ui_cardFit(buf, FONT_SIZE_6PT, width);
-        gfx_print(p, FONT_SIZE_6PT, TEXT_ALIGN_LEFT, muted, "%s", buf);
     }
 
     /* Where: under a rule, above the footer, with the mast, from the left

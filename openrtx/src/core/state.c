@@ -16,6 +16,7 @@
 #include <stdlib.h>
 #include "core/event.h"
 #include "core/state.h"
+#include "core/freq_step.h"
 #include "core/battery.h"
 #include "hwconfig.h"
 #ifdef CONFIG_CHLIST
@@ -38,14 +39,17 @@ static long long int lastUpdate = 0;
 
 // Commonly used frequency steps, expressed in Hz. Settings.scanRangeStep
 // stores an index into this table: new steps go at the end (3.125 kHz, the
-// NXDN raster).
+// NXDN raster; 8333 is 8.33 kHz, the air band's raster: core/freq_step.h).
 const uint32_t freq_steps[] = { 1000,  5000,  6250,  7500,  10000, 12500,
-                                15000, 20000, 25000, 50000, 100000, 3125 };
+                                15000, 20000, 25000, 50000, 100000, 3125,
+                                FREQ_STEP_8K33 };
 const size_t n_freq_steps = sizeof(freq_steps) / sizeof(freq_steps[0]);
 
 void freq_stepKhz(char *buf, size_t len, uint32_t st)
 {
-    if (st % 1000 == 0)
+    if (st == FREQ_STEP_8K33)
+        snprintf(buf, len, "8.33");
+    else if (st % 1000 == 0)
         snprintf(buf, len, "%lu", (unsigned long)(st / 1000));
     else if (st % 10 == 0)
         snprintf(buf, len, "%lu.%02lu", (unsigned long)(st / 1000),
@@ -204,6 +208,7 @@ void state_init()
     state.emergency = false;
     state.txDisable = false;
     state.txTimedOut = false;
+    state.txBusy = false;
     state.dwOnB = false;
     state.step_index = 5; // Default frequency step 12.5kHz
 

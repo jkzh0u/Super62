@@ -16,6 +16,7 @@
 #include "hwconfig.h"
 #include "core/ui.h"
 #ifdef CONFIG_SCAN
+#include "core/scan_found.h"
 #include "core/scan_watch.h"
 #include "core/tone_scan.h"
 #endif
@@ -61,6 +62,7 @@ enum uiScreen
     MENU_BACKUP,
     MENU_RESTORE,
     MENU_PROGRAM,     /* Menu > Programming: channels, zones, contacts */
+    MENU_TOOLS,       /* Menu > Tools: fast copy, scans, finder, tests */
 #if defined(CONFIG_VOX) && defined(CONFIG_MIC_TEST)
     MIC_TEST,         /* Menu > Mic test: the microphone level */
 #endif
@@ -104,7 +106,10 @@ enum uiScreen
     TETRA_HUNT_VIEW,  /* A hunt: what it is doing, then how it ended */
     TETRA_HISTORY_VIEW, /* The cells the hunts found, newest first */
     SETTINGS_CHLIST,  /* Menu > Channel list: the list edited on the radio */
-    TONE_SCAN         /* FM: the tone or code a station sends */
+    TONE_SCAN,        /* FM: the tone or code a station sends */
+    RANGE_SETUP,      /* Before a VFO scan or a fast copy: from where to
+                         where (struct rangeSetup) */
+    SCAN_FOUND        /* VFO scan > Found: the frequencies it stopped on */
 };
 
 /*
@@ -145,6 +150,14 @@ enum SetRxTx
     SET_TX
 };
 
+/* There is something to put in Menu > Tools */
+#if defined(CONFIG_FAST_COPY) || defined(CONFIG_SCAN)         \
+    || defined(CONFIG_SPECTRUM) || defined(CONFIG_TETRA)      \
+    || defined(CONFIG_SELFTEST)                               \
+    || (defined(CONFIG_VOX) && defined(CONFIG_MIC_TEST))
+#define UI_TOOLS
+#endif
+
 // This enum is needed to have item numbers that match
 // menu elements even if some elements may be missing (GPS)
 enum menuItems
@@ -167,22 +180,50 @@ enum menuItems
 #ifdef CONFIG_BCAST_FM
     M_BCAST,
 #endif
+#ifdef UI_TOOLS
+    M_TOOLS,
+#endif
 #ifdef CONFIG_TETRA
-    M_FINDER,
     M_MESSAGES,
     M_ACTIVITY,
 #endif
-#ifdef CONFIG_SELFTEST
-    M_SELF_TEST,
-#endif
-#ifdef CONFIG_TETRA
-    M_FIELD_TEST,
-#endif
-#if defined(CONFIG_VOX) && defined(CONFIG_MIC_TEST)
-    M_MIC_TEST,
-#endif
     M_INFO,
     M_ABOUT
+};
+
+/* Menu > Tools, tools_items[] in this order */
+enum toolsItems
+{
+#ifdef CONFIG_FAST_COPY
+    TL_COPY_FM,
+#ifdef CONFIG_DMR_RX
+    TL_COPY_DMR,
+#endif
+#ifdef CONFIG_NXDN_RX
+    TL_COPY_NXDN,
+#endif
+#ifdef CONFIG_P25_RX
+    TL_COPY_P25,
+#endif
+    TL_TONE_SCAN,
+#endif
+#ifdef CONFIG_SCAN
+    TL_SCAN,
+#endif
+#ifdef CONFIG_SPECTRUM
+    TL_SPECTRUM,
+#endif
+#ifdef CONFIG_TETRA
+    TL_FINDER,
+    TL_FIELD_TEST,
+#endif
+#ifdef CONFIG_SELFTEST
+    TL_SELF_TEST,
+#endif
+#if defined(CONFIG_VOX) && defined(CONFIG_MIC_TEST)
+    TL_MIC_TEST,
+#endif
+    TL_NUM
 };
 
 enum settingsItems
@@ -386,7 +427,8 @@ enum settingsRadioItems
 #endif
     R_TX_OFF,      // Transmit on or off, every mode (settings.txOff)
     R_KEEP_FREQ,   // Mode change: keep the VFO frequency or not
-    R_MIC_GAIN,    // Digital modes' microphone (settings.micGain)
+    R_MIC_GAIN,    // Microphone, every mode (settings.micGain)
+    R_BUSY_LOCKOUT, // No transmitting on a busy channel (busyLockout)
 #ifdef CONFIG_DV_TX
     R_DSTAR_RPT,   // D-STAR repeater (settings.dstarRpt)
     R_DSTAR_UR,    // D-STAR station called (settings.dstarUr)
@@ -596,6 +638,46 @@ int _ui_chlViewAt(uint8_t page, uint16_t arg, size_t pos);
 
 /** @return the place of a channel in the view, or -1 if it is not in it. */
 int _ui_chlViewPos(uint8_t page, uint16_t arg, size_t channel);
+#endif
+
+#ifdef CONFIG_SCAN
+/** The rows of the RANGE_SETUP screen */
+enum rangeSetupRows
+{
+    RS_START = 0, /**< Scan, or search, From to To */
+    RS_FROM,
+    RS_TO,
+    RS_STEP,      /**< Scan only */
+    RS_ALL,       /**< Everywhere */
+    RS_CHANNELS,  /**< Scan only, as the rest: the memory channels */
+    RS_MODE,      /**< The mode the VFO scan is in */
+    RS_RESUME,    /**< What it does after a signal (settings.scanResume) */
+    RS_FOUND,     /**< The frequencies found (SCAN_FOUND) */
+    RS_ROWS
+};
+
+/** "412.0", "446.00625": MHz with the decimals it has, one at least */
+void _ui_shortMhz(char *buf, size_t len, uint32_t hz);
+
+/** The RANGE_SETUP screen: worked out in ui.c on each key, only drawn from */
+struct rangeSetup
+{
+    bool copy;           /**< For fast copy, else for the VFO scan */
+    bool sweeps;         /**< Fast copy that looks through the range (DMR,
+                              P25), else the counter, which reads anywhere */
+    uint8_t row;         /**< Selected, enum rangeSetupRows */
+    uint8_t typing;      /**< The row being changed, 0 for none */
+    char digits[10];     /**< ... typed so far, MHz digits first */
+    freq_t lo, hi;       /**< In effect, Hz */
+    uint32_t step;       /**< In effect, Hz */
+    bool vfoStep;        /**< The step is the VFO's own */
+    uint8_t mode;        /**< Scan: OPMODE_x, set when it starts */
+    bool memory;         /**< Scan: opened from a memory channel */
+    const char *zone;    /**< ... in this zone, else NULL */
+    uint32_t ms, allMs;  /**< A pass takes about this long, 0 not said */
+    const char *wrong;   /**< Why it cannot start, or NULL */
+    const char *refused; /**< Why what was typed was not taken, or NULL */
+};
 #endif
 
 enum settingsFMItems
@@ -867,6 +949,8 @@ typedef struct ui_state_t
     const char *tone_scan_why;
     bool tone_scan_choose;
     uint8_t tone_scan_sel;
+    char tone_scan_digits[10];   // A frequency being typed, MHz digits first
+    const char *tone_scan_note;  // Why what was typed was not taken, or NULL
 #endif
 #ifdef CONFIG_TETRA
     // Messages: the one selected or shown, 0 the newest
@@ -910,7 +994,13 @@ typedef struct ui_state_t
     bool scan_switched;    // The last hop changed the mode: longer settle
     int16_t scan_from_index; // Where it started: memory channel, or ...
     channel_t scan_from;     // ... the VFO channel
+    bool scan_looking;       // The rtx thread looks at a batch of channels
+    bool scan_hit;           // It found this one (core/scan_look.h)
+    long long scan_carrier;  // ... with a carrier seen there last
     struct dualWatch dw;     // Dual-Watch (core/scan_watch.h)
+    freq_t scan_lo, scan_hi; // VFO scan: the range it goes through
+    struct scanFound found;  // ... and where it stopped, newest first
+    struct rangeSetup range; // The screen before it, or a fast copy
 #endif
 #ifdef CONFIG_BCAST_FM
     // Broadcast FM screen: digits of a frequency being typed, a number or
@@ -1176,6 +1266,9 @@ extern const uint8_t settings_accessibility_num;
 extern const uint8_t backup_restore_num;
 #ifdef CONFIG_CHLIST_EDIT
 extern const char *programming_items[];
+#ifdef UI_TOOLS
+extern const char *tools_items[TL_NUM];
+#endif
 extern const uint8_t programming_num;
 #endif
 extern const uint8_t info_num;
@@ -1207,6 +1300,7 @@ enum uiPill {
     UI_PILL_SCAN,     /* Scanning or searching */
     UI_PILL_TX,       /* Transmitting */
     UI_PILL_NOTX,     /* PTT held where the radio may not transmit */
+    UI_PILL_BUSY,     /* PTT held, refused by Transmit > Busy lockout */
 };
 
 /** How well the signal decodes: the colour of the bars */
@@ -1277,8 +1371,7 @@ struct uiCallCard {
     const char *name;   /* Its name from the list, or NULL */
     const char *src;    /* The talker, or NULL: unknown */
     const char *place;  /* LA 1  392.51250, NAC 293  Phase 1 */
-    const char *where;  /* A saved call: 462.70000  Home Channel, or NULL */
-    const char *info;   /* A small line under who talks (DMR: Tier II), or NULL */
+    const char *where;  /* 462.70000  Home Channel, or NULL */
     bool plain;         /* Grey and green in white (the red alarm screen) */
     bool noMast;        /* The place line is not a place (a saved call) */
 };

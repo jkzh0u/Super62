@@ -113,6 +113,7 @@ target_sources(app
     openrtx/src/core/chan.c
     openrtx/src/core/gps.c
     openrtx/src/core/dsp.cpp
+    openrtx/src/core/mic_agc.c
     openrtx/src/core/cps.c
     openrtx/src/core/crc.c
     openrtx/src/core/datetime.c

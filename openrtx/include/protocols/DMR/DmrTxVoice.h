@@ -31,7 +31,8 @@ bool dmrTxVoice_start(void);
 
 /**
  * The level of the microphone's speech in the digital modes with this
- * encoder: after the automatic gain, so a loud or quiet voice stays even.
+ * encoder: the level its automatic gain brings the speech to, and the most
+ * that gain can be (core/mic_agc.h).
  *
  * @param steps: of 3 dB, -4 to 4; 0 the usual level.
  */

@@ -792,6 +792,14 @@ static bool txKeyed(const rtxStatus_t *rtx)
 #else
     (void)rtx;
 #endif
+    /* Busy lockout: decided as it is keyed, held until let go */
+    if (rtx_busyLockout((ptt || vox) && !rtx->txDisable, rtx->opStatus == TX,
+                        !phase2 && rx.p1.active)) {
+#ifdef CONFIG_VOX
+        dmrTxVoxBlocked();
+#endif
+        return false;
+    }
     if ((rtx->opStatus != TX) && (ptt || vox))
         txByPtt = ptt;
     return ptt || vox;

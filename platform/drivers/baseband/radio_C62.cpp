@@ -287,11 +287,25 @@ void radio_setScrambler(uint8_t code)
 }
 #endif
 
+/* The receiver is set up for AM (bk4819_setAmReceive()) */
+static bool amSet;
+
+/** The receiver for AM or not, as the configuration and the mode ask */
+static void applyAm(void)
+{
+    bool want = (radioMode == OPMODE_FM) && (config != NULL) && config->am;
+    if (want == amSet)
+        return;
+    bk4819_setAmReceive(&c62_bk4819, want);
+    amSet = want;
+}
+
 void radio_init(const rtxStatus_t *rtxState)
 {
     config = rtxState;
     radioStatus = OFF;
     radioMode = OPMODE_FM;
+    amSet = false; /* The chip starts in FM (reset) */
 #ifdef CONFIG_FM_SCRAMBLER
     scrSet = 0; /* The chip starts with it off (reset) */
 #endif
@@ -350,6 +364,7 @@ void radio_setOpmode(const enum opmode mode)
     }
 
     radioMode = mode;
+    applyAm();
 #ifdef CONFIG_FM_SCRAMBLER
     applyScrambler(false);
 #endif
@@ -448,6 +463,7 @@ void radio_enableRx()
     }
 
     bk4819_set_freq(&c62_bk4819, config->rxFrequency + rxOffset);
+    applyAm();
 
     if (flatMode(radioMode)) {
         applyM17Fields(false);
@@ -468,6 +484,9 @@ void radio_enableTx()
 {
     /* TETRA receives only; D-STAR and YSF in the transmit build */
     if (config->txDisable == 1 || radioMode == OPMODE_TETRA)
+        return;
+    /* AM receives only: the chip would send FM */
+    if (radioMode == OPMODE_FM && config->am)
         return;
 #ifndef CONFIG_DPMR_TX
     /* dPMR transmits only when built with it (C62_DPMR_TX) */
@@ -658,6 +677,37 @@ rssi_t radio_getRssi()
     return bk4819_get_rssi(&c62_bk4819);
 }
 
+#if defined(CONFIG_FAST_COPY) || defined(CONFIG_SCAN_LOOK)
+#ifdef __ZEPHYR__
+/* As the digital receivers' (DMR_RX_PRIORITY) */
+#define SWEEP_PRIORITY (K_LOWEST_APPLICATION_THREAD_PRIO - 2)
+#endif
+
+void radio_sweepPriority(bool raise)
+{
+#ifdef __ZEPHYR__
+    static bool raised;
+    static int before;
+
+    if (raise == raised)
+        return;
+    raised = raise;
+    if (raise) {
+        before = k_thread_priority_get(k_current_get());
+        if (before > SWEEP_PRIORITY)
+            k_thread_priority_set(k_current_get(), SWEEP_PRIORITY);
+    } else {
+        k_thread_priority_set(k_current_get(), before);
+    }
+#else
+    (void)raise;
+#endif
+}
+
+/* REG_39 as a sweep last wrote it, -1 not known (bk4819_sweepFreq()) */
+static int32_t sweepHigh = -1;
+#endif
+
 #ifdef CONFIG_FAST_COPY
 /*
  * Fast copy, with the BK4819's frequency scanner (REG_32, result in REG_0D
@@ -837,6 +887,7 @@ rssi_t radio_fastCopySweepRssi(uint32_t hz, bool wide)
 {
     bool vhf = vhfLna(hz);
     if (sweepWidth < 0) {
+        sweepHigh = -1;
         /*
          * First read since radio_fastCopyStart(): the counter off, and only
          * the LNA of the band read, as receiving and the spectrum view do.
@@ -862,13 +913,31 @@ rssi_t radio_fastCopySweepRssi(uint32_t hz, bool wide)
     /* Already there: read again without retuning, which would start the
      * strength measurement over */
     if (hz != sweepTuned) {
-        bk4819_set_freq(&c62_bk4819, hz + rxOffset);
+        bk4819_sweepFreq(&c62_bk4819, hz + rxOffset, &sweepHigh);
         delayUs(FAST_COPY_SETTLE_US);
         sweepTuned = hz;
     } else {
         delayUs(500);
     }
     return bk4819_get_rssi(&c62_bk4819);
+}
+
+void radio_fastCopySettle(uint32_t hz, rssi_t out[FAST_COPY_SETTLE_N])
+{
+    for (unsigned k = 0; k < FAST_COPY_SETTLE_N; k++) {
+        out[k] = -200;
+        for (unsigned n = 0; n < 8; n++) {
+            /* From a frequency without it, each time */
+            bk4819_sweepFreq(&c62_bk4819, hz + 1000000u, &sweepHigh);
+            delayUs(1500);
+            bk4819_sweepFreq(&c62_bk4819, hz + rxOffset, &sweepHigh);
+            delayUs(300 * (k + 1));
+            rssi_t r = bk4819_get_rssi(&c62_bk4819);
+            if (r > out[k])
+                out[k] = r;
+        }
+    }
+    sweepTuned = 0;
 }
 
 void radio_fastCopyStop()
@@ -946,6 +1015,68 @@ void radio_spectrumStop()
 {
     gpioDev_clear(&c62_bk4819_gpio, GPIO_VHF_RX_LNA);
     gpioDev_clear(&c62_bk4819_gpio, GPIO_UHF_RX_LNA);
+}
+#endif
+
+#ifdef CONFIG_SCAN_LOOK
+static bool lookVhf;      /* LNA in use for the look */
+static int32_t lookReg43; /* Channel filter set, -1 not set */
+static uint16_t lookFm43; /* REG_43 as reception has it */
+
+/* REG_43 of the sweep's coarse look: the widest filter there is, +-9 kHz (see
+ * C62_WIDE_RX above). The digital modes receive with it, TETRA's 25 kHz
+ * carriers included, so on the C62 it is known to let that much through */
+#define LOOK_REG43_COARSE 0x7e28
+
+void radio_scanLookStart()
+{
+    if (radioStatus != RX)
+        radio_enableRx();
+    lookVhf = rxVhf;
+    lookReg43 = -1;
+    lookFm43 = BK4819_readReg(&c62_bk4819, BK4819_REG_43);
+    sweepHigh = -1;
+}
+
+static void lookTune(uint32_t hz, uint16_t reg43)
+{
+    bool vhf = vhfLna(hz);
+    if (vhf != lookVhf) {
+        gpioDev_clear(&c62_bk4819_gpio,
+                      vhf ? GPIO_UHF_RX_LNA : GPIO_VHF_RX_LNA);
+        gpioDev_set(&c62_bk4819_gpio, vhf ? GPIO_VHF_RX_LNA : GPIO_UHF_RX_LNA);
+        lookVhf = vhf;
+        delayMs(2);
+    }
+    if (lookReg43 != reg43) {
+        BK4819_writeReg(&c62_bk4819, BK4819_REG_43, reg43);
+        lookReg43 = reg43;
+    }
+    bk4819_sweepFreq(&c62_bk4819, hz + rxOffset, &sweepHigh);
+}
+
+void radio_scanLookTune(uint32_t hz, bool wide)
+{
+    /* As bk4819_SetFilterBandwidth() */
+    lookTune(hz, (uint16_t)((lookFm43 & ~0x30) | (wide ? 0x20 : 0)));
+}
+
+void radio_scanSweepTune(uint32_t hz, bool coarse)
+{
+    lookTune(hz, coarse ? LOOK_REG43_COARSE : (uint16_t)(lookFm43 & ~0x30));
+}
+
+void radio_scanLookDrop()
+{
+    /* radio_enableRx() sets the width only */
+    BK4819_writeReg(&c62_bk4819, BK4819_REG_43, lookFm43);
+}
+
+void radio_scanLookStop()
+{
+    radio_scanLookDrop();
+    if (radioStatus == RX)
+        radio_enableRx();
 }
 #endif
 

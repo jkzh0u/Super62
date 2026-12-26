@@ -124,8 +124,8 @@ On the main screen, in any mode:
 | **0** | FM, M17, D: the call history (section 10, Instant replay and call history). T: the calls list (below). In memory mode, after a first digit, it is a digit |
 | **1** to **9** | VFO: type a frequency, on the big line; it tunes after the 7th digit, **Enter** tunes early. Memory: type a channel number, see below. Both act when the key is let go |
 | Long **1** to **9** | VFO and memory: the side key shortcut of that number, without the side key, and nothing typed. Long **9** also unlocks the keypad |
-| Long **\*** | FM, D, N, P: fast copy, read the frequency (and tone, or colour code, RAN or NAC and talkgroup) of a radio keyed next to this one (section 10) |
-| Long **0** | FM: scan the memory channels, or in VFO mode the band or the range set (section 10) |
+| Long **\*** | FM, D, N, P: fast copy, read the frequency (and tone, or colour code, RAN or NAC and talkgroup) of a radio keyed next to this one. Asks where to look first, **green** starts (section 10) |
+| Long **0** | Memory mode: scan the channels. VFO mode: asks from where to where first, **green** starts (section 10) |
 | **P1** | Torch (the white LED on top) on / off, on any screen, even with the display asleep. Settings > Custom Keys gives P1 a short and a long press, each any of the key actions below |
 | **P2** | Instant replay of the last transmission received, in any mode; again while it plays, the one before; held, stop (section 10) |
 | Side key + number | Shortcut, see below |
@@ -203,13 +203,13 @@ In N and P mode, on the main screen:
 | **0** | The call history (section 10) |
 
 A bench tool, only in builds with `-DC62_MIC_TEST=ON` (not in releases):
-**Menu** > **Mic test** shows the microphone level while you talk: a bar,
+**Menu** > **Tools** > **Mic test** shows the microphone level while you talk: a bar,
 the held peak (**Enter** clears it) and a verdict (too quiet, good, loud).
 The orange tick is where M17's gain runs out (about 7%): above it M17 is
 rounded off by a soft limiter. DMR, D-STAR, YSF, NXDN and P25 have their own
 level control.
 
-**Menu** > **TETRA test** shows what the receiver knows, like the service
+**Menu** > **Tools** > **TETRA test** shows what the receiver knows, like the service
 screen of a TETRA radio. **Up** / **Down** to scroll, **Enter** to search
 for the best signal (as long **0**), **ESC** to go back:
 
@@ -372,7 +372,7 @@ cskburn -s /dev/ttyUSB0 -C 6 -b 115200 -v --verify-all 0x2c0000 channels.bin
 ### Self test
 
 A bench tool, only in builds with `-DC62_SELFTEST=ON` (not in releases):
-**Menu** > **Self test** checks each part of the
+**Menu** > **Tools** > **Self test** checks each part of the
 radio. It only reads: it changes no setting and does not transmit. Four
 pages, **#** and **\*** go from one to the next:
 
@@ -510,7 +510,9 @@ where decoding fails. `SIG` and `DEC` are green when good, yellow when
 fair and red when poor: from S7 and S4 for the signal, up to 21% and 32%
 phase error for decoding. A call stays on screen for 10 s after its
 last activity unless its release is decoded. During a call to or from an
-alarm talkgroup the screen turns red, and three beeps sound once.
+alarm talkgroup the screen turns red, and three beeps sound once. The same
+goes for a call the network marks as an emergency, on any talkgroup the
+filter lets through: its label is `EMERGENCY`.
 
 The top bar shows the talkgroup filter, `TG All` in white or another filter
 in yellow (section 6), or `Hold <name>` in yellow while a talkgroup is held:
@@ -689,7 +691,7 @@ TETRA radio does on a cold power on:
   410-430 and 450-470 MHz; not the 800 MHz ones) and lists every network
   found, strongest first, with its MCC-MNC and carrier, then goes to the
   strongest one.
-- **TETRA finder:** **Menu** > **TETRA finder**, from any mode, or pick it
+- **TETRA finder:** **Menu** > **Tools** > **TETRA finder**, from any mode, or pick it
   as the action of P1, P2 or red, short or long (Settings > Custom Keys).
   Its rows: **Find nearby cell** (this network's cells around the
   frequency), **Scan range** (any network between **From** and **To**),
@@ -741,7 +743,7 @@ first.
 | Follow calls | Follows a call to the carrier the network moves it to (Call following above) | Stays on the main carrier: calls on other carriers are shown but not heard |
 | Late join | When a call ends, joins a call still going on on another carrier, which started while the first one played (Call following above) | Only calls whose start it sees while free are followed |
 | Cell tracking | Moves between cells by itself (Cell tracking above) | Stays on the channel you picked. A long **0** still searches once |
-| Alarm beep | An alarm call beeps three times and turns the screen red | Red screen only |
+| Alarm beep | An alarm or emergency call beeps three times and turns the screen red | Red screen only |
 | Keep filter | Starts with the talkgroup filter you last picked | Starts at `TG All` |
 | Last call | Line 1 shows the last call heard and how long ago, e.g. `Transit Control 25s ago` | Line 1 stays empty (short messages still show there, long **\*** still shows the signal figures) |
 | Save calls | Which calls heard are kept on the radio (Saved calls below): All, Marked (talkgroups marked `TF_SAVE` in the channel list), or Filter (the talkgroups the talkgroup filter lets through). Alarm calls are kept in all three. **Up** / **Down** step through them | Off (at first): calls are not kept; the instant replay (**P2**) still works |
@@ -934,7 +936,7 @@ Menu > Settings is grouped:
 | Display | Brightness, contrast, timers, Keypad light (Auto: dims with the screen; Full; Off) |
 | Sound | Speaker boost, Boot sound, Key beep, Talk permit, Roger beep, Scrambler, Voice squelch, Voice, Phonetic |
 | Custom Keys | Key map (what each key does on the main screen), P1 short, P1 long, P2 short, P2 long, Macro latch, Auto lock (seconds without a key before the keys lock, 0 off) |
-| Transmit | Transmit (On, or Off: no transmitting in any mode), Offset (opens a list of the standard repeater shifts: none, 100 kHz for 10 m, 600 kHz for 2 m, 1.6 MHz for 1.25 m, 1.7 MHz for 6 m, 5 MHz for 70 cm in the US, 7.6 MHz for 70 cm in Europe, or your own typed in; Direction picks + or -), Direction, Mic gain, Talk permit, Roger beep, VOX, VOX delay, TX timeout |
+| Transmit | Transmit (On, or Off: no transmitting in any mode), Offset (opens a list of the standard repeater shifts: none, 100 kHz for 10 m, 600 kHz for 2 m, 1.6 MHz for 1.25 m, 1.7 MHz for 6 m, 5 MHz for 70 cm in the US, 7.6 MHz for 70 cm in Europe, or your own typed in; Direction picks + or -), Direction, Mic gain, Talk permit, Roger beep, VOX, VOX delay, TX timeout, Busy lockout |
 | Scan | Resume, Modes, Scan from / to / step, Skipped channels, Dual-Watch, Watch freq |
 | The modes | TETRA, M17, FM, DMR, NXDN, P25, dPMR |
 | System | Time and date, GPS, Default settings |
@@ -965,9 +967,24 @@ choice under the cursor, quietly. Each page opens on the row it was left on.
 - **TX timeout**: Off, 30 s, 1, 2, 3 or 5 min. The transmitter stops; let
   go of PTT to key up again. On a PTT transmission it also sounds the alarm
   (a VOX transmission stops without it).
+- **Busy lockout**: Off (at first) or On: PTT, VOX or the computer's PTT on
+  a busy channel does not transmit. While PTT is held a red band over the
+  screen says `CHANNEL BUSY`, `Release PTT` (and `BUSY` at the top left),
+  with a low beep if Key beep is on or the voice prompts are at Beep or
+  above; the beep gives way to a call you are hearing. Let go
+  and press again once it is clear; PTT held does not key up by itself, and
+  a transmission under way is never cut. Busy is, in FM, a signal over the
+  squelch, whatever its tone (a repeater's tail too; with the squelch Off,
+  or Monitor held, as if it were at level 4); in M17, D-STAR, YSF and dPMR a
+  signal of that mode; in DMR, NXDN and P25 a call, so you can answer while
+  a repeater only holds its carrier.
 - **Mic gain**: Normal, or -12 to +12 dB in 3 dB steps, for your voice in
-  the digital modes (not FM). Turn it up if others hear you too quietly,
-  down if you sound distorted.
+  every mode, FM included. The digital modes even out your level by
+  themselves: a higher setting sends you louder and denser, a lower one
+  quieter. A receiver that evens out levels too (this firmware does) hides
+  part of the change. In FM a higher setting lifts quiet speech; loud speech
+  close to the microphone stays as it was. Turn it up if others hear you too
+  quietly, down if you sound distorted.
 - **Mode change**: Mode's own (each mode goes back to the VFO frequency it
   had) or Keep freq (the VFO stays on its frequency as you go through the
   modes, to find which one a signal is). Memory mode is not affected.
@@ -999,6 +1016,9 @@ with the name (ASCII, 12 characters show on screen), the frequency in Hz
 and `OPMODE_FM`, `OPMODE_M17`, `OPMODE_TETRA`, `OPMODE_DMR` or
 `OPMODE_NXDN`. These channels are receive only. `FM_CHANNEL` gives an FM
 channel a transmit frequency, width and tones (section 10);
+`M17_CHANNEL("Name", frequency_hz)` is an M17 channel, which transmits;
+`TX(hz)` after the frequency is a repeater's input, `RX_ONLY` inhibits
+transmit;
 `DMR_CHANNEL`, `NXDN_CHANNEL`, `P25_CHANNEL` and `DPMR_CHANNEL` are in
 sections 11, 12, 13 and 16.
 
@@ -1340,7 +1360,7 @@ The main screen shows, from the top:
 | Setting | Values |
 |---|---|
 | Squelch | Off, or the signal level that opens it, -123 to -61 dBm (the side key with **Up** / **Down** too) |
-| Width | 12.5 kHz (narrow, most repeaters today), 25 kHz, or AM: the BK4819's AM demodulator, for the air band (118–137 MHz) and AM on the ham bands, receive only, no tones; the status bar says AM. Side+4 goes through the three |
+| Width | 12.5 kHz (narrow, most repeaters today), 25 kHz, or AM: the BK4819's AM demodulator, for the air band (118–137 MHz) and AM on the ham bands, receive only, no tones; the status bar says AM. Side+4 goes through the three. See AM and the air band below |
 | Power | 1, 2.5 or 5 W. New channels and the VFO start at 5 W |
 | Tone mode | None, Encode (send the tone), Decode (open only on the tone), Both |
 | TX tone | The tone sent: Off, a CTCSS tone, 67.0 to 254.1 Hz, or a DCS code, D023N to D754N, then the inverted D023I to D754I. **Green** opens the list of them (below) |
@@ -1366,9 +1386,9 @@ direction:
 | Scrambler | FM voice scrambler: Off (at first) or code 1 to 10 (a list). Scrambles what you transmit and descrambles what you receive, in FM only (not AM, not in the other modes). Both radios need the same code. Saved. See Scrambler and voice squelch below. On Sound |
 | Voice squelch | Off (at first) or On: in FM, a signal that opens the squelch is heard only while it sounds like speech. Saved. On Sound |
 | Scan resume | What scan does after stopping on a signal: Carrier (at first: goes on 2 s after the signal ends), Time (goes on after 5 s, signal or not) or Stop (the scan ends there). Saved |
-| Scan | This mode (at first) or All modes: a memory scan goes through the FM, M17, DMR and NXDN channels. In a zone the scan always goes through all the zone's channels, any mode but TETRA and trunked ones, and says "Scan" and the zone at the start |
-| Scan from / Scan to | Range scan: the VFO scan goes between these two frequencies instead of the whole band (Band start / Band end at first). See Range scan below. Saved |
-| Scan step | The step of the VFO scan: VFO step (at first, the step you tune with) or 1 to 100 kHz (3.125 kHz, the NXDN raster, included). Saved |
+| Scan | This mode (at first) or All modes: a memory scan goes through the FM, M17, DMR and NXDN channels. In a zone the scan always goes through all the zone's channels, any mode but TETRA and trunked ones, and says the zone and how many at the start (`Scan Home: 4 ch`) |
+| Scan from / Scan to | Range scan: the VFO scan goes between these two frequencies instead of the whole band (Band start / Band end at first). The screen that long **0** opens sets the same two. See Range scan below. Saved |
+| Scan step | The step of the VFO scan: VFO step (at first, the step you tune with) or 1 to 100 kHz (3.125 kHz, the NXDN raster, and 8.33 kHz, the air band's, included). Saved |
 | Dual-Watch | Off (at first) or On: in FM, listen to a second frequency (Watch freq) as well as the one in use. See Dual-Watch below. Saved |
 | Watch freq | The frequency Dual-Watch looks at (Not set at first). Saved |
 | M17 / TETRA / DMR / NXDN / P25 / D-STAR / YSF / dPMR mode | On (at first) or Off: a mode turned off is passed over by a long **5**, by scan with All modes and by the saved calls' * and #; turned off while in use, the radio moves to the next mode on. FM is always on |
@@ -1422,7 +1442,7 @@ their place in the list. **Green** on a channel offers Edit, Add (a
 channel of the same mode after it), Delete (**green** twice) and Move up /
 down (past the previous or next channel of the same mode). The form has
 the channel's name, mode, RX and TX frequency, its mode's codes (colour
-code, NXDN rate, NAC, talkgroup, the ID a dPMR channel calls), key, RX only and Zones. On a number row, type
+code, NXDN rate, NAC, talkgroup, the ID a dPMR channel calls), key, RX only (TX inhibit on an M17 channel, which transmits unless it is on) and Zones. On a number row, type
 the digits straight away (`44600625` is 446.00625 MHz); **green** still
 works. Zones opens a list of all zones with a tick box each: **green**
 puts the channel in or takes it out, and a channel can be in several
@@ -1469,30 +1489,61 @@ channel it is on.
   the speaker off: `Waiting for a signal`, then `Listening` with a bar while
   a station transmits. With Squelch off it waits for a signal above -110 dBm.
 - The result comes once several readings agree, about a second or two into
-  a transmission: `CTCSS 100.0` or `DCS 023 N`. A steady tone in no list is
+  a transmission: `100.0 Hz` (CTCSS) or `D023N` (DCS). A steady tone in no list is
   shown as measured (`105.3 Hz`, not a standard tone) and cannot be set.
   `No tone` after 8 s of signal: the station sends none. Nothing heard for a
-  minute: `No signal heard`. The radio receives normally again as soon as
+  minute: `No signal`. The radio receives normally again as soon as
   the result shows.
+- **Digits** type another frequency (`4` `6` `2` `7` is 462.7 MHz; **green**
+  listens there, **red** cancels), and **Up** / **Down** go one step. That
+  tunes the VFO, also when the tone scan was opened on a memory channel; in
+  a zone the channel stays.
 - **Green** on a result asks what to set: TX and RX, TX only or RX only, on
   the channel in use, as the tone picker does. With no result, green listens
   again. **Red** goes back without changing anything; PTT stops the scan,
   and then transmits.
-- A DCS code sent inverted is, bit for bit, another code sent normal: `047 I`
-  and `023 N` are the same signal. The scan always gives the normal one, with
+- A DCS code sent inverted is, bit for bit, another code sent normal: `D047I`
+  and `D023N` are the same signal. The scan always gives the normal one, with
   the other name under it.
 - FM only, not AM, and with Dual-Watch on side A.
+
+### Tools
+
+**Menu** > **Tools** has the searches and measurements in one place, without
+their keys:
+
+| Item | What it does |
+|---|---|
+| FM / DMR / NXDN / P25 fast copy | Reads a radio keyed next to this one, in that mode (Fast copy, below) |
+| FM tone scan | The tone or code on the channel (Tone scan, above) |
+| Scan | The `Scan` screen (Range scan, below): a range, everything, or the saved channels, in the mode you pick. From a memory channel too |
+| Spectrum | The spectrum view around the frequency |
+| TETRA finder | Looks for cells and networks |
+| TETRA test | What the TETRA receiver knows |
+
+A tool of another mode changes to that mode's VFO first. In a zone, which
+keeps to its channels, the ones that need the VFO say so instead.
 
 ### Fast copy
 
 Hold **\*** in FM (VFO or memory mode) to copy another radio's channel
-without a computer, as on the Quansheng UV-K5: key the other radio right
-next to the C62. The screen says `listening`, then shows the frequency it
+without a computer, as on the Quansheng UV-K5. A screen asks where to look
+first, on what you chose last: **green** starts at once. Then key the other
+radio right next to the C62. The screen says `listening`, then shows the frequency it
 measured, rounded to the nearest channel (2.5 or 6.25 kHz steps), then
 spends up to 3 s reading its CTCSS tone or DCS code. **Green** puts the
 frequency and tone into the VFO (both ways, tone mode Both, or no tone),
 **red** stops. From memory mode the copy goes to the VFO, and the radio
 switches to VFO mode.
+
+Where to look: `Read anywhere` (in FM and N at first) takes any frequency
+the counter reads; `Read in range` only one between From and To, so another
+transmitter close by does not get in the way. In D and P mode, where the
+radio searches (below), the rows are `Search range` (at first the band you
+are on) and `Search all`: 18 to 600 MHz without broadcast FM, the band you
+are on first, then the other of the radio's two bands, then the rest. Each
+shows about how long one round takes. From and To are typed as in Range
+scan below, and kept until the radio is turned off.
 
 The same long **\*** works in D, N and P mode. The radio listens in FM
 while it measures the frequency, then tunes there in the mode and reads
@@ -1523,8 +1574,9 @@ frequencies of your channel list (DMR channels first) and the last one it
 found, about a second, and takes one only if the signal there is strong
 (-55 dBm or more, a radio right next to it). Keep the other radio keyed
 until it is found: under a second when it is on the frequency you were on
-or on a channel of your list, a few seconds when it is close, up to about
-25 s across the whole band. While reading, the bottom line shows the signal, and whether
+or on a channel of your list, a few seconds when it is close, about 10 s
+for the whole 400 to 480 MHz band and a minute for all frequencies
+(calculated, not timed on the radio). While reading, the bottom line shows the signal, and whether
 DMR is decoding (`direct TS1`, `repeater`) or not (`no sync`). If nothing
 decodes in 0.7 s, the radio tries the channels next to the frequency found
 in turn (the nearest 12.5 and 6.25 kHz channels, then 2.5 and 5 kHz either
@@ -1539,13 +1591,31 @@ for a repeater it gives the input; set the receive frequency afterwards. A
 DCS code may come out as its equivalent (D023I is the same signal as
 D047N, and so on), which works the same.
 
+### AM and the air band
+
+Tune the VFO into the air band, 118 to 137 MHz, and it goes to AM; tune out
+of it and it goes back to FM. If you pick FM there, it stays while you tune
+within the band. Anywhere else (the UHF air band, ham bands) choose AM
+yourself: Settings > FM > Width, or side+4. The status bar shows `AM`. AM
+only receives: PTT shows `NO TX`. The squelch works as in FM. AM is kept
+when the radio is off, and in channels you save.
+
+For the 8.33 kHz channels in Europe set the step to 8.33 kHz (Settings >
+General > Step, or Settings > Scan > Scan step for the scan). It follows the
+exact raster: 118.000, 118.00833, 118.01667, 118.025. The radio shows the
+real frequency, not the channel name pilots use (118.005 is 118.000 at 8.33
+kHz, 118.010 is 118.00833, 118.015 is 118.01667). To scan the air band, set
+Scan from 118 and Scan to 136.9917. Its receive filter in AM is the 25 kHz
+one, so a strong station on the next 8.33 kHz channel can be heard too.
+
+Dual-Watch's Watch freq is heard in AM when it is in the air band.
+
 ### Scan
 
-Hold **0** in FM to scan. In memory mode it goes through the memory
+Hold **0** to scan, in any mode but T. In memory mode it goes through the memory
 channels, the list's FM channels and the saved ones (TETRA channels, and
-NXDN channels marked `CC` or `TRUNK`, are skipped); in VFO mode it steps
-the frequency by the VFO step through the band it is in (18 to 137, 137 to
-174, 174 to 400, 400 to 480 or 480 to 600 MHz), wrapping round at the ends.
+NXDN channels marked `CC` or `TRUNK`, are skipped); in VFO mode, in
+any mode that scans, a screen asks for the range first (Range scan below).
 In VFO mode **0** must be the first key you press.
 
 To leave a channel out, press **#** when a memory scan stops on it: the scan
@@ -1555,8 +1625,12 @@ memory channel, and pressed again puts it back. Settings > Scan > Skipped
 channels shows how many there are (48 at most); **green** there clears them
 all.
 
-It tries about 10 channels a second, and stops where the squelch opens:
-set the squelch above Off first, or it stops on the first channel. On a
+A memory scan first only looks at the signal strength, at well over 100
+channels a second (DMR channels about 20, as a DMR radio sends in bursts), so the
+channel shown skips some. Where there is a signal it receives the channel,
+and stops if the squelch opens: set the squelch above Off first, or it
+stops on the first channel. While the broadcast FM radio plays it tries
+about 10 channels a second instead. On a
 channel with a receive tone it waits up to 0.6 s for the tone and goes on
 if it does not come, so other users of the frequency do not stop it. Then
 it goes on as **Settings** > **Radio** > Scan resume says. With Scan set
@@ -1564,32 +1638,75 @@ to All modes, a memory scan in FM, M17, D or N mode goes through the
 channels of all four; on a digital channel it waits for a call to be
 decoded.
 
+In a zone the scan goes through all the zone's channels, whatever Scan is
+set to: FM, M17, DMR, NXDN, P25, D-STAR, YSF and dPMR. The radio changes to
+the mode of a channel with a signal by itself, and stops there on a call;
+with nothing on, the channel shown changes to another mode about once a
+second. Passed over are the channels skipped, those of a mode turned off,
+and TETRA channels and the NXDN and P25 channels marked `CC` or `TRUNK`:
+their carrier is always on, and the radio follows those systems by itself
+(hold **0** on one to look for the strongest site). Where several modes
+share one frequency, each is tried for about a second in turn, so a short
+call in the last of them can be missed.
+
 The line under the name or frequency shows `Scan up` or `Scan down` (with
 the channel number in memory mode), `Receiving` on a signal, and `Paused`
 while it waits to go on. **Up** / **Down** turn it that way and move on
 at once, PTT talks on the channel it stopped on and ends the scan,
 **green** while it waits on a signal ends it there, and any other key ends
-it back on the channel where it started. In VFO mode a full band at 12.5 kHz steps
-takes about 5 minutes; a wider step is quicker.
+it back on the channel where it started.
 
 ### Range scan
 
-To scan only part of a band, set **Settings** > **Radio** > Scan from and
-Scan to; the VFO scan (hold **0** in VFO mode) then goes between them,
-round from one end to the other, in steps of Scan step. If the frequency
-in use is outside the range, the scan starts at Scan from.
+Hold **0** in VFO mode, or **Menu** > **Tools** > `Scan` from anywhere, for
+the `Scan` screen. It is on what you chose last, so **green** starts the same scan again. The rows:
 
-Setting a frequency: **green** on the row, then
+- `Scan range`: scan from From to To, round from one end to the other. At
+  the right, about how long one round takes.
+- `From` and `To`: type the frequency in MHz, three digits before the
+  point: `4` `4` `6` is 446 MHz, `4` `4` `6` `0` `0` `6` `2` `5` is
+  446.00625. **Green** takes it and goes on to the next row, **Up** or
+  **Down** deletes a digit, **red** cancels. Typing on the first row starts
+  with From. `0` is the band's edge.
+- `Step`: **green**, then **Up** / **Down**: VFO step or 1 to 100 kHz.
+- `Scan all`: 18 to 600 MHz, without broadcast FM (87.5 to 108 MHz).
+- `Scan channels`, or `Scan zone` from a zone: the saved channels, as a long
+  **0** in memory mode. A zone keeps to its channels: there the range and
+  `Scan all` are refused.
+- `Mode`: **green**, then **Up** / **Down**: the mode the range is scanned in.
+- `On signal`: Carrier (goes on when the signal ends), Time (after 5 s) or
+  Stop. The same setting as Settings > Scan > Resume.
+- `Found`: the last 16 frequencies the VFO scan stopped on, newest first,
+  each with its mode, the last call there (or how often the scan stopped)
+  and how long ago. **Green** tunes the one selected in its mode, **red**
+  goes back. The list is empty again after the radio is turned off.
+
+A line in amber says why a range cannot be scanned: `Only 18 to 600 MHz`,
+`To is below From`, `Less than one step`. The range can go over several
+bands. If the frequency in use is outside it, the scan starts at From.
+While it scans, the range is shown under `Scan up`, with a bar for where it
+is.
+
+The scan reads the signal strength of all the channels within 12.5 kHz at
+once, and looks closer only where there is something, to stop on the right
+one and not beside a strong station. Something wider than a channel, such
+as television, is passed over. At 12.5 kHz steps that is about 1000 channels
+a second: 137 to 174 MHz in 3 s, 400 to 480 MHz in 7 s, everything in about
+45 s (calculated, not timed on the radio). In D mode it waits at each place
+for a DMR radio's bursts, about 50 channels a second. While the broadcast
+FM radio plays it is about 10 a second.
+
+From, To and Step are **Settings** > **Radio** > Scan from, Scan to and
+Scan step, and stay after the radio is turned off; `Scan all` is forgotten
+then. In the settings, **green** on the row, then
 - type it in full, without the point: `4` `6` `2` `5` `5` `0` `0` is
   462.5500 MHz, and `1` `4` `6` `5` `2` `0` `0` is 146.5200 (always seven
   digits). **0** alone clears it;
 - or **Up** / **Down**: from Not set it takes the frequency in use, then
   moves one VFO step at a time.
 
-Both ends must be in the same band (18 to 137, 137 to 174, 174 to 400,
-400 to 480 or 480 to 600 MHz), or the
-scan goes through the whole band as before. Only one end set: from it to
-the band's end, or from the band's start to it.
+Only one end set: from it to the end of its band (18 to 137, 137 to 174,
+174 to 400, 400 to 480 or 480 to 600 MHz), or from the band's start to it.
 
 ### Dual-Watch
 
@@ -1888,6 +2005,9 @@ name and the channel's place in it (`GO 3/12`). The Zones key action (P1 at
 first) opens the list of zones to pick one. In a zone on a trunked system
 (NXDN or P25 channels marked `CC` or `TRUNK` with following on, or TETRA
 with roaming on), short up and down do nothing: the radio picks the site.
+A zone keeps to its channels: the VFO, fast copy and the spectrum view, which
+would leave it, say so (`Cannot go to VFO in zone`), and red shows no `VFO`
+at the bottom. Go to "No zone" first, with long up or down or the zone list.
 Firmware before 0.6.0 ignores zones.
 
 ```c

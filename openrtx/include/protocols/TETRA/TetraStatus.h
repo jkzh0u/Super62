@@ -79,6 +79,10 @@ struct tetraStatusMeasured {
  * What the TETRA receive mode has decoded, for the UI. Written by the rtx
  * thread, read with tetra_getStatus().
  */
+/** Call priority of an emergency call (pre-emptive priority 4, emergency),
+ * as sent in its setup */
+#define TETRA_PRIORITY_EMERGENCY 15
+
 struct tetraStatus {
     bool sync;             /**< Locked to a TMO downlink or a DMO channel */
     bool dmo;              /**< Direct mode: the cell is not valid */
@@ -108,7 +112,10 @@ struct tetraStatus {
     uint32_t talker;       /**< Talking party SSI, 0 if unknown */
     uint32_t lastTalker;   /**< Last known talker of the call, 0 if none */
     uint32_t followHz;     /**< Followed traffic carrier, 0 on the main one */
-    bool callAlarm;        /**< The call is to or from an alarm talkgroup */
+    bool callAlarm;        /**< The call is to or from an alarm talkgroup, or
+                                an emergency call */
+    bool callEmergency;    /**< The network set the call up with emergency
+                                priority (TETRA_PRIORITY_EMERGENCY) */
     long long txStart;     /**< Tick the current transmission started */
 
     uint32_t tunedHz;      /**< Main carrier received, Hz, 0 if not set */

@@ -54,8 +54,9 @@ typedef struct {
     bool backup_eflash;
     bool restore_eflash;
     bool txDisable;
-    bool txTimedOut;
-    bool dwOnB;          // Dual-Watch: B (Watch freq) is the main side /**< Transmit > TX timeout passed: off until PTT lets go */
+    bool txTimedOut;     // Transmit > TX timeout passed: off until PTT lets go
+    bool txBusy;         // Transmit > Busy lockout: off until PTT lets go
+    bool dwOnB;          // Dual-Watch: B (Watch freq) is the main side
     uint8_t step_index;
 #ifdef CONFIG_SCAN
     // Dual-Watch (core/scan_watch.h): while not 0, the radio is on this
@@ -82,7 +83,7 @@ extern const size_t n_freq_steps;
 
 /**
  * A frequency step in kHz as text, without the unit: "12.5", "6.25", "5",
- * "3.125".
+ * "3.125", "8.33".
  *
  * @param buf: where to write the text.
  * @param len: size of buf.

@@ -707,12 +707,16 @@ static bool statusPacket(long long now)
     /* PTT held where the radio may not transmit: NO TX on the screen */
     if (rtx.opStatus != TX && platform_getPttStatus()
         && (state.channel.rx_only || state.txDisable || state.txTimedOut
-            || state.settings.txOff
+            || state.settings.txOff || state.txBusy
+            || (mode == OPMODE_FM && state.channel.am)
 #if defined(CONFIG_DPMR) && !defined(CONFIG_DPMR_TX)
             || mode == OPMODE_DPMR /* TX not built */
 #endif
             ))
         field("ntx", "1");
+    /* ... for the busy lockout: BUSY there */
+    if (state.txBusy)
+        field("bsy", "1");
 #ifdef CONFIG_BCAST_FM
     /* Broadcast FM playing: its sound is not sent (pclink_pushSample()) */
     if (bcast_playing())
@@ -814,6 +818,7 @@ static bool statusPacket(long long now)
             field("gk", "%d", tetra.callKindKnown);
             field("enc", "%d", tetra.callEncrypted);
             field("alarm", "%d", tetra.callAlarm);
+            field("emg", "%d", tetra.callEmergency);
             field("voice", "%d", tetra.voice);
             if (tetra.voice && tetra.txStart != 0)
                 field("va", "%lu", (unsigned long)(now - tetra.txStart));

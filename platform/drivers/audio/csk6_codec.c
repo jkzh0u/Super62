@@ -15,6 +15,7 @@
 #include <zephyr/sys/sys_io.h>
 #include <hwconfig.h>
 #include "csk6_codec.h"
+#include "core/mic_agc.h"
 #ifdef C62_PCLINK
 #include "pclink_c62.h"
 #endif
@@ -550,6 +551,9 @@ static int16_t vsc_gate(int16_t sample)
 }
 #endif
 
+/* Settings > Transmit > Mic gain on FM's microphone, 256 for none */
+static volatile int32_t fm_mic_gain = 256;
+
 /** Hand a captured sample to the FM outputs taking it from its source */
 static void fm_push(unsigned int source, int16_t sample)
 {
@@ -570,7 +574,10 @@ static void fm_push(unsigned int source, int16_t sample)
         /* On overflow discard the oldest FM sample. */
         if (q->count == QUEUE_SAMPLES)
             queue_pop(q);
-        queue_push(q, sample);
+        /* VOX and the digital modes read the microphone without this */
+        queue_push(q, (source == SOURCE_MIC && sink == SINK_RTX)
+                          ? micAgc_fm(sample, fm_mic_gain)
+                          : sample);
     }
 }
 
@@ -1035,6 +1042,11 @@ void csk6codec_setMicMonitor(bool on)
     k_mutex_lock(&audio_mutex, K_FOREVER);
     mic_monitor = on;
     k_mutex_unlock(&audio_mutex);
+}
+
+void csk6codec_setFmMicGain(int8_t steps)
+{
+    fm_mic_gain = (int32_t)(micAgc_trim(steps) * 256.0f);
 }
 
 uint8_t csk6codec_getMicLevel(void)

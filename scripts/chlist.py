@@ -23,10 +23,13 @@ openrtx/include/protocols/TETRA/TetraIds.h:
     DMR_CHANNEL("Name", frequency_hz, "key")       # "" for no key; then
                                                    # CC(n) for its colour
                                                    # code, TS(n) its TX
-                                                   # timeslot, RX_ONLY to not
-                                                   # transmit
+                                                   # timeslot, TX(hz) for a
+                                                   # repeater's input, RX_ONLY
+                                                   # to not transmit
     NXDN_CHANNEL("Name", frequency_hz)             # NXDN48, receive only;
-                                                   # then TX to transmit, or
+                                                   # then TX to transmit,
+                                                   # TX(hz) for a repeater's
+                                                   # input, or
                                                    # CC / TRUNK: a trunked
                                                    # control / traffic channel;
                                                    # NXDN96 for a 9600 bit/s
@@ -50,6 +53,10 @@ openrtx/include/protocols/TETRA/TetraIds.h:
                                                    # receive only; then TX
                                                    # to transmit, or TX(hz)
                                                    # for a repeater's input
+    M17_CHANNEL("Name", frequency_hz)              # M17, transmits too; then
+                                                   # TX(hz) for a repeater's
+                                                   # input, or RX_ONLY to
+                                                   # inhibit transmit
     DPMR_CHANNEL("Name", frequency_hz)             # dPMR, receive only; then
                                                    # CC(n) for its channel
                                                    # code, TX to transmit or
@@ -201,11 +208,12 @@ TF_EVERY = 0x7FFFFFFE
 MACROS = ("CPS_CHANNEL", "FM_CHANNEL", "TETRA_FILTER", "TETRA_ID",
           "TETRA_LA", "TETRA_ID_RANGE", "DMR_ID", "DMR_CHANNEL",
           "NXDN_CHANNEL", "NXDN_ID", "P25_CHANNEL", "P25_TG", "KEY",
-          "DSTAR_CHANNEL", "YSF_CHANNEL", "DPMR_CHANNEL", "ZONE")
+          "DSTAR_CHANNEL", "YSF_CHANNEL", "M17_CHANNEL", "DPMR_CHANNEL",
+          "ZONE")
 # Channel-making entries, one channel each, in list order (zones count them)
 CHANNEL_MACROS = ("CPS_CHANNEL", "FM_CHANNEL", "DMR_CHANNEL", "NXDN_CHANNEL",
                   "P25_CHANNEL", "DSTAR_CHANNEL", "YSF_CHANNEL",
-                  "DPMR_CHANNEL")
+                  "M17_CHANNEL", "DPMR_CHANNEL")
 # NXDN names sit with the DMR ones, marked in the ID's top byte
 NXDN_NAME_FLAG = 1 << 24
 # P25 talkgroups too: bit 25, then their flags above (core/chlist.h)
@@ -519,7 +527,7 @@ def dpmr_id_text(ident):
 
 def parse(text):
     channels, filters, ids, las, ranges, dmr = [], {}, [], [], [], {}
-    keys = []  # (channel index, key bytes)
+    keys = []  # (channel index, key ID, key bytes)
     tgf = {}  # NXDN and P25 talkgroup filter masks, by key
     filter_names = []
     items = list(entries(text))
@@ -545,7 +553,7 @@ def parse(text):
                 "TETRA_ID": 3, "TETRA_LA": 2, "TETRA_ID_RANGE": 5,
                 "DMR_ID": 2, "DMR_CHANNEL": 3, "NXDN_CHANNEL": 2,
                 "NXDN_ID": 2, "P25_CHANNEL": 2, "P25_TG": 2,
-                "DSTAR_CHANNEL": 2, "YSF_CHANNEL": 2,
+                "DSTAR_CHANNEL": 2, "YSF_CHANNEL": 2, "M17_CHANNEL": 2,
                 "DPMR_CHANNEL": 2}[name]
         # DMR and NXDN channels: TX or RX_ONLY may follow
         tx_word = None
@@ -565,13 +573,21 @@ def parse(text):
         dmr_cc = None
         dmr_ts = 0
         dmr_rs = 0
+        dmr_kid = None
         if name == "DMR_CHANNEL":
             rest = []
             for a in args[want:]:
                 m = re.fullmatch(r"CC\((.+)\)", a.strip())
                 t = re.fullmatch(r"TS\((.+)\)", a.strip())
                 r = re.fullmatch(r"RS\((.+)\)", a.strip())
-                if r:
+                k = re.fullmatch(r"KID\((.+)\)", a.strip())
+                if k:
+                    # The number of the channel's own key
+                    dmr_kid = number(k.group(1), line)
+                    if not 0 <= dmr_kid <= 255:
+                        raise ListError(f"line {line}: key ID {dmr_kid}: "
+                                        "0 to 255")
+                elif r:
                     # The slot heard: 1, 2 or BOTH; kept in rxTone's bits 5-6
                     v = r.group(1).strip().upper()
                     if v not in ("1", "2", "BOTH"):
@@ -629,7 +645,8 @@ def parse(text):
         p25_nac = None
         p25_txhz = 0
         dstar_rpt = 0
-        if name in ("P25_CHANNEL", "DSTAR_CHANNEL", "YSF_CHANNEL"):
+        if name in ("P25_CHANNEL", "DSTAR_CHANNEL", "YSF_CHANNEL",
+                    "M17_CHANNEL", "DMR_CHANNEL", "NXDN_CHANNEL"):
             # NAC(0x293) (P25), RPT("...") (D-STAR) and TX(hz) may come anywhere
             # after the frequency
             rest = []
@@ -674,7 +691,7 @@ def parse(text):
             p25_tx = (p25_tg, p25_id)
             args = args[:want]
         if name in ("DMR_CHANNEL", "NXDN_CHANNEL", "DSTAR_CHANNEL",
-                    "YSF_CHANNEL") and len(args) == want + 1:
+                    "YSF_CHANNEL", "M17_CHANNEL") and len(args) == want + 1:
             tx_word = args[-1].strip()
             words = ("TX", "RX_ONLY", "CC", "TRUNK") \
                 if name == "NXDN_CHANNEL" else ("TX", "RX_ONLY")
@@ -743,10 +760,14 @@ def parse(text):
                 if not re.fullmatch(r"[0-9A-Fa-f]{1,10}", key):
                     raise ListError(f"line {line}: key {key!r}: 1 to 10 hex "
                                     "digits")
-                keys.append((len(channels), int(key, 16).to_bytes(5, "big")))
+                keys.append((len(channels),
+                             DMR_KEY_ID if dmr_kid is None else dmr_kid,
+                             int(key, 16).to_bytes(5, "big")))
+            elif dmr_kid is not None:
+                raise ListError(f"line {line}: KID(n) needs a key")
             # The colour code + 1 in rxTone, the timeslot sent in txTone; 0
             # for none (Settings > DMR's)
-            channels.append((freq, freq, string(args[0], line),
+            channels.append((freq, p25_txhz or freq, string(args[0], line),
                              OPMODES["OPMODE_DMR"], BW_12_5,
                              RX_ONLY if tx_word == "RX_ONLY" else 0,
                              (0 if dmr_cc is None else dmr_cc + 1)
@@ -762,7 +783,7 @@ def parse(text):
                 flags |= NXDN96
                 if tx_word == "TX":
                     flags |= RX_ONLY | NXDN96_TX
-            channels.append((freq, freq, string(args[0], line),
+            channels.append((freq, p25_txhz or freq, string(args[0], line),
                              OPMODES["OPMODE_NXDN"], BW_12_5, flags,
                              0, 0, 0, 0))
         elif name == "DPMR_CHANNEL":
@@ -777,16 +798,20 @@ def parse(text):
                              OPMODES["OPMODE_DPMR"], BW_12_5,
                              RX_ONLY | (DPMR_TX if "TX" in dpmr else 0),
                              dpmr.get("CC", -1) + 1, 0, to & 0xFF, to >> 8))
-        elif name in ("P25_CHANNEL", "DSTAR_CHANNEL", "YSF_CHANNEL"):
+        elif name in ("P25_CHANNEL", "DSTAR_CHANNEL", "YSF_CHANNEL",
+                      "M17_CHANNEL"):
             freq = number(args[1], line)
             if not 1 <= freq < 1 << 32:
                 raise ListError(f"line {line}: bad frequency {args[1]}")
             mode = {"P25_CHANNEL": "OPMODE_P25", "DSTAR_CHANNEL": "OPMODE_DSTAR",
-                    "YSF_CHANNEL": "OPMODE_YSF"}[name]
+                    "YSF_CHANNEL": "OPMODE_YSF",
+                    "M17_CHANNEL": "OPMODE_M17"}[name]
             flags = 0 if (name != "P25_CHANNEL" and tx_word == "TX") \
                 else RX_ONLY
+            if name == "M17_CHANNEL" and tx_word != "RX_ONLY":
+                flags = 0  # Transmits unless inhibited
             rxt = txt = tflags = ext = 0
-            bw = BW_12_5
+            bw = BW_25 if name == "M17_CHANNEL" else BW_12_5
             if name == "P25_CHANNEL" and p25_nac is not None:
                 # NAC + 1 (0: none) in the bandwidth byte's bits 1-7 and
                 # the flags' bits 3-7
@@ -997,8 +1022,8 @@ def build_dmr(dmr, keys, force=False):
             offsets[name] = len(strings)
             strings.extend(name + b"\0")
         body += struct.pack("<II", ident, offsets[name])
-    for channel, key in keys:
-        body += struct.pack("<HB5s", channel, DMR_KEY_ID, key)
+    for channel, key_id, key in keys:
+        body += struct.pack("<HB5s", channel, key_id, key)
     if not strings:
         strings += b"\0"
     rest = bytes(body) + bytes(strings)
@@ -1147,7 +1172,8 @@ def show(data):
                 extra += f" TX {tx / 1e6:.5f}"
         elif mode in (OPMODES["OPMODE_DMR"], OPMODES["OPMODE_NXDN"],
                       OPMODES["OPMODE_P25"], OPMODES["OPMODE_DSTAR"],
-                      OPMODES["OPMODE_YSF"], OPMODES["OPMODE_DPMR"]):
+                      OPMODES["OPMODE_YSF"], OPMODES["OPMODE_M17"],
+                      OPMODES["OPMODE_DPMR"]):
             nxdn96 = mode == OPMODES["OPMODE_NXDN"] and flags & NXDN96
             rx_only = not flags & NXDN96_TX if nxdn96 else flags & RX_ONLY
             if mode == OPMODES["OPMODE_DPMR"]:
@@ -1185,7 +1211,8 @@ def show(data):
                 w = rxt | txt << 8 | tflags << 16 | ext << 24
                 if w >> 3:
                     extra += f" RPT {dstar_text(w)}"
-            if mode in (OPMODES["OPMODE_YSF"], OPMODES["OPMODE_DSTAR"]) \
+            if mode in (OPMODES["OPMODE_YSF"], OPMODES["OPMODE_DSTAR"],
+                        OPMODES["OPMODE_M17"]) \
                     and tx != rx:
                 extra += f" TX {tx / 1e6:.5f}"
         print(f"  {i + 1:3}. {s(name):16} {rx / 1e6:11.5f} "

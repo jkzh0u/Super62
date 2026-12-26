@@ -37,9 +37,11 @@ extern "C" {
 void radio_fastCopyStart()
 {
 }
-bool radio_fastCopyFreq(uint32_t *)
+static uint32_t counted; /* What the frequency counter reads, 0 nothing */
+bool radio_fastCopyFreq(uint32_t *hz)
 {
-    return false;
+    *hz = counted;
+    return counted != 0;
 }
 void radio_fastCopyTone(uint32_t)
 {
@@ -51,6 +53,9 @@ bool radio_fastCopyToneResult(uint16_t *)
 rssi_t radio_fastCopySweepRssi(uint32_t, bool)
 {
     return -127;
+}
+void radio_sweepPriority(bool)
+{
 }
 void radio_fastCopyStop()
 {
@@ -365,4 +370,34 @@ TEST_CASE("The scan on the chip, and every way out", "[tonescan]")
     REQUIRE(r.phase == TONE_SCAN_NO_TONE);
     fastCopy_stop();
     fastCopy_run(tick += 10);
+}
+
+TEST_CASE("Fast copy takes a frequency in the range chosen only", "[fastcopy]")
+{
+    struct fastCopyResult r;
+    auto read = [&](uint32_t hz) {
+        counted = hz;
+        fastCopy_start(OPMODE_NXDN);
+        run(3000);
+        fastCopy_get(&r);
+        fastCopy_stop();
+        fastCopy_run(tick += 10);
+        return r.state == FAST_COPY_FOUND;
+    };
+
+    REQUIRE(read(155000000));
+    REQUIRE(r.hz == 155000000);
+
+    fastCopy_setRange(440000000, 450000000, false);
+    REQUIRE_FALSE(read(155000000));
+    REQUIRE_FALSE(read(450010000));
+    REQUIRE(read(446006250));
+    /* 4FSK is read a little off */
+    REQUIRE(read(450002000));
+
+    fastCopy_setRange(18000000, 600000000, true);
+    REQUIRE(read(155000000));
+    fastCopy_setRange(0, 0, false);
+    REQUIRE(read(155000000));
+    counted = 0;
 }
