@@ -90,7 +90,8 @@ TETRA_LIB := $(addprefix libtetra/src/, \
     util/bits.c) \
   $(addprefix openacelp/src/, oa_bits.c oa_dec.c oa_dsp.c oa_tables_tetra.c)
 # Here, not in hwconfig.h: the demodulator is built without that
-TETRA_DEFS := -DCONFIG_TETRA -DTETRA_DEMOD_CTX_SIZE=64
+# (CONFIG_VP_ACELP: the voice prompts are for its speech decoder)
+TETRA_DEFS := -DCONFIG_TETRA -DCONFIG_VP_ACELP -DTETRA_DEMOD_CTX_SIZE=64
 TETRA_INCS := -isystem $(TETRA_DIR)/config -isystem $(TETRA_DIR)/libtetra/include \
     -isystem $(TETRA_DIR)/openacelp/include
 endif
@@ -145,6 +146,8 @@ $(OUT)/%.cpp.o: $(ROOT)/%.cpp $(OUT)/flags
 $(OUT)/%.S.o: $(ROOT)/%.S $(OUT)/flags
 	@mkdir -p $(@D)
 	$(CROSS)gcc $(FLAGS) -c $< -o $@
+
+$(OUT)/openrtx/src/core/voicePromptData.S.o: $(ROOT)/voiceprompts_acelp.vpc
 
 # Everything again when the version or an option changes
 $(OUT)/flags: FORCE

@@ -21,6 +21,7 @@
 #include "interfaces/platform.h"
 #include "rtx/rtx.h"
 #include "core/replay.h"
+#include "core/voicePrompts.h"
 #include "protocols/TETRA/TetraCallRec.h"
 #include "protocols/TETRA/TetraIds.h"
 #include "protocols/TETRA/TetraStatus.h"
@@ -67,6 +68,15 @@ static volatile uint32_t playNoStream; /* Output stream did not start */
 static volatile uint32_t playNoBuffer; /* No output buffer: burst cut */
 static uint8_t followTn;               /* rtx thread only, 0 = none */
 static long long followLast;           /* rtx thread only, ms */
+#ifdef CONFIG_VP_ACELP
+/*
+ * The voice prompts' words are coded for this decoder: they are spoken by
+ * this thread, in any mode, over what is received.
+ */
+static volatile bool promptAsked;
+static volatile bool promptBusy; /* Until the thread is done with it */
+static pathId promptPath;
+#endif
 static oa_dec_t decoder;               /* Playback thread only */
 static stream_sample_t pcm[2 * OA_FRAME_SAMPLES];
 
@@ -222,6 +232,9 @@ static void playBurst(void)
 
     unsigned silence = 0;
     while (!stopRequest && silence < SILENCE_FRAMES
+#ifdef CONFIG_VP_ACELP
+           && !promptAsked
+#endif
            && audioPath_getStatus(path) == PATH_OPEN) {
         stream_sample_t *out = outputStream_getIdleBuffer(stream);
         if (out == NULL) {
@@ -254,6 +267,49 @@ static void playBurst(void)
     platform_ledOff(GREEN);
 }
 
+#ifdef CONFIG_VP_ACELP
+/** Let go of what is received, which waits for no one */
+static void letGo(void)
+{
+    struct frame f;
+    while (pop(&f))
+        ;
+}
+
+static void playPrompt(void)
+{
+    uint8_t bits[OA_FRAME_BITS];
+    memset(pcm, 0, sizeof(pcm));
+    const streamId stream =
+        audioPath_getStatus(promptPath) != PATH_OPEN ?
+            -1 :
+            audioStream_start(promptPath, pcm, 2 * OA_FRAME_SAMPLES, 8000,
+                              STREAM_OUTPUT | BUF_CIRC_DOUBLE);
+    if (stream >= 0) {
+        oa_dec_init(&decoder, &oa_tables_tetra);
+        outputStream_sync(stream, false);
+        /* Both halves of the buffer silent at the end: all of it is heard */
+        unsigned after = 0;
+        while (promptAsked && after < 3
+               && audioPath_getStatus(promptPath) == PATH_OPEN) {
+            stream_sample_t *out = outputStream_getIdleBuffer(stream);
+            if (out == NULL)
+                break;
+            letGo();
+            if (after == 0 && vp_nextFrame(bits)) {
+                oa_dec_frame(&decoder, bits, 0, out);
+            } else {
+                memset(out, 0, OA_FRAME_SAMPLES * sizeof(*out));
+                after++;
+            }
+            outputStream_sync(stream, true);
+        }
+        audioStream_stop(stream);
+    }
+    promptAsked = false;
+}
+#endif
+
 #ifdef CONFIG_STATIC_STACKS
 /* A stack set aside: the thread stays, and rests while speech is stopped */
 static uint64_t speechStack[THREAD_STACK / 8];
@@ -263,6 +319,14 @@ static void *playback(void *arg)
 {
     (void)arg;
     for (;;) {
+#ifdef CONFIG_VP_ACELP
+        if (promptBusy) {   /* Also when it was called off since */
+            resting = true; /* Of what is received */
+            playPrompt();
+            promptBusy = false;
+            continue;
+        }
+#endif
         if (stopRequest) {
             resting = true;
             sleepFor(0, 20);
@@ -290,6 +354,47 @@ static void *playback(void *arg)
 }
 #endif
 
+#ifdef CONFIG_STATIC_STACKS
+/** The thread, once and for all. @return false if there is none */
+static bool createThread(void)
+{
+    static bool created;
+    if (!created) {
+        pthread_attr_init(&attr);
+        pthread_attr_setstack(&attr, speechStack, sizeof(speechStack));
+        /* Before the rtx thread: it decodes for longer than the speaker can
+         * wait, and a frame of speech takes little */
+        struct sched_param first = { .sched_priority = 0 };
+        pthread_attr_setschedparam(&attr, &first);
+        created = pthread_create(&thread, &attr, playback, NULL) == 0;
+    }
+    return created;
+}
+#endif
+
+#ifdef CONFIG_VP_ACELP
+void tetraSpeech_prompt(pathId path)
+{
+    if (!createThread())
+        return;
+    promptPath = path;
+    promptAsked = true;
+    promptBusy = true;
+}
+
+bool tetraSpeech_prompting(void)
+{
+    return promptBusy;
+}
+
+void tetraSpeech_promptStop(void)
+{
+    promptAsked = false;
+    while (promptBusy)
+        sleepFor(0, 5);
+}
+#endif
+
 void tetraSpeech_start(void)
 {
     if (running)
@@ -305,17 +410,7 @@ void tetraSpeech_start(void)
 #endif
 
 #ifdef CONFIG_STATIC_STACKS
-    static bool created;
-    if (!created) {
-        pthread_attr_init(&attr);
-        pthread_attr_setstack(&attr, speechStack, sizeof(speechStack));
-        /* Before the rtx thread: it decodes for longer than the speaker can
-         * wait, and a frame of speech takes little */
-        struct sched_param first = { .sched_priority = 0 };
-        pthread_attr_setschedparam(&attr, &first);
-        created = pthread_create(&thread, &attr, playback, NULL) == 0;
-    }
-    running = created;
+    running = createThread();
 #else
     pthread_attr_init(&attr);
 #ifdef __ZEPHYR__

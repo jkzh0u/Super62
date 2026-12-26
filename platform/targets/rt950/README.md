@@ -84,6 +84,10 @@ settings code, with drivers for this radio beside those of the C62.
 - GPS: position, locator, height, speed, time and satellites
 - The self test: the radio's chips, live readings, keys and registers
 - The stations heard last, on the main screen (until it is switched off)
+- Spoken menus (Settings > Sound > Voice, 1 to 3): menus, modes and frequencies
+  are read out, over a call too. The words are `scripts/rt950/prompts.txt`,
+  spoken by Flite and coded for TETRA's speech decoder by `mkprompts.py`; a word
+  that isn't in it is spelled. Not in a build without TETRA.
 - Settings, and the frequency in use, kept when switched off
 
 Not there yet:

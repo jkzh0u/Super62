@@ -232,11 +232,17 @@ struct ring {
     uint8_t shift;
     bool second; /* The half that ends next is the second */
     bool lost;   /* The last sync came too late */
+    volatile uint32_t run; /* Counts the streams started and stopped */
 };
 
-/** Until the DMA leaves the half it is in. @return false if that was missed. */
+/**
+ * Until the DMA leaves the half it is in, or until the stream that waits is
+ * no longer the ring's: another thread may have taken it over meanwhile.
+ * @return false if that was missed, or in that case.
+ */
 static bool ringSync(struct ring *r)
 {
+    const uint32_t run = r->run;
     const uint32_t ends = (r->second ? 2u : 4u) << r->shift;
     const uint32_t other = (r->second ? 4u : 2u) << r->shift;
     if (*r->sts & ends && *r->sts & other) {
@@ -251,6 +257,8 @@ static bool ringSync(struct ring *r)
             break;
         }
         sleepFor(0, 1);
+        if (r->run != run)
+            return false;
     }
     r->lost = false;
     *r->clr = ((r->second ? 2u : 4u) | 1u) << r->shift;
@@ -258,8 +266,8 @@ static bool ringSync(struct ring *r)
     return true;
 }
 
-static struct ring in = { &DMA1_STS, &DMA1_CLR, 0, false, false };
-static struct ring out = { &DMA2_STS, &DMA2_CLR, 8, false, false };
+static struct ring in = { &DMA1_STS, &DMA1_CLR, 0, false, false, 0 };
+static struct ring out = { &DMA2_STS, &DMA2_CLR, 8, false, false, 0 };
 
 static int adcStart(const uint8_t instance, const void *config,
                     struct streamCtx *ctx)
@@ -286,6 +294,7 @@ static int adcStart(const uint8_t instance, const void *config,
     /* To memory, round and round, 16 bits each side, high priority */
     DMA1_C1CTRL = (1u << 5) | (1u << 7) | (1u << 8) | (1u << 10) | (2u << 12)
                 | 1u;
+    in.run++;
     in.second = false;
     in.lost = false;
 
@@ -322,6 +331,7 @@ static int adcSync(struct streamCtx *ctx, uint8_t dirty)
 
 static void adcStop(struct streamCtx *ctx)
 {
+    in.run++;
     TMR4->ctrl1 = 0;
     DMA1_C1CTRL = 0;
     ADC1_CTRL2 &= ~((1u << 20) | (1u << 8));
@@ -389,6 +399,7 @@ static int dacStart(const uint8_t instance, const void *config,
     dacFill(dacBuf);
     dacFill(dacBuf + OUT_HALF);
 
+    out.run++;
     out.second = false;
     out.lost = false;
     dacRun(dacBuf, 2 * OUT_HALF, TIMER_HZ / 48000);
@@ -411,8 +422,11 @@ static int dacSync(struct streamCtx *ctx, uint8_t dirty)
     if (!ctx->running)
         return -1;
     /* Until the reading moves on to the stream's other half */
+    const uint32_t run = out.run;
     for (;;) {
         ringSync(&out);
+        if (out.run != run)
+            return -1;
         if (dacFill(dacBuf + (out.second ? 0 : OUT_HALF)))
             return 0;
     }
@@ -420,6 +434,7 @@ static int dacSync(struct streamCtx *ctx, uint8_t dirty)
 
 static void dacStop(struct streamCtx *ctx)
 {
+    out.run++;
     dacHalt();
     ctx->running = 0;
     speechOn = false;

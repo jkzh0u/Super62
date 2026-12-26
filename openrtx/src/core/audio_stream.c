@@ -107,6 +107,8 @@ streamId audioStream_start(const pathId path, stream_sample_t * const buf,
     streamId id = -1;
     for(size_t i = 0; i < MAX_NUM_STREAMS; i++)
     {
+        bool dead = false;
+
         // While searching, cleanup dead streams
         if(streams[i].path > 0)
         {
@@ -114,11 +116,14 @@ streamId audioStream_start(const pathId path, stream_sample_t * const buf,
             {
                 streams[i].dev->driver->terminate(&(streams[i].ctx));
                 streams[i].path = 0;
+                dead = true;
             }
         }
 
-        // Empty stream found
-        if((streams[i].path <= 0) && (streams[i].ctx.running == 0))
+        // Empty stream found. One that was dead only if there is no other: who
+        // had it may not know yet, and would stop its successor.
+        if((streams[i].path <= 0) && (streams[i].ctx.running == 0)
+           && ((dead == false) || (id < 0)))
             id = i;
     }
 
