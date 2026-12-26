@@ -183,6 +183,15 @@ bool audio_checkPathCompatibility(const enum AudioSource p1Source,
 void audio_setMicMonitor(bool on);
 
 /**
+ * On platforms with CONFIG_FM_MIC_GAIN: the level of the microphone sent
+ * straight to the transmitter (FM). The digital modes' is set with
+ * codec_setMicGain() and dmrTxVoice_setMicGain().
+ *
+ * @param steps: of 3 dB, -4 to 4; 0 the usual level.
+ */
+void audio_setFmMicGain(int8_t steps);
+
+/**
  * On platforms with CONFIG_REPLAY: keep the transceiver's received audio
  * heard on the speaker for instant replay (core/replay.h).
  *

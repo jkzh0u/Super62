@@ -8,6 +8,7 @@
 #include <string.h>
 #include <tetra/tetra.h>
 #include "protocols/TETRA/TetraIds.h"
+#include "protocols/TETRA/TetraStatus.h"
 #include "protocols/TETRA/TetraLog.h"
 #include "protocols/TETRA/TetraLogEvents.h"
 #include "protocols/TETRA/TetraSds.h"
@@ -205,9 +206,12 @@ static void onNetwork(long long now, const struct tetra_network *nw)
 
 static void onCall(long long now, const struct tetra_call *c, bool passed)
 {
-    char dst[64], src[64], where[64];
+    char dst[64], src[64], where[64], prio[24];
 
-    dst[0] = src[0] = where[0] = '\0';
+    dst[0] = src[0] = where[0] = prio[0] = '\0';
+    if (c->priority != 0)
+        snprintf(prio, sizeof(prio), ", priority %u%s", c->priority,
+                 c->priority >= TETRA_PRIORITY_EMERGENCY ? " EMERGENCY" : "");
     if (c->dst_ssi != 0) {
         char id[56];
         snprintf(dst, sizeof(dst), " to %s",
@@ -234,8 +238,8 @@ static void onCall(long long now, const struct tetra_call *c, bool passed)
                  (c->timeslots & 4) ? "3" : "", (c->timeslots & 8) ? "4" : "");
     }
 
-    tetraLog_printf(now, "call %u %s%s%s%s%s%s%s", c->call_id,
-                    callWhat(c->what), dst, src, where,
+    tetraLog_printf(now, "call %u %s%s%s%s%s%s%s%s", c->call_id,
+                    callWhat(c->what), dst, src, prio, where,
                     c->circuit_type != 0 ? ", data" : "",
                     c->encrypted ? ", encrypted" : "",
                     passed ? "" : ", filtered out");

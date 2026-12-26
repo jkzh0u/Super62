@@ -80,6 +80,7 @@ struct fastCopyResult {
     uint32_t bestHz;
     uint8_t percent;  /**< Of the band searched this pass, 0 to 100 */
     bool fine;        /**< Narrowing down on bestHz */
+    uint32_t lo, hi;  /**< What is searched, Hz */
     bool known;       /**< Reading the channel list's frequencies first */
 };
 
@@ -118,6 +119,18 @@ void fastCopy_start(uint8_t mode);
  * @param hz: where to start sweeping (the radio's frequency), Hz.
  */
 void fastCopy_startAt(uint8_t mode, uint32_t hz);
+
+/**
+ * Where to look, for the next fastCopy_start() or _startAt() (UI). The search
+ * by signal strength goes through it; the counter (FM, NXDN) hears the
+ * strongest signal wherever it is, and takes it only if it is in there.
+ *
+ * @param lo, hi: Hz; 0, 0 as before one was set: the band searched is the
+ * one of the radio's frequency, and the counter takes anything.
+ * @param all: all the radio receives, lo to hi: its bands first, without
+ * broadcast FM.
+ */
+void fastCopy_setRange(uint32_t lo, uint32_t hi, bool all);
 
 /**
  * FM tone scan (UI): the tone or code a station sends on a known frequency,

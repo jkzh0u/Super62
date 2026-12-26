@@ -91,6 +91,7 @@ static const struct item items[] = {
     { "alock", NUMBER, 0, 255, 0 },
     { "kbeep", ON, 0, 1, 0 },
     { "txoff", ON, 0, 1, 0 },
+    { "bcl", ON, 0, 1, 0 },
     { "lowbat", NUMBER, 0, 50, 0 },
 #ifdef CONFIG_ROGER_BEEP
     { "tp", NUMBER, 0, TALK_PERMIT_STYLES - 1, 0 },
@@ -112,7 +113,7 @@ static const struct item items[] = {
     /* Range scan and Dual-Watch: frequencies in Hz, 0 not set */
     { "scanlo", NUMBER, 0, 999999999, 0 },
     { "scanhi", NUMBER, 0, 999999999, 0 },
-    { "scanst", NUMBER, 0, 11, 0 },
+    { "scanst", NUMBER, 0, 13, 0 },
     { "dw", ON, 0, 1, 0 },
     { "dwf", NUMBER, 0, 999999999, 0 },
 #endif
@@ -302,6 +303,8 @@ static uint32_t get(const settings_t *s, const struct item *it)
         return s->keyBeep;
     if (!strcmp(k, "txoff"))
         return s->txOff;
+    if (!strcmp(k, "bcl"))
+        return s->busyLockout;
     if (!strcmp(k, "kpl"))
         return s->keypadLight;
     if (!strcmp(k, "kfq"))
@@ -528,6 +531,8 @@ static void set(settings_t *s, const struct item *it, uint32_t v)
         s->keyBeep = v;
     else if (!strcmp(k, "txoff"))
         s->txOff = v;
+    else if (!strcmp(k, "bcl"))
+        s->busyLockout = v;
     else if (!strcmp(k, "kpl"))
         s->keypadLight = v;
     else if (!strcmp(k, "kfq"))

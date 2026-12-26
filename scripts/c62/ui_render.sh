@@ -32,7 +32,7 @@ while getopts "c:n:rs:t:" opt; do
     case $opt in
         c) CHANNELS=$(cd "$(dirname "$OPTARG")" && pwd)/$(basename "$OPTARG") ;;
         n) TOOL_ARGS="$TOOL_ARGS -n $OPTARG" ;;
-        r) RADIO="-DUI_RENDER_RT950 $ROOT/openrtx/src/core/graphics_scaled.c $ROOT/openrtx/src/core/heard.c $ROOT/openrtx/src/ui/default/ui_tall.c" ;;
+        r) RADIO="-DUI_RENDER_RT950 $ROOT/openrtx/src/core/graphics_scaled.c $ROOT/openrtx/src/ui/default/ui_tall.c" ;;
         s) TOOL_ARGS="$TOOL_ARGS -s $OPTARG" ;;
         t) TOOL_ARGS="$TOOL_ARGS -t $OPTARG" ;;
         *) sed -n '11,22p' "$0"; exit 2 ;;
@@ -86,6 +86,8 @@ set -- -std=gnu17 -O1 -w -o "$BUILD/ui_render" \
     "$ROOT/openrtx/src/ui/default/ui_main.c" \
     "$ROOT/openrtx/src/ui/default/ui_menu.c" \
     "$ROOT/openrtx/src/ui/default/ui_modes.c" \
+    "$ROOT/openrtx/src/ui/default/ui_small.c" \
+    "$ROOT/openrtx/src/core/heard.c" \
     "$ROOT/openrtx/src/protocols/DMR/DmrStatus.c" \
     "$ROOT/openrtx/src/protocols/NXDN/NxdnStatus.c" \
     "$ROOT/openrtx/src/protocols/NXDN/NxdnTx.c" \

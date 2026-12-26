@@ -68,7 +68,8 @@ void chedits_noteSaved(uint16_t slot, const channel_t *ch);
  *
  * @param index: the channel's place in the list.
  * @param rxHz: its frequency.
- * @param bandwidth: destination, enum bandwidth (0 12.5 kHz, 1 25 kHz).
+ * @param bandwidth: the list's on the way in, the edit's on the way out:
+ *                   enum bandwidth (0 12.5 kHz, 1 25 kHz), bit 1 AM.
  * @param rxTone: destination, bit 7 on, bits 6-0 the CTCSS or DCS index.
  * @param txTone: destination, as rxTone.
  * @param toneFlags: destination, CHLIST_RX_DCS and the like.

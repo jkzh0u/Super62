@@ -354,7 +354,8 @@ static void dataBurst(struct dmrLink *l, const struct dmrBurst *b,
     bool infoOk = false;
 
     if (dt == DMR_DT_VOICE_LC_HEADER || dt == DMR_DT_TERMINATOR_LC
-        || dt == DMR_DT_CSBK || dt == DMR_DT_PI_HEADER)
+        || dt == DMR_DT_CSBK || dt == DMR_DT_PI_HEADER
+        || dt == DMR_DT_MBC_HEADER || dt == DMR_DT_MBC_CONTINUATION)
         infoOk = decodeInfo(b, info);
 
     switch (dt) {
@@ -413,6 +414,7 @@ static void dataBurst(struct dmrLink *l, const struct dmrBurst *b,
     ev.u.data.slot = slot;
     ev.u.data.colourCode = cc;
     ev.u.data.dataType = dt;
+    ev.u.data.info = infoOk ? info : NULL;
     if (dt == DMR_DT_CSBK) {
         uint16_t crc = dmrFec_crcCcitt(info, 10) ^ MASK_CSBK;
         ev.u.data.crcOk = infoOk

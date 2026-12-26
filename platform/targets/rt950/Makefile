@@ -19,13 +19,13 @@ TETRA ?= 1
 
 SRC := $(addprefix openrtx/src/core/, \
     audio_path.cpp audio_stream.c battery.c bcast.c chlist.c cps.c crc.c datetime.c dtmf.c \
-    fast_copy.c fm_data.c vsc.c gps.c graphics.c graphics_scaled.c heard.c input.c nvmem_access.c \
+    fast_copy.c fm_data.c vsc.c gps.c graphics.c graphics_scaled.c heard.c input.c mic_agc.c nvmem_access.c \
     openrtx.c replay_compact.c roger_beep.c scan_skip.c spectrum.c \
     startup_sound.c state.c threads.c tone_scan.c utils.c voicePrompts.c \
     voicePromptUtils.c voicePromptData.S) \
   $(addprefix openrtx/src/rtx/, rtx.cpp OpMode_FM.cpp) \
   $(addprefix openrtx/src/ui/default/, \
-    ui.c ui_main.c ui_menu.c ui_modes.c ui_strings.c ui_tall.c) \
+    ui.c ui_main.c ui_menu.c ui_modes.c ui_small.c ui_strings.c ui_tall.c) \
   lib/QRCode/qrcode.c lib/minmea/minmea.c \
   $(addprefix platform/drivers/, \
     CPS/cps_io_builtin.c GPIO/gpio_at32.c NVM/eeep.c NVM/nvmem_rt950.c \
@@ -39,7 +39,7 @@ SRC := $(addprefix openrtx/src/core/, \
 SRC += openrtx/src/rtx/OpMode_DMR.cpp \
   $(addprefix openrtx/src/protocols/DMR/, \
     DmrAlias.c DmrCrypt.c DmrDemod.c DmrFec.c DmrLink.c DmrSpeech.c \
-    DmrStatus.c DmrVoice.c) \
+    DmrStatus.c DmrTrunk.c DmrVoice.c) \
   $(addprefix openrtx/src/core/, aes.c keyring.c)
 
 # The modes that need the extra memory (extra_ram_rt950.c), and speech.
@@ -96,8 +96,8 @@ TETRA_INCS := -isystem $(TETRA_DIR)/config -isystem $(TETRA_DIR)/libtetra/includ
 endif
 
 CPU := -mcpu=cortex-m4 -mthumb -mfpu=fpv4-sp-d16 -mfloat-abi=hard
-# No speech to decrypt: 4 keys, not 32. newlib's own thread types give way to those of our pthread.h
-DEFS := -D_SYS__PTHREADTYPES_H_ -DPLATFORM_RT950 -DFONT_UBUNTU_REGULAR -DCONFIG_CHLIST -DKEYRING_MAX_ENTRIES=4 -DMBE_STATIC -DGIT_VERSION='"$(VERSION)"' $(TETRA_DEFS)
+# Short lists, for the RAM: 4 keys, 4 frequencies found, 16 tried first, 16 trunked channels. newlib's own thread types give way to those of our pthread.h
+DEFS := -D_SYS__PTHREADTYPES_H_ -DPLATFORM_RT950 -DFONT_UBUNTU_REGULAR -DCONFIG_CHLIST -DKEYRING_MAX_ENTRIES=4 -DSCAN_FOUND_MAX=4 -DFCSWEEP_LIST_MAX=16 -DDMR_TRUNK_LISTED=16 -DDMR_TRUNK_LEARNT=16 -DMBE_STATIC -DGIT_VERSION='"$(VERSION)"' $(TETRA_DEFS)
 INCS := $(addprefix -I$(ROOT)/, platform/targets/rt950 platform/mcu/AT32F403A \
     openrtx/include platform lib/mbelib-neo/include lib/QRCode/include lib/minmea/include) $(TETRA_INCS)
 FLAGS := $(CPU) -Os -g -ffunction-sections -fdata-sections -fno-common \

@@ -26,6 +26,7 @@
 
 #include <stdbool.h>
 #include <stdint.h>
+#include "core/freq_step.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -42,9 +43,10 @@ static inline uint32_t scanRange_next(uint32_t rx, int dir, uint32_t step,
 {
     if ((rx < lo) || (rx > hi))
         return (dir > 0) ? lo : hi;
+    uint32_t next = freqStep_next(rx, step, dir);
     if (dir > 0)
-        return (rx + step > hi) ? lo : rx + step;
-    return (rx < lo + step) ? hi : rx - step;
+        return (next > hi) ? lo : next;
+    return (next < lo) ? hi : next;
 }
 
 #define DW_INTERVAL_MS 2000 /**< Time on the channel between two looks */

@@ -1167,7 +1167,7 @@ static uint8_t callPriority(uint32_t dst, uint32_t src, uint8_t netPriority)
 
     if (q > p)
         p = q;
-    if (netPriority >= 15)
+    if (netPriority >= TETRA_PRIORITY_EMERGENCY)
         p = 15;
     return p;
 }

@@ -182,6 +182,11 @@ void audio_setMicMonitor(bool on)
     k_mutex_unlock(&board_mutex);
 }
 
+void audio_setFmMicGain(int8_t steps)
+{
+    csk6codec_setFmMicGain(steps);
+}
+
 void audio_connect(const enum AudioSource source, const enum AudioSink sink)
 {
     if (source > SOURCE_MCU || sink > SINK_MCU)

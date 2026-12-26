@@ -155,6 +155,18 @@ void bk4819_set_freq(const struct BK4819 *dev, uint32_t freq)
     bk4819_rx_on(dev);
 }
 
+void bk4819_sweepFreq(const struct BK4819 *dev, uint32_t freq, int32_t *high)
+{
+    freq = (freq + 5) / 10;
+    if (*high != (int32_t)(freq >> 16)) {
+        *high = (int32_t)(freq >> 16);
+        BK4819_writeReg(dev, BK4819_REG_39, (freq >> 16) & 0xFFFF);
+    }
+    BK4819_writeReg(dev, BK4819_REG_38, freq & 0xFFFF);
+    BK4819_writeReg(dev, BK4819_REG_30, BK4819_REG30_AF_DAC_ENABLE);
+    BK4819_writeReg(dev, BK4819_REG_30, 0xBFF1);
+}
+
 void bk4819_rx_on(const struct BK4819 *dev)
 {
     BK4819_writeReg(dev, BK4819_REG_37, 0x1F0F);
@@ -166,6 +178,18 @@ void bk4819_rx_on(const struct BK4819 *dev)
 void bk4819_set_modulation(const struct BK4819 *dev, bool is_FM)
 {
     BK4819_SetAF(dev, is_FM ? BK4819_AF_TYPE_FM : BK4819_AF_TYPE_AM);
+}
+
+void bk4819_setAmReceive(const struct BK4819 *dev, bool on)
+{
+    /* REG_14: AGC gain step -1; REG_49: AGC thresholds, high <13:7> and low
+     * <6:0>, 1 dB each: 84 and 56, for AM 50 and 32 */
+    BK4819_writeReg(dev, BK4819_REG_14, on ? 0x0000 : 0x0019);
+    BK4819_writeReg(dev, BK4819_REG_49, on ? ((50 << 7) | 32) : 0x2a38);
+    /* REG_73 <4>: automatic frequency correction off */
+    uint16_t value = BK4819_readReg(dev, BK4819_REG_73);
+    BK4819_writeReg(dev, BK4819_REG_73,
+                    on ? (value | BIT(4)) : (value & ~BIT(4)));
 }
 
 void bk4819_tx_on(const struct BK4819 *dev)

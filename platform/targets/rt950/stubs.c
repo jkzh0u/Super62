@@ -10,6 +10,7 @@
 #include "core/audio_codec.h"
 #include "core/memory_profiling.h"
 #include "interfaces/audio.h"
+#include "interfaces/radio.h"
 
 /* Codec2, for voice prompts: not built, for want of RAM */
 
@@ -42,6 +43,12 @@ int codec_pushFrame(const uint8_t *frame, const bool blocking)
 
 /* The microphone is not used yet */
 void audio_setMicMonitor(bool on)
+{
+    (void)on;
+}
+
+/* For the C62's threads, all of one priority: not done here */
+void radio_sweepPriority(bool on)
 {
     (void)on;
 }

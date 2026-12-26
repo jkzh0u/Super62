@@ -122,3 +122,104 @@ TEST_CASE("C62 transmit deviation: YSF's and P25's own, the others' unchanged",
             radio_disableRtx();
         }
 }
+
+TEST_CASE("C62 AM receive: its AGC and demodulator, FM's back after it",
+          "[c62][radio]")
+{
+    static rtxStatus_t cfg;
+    memset(&cfg, 0, sizeof(cfg));
+    cfg.rxFrequency = cfg.txFrequency = 439125000;
+    cfg.txPower = 1000;
+    cfg.bandwidth = BW_25;
+    memset(regs, 0, sizeof(regs));
+    bk4819_init(&c62_bk4819);
+    regs[BK4819_REG_73] = 0x4000; /* Bits of others: kept */
+    radio_init(&cfg);
+    radio_setOpmode(OPMODE_FM);
+    radio_enableRx();
+    radio_enableAfOutput();
+
+    auto af = [] { return (regs[BK4819_REG_47] >> 8) & 0xf; };
+    auto isFm = [&] {
+        return regs[BK4819_REG_14] == 0x0019 && regs[BK4819_REG_49] == 0x2a38
+            && regs[BK4819_REG_73] == 0x4000;
+    };
+    auto isAm = [&] {
+        return regs[BK4819_REG_14] == 0 && regs[BK4819_REG_49] == 0x1920
+            && regs[BK4819_REG_73] == 0x4010;
+    };
+    REQUIRE(isFm());
+    REQUIRE(af() == BK4819_AF_TYPE_FM);
+
+    for (int i = 0; i < 2; i++) {
+        /* Switched while it is heard, then a mode change out of it */
+        cfg.am = 1;
+        radio_updateConfiguration();
+        REQUIRE(isAm());
+        REQUIRE(af() == BK4819_AF_TYPE_AM);
+        REQUIRE((regs[BK4819_REG_43] & 0x30) == 0x20);
+        /* No transmitting, whatever the caller thinks */
+        radio_enableTx();
+        REQUIRE(radioStatus == RX);
+        if (i == 0) {
+            cfg.am = 0;
+            radio_updateConfiguration();
+        } else {
+            cfg.am = 0;
+            radio_setOpmode(OPMODE_DMR);
+            radio_enableRx();
+        }
+        REQUIRE(isFm());
+    }
+}
+
+TEST_CASE("C62 scan look: tunes around, then receives as before",
+          "[c62][radio]")
+{
+    static rtxStatus_t cfg;
+    memset(&cfg, 0, sizeof(cfg));
+    cfg.rxFrequency = cfg.txFrequency = 439125000;
+    cfg.bandwidth = BW_25;
+    bk4819_init(&c62_bk4819);
+    radio_init(&cfg);
+
+    for (enum opmode mode : { OPMODE_FM, OPMODE_M17, OPMODE_DMR }) {
+        INFO("mode " << int(mode));
+        radio_setOpmode(mode);
+        radio_enableRx();
+        uint16_t before[128];
+        memcpy(before, regs, sizeof(before));
+
+        radio_scanLookStart();
+        radio_scanLookTune(462562500, true);
+        REQUIRE((((uint32_t)regs[BK4819_REG_39] << 16) | regs[BK4819_REG_38])
+                == 46256250);
+        REQUIRE((regs[BK4819_REG_43] & 0x30) == 0x20);
+        /* The other band, a narrow channel */
+        radio_scanLookTune(155000000, false);
+        REQUIRE((regs[BK4819_REG_43] & 0x30) == 0x00);
+        REQUIRE(lookVhf);
+
+        radio_scanLookStop();
+        REQUIRE(memcmp(before, regs, sizeof(before)) == 0);
+
+        /* The VFO scan's sweep: the widest filter, then the narrow one, over
+         * the 16 bits of REG_38 and to the other band */
+        radio_scanLookStart();
+        for (uint32_t hz : { 458740000u, 458752500u, 458765000u, 155000000u,
+                             462562500u }) {
+            for (bool coarse : { true, false }) {
+                INFO("Hz " << hz << " coarse " << coarse);
+                radio_scanSweepTune(hz, coarse);
+                REQUIRE((((uint32_t)regs[BK4819_REG_39] << 16)
+                         | regs[BK4819_REG_38]) == hz / 10);
+                REQUIRE((regs[BK4819_REG_43] == 0x7e28) == coarse);
+                REQUIRE(lookVhf == (hz < 200000000u));
+            }
+        }
+        radio_scanSweepTune(462562500, true);
+        radio_scanLookStop();
+        REQUIRE(memcmp(before, regs, sizeof(before)) == 0);
+        radio_disableRtx();
+    }
+}
