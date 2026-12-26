@@ -89,6 +89,7 @@ uint8_t *gfxScaled_item(uint8_t type, size_t n);
  */
 enum fullFont {
     FULL_6PT = 10, /* After the fonts of graphics.c */
+    FULL_7PT,
     FULL_8PT,
     FULL_9PT,
     FULL_10PT,

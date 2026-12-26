@@ -37,6 +37,8 @@ settings code, with drivers for this radio beside those of the C62.
   play the last one.
 - The main screen says what the channel is set to: tone, shift, step, width,
   power and squelch; in DMR and TETRA the colour code, timeslot or load
+- A guide to the keys at the bottom of the main screen, which follows Custom
+  Keys. A key's name is amber if it is to be held.
 - Broadcast radio through the SI4732: FM, AM and short wave, with presets and
   seek
 - Single sideband, 0.5 to 30 MHz, as the bands LSB and USB in Menu > Broadcast,

@@ -1368,6 +1368,9 @@ void _ui_frameCentre(const char *text);
 
 /** The microphone level, 0 to 255, as a bar in the middle of the footer */
 void _ui_frameMic(unsigned level);
+/** Tall screens: the guide to the keys instead of the footer, from a row down
+ * to the bottom, in one or two rows. The main screens have it by themselves. */
+void _ui_frameGuide(uint16_t y, uint8_t rows);
 
 /** Draw the status bar and the footer, and forget what was told */
 void _ui_frameDraw(ui_state_t *ui_state);

@@ -1339,7 +1339,7 @@ static void _ui_drawTetraLine1(ui_state_t *ui_state)
 }
 
 #ifdef CONFIG_UI_TALL
-/** The calls heard last, from a row down to the footer */
+/** The calls heard last, from a row down to the guide */
 static void _ui_tallCalls(int y, const struct tetraStatus *ts)
 {
     long long now = getTick();
@@ -1350,7 +1350,7 @@ static void _ui_tallCalls(int y, const struct tetraStatus *ts)
     if (ts->recent.count == 0)
         gfxFull_text(TALL_LEFT, y, FULL_8PT, TEXT_ALIGN_LEFT, muted,
                      "Nothing yet");
-    for (unsigned i = 0; i < ts->recent.count && y < TALL_FOOT_Y - 3;
+    for (unsigned i = 0; i < ts->recent.count && y < TALL_GUIDE_Y - 3;
          i++, y += 20) {
         const struct tetraCallEntry *e = &ts->recent.entry[i];
         const uint32_t ssi = (e->dst != 0) ? e->dst : e->src;
@@ -1374,7 +1374,7 @@ static void _ui_tallCalls(int y, const struct tetraStatus *ts)
     }
 }
 
-/** Below a call's card: the signal, its frequency, more calls */
+/** Below a call's card: the signal and its frequency */
 static void _ui_tallCallMore(const struct tetraStatus *ts)
 {
     char t[24];
@@ -1396,7 +1396,6 @@ static void _ui_tallCallMore(const struct tetraStatus *ts)
     if (ts->followHz != 0)
         gfxFull_text(TALL_RIGHT, 203, FULL_8PT, TEXT_ALIGN_RIGHT,
                      _ui_tetraColor(tetraMuted), "followed");
-    _ui_tallCalls(214, ts);
 }
 
 /** The main screen with no call on a tall screen (ui/ui_tall.h) */
@@ -1457,8 +1456,9 @@ static void _ui_tallTetraIdle(const struct tetraStatus *ts, bool memory)
 
     /* A message just in, how well it decodes (switched on the keypad), else
      * what is listened to and what the cell says of itself */
-    if (_ui_tetraSdsShown(ts, now)) {
-        tall_block(155, TALL_DETAIL_H + 4, false);
+    const bool message = _ui_tetraSdsShown(ts, now);
+    if (message) {
+        tall_block(155, 46, false);
         _ui_tetraSsiName(t, sizeof(t), ts->sdsSrc, false);
         tall_fit(t, FULL_8PT, width - 60);
         gfxFull_text(TALL_LEFT, 173, FULL_8PT, TEXT_ALIGN_LEFT, tetraMuted,
@@ -1474,8 +1474,8 @@ static void _ui_tallTetraIdle(const struct tetraStatus *ts, bool memory)
         snprintf(off, sizeof(off), "%+d Hz", ts->carrierHz);
         snprintf(lost, sizeof(lost), "%u", ts->overruns);
         const struct tallDetail d[] = {
-            { "Phase error", error, color_white },
-            { "Off by", off, color_white },
+            { "Error", error, color_white },
+            { "Off", off, color_white },
             { "Lost", lost, color_white },
         };
         tall_details(155, d, 3);
@@ -1507,8 +1507,8 @@ static void _ui_tallTetraIdle(const struct tetraStatus *ts, bool memory)
         };
         tall_details(155, d, 3);
     }
-    if (!last_state.settings.tetraLastCallOff)
-        _ui_tallCalls(201, ts);
+    if (!last_state.settings.tetraLastCallOff && !message)
+        _ui_tallCalls(155 + TALL_DETAILS_H(1) + 2, ts);
 }
 #endif
 
@@ -3419,6 +3419,8 @@ static struct {
     const char *red;
     char centre[16];
     int mic; /* -1: none */
+    uint16_t guideY;    /* The guide to the keys, instead of the footer */
+    uint8_t guideRows;  /* 0: none */
 } frame = { .mic = -1 };
 
 /* The main screen drawn is the memory one (red goes back to VFO) */
@@ -3525,6 +3527,12 @@ void _ui_frameKeys(const char *green, const char *red)
 void _ui_frameCentre(const char *text)
 {
     snprintf(frame.centre, sizeof(frame.centre), "%s", text);
+}
+
+void _ui_frameGuide(uint16_t y, uint8_t rows)
+{
+    frame.guideY = y;
+    frame.guideRows = rows;
 }
 
 void _ui_frameMic(unsigned level)
@@ -3941,6 +3949,40 @@ void _ui_drawFooter(const char *green, const char *red)
     }
 }
 
+#ifdef CONFIG_PROG_KEYS
+/** A key's action (enum p2Key) in a word, NULL for nothing */
+static const char *_ui_keyActLabel(uint8_t act)
+{
+    switch (act) {
+        case P2_SCAN:
+            return (last_state.channel.mode == OPMODE_TETRA) ? "Search"
+                                                             : "Scan";
+        case P2_NONE:     return NULL;
+        case P2_REPLAY:   return "Replay";
+        case P2_MONITOR:  return "Monitor";
+        case P2_REVERSE:  return "Reverse";
+        case P2_DUAL_WATCH: return "D-Watch";
+        case P2_POWER:    return "Power";
+        case P2_LOCK:     return "Lock";
+        case P2_SPECTRUM: return "Scope";
+        case P2_TORCH:    return "Torch";
+        case P2_TG_HOLD:  return "Hold";
+        case P2_DW_SWAP:  return "A/B";
+        case P2_STEP:     return "Step";
+        case P2_ZONES:    return "Zones";
+        case P2_KEEP_FREQ: return "Keep f";
+        case P2_TETRA_FINDER: return "Finder";
+        case P2_TONE_SCAN: return "Tone";
+        case P2_SKIP:     return "Skip";
+#ifdef CONFIG_WEATHER
+        case P2_WEATHER:  return "Weather";
+#endif
+        default:          break;
+    }
+    return frameMemory ? "VFO" : "Memory";
+}
+#endif
+
 /** What red does on the main screen now */
 static const char *_ui_frameRedLabel(const ui_state_t *ui_state)
 {
@@ -3965,33 +4007,60 @@ static const char *_ui_frameRedLabel(const ui_state_t *ui_state)
         return "Stop";
 #ifdef CONFIG_PROG_KEYS
     /* Red's own short action (settings.redShort) */
-    switch (settings_redShort(&last_state.settings)) {
-        case P2_CHAN_VFO: break;
-        case P2_SCAN:
-            return (last_state.channel.mode == OPMODE_TETRA) ? "Search"
-                                                             : "Scan";
-        case P2_NONE:     return NULL;
-        case P2_REPLAY:   return "Replay";
-        case P2_MONITOR:  return "Monitor";
-        case P2_REVERSE:  return "Reverse";
-        case P2_DUAL_WATCH: return "D-Watch";
-        case P2_POWER:    return "Power";
-        case P2_LOCK:     return "Lock";
-        case P2_SPECTRUM: return "Scope";
-        case P2_TORCH:    return "Torch";
-        case P2_TG_HOLD:  return "Hold";
-        case P2_DW_SWAP:  return "A/B";
-        case P2_STEP:     return "Step";
-        case P2_ZONES:    return "Zones";
-        case P2_KEEP_FREQ: return "Keep f";
-        case P2_TETRA_FINDER: return "Finder";
-        case P2_TONE_SCAN: return "Tone";
-        case P2_SKIP:     return "Skip";
-        default:          break;
-    }
+    return _ui_keyActLabel(settings_redShort(&last_state.settings));
 #endif
     return frameMemory ? "VFO" : "Memory";
 }
+
+#ifdef CONFIG_UI_TALL
+/** One of the programmable keys for the guide: what holding it does, or
+ * pressing it if that is nothing */
+static struct tallKey _ui_guideKey(const char *key, uint8_t shortAct,
+                                   uint8_t longAct)
+{
+    const bool hold = longAct != P2_NONE;
+    const uint8_t act = hold ? longAct : shortAct;
+    struct tallKey k = { key, _ui_keyActLabel(act), tallMuted };
+
+    /* These two last as long as the key is held */
+    if (hold || act == P2_MONITOR || act == P2_REVERSE)
+        k.colour = yellow_fab413;
+    if (act == P2_DUAL_WATCH)
+        k.label = "Watch";
+    /* For FM only */
+    if (last_state.channel.mode != OPMODE_FM
+        && (act == P2_DUAL_WATCH || act == P2_DW_SWAP || act == P2_SPECTRUM
+            || act == P2_TONE_SCAN))
+        k.label = NULL;
+    return k;
+}
+
+/** The guide to the keys of the main screens, as they are set */
+static void _ui_drawGuide(const ui_state_t *ui_state, const char *green,
+                          const char *red, bool dim)
+{
+    static const color_t back = { 255, 82, 82, 255 };
+    const settings_t *s = &last_state.settings;
+    const bool scan = ui_state->scan_on;
+    const bool fm = last_state.channel.mode == OPMODE_FM;
+    struct tallKey k[2 * TALL_GUIDE_COLS] = {
+        { "OK", green, tallGreen },
+        { "BACK", red, back },
+        { NULL, scan ? "Next" : frameMemory ? "Channel" : "Tune", tallMuted },
+        _ui_guideKey("A/B/C", settings_p1Short(s), settings_keyLong(s->p1Long)),
+        { "PF1", "Quick", yellow_fab413 },
+        _ui_guideKey("PF2", s->p2Key % P2_KEYS, settings_keyLong(s->p2Long)),
+        { "5", "Mode", yellow_fab413 },
+        { "0", fm ? "Scan" : "Calls", fm ? yellow_fab413 : tallMuted },
+    };
+    /* A key's press stops a scan, whatever else it does */
+    for (unsigned i = 3; scan && i < 2 * TALL_GUIDE_COLS; i++)
+        k[i].label = NULL;
+    tall_guide(frame.guideY,
+               (TALL_H - 2 - frame.guideY) / frame.guideRows, k,
+               frame.guideRows * TALL_GUIDE_COLS, dim);
+}
+#endif
 
 void _ui_frameDraw(ui_state_t *ui_state)
 {
@@ -4037,6 +4106,15 @@ void _ui_frameDraw(ui_state_t *ui_state)
         green = frame.green;
         red = frame.red;
     }
+#ifdef CONFIG_UI_TALL
+    if (frame.guideRows != 0 && !frame.keysSet) {
+        _ui_drawGuide(ui_state, green, red,
+                      rtx.opStatus == TX || ui_state->input_locked);
+        memset(&frame, 0, sizeof(frame));
+        frame.mic = -1;
+        return;
+    }
+#endif
     _ui_drawFooter(green, red);
 
     /* The middle of the footer: the microphone, or a short text */
@@ -5065,6 +5143,10 @@ static void _ui_mainFrame(ui_state_t *ui_state, bool memory)
 {
 #ifdef CONFIG_UI_STATUS_BAR
     frameMemory = memory;
+#ifdef CONFIG_UI_TALL
+    if (frame.guideRows == 0)
+        _ui_frameGuide(TALL_GUIDE_Y, 2);
+#endif
     _ui_frameDraw(ui_state);
 #else
     (void)ui_state;

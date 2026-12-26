@@ -178,18 +178,39 @@ void tall_badge(int baseline, const char *letter, bool picked);
 /** The title of a part without a block, a thin line after it */
 void tall_section(int baseline, color_t colour, const char *title);
 
-/** One detail of a channel: a small label and its value below */
+/** One detail of a channel: a small label and its value */
 struct tallDetail {
     const char *label;
     const char *value;
     color_t colour; /**< Of the value: grey for what is off */
 };
-#define TALL_DETAIL_H 42 /**< Height of a row of three */
+/** Height of the block with that many lines of three */
+#define TALL_DETAILS_H(lines) (17 * (lines) + 6)
 
-/** Details in rows of three, on a block of their own: 4 more high */
+/**
+ * Details in lines of three, on a block of their own. A label is left out
+ * where its value needs the room.
+ */
 void tall_details(int y, const struct tallDetail *d, unsigned count);
 
-/** The stations heard last, from a row down to the footer */
+/** What a key does on the main screen, for the guide */
+struct tallKey {
+    const char *key;   /**< Its name, NULL for the arrows */
+    const char *label; /**< What it does, NULL for nothing now */
+    color_t colour;    /**< Of the name: amber for one to hold */
+};
+#define TALL_GUIDE_COLS 4
+#define TALL_GUIDE_Y 226 /**< Where the guide's two rows start */
+
+/**
+ * The guide to the keys at the bottom of a main screen, in rows of four.
+ *
+ * @param dim: none of them works now.
+ */
+void tall_guide(int y, int rowH, const struct tallKey *k, unsigned count,
+                bool dim);
+
+/** The stations heard last, from a row down to the guide */
 void tall_heard(int y);
 
 #ifdef __cplusplus

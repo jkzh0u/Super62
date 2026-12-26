@@ -720,21 +720,62 @@ void tall_typing(const char *what, const char *digits, uint8_t missing)
 
 void tall_details(int y, const struct tallDetail *d, unsigned count)
 {
-    const int wide = (TALL_RIGHT - TALL_LEFT + 8) / 3;
+    static const uint8_t left[] = { TALL_LEFT, 84, 162, TALL_RIGHT + 6 };
     char t[24];
 
-    tall_block(y, (int)(count + 2) / 3 * TALL_DETAIL_H + 4, false);
+    tall_block(y, TALL_DETAILS_H((int)(count + 2) / 3), false);
     for (unsigned i = 0; i < count; i++) {
-        const int x = TALL_LEFT + (int)(i % 3) * wide;
-        const int top = y + (int)(i / 3) * TALL_DETAIL_H;
-        gfxFull_text(x, top + 17, FULL_8PT, TEXT_ALIGN_LEFT, tallMuted,
-                     d[i].label);
+        int x = left[i % 3];
+        const int end = left[i % 3 + 1] - 6;
+        const int line = y + 16 + (int)(i / 3) * 17;
+        const int label =
+            d[i].label[0] != '\0' ? gfxFull_width(FULL_7PT, d[i].label) + 5 : 0;
         snprintf(t, sizeof(t), "%s", d[i].value);
-        enum fullFont f = FULL_10PT;
-        while (f > FULL_8PT && gfxFull_width(f, t) > wide - 8)
-            f--;
-        tall_fit(t, f, wide - 8);
-        gfxFull_text(x, top + 37, f, TEXT_ALIGN_LEFT, d[i].colour, t);
+        if (x + label + gfxFull_width(FULL_7PT, t) <= end) {
+            gfxFull_text(x, line, FULL_7PT, TEXT_ALIGN_LEFT, tallMuted,
+                         d[i].label);
+            x += label;
+        }
+        tall_fit(t, FULL_7PT, end - x);
+        gfxFull_text(x, line, FULL_7PT, TEXT_ALIGN_LEFT, d[i].colour, t);
+    }
+}
+
+/** Two small arrows, up and down, around the middle of a key's cell */
+static void arrows(int middleX, int baseline, color_t colour)
+{
+    for (int i = 0; i < 5; i++) {
+        gfxFull_rect(middleX - 8 - i, baseline - 7 + i, 2 * i + 1, 1, colour);
+        gfxFull_rect(middleX + 8 - i, baseline - 3 - i, 2 * i + 1, 1, colour);
+    }
+}
+
+void tall_guide(int y, int rowH, const struct tallKey *k, unsigned count,
+                bool dim)
+{
+    const int wide = (TALL_W - 4) / TALL_GUIDE_COLS;
+    const int rows = (int)(count + TALL_GUIDE_COLS - 1) / TALL_GUIDE_COLS;
+
+    tall_block(y, rows * rowH, false);
+    for (int i = 1; i < TALL_GUIDE_COLS; i++)
+        gfxFull_rect(2 + i * wide, y, 1, rows * rowH, tallRule);
+    for (int i = 1; i < rows; i++)
+        gfxFull_rect(2, y + i * rowH, TALL_W - 4, 1, tallRule);
+
+    for (unsigned i = 0; i < count; i++) {
+        const int x = 2 + (int)(i % TALL_GUIDE_COLS) * wide + wide / 2;
+        const int top = y + (int)(i / TALL_GUIDE_COLS) * rowH;
+        const bool off = dim || k[i].label == NULL;
+        const color_t c = off ? tallOff : k[i].colour;
+        if (k[i].key != NULL)
+            gfxFull_text(x, top + 17, FULL_7PT, TEXT_ALIGN_CENTER, c,
+                         k[i].key);
+        else
+            arrows(x, top + 17, c);
+        if (k[i].label == NULL)
+            continue;
+        gfxFull_text(x, top + 36, FULL_7PT, TEXT_ALIGN_CENTER,
+                     off ? tallOff : color_white, k[i].label);
     }
 }
 
@@ -745,7 +786,7 @@ void tall_heard(int y)
     if (heard_get(0) == NULL)
         gfxFull_text(TALL_LEFT, y, FULL_8PT, TEXT_ALIGN_LEFT, tallOff,
                      "Nothing yet");
-    for (unsigned i = 0; y < TALL_FOOT_Y - 3; i++, y += 20) {
+    for (unsigned i = 0; y < TALL_GUIDE_Y - 3; i++, y += 20) {
         const struct heardEntry *e = heard_get(i);
         if (e == NULL)
             break;
