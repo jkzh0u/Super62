@@ -112,6 +112,7 @@ SECTIONS
     _mode_end = .;
     OVERLAY : {
         .scratch_calls { *(.bss.scratch.calls) }
+        .scratch_sound { *(.bss.scratch.sound) }
         .scratch_test { *(.bss.scratch.test) }
         .scratch_finder { *(.bss.scratch.finder) }
         .scratch_dmr { *(.bss.scratch.dmr1) *(.bss.scratch.dmr2) }

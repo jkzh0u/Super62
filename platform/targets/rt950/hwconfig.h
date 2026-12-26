@@ -43,6 +43,9 @@
 #define CONFIG_TX_GUARD
 /* Transmit > Talk permit and Roger beep; DTMF and 1750 Hz with the keypad */
 #define CONFIG_ROGER_BEEP
+#define CONFIG_STARTUP_SOUND
+/* Of decoded speech: FM goes from the chip to the amplifier directly */
+#define CONFIG_SPK_BOOST
 #define CONFIG_DTMF
 
 /* FM */

@@ -3860,8 +3860,11 @@ static void _ui_radioPreviewTick(void)
     if (!previewPending)
         return;
     previewPending = false;
-    if (evQueue_wrPos != evQueue_rdPos)
-        return;
+    /* Not a status update waiting, those come all the time */
+    for (uint8_t i = evQueue_rdPos; i != evQueue_wrPos;
+         i = (uint8_t)((i + 1) % MAX_NUM_EVENTS))
+        if (evQueue[i].type == EVENT_KBD)
+            return;
     _ui_radioPreviewNow(previewItem, previewChoice);
 }
 

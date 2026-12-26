@@ -158,7 +158,12 @@ void startupSound_play(uint8_t style, uint8_t quieter)
 
 void startupSound_playUntil(uint8_t style, uint8_t quieter, bool (*stop)(void))
 {
-    static stream_sample_t buf[2 * 240]; /* Two halves of 30 ms */
+    /* Two halves of 30 ms; from the UI's thread, or before there is one */
+#ifdef CONFIG_UI_SCRATCH_SECTION
+    static stream_sample_t buf[2 * 240] CONFIG_UI_SCRATCH_SECTION("sound");
+#else
+    static stream_sample_t buf[2 * 240];
+#endif
     const size_t half = sizeof(buf) / sizeof(buf[0]) / 2;
     size_t total = startupSound_length(style);
 

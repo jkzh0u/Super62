@@ -11,6 +11,7 @@
 #include "interfaces/radio.h"
 #include "core/audio_path.h"
 #include "core/fm_data.h"
+#include "core/state.h"
 #include "at32f403a.h"
 #include "hwconfig.h"
 
@@ -348,6 +349,7 @@ static struct {
     struct streamCtx *ctx;
     size_t pos;    /* In the stream's buffer, in samples */
     int32_t last;  /* The sample before, to go from in a line */
+    int32_t gain;  /* Settings > Speaker boost, in halves */
 } play;
 
 /** Fill a half of the DAC's buffer. @return true past the stream's half. */
@@ -356,7 +358,9 @@ static bool dacFill(uint16_t *to)
     const size_t half = play.ctx->bufSize / 2;
     const size_t before = play.pos / half;
     for (size_t i = 0; i < OUT_HALF; i += OUT_UP) {
-        const int32_t next = play.ctx->buffer[play.pos];
+        int32_t next = play.ctx->buffer[play.pos] * play.gain / 2;
+        next = (next > INT16_MAX) ? INT16_MAX
+             : (next < INT16_MIN) ? INT16_MIN : next;
         if (++play.pos == play.ctx->bufSize)
             play.pos = 0;
         for (int k = 1; k <= OUT_UP; k++) {
@@ -381,6 +385,7 @@ static int dacStart(const uint8_t instance, const void *config,
     play.ctx = ctx;
     play.pos = 0;
     play.last = 0;
+    play.gain = 2 + (state.settings.spkBoost % 3);
     dacFill(dacBuf);
     dacFill(dacBuf + OUT_HALF);
 
