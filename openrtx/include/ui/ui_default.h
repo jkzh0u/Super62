@@ -1354,6 +1354,8 @@ bool _ui_frameCentreFits(const char *text, const char *green,
 
 /** A short note after the mode (a filter, a held talkgroup, VOX) */
 void _ui_frameNote(const char *text, bool active);
+/** A mode's name on the status bar (ui_main.c) */
+const char *_ui_frameModeName(uint8_t mode);
 
 /** The mode name, in place of the channel's mode */
 void _ui_frameMode(const char *name);
@@ -1372,8 +1374,6 @@ void _ui_frameCentre(const char *text);
 
 /** The microphone level, 0 to 255, as a bar in the middle of the footer */
 void _ui_frameMic(unsigned level);
-/** Tall screens: this main screen has room for one row of the keys' guide */
-void _ui_frameGuideOne(void);
 
 /** Draw the status bar and the footer, and forget what was told */
 void _ui_frameDraw(ui_state_t *ui_state);
@@ -1404,10 +1404,20 @@ struct uiCallCard {
     const char *where;  /* A saved call: 462.70000  Home Channel, or NULL */
     const char *info;   /* A small line under who talks (DMR: Tier II), or NULL */
     bool plain;         /* Grey and green in white (the red alarm screen) */
+    bool said;          /* The label is a text sent with the call */
     bool noMast;        /* The place line is not a place (a saved call) */
 };
 
 void _ui_drawCallCard(const struct uiCallCard *c);
+#ifdef CONFIG_UI_TALL
+/**
+ * The same on a main screen (ui/ui_tall.h), with the frequency and its signal.
+ * @param named: under the channel's name, else who is called is large.
+ * @return the top of what is below it.
+ */
+int _ui_tallCallSide(const struct uiCallCard *c, bool named, uint32_t hz,
+                     float rssi, bool active);
+#endif
 
 /** A mode's header under the status bar: mode, filter, zone (ui_modes.c) */
 void _ui_mdHeader(const char *mode, const char *filter);

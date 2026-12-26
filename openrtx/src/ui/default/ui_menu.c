@@ -4977,7 +4977,58 @@ void _ui_drawSettingsGPS(ui_state_t* ui_state)
 }
 #endif
 
-#ifdef CONFIG_RTC
+#if defined(CONFIG_RTC) && defined(CONFIG_UI_TALL)
+void _ui_drawSettingsTimeDate()
+{
+    char t[16];
+
+    gfx_clearScreen();
+    tall_title(color_white, currentLanguage->timeAndDate);
+    tall_footer("Set", "Back");
+    if (last_state.time.year == 0) {
+        gfxFull_text(TALL_LEFT, 80, FULL_18PT, TEXT_ALIGN_LEFT, tallMuted,
+                     "Not known");
+    } else {
+        const datetime_t local = utcToLocalTime(
+            last_state.time, last_state.settings.utc_timezone);
+        snprintf(t, sizeof(t), "%02d:%02d:%02d", local.hour, local.minute,
+                 local.second);
+        gfxFull_text(TALL_LEFT, 84, FULL_24PT, TEXT_ALIGN_LEFT, color_white, t);
+        snprintf(t, sizeof(t), "%02d/%02d/20%02d", local.date, local.month,
+                 local.year);
+        gfxFull_text(TALL_LEFT, 114, FULL_12PT, TEXT_ALIGN_LEFT, color_white,
+                     t);
+    }
+    tall_wrap(144, FULL_8PT, 18, tallMuted,
+              "This radio has no clock of its own. It asks the GPS each time "
+              "it is switched on, or press OK to type it in. Your time zone "
+              "is in Settings, GPS.");
+}
+
+void _ui_drawSettingsTimeDateSet(ui_state_t *ui_state)
+{
+    /* The digits typed so far in the date, day first, and the time */
+    static char typed[] = "__/__/20__  __:__";
+    static const uint8_t places[] = { 0, 1, 3, 4, 8, 9, 12, 13, 15, 16 };
+    const uint8_t n = ui_state->input_position;
+
+    for (uint8_t i = n; i < sizeof(places); i++)
+        typed[places[i]] = '_';
+    if (n > 0 && n <= sizeof(places))
+        typed[places[n - 1]] = (char)('0' + ui_state->input_number);
+
+    gfx_clearScreen();
+    tall_title(color_white, currentLanguage->timeAndDate);
+    tall_footer(n >= sizeof(places) ? "Save" : NULL, "Back");
+    char part[12];
+    snprintf(part, sizeof(part), "%.10s", typed);
+    gfxFull_text(TALL_LEFT, 80, FULL_18PT, TEXT_ALIGN_LEFT, color_white, part);
+    gfxFull_text(TALL_LEFT, 122, FULL_18PT, TEXT_ALIGN_LEFT, color_white,
+                 typed + 12);
+    tall_wrap(152, FULL_8PT, 18, tallMuted,
+              "Day, month and year, then the hour and minute.");
+}
+#elif defined(CONFIG_RTC)
 void _ui_drawSettingsTimeDate()
 {
     gfx_clearScreen();

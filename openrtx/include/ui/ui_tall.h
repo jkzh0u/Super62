@@ -67,7 +67,8 @@ void tall_rule(int y);
 struct tallStatus {
     const char *tag;
     color_t tagBg, tagText;
-    const char *mode;
+    const char *mode; /**< NULL for none */
+    const char *time; /**< Without a note */
     const char *note;
     color_t noteColour;
     bool keyLock;
@@ -121,7 +122,14 @@ void tall_squelch(uint8_t level, rssi_t rssi);
 void tall_cell(uint8_t col, uint8_t row, uint8_t span, const char *key,
                const char *keyRight, const char *label, const char *value);
 
-/** A frequency, its last two digits small. @return where it ends */
+/**
+ * A text, with the last two digits of a frequency in it (MHz with five
+ * decimals) tiny.
+ */
+void tall_text(int x, int y, enum fullFont font, textAlign_t align,
+               color_t colour, const char *text);
+
+/** A frequency, its last two digits tiny. @return where it ends */
 int tall_freq(int x, int y, enum fullFont font, uint32_t hz, color_t colour);
 
 /** A number being typed in the middle of the main screen */
@@ -184,6 +192,38 @@ struct tallDetail {
     const char *value;
     color_t colour; /**< Of the value: grey for what is off */
 };
+/** A frequency or a channel on a main screen, in a block of its own */
+struct tallSide {
+    const char *letter;  /**< Of its badge, NULL for none */
+    bool picked;         /**< Its badge filled */
+    bool outlined;       /**< The one in use of several */
+    const char *mode;    /**< FM, Airband, DMR... NULL if on the status bar */
+    const char *where;   /**< Channel number, VFO */
+    const char *state;   /**< Listening, NULL for nothing */
+    color_t stateColour;
+    const char *name;    /**< Large, bold. NULL: the frequency */
+    uint32_t hz;
+    color_t colour;      /**< Of the name, or of the frequency */
+    const char *who;     /**< In a call: who talks, NULL for none */
+    const char *whom;    /**< And to whom, NULL if that is the name */
+    /** What it is set to, below: up to four, then up to four small. The first
+     * line starts with the frequency if there is a name */
+    struct tallDetail line[2][4];
+    const char *right[2]; /**< At their ends: the zone; a call's length */
+    color_t rightColour[2];
+    rssi_t rssi;
+    uint8_t squelch;     /**< The meter's mark, 0 for none */
+    color_t meterColour;
+    bool signal;         /**< rssi is this one's */
+    int level;           /**< Sending: the microphone, else -1 */
+};
+
+/** One, two or three of them share the screen */
+enum tallShare { TALL_ONE, TALL_TWO, TALL_THREE };
+
+/** @return the top of the one after it */
+int tall_side(int y, enum tallShare share, const struct tallSide *s);
+
 /** Height of the block with that many lines of three */
 #define TALL_DETAILS_H(lines) (17 * (lines) + 6)
 

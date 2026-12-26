@@ -487,7 +487,11 @@ static const settings_t default_settings =
     false,                        // Check M17 CAN on RX
     "",                           // Empty M17 destination
     false,                        // Display battery icon
+#ifdef CONFIG_GPS_CLOCK
+    true,                         // Update RTC with GPS
+#else
     false,                        // Update RTC with GPS
+#endif
     "OpenRTX",                    // Default M17 meta text
     0,                            // No TETRA frequency correction learned
 #ifdef CONFIG_TETRA

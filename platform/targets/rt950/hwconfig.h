@@ -60,6 +60,8 @@
 
 /* Menu > Weather: the weather channels of the US and Canada */
 #define CONFIG_WEATHER
+/* A frequency typed in the airband turns AM on */
+#define CONFIG_AIRBAND_AM
 /* Its alerts, and Menu > APRS: data heard in FM (core/fm_data.h) */
 #define CONFIG_FM_DATA
 
@@ -69,6 +71,10 @@
 
 /* The GPS module on USART3 (gps_rt950.c) */
 #define CONFIG_GPS
+/* The time: no clock runs with the radio off, the GPS sets it after each
+ * start (platform.c) */
+#define CONFIG_RTC
+#define CONFIG_GPS_CLOCK
 
 /* Menu > Self test (selftest_rt950.c) */
 #define CONFIG_SELFTEST

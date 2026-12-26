@@ -35,8 +35,15 @@ settings code, with drivers for this radio beside those of the C62.
   to hear again. Only those of the mode in use: about 25 seconds of FM or
   TETRA, 17 of NXDN, P25 or YSF, and 25 to 100 of the others. A custom key can
   play the last one.
-- The main screen says what the channel is set to: tone, shift, step, width,
-  power and squelch; in DMR and TETRA the colour code, timeslot or load
+- The main screen has each frequency in a block with its kind (FM, Airband,
+  DMR...) and, below the channel's name, what it is set to: tone, shift, step,
+  width, power, squelch and zone; in DMR and TETRA the colour code, timeslot or
+  load
+- A frequency tuned into the airband (108 to 137 MHz) is AM by itself
+- The time on the status bar. The radio has no clock that runs while it is off:
+  after it is switched on, the GPS runs until it has the time, 5 minutes at
+  most (Settings > GPS > GPS Set Time turns that off, and has the time zone).
+  Settings > Time & Date sets it by hand.
 - A guide to the keys at the bottom of the main screen, which follows Custom
   Keys. A key's name is amber if it is to be held.
   Settings > Display turns it off, or makes it one row, for more of what was

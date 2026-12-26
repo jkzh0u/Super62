@@ -1288,6 +1288,20 @@ static void _ui_timedate_add_digit(datetime_t *timedate, uint8_t pos,
 }
 #endif
 
+/** Tuned into the airband is AM, out of it FM again */
+static void _ui_airbandAm(freq_t hz)
+{
+#ifdef CONFIG_AIRBAND_AM
+    const freq_t was = state.channel.rx_frequency;
+    const bool from = was >= 108000000 && was < 137000000;
+    const bool to = hz >= 108000000 && hz < 137000000;
+    if (state.channel.mode == OPMODE_FM && from != to)
+        state.channel.am = to;
+#else
+    (void)hz;
+#endif
+}
+
 static bool _ui_freq_check_limits(freq_t freq)
 {
     bool valid = false;
@@ -1758,6 +1772,7 @@ static void _ui_fsm_confirmVFOInput(bool *sync_rtx)
             else
 #endif
             {
+            _ui_airbandAm(ui_state.new_rx_frequency);
             state.channel.rx_frequency = ui_state.new_rx_frequency;
             state.channel.tx_frequency = ui_state.new_tx_frequency;
             }
@@ -5409,6 +5424,7 @@ static void _ui_spectrumTune(bool *sync_rtx)
     if(ui_state.last_main_state == MAIN_MEM)
         state.channel = state.vfo_channel;
     state.channel.mode = OPMODE_FM;
+    _ui_airbandAm(hz);
     state.channel.rx_frequency = hz;
     state.channel.tx_frequency = hz;
     state.vfo_channel = state.channel;
@@ -8795,6 +8811,7 @@ static void _ui_fsm_applyVfoFreq(bool *sync_rtx)
     freq_t tx = rx + shift;
     if(!_ui_freq_check_limits(tx))
         tx = rx;
+    _ui_airbandAm(rx);
     state.channel.rx_frequency = rx;
     state.channel.tx_frequency = tx;
     *sync_rtx = true;
@@ -8865,6 +8882,7 @@ static void _ui_fsm_insertVFONumber(kbd_msg_t msg, bool *sync_rtx)
                 else
 #endif
                 {
+                _ui_airbandAm(ui_state.new_rx_frequency);
                 state.channel.rx_frequency = ui_state.new_rx_frequency;
                 state.channel.tx_frequency = ui_state.new_tx_frequency;
                 }

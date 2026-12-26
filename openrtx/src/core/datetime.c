@@ -124,7 +124,7 @@ void realignTimeInfo(datetime_t *time)
         while(time->date <= 0)
         {
             time->month -= 1;
-            if(time->month == -1)
+            if(time->month == 0)
             {
                 time->year -= 1;
                 time->month = 12;

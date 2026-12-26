@@ -26,6 +26,7 @@ from PIL import Image
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 FONTS = os.path.join(ROOT, "openrtx/include/fonts")
 UBUNTU = "/usr/share/fonts/truetype/ubuntu/Ubuntu-R.ttf"
+UBUNTU_BOLD = "/usr/share/fonts/truetype/ubuntu/Ubuntu-B.ttf"
 FIXED = "/usr/share/fonts/X11/misc/6x9-ISO8859-1.pcf.gz"
 
 # Point sizes of graphics.c's fonts; fontconvert draws at 141 dpi
@@ -35,8 +36,10 @@ SYMBOL_POINTS = [5, 6, 8]
 
 # Sizes graphics.c has its own font for: those glyphs are used as they are
 OWN = [6, 8, 9, 10, 12, 16, 18, 24]
-# And one it has not, for small print on a screen that is not scaled
-EXTRA = [7]
+# And those it has not, for small print on a screen that is not scaled
+EXTRA = [5, 7]
+# Ubuntu Bold, for names on such a screen
+BOLD = [12, 16, 18]
 
 
 def pack(rows):
@@ -153,6 +156,13 @@ def main():
     for points in EXTRA:
         ubuntu.set_char_size(points * 64, 0, DPI, 0)
         out += emit(full(points), face_glyphs(ubuntu), ubuntu.size.height >> 6)
+    bold = freetype.Face(UBUNTU_BOLD)
+    if bold.get_variation_info().axes:
+        # One file for all weights
+        bold.set_var_named_instance("Bold")
+    for points in BOLD:
+        bold.set_char_size(points * 64, 0, DPI, 0)
+        out += emit("bold%dpt" % points, face_glyphs(bold), bold.size.height >> 6)
     for points in SYMBOL_POINTS:
         name = "scaledSymbols%dpt" % points
         names.append(name)
@@ -160,7 +170,8 @@ def main():
 
     out += "/* In the order of graphics.c's fonts, then enum fullFont */\n"
     out += "static const GFXfont *const scaledFonts[] = {\n"
-    out += "".join("    &%s,\n" % n for n in names + [full(p) for p in sorted(OWN + EXTRA)])
+    names += [full(p) for p in sorted(OWN + EXTRA)] + ["bold%dpt" % p for p in BOLD]
+    out += "".join("    &%s,\n" % n for n in names)
     out += "};\n\n#endif /* SCALED_FONTS_H */\n"
     with open(os.path.join(FONTS, "scaled_fonts.h"), "w") as f:
         f.write(out)
