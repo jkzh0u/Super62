@@ -124,12 +124,15 @@ int gfxFull_capHeight(enum fullFont font);
 /**
  * Rows drawn by a function, for what would take many items. It is called
  * when the list is drawn, once for each band the rows are in, and draws with
- * gfxFull_fill() only.
+ * gfxFull_fill() and gfxFull_pixels() only.
  */
 void gfxFull_paint(int y, int h, void (*paint)(void));
 
 /** From such a function: a filled rectangle */
 void gfxFull_fill(int x, int y, int w, int h, color_t colour);
+
+/** From such a function: a row of pixels of 5, 6 and 5 bits, on the screen */
+void gfxFull_pixels(int x, int y, int w, const uint16_t *pixels);
 
 #ifdef __cplusplus
 }

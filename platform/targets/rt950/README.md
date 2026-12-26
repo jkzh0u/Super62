@@ -84,6 +84,10 @@ settings code, with drivers for this radio beside those of the C62.
   right switch between the amateurs' frequency (439.9875 MHz) and the main
   screen's, \# the speaker. In many places only messages meant for everyone, or
   for you, may be read.
+- Pictures (SSTV): Martin, Scottie, Robot and PD, drawn as they come in, on the
+  main screen's frequency, the space station's (145.800 MHz) or 144.500 MHz.
+  With the extra memory; the calls kept to replay make way for them, and a
+  picture is gone once its screen is left.
 - Custom keys: what A/B/C, the lower side key and V/M do, pressed and held
 - GPS: position, locator, height, speed, time and satellites
 - The self test: the radio's chips, live readings, keys and registers

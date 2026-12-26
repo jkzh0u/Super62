@@ -224,6 +224,8 @@ extern void _ui_drawPagerList(ui_state_t *ui_state);
 extern void _ui_drawPagerDetail(ui_state_t *ui_state);
 extern uint8_t _ui_pagerIndex(const ui_state_t *ui_state);
 extern uint32_t _ui_pagerHz(const ui_state_t *ui_state);
+extern void _ui_drawPictures(ui_state_t *ui_state);
+extern uint32_t _ui_sstvHz(const ui_state_t *ui_state);
 static bool _ui_exitStandby(long long now);
 #endif
 #endif
@@ -264,6 +266,9 @@ const char *const menu_items[] =
 #ifdef CONFIG_FM_DATA
     "APRS",
     "Pagers",
+#ifdef CONFIG_FM_SSTV
+    "Pictures",
+#endif
 #endif
 #ifdef UI_TOOLS
     "Tools",
@@ -5994,13 +5999,16 @@ static void _ui_weatherTick(long long now, bool *sync_rtx)
                    || state.ui_screen == APRS_DETAIL;
     const bool pager = state.ui_screen == PAGER_LIST
                     || state.ui_screen == PAGER_DETAIL;
+    const bool sstv = state.ui_screen == PICTURES;
     fmData_want(aprs                           ? FM_DATA_APRS
                 : pager                        ? FM_DATA_PAGER
+                : sstv                         ? FM_DATA_SSTV
                 : state.ui_screen != WEATHER
                       || ui_state.weather_finding ? FM_DATA_NONE
                                                : FM_DATA_SAME);
     fmData_setQuiet(aprs    ? !ui_state.aprs_sound
                     : pager ? !ui_state.pager_sound
+                    : sstv  ? !ui_state.sstv_sound
                             : ui_state.weather_quiet);
     if (fmData_news() != ui_state.data_news) {
         ui_state.data_news = fmData_news();
@@ -6008,9 +6016,10 @@ static void _ui_weatherTick(long long now, bool *sync_rtx)
         if (state.ui_screen == WEATHER)
             _ui_exitStandby(now);
     }
-    if (aprs || pager) {
-        const uint32_t on = aprs ? aprs_hz(state.settings.aprsArea)
-                                 : _ui_pagerHz(&ui_state);
+    if (aprs || pager || sstv) {
+        const uint32_t on = aprs    ? aprs_hz(state.settings.aprsArea)
+                            : pager ? _ui_pagerHz(&ui_state)
+                                    : _ui_sstvHz(&ui_state);
         if (!state.weather || state.watchHz != on || state.watchTxOk) {
             state.weather = true;
             state.watchHz = on;
@@ -6187,6 +6196,34 @@ static void _ui_pagerKey(kbd_msg_t msg)
         ui_state.pager_id = 0;
     }
 }
+
+#ifdef CONFIG_FM_SSTV
+/* Menu > Pictures: SSTV, drawn as it comes in */
+static void _ui_picturesOpen(void)
+{
+#ifdef CONFIG_SCAN
+    if (ui_state.scan_on)
+        _ui_scanStop();
+#endif
+    state.ui_screen = PICTURES;
+}
+
+/** Left and right pick the frequency, # the speaker */
+static void _ui_picturesKey(kbd_msg_t msg)
+{
+    if (msg.long_press || msg.keys == 0)
+        return;
+    if (msg.keys & KEY_ESC)
+        state.ui_screen = ui_state.last_main_state;
+    else if (msg.keys & KEY_HASH)
+        ui_state.sstv_sound = !ui_state.sstv_sound;
+    else if (msg.keys & KEY_RIGHT)
+        ui_state.sstv_at = (uint8_t)((ui_state.sstv_at + 1) % SSTV_PLACES);
+    else if (msg.keys & KEY_LEFT)
+        ui_state.sstv_at =
+            (uint8_t)((ui_state.sstv_at + SSTV_PLACES - 1) % SSTV_PLACES);
+}
+#endif
 #endif
 #endif
 
@@ -6405,7 +6442,7 @@ static void _ui_sidesTick(long long now, bool *sync_rtx)
 #ifdef CONFIG_WEATHER
     others = others || state.ui_screen == WEATHER || state.ui_screen == APRS_LIST
           || state.ui_screen == APRS_DETAIL || state.ui_screen == PAGER_LIST
-          || state.ui_screen == PAGER_DETAIL;
+          || state.ui_screen == PAGER_DETAIL || state.ui_screen == PICTURES;
 #endif
     if (others)
         also = SIDE_NONE;
@@ -6580,7 +6617,7 @@ static void _ui_dualWatchTick(long long now, bool *sync_rtx)
 #ifdef CONFIG_WEATHER
     if(state.ui_screen == WEATHER || state.ui_screen == APRS_LIST
        || state.ui_screen == APRS_DETAIL || state.ui_screen == PAGER_LIST
-       || state.ui_screen == PAGER_DETAIL)
+       || state.ui_screen == PAGER_DETAIL || state.ui_screen == PICTURES)
         return; /* _ui_weatherTick() has it */
 #endif
     if((want != state.watchHz) || (txOk != state.watchTxOk))
@@ -14325,6 +14362,11 @@ void ui_updateFSM(bool *sync_rtx)
                         case M_PAGERS:
                             _ui_pagerOpen();
                             break;
+#ifdef CONFIG_FM_SSTV
+                        case M_PICTURES:
+                            _ui_picturesOpen();
+                            break;
+#endif
 #endif
 #ifdef UI_TOOLS
                         case M_TOOLS:
@@ -15424,6 +15466,11 @@ void ui_updateFSM(bool *sync_rtx)
             case PAGER_DETAIL:
                 _ui_pagerKey(msg);
                 break;
+#ifdef CONFIG_FM_SSTV
+            case PICTURES:
+                _ui_picturesKey(msg);
+                break;
+#endif
             #endif
             #endif
 
@@ -16083,6 +16130,11 @@ bool ui_updateGUI()
         case PAGER_DETAIL:
             _ui_drawPagerDetail(&ui_state);
             break;
+#ifdef CONFIG_FM_SSTV
+        case PICTURES:
+            _ui_drawPictures(&ui_state);
+            break;
+#endif
 #endif
 #ifdef CONFIG_TETRA
         case TETRA_MESSAGES:

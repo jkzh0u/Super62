@@ -513,3 +513,9 @@ void gfxFull_fill(int x, int y, int w, int h, color_t colour)
 {
     fill(x, y, x + w, y + h, colour);
 }
+
+void gfxFull_pixels(int x, int y, int w, const uint16_t *pixels)
+{
+    if (y >= bandTop && y < bandEnd && x >= 0 && x + w <= W)
+        memcpy(&band[(y - bandTop) * W + x], pixels, (size_t)w * 2);
+}

@@ -54,9 +54,9 @@ SRC += $(addprefix openrtx/src/rtx/, \
     DV/DvStatus.c DPMR/DpmrCoding.c DPMR/DpmrLink.c DPMR/DpmrStatus.c \
     DPMR/DpmrVoice.c TETRA/TetraRoam.c)
 
-# Weather alerts, APRS and pagers
+# Weather alerts, APRS, pagers and pictures
 SRC += $(addprefix openrtx/src/protocols/AFSK/, Afsk.c Aprs.c Same.c) \
-    openrtx/src/protocols/POCSAG/Pocsag.c
+    openrtx/src/protocols/POCSAG/Pocsag.c openrtx/src/protocols/SSTV/Sstv.c
 
 # mbelib-neo's decoders, as the C62's CMakeLists.txt builds them: PFFFT and
 # the allocator in the precision they are written in, the rest in single

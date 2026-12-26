@@ -12,18 +12,25 @@
 #include "protocols/AFSK/Aprs.h"
 #include "protocols/AFSK/Same.h"
 #include "protocols/POCSAG/Pocsag.h"
+#include "protocols/SSTV/Sstv.h"
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
 /*
- * Data heard in FM (CONFIG_FM_DATA): weather alerts, APRS or pagers, out of the
- * audio that also goes to the speaker. A screen asks for one of them while it
+ * Data heard in FM (CONFIG_FM_DATA): weather alerts, APRS, pagers or pictures,
+ * out of the audio that also goes to the speaker. A screen asks for one of them while it
  * is open; OpMode_FM has the receiver, on the rtx thread. The same audio is
  * what is kept to be played again.
  */
-enum fmData { FM_DATA_NONE, FM_DATA_SAME, FM_DATA_APRS, FM_DATA_PAGER };
+enum fmData {
+    FM_DATA_NONE,
+    FM_DATA_SAME,
+    FM_DATA_APRS,
+    FM_DATA_PAGER,
+    FM_DATA_SSTV,
+};
 
 /* ---- For the UI ---- */
 
@@ -31,7 +38,7 @@ enum fmData { FM_DATA_NONE, FM_DATA_SAME, FM_DATA_APRS, FM_DATA_PAGER };
 void fmData_want(enum fmData kind);
 
 /**
- * Keep the speaker off: APRS's packets, pagers, or a weather channel until an alert.
+ * Keep the speaker off: APRS's packets, pagers, pictures, or a weather channel until an alert.
  * From an alert to its end it plays all the same.
  */
 void fmData_setQuiet(bool quiet);
@@ -81,6 +88,15 @@ bool fmData_page(uint8_t index, struct pocsagPage *page, uint32_t *age,
 
 /** @return true while a transmission to pagers comes in */
 bool fmData_paging(void);
+
+/**
+ * The picture coming in, or the last one (CONFIG_FM_SSTV). It is in the memory
+ * of the calls kept to be played again: they are gone once pictures are
+ * wanted, and the picture once they aren't.
+ *
+ * @return NULL if there is no memory for it, or not yet.
+ */
+const struct sstv *fmData_sstv(void);
 
 /* ---- For OpMode_FM ---- */
 

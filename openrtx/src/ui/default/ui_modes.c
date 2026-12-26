@@ -1427,6 +1427,85 @@ void _ui_drawPagerDetail(ui_state_t *ui_state)
     }
     _ui_frameDraw(ui_state);
 }
+
+#ifdef CONFIG_FM_SSTV
+/* ---- Menu > Pictures ---- */
+
+#define PICTURE_Y 58
+
+uint32_t _ui_sstvHz(const ui_state_t *ui_state)
+{
+    return ui_state->sstv_at == 0   ? last_state.channel.rx_frequency
+           : ui_state->sstv_at == 1 ? 145800000
+                                    : 144500000;
+}
+
+static void _ui_paintPicture(void)
+{
+    const struct sstv *s = fmData_sstv();
+    if (s == NULL)
+        return;
+    for (int y = 0; y < s->rows; y++)
+        gfxFull_pixels(0, PICTURE_Y + y, SSTV_WIDTH,
+                       &s->picture[y * SSTV_WIDTH]);
+}
+
+void _ui_drawPictures(ui_state_t *ui_state)
+{
+    static const char *const places[SSTV_PLACES] = { "Main frequency",
+                                                     "Space station",
+                                                     "Europe" };
+    const struct sstv *s = fmData_sstv();
+    const uint32_t hz = _ui_sstvHz(ui_state);
+    char t[40];
+
+    gfx_clearScreen();
+    _ui_frameMode("Pictures");
+    _ui_frameKeys(NULL, "Back");
+    snprintf(t, sizeof(t), "%lu.%04lu", (unsigned long)(hz / 1000000),
+             (unsigned long)(hz % 1000000 / 100));
+    gfxFull_text(TALL_LEFT, 48, FULL_10PT, TEXT_ALIGN_LEFT, color_white, t);
+    gfxFull_text(TALL_RIGHT, 48, FULL_8PT, TEXT_ALIGN_RIGHT, mdMuted,
+                 ui_state->sstv_sound ? "#  Speaker on" : "#  Speaker off");
+
+    if (!platform_extraRam()) {
+        tall_wrap(92, FULL_10PT, 20, mdMuted,
+                  "A picture needs the extra memory. Turn it on in "
+                  "Settings > Extra memory.");
+        _ui_frameDraw(ui_state);
+        return;
+    }
+
+    const bool any = s != NULL && s->name != NULL;
+    const bool now = any && s->state == SSTV_RECEIVING;
+    if (any) {
+        gfxFull_paint(PICTURE_Y, SSTV_ROWS, _ui_paintPicture);
+    } else {
+        gfxFull_text(TALL_LEFT, 92, FULL_10PT, TEXT_ALIGN_LEFT, color_white,
+                     s != NULL && s->state == SSTV_HEADER ? "Receiving"
+                                                          : "Listening");
+        tall_wrap(116, FULL_8PT, 18, mdMuted,
+                  "A picture is drawn here as it comes in. One that has begun "
+                  "already is not shown.");
+        tall_wrap(180, FULL_8PT, 18, mdMuted, "Left, right: other frequencies.");
+    }
+
+    if (any)
+        gfxFull_text(TALL_LEFT, 270, FULL_9PT, TEXT_ALIGN_LEFT, color_white,
+                     s->name);
+    if (now)
+        snprintf(t, sizeof(t), "%u%%",
+                 s->rows ? (unsigned)s->row * 100 / s->rows : 0u);
+    else
+        snprintf(t, sizeof(t), "%s",
+                 !any ? "" : s->broken ? "Signal lost" : "Complete");
+    gfxFull_text(TALL_RIGHT, 270, FULL_9PT, TEXT_ALIGN_RIGHT,
+                 now ? mdVoice : mdMuted, t);
+    snprintf(t, sizeof(t), "%s", places[ui_state->sstv_at % SSTV_PLACES]);
+    gfxFull_text(TALL_LEFT, 288, FULL_8PT, TEXT_ALIGN_LEFT, mdMuted, t);
+    _ui_frameDraw(ui_state);
+}
+#endif
 #endif
 
 void _ui_drawWeather(ui_state_t *ui_state)

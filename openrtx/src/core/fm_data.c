@@ -79,6 +79,10 @@ static streamId stream = -1;
 
 static struct sameAlert alert;
 static bool alerted, playing;
+
+#ifdef CONFIG_FM_SSTV
+static struct sstv *volatile sstv; /* In the memory of the calls kept */
+#endif
 static long long alertAt;
 
 /* ---- For the UI ---- */
@@ -261,6 +265,37 @@ static void receivePages(const stream_sample_t *in, size_t n)
     paging = pocsag_receiving(&receiver.pager.pocsag);
 }
 
+#ifdef CONFIG_FM_SSTV
+const struct sstv *fmData_sstv(void)
+{
+    return sstv;
+}
+
+/** The calls kept make way for a picture */
+static void takeMemory(void)
+{
+    const size_t pixels = SSTV_WIDTH * SSTV_ROWS * sizeof(uint16_t);
+    size_t size = 0;
+    if (sstv == NULL) {
+        replay_setMode(OPMODE_NONE);
+        struct sstv *const s = platform_replayMemory(OPMODE_FM, &size);
+        if (s == NULL || size < sizeof(*s) + pixels)
+            return;
+        memset((void *)(s + 1), 0, pixels);
+        sstv_init(s, (uint16_t *)(s + 1));
+        sstv = s;
+    }
+}
+
+static void giveMemory(void)
+{
+    if (sstv != NULL) {
+        sstv = NULL;
+        replay_setMode(OPMODE_FM);
+    }
+}
+#endif
+
 static void receive(const stream_sample_t *in, size_t n)
 {
     if (running == FM_DATA_PAGER) {
@@ -277,6 +312,11 @@ static void receive(const stream_sample_t *in, size_t n)
             const enum sameResult r = same_sample(&receiver.same, x, &a);
             if (r != SAME_NONE)
                 heardAlert(r, &a);
+#ifdef CONFIG_FM_SSTV
+        } else if (running == FM_DATA_SSTV) {
+            if (sstv != NULL && sstv_sample(sstv, x))
+                news++;
+#endif
         } else {
             struct aprsPacket p;
             if (aprs_sample(&receiver.aprs, x, &p))
@@ -368,7 +408,7 @@ static bool start(uint8_t kind)
     pthread_mutex_lock(&mutex);
     if (!kept)
         count = 0;
-    if (kind >= FM_DATA_APRS && listed != kind) {
+    if ((kind == FM_DATA_APRS || kind == FM_DATA_PAGER) && listed != kind) {
         listed = kind;
         count = 0;
     }
@@ -383,6 +423,10 @@ static bool start(uint8_t kind)
         pocsag_init(&receiver.pager.pocsag);
         paging = false;
     }
+#ifdef CONFIG_FM_SSTV
+    else if (kind == FM_DATA_SSTV)
+        takeMemory();
+#endif
     stream = audioStream_start(path, samples, 2 * HALF_SAMPLES, IN_RATE,
                                STREAM_INPUT | BUF_CIRC_DOUBLE);
     running = kind;
@@ -397,6 +441,10 @@ bool fmData_run(bool off)
     const bool rec = record && !off;
     if (kind != running)
         halt();
+#ifdef CONFIG_FM_SSTV
+    if (wanted != FM_DATA_SSTV)
+        giveMemory();
+#endif
     const bool judged = judging && !off;
     if ((kind == FM_DATA_NONE && !rec && !judged) || (stream < 0 && !start(kind))) {
         halt();
@@ -433,6 +481,9 @@ void fmData_record(bool on)
 void fmData_stop(void)
 {
     halt();
+#ifdef CONFIG_FM_SSTV
+    sstv = NULL; /* The next mode has it: replay_setMode() */
+#endif
     pthread_mutex_lock(&mutex);
     kept = false;
     pthread_mutex_unlock(&mutex);
