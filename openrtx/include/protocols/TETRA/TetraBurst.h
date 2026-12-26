@@ -64,7 +64,8 @@ struct tetraBurst {
     float in[2 * TETRA_BURST_INTERP];
     unsigned inPos;
     /* Integrated signal at 144 kHz, 4096 per radian */
-    float sum[TETRA_BURST_SPS];
+    int32_t sum[TETRA_BURST_SPS]; /* The samples in it, times 64 */
+    int32_t total;
     int16_t hist[TETRA_BURST_HIST];
     uint32_t written;
     /* Detector: 4th power phasors over the last burst length */
@@ -82,6 +83,7 @@ struct tetraBurst {
     uint32_t outPos;    /* Next output symbol, in 144 kHz samples */
     /* Radio: equalizer (with the gain), context correction */
     float eq[TETRA_BURST_EQ_TAPS];
+    int16_t eqInt[TETRA_BURST_EQ_TAPS]; /* The same for the detector, Q13 */
     float ctxTable[TETRA_BURST_CTX_SIZE];
     /* Statistics */
     uint32_t bursts; /* Bursts demodulated */

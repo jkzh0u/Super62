@@ -81,13 +81,13 @@ ifeq ($(TETRA),1)
 TETRA_DIR := $(OUT)/tetra
 SRC += openrtx/src/rtx/OpMode_TETRA.cpp \
   $(addprefix openrtx/src/protocols/TETRA/, \
-    TetraActivity.c TetraCalls.c TetraConfig.c TetraDemod.c TetraFilter.c \
+    TetraActivity.c TetraBurst.c TetraCalls.c TetraConfig.c TetraDemod.c TetraFilter.c \
     TetraFocus.c TetraFollow.c TetraHunt.c TetraIds.c TetraRestore.c \
     TetraSpeech.c TetraStatus.c)
 # Without the files for direct mode, the uplink and decryption
 TETRA_LIB := $(addprefix libtetra/src/, \
-    common.c tmo_rx.c l1/burst.c l1/l1.c l2/coding.c l2/conv.c l2/lmac.c \
-    l2/speech.c l2/tmo_mac.c l3/lip.c l3/sds.c l3/tmo_l3.c l3/tmo_mle.c \
+    common.c dmo_rx.c tmo_rx.c l1/burst.c l1/l1.c l2/coding.c l2/conv.c l2/dmo_mac.c l2/lmac.c \
+    l2/speech.c l2/tmo_mac.c l3/dmo_cc.c l3/lip.c l3/sds.c l3/tmo_l3.c l3/tmo_mle.c \
     util/bits.c) \
   $(addprefix openacelp/src/, oa_bits.c oa_dec.c oa_dsp.c oa_tables_tetra.c)
 # Here, not in hwconfig.h: the demodulator is built without that
@@ -129,6 +129,11 @@ $(OBJ): | $(TETRA_DIR)/fetched
 $(TETRA_DIR)/%.c.o: $(OUT)/flags $(TETRA_DIR)/fetched
 	$(CROSS)gcc $(CFLAGS) -w -I$(TETRA_DIR)/libtetra/src -c $(TETRA_DIR)/$*.c -o $@
 endif
+
+# What runs on every sample of TETRA: for speed, not size
+SPEED := $(addprefix $(OUT)/openrtx/src/protocols/TETRA/, \
+    TetraBurst.c.o TetraDemod.c.o TetraRestore.c.o)
+$(SPEED): CFLAGS += -O2 -funroll-loops
 
 $(OUT)/%.c.o: $(ROOT)/%.c $(OUT)/flags
 	@mkdir -p $(@D)

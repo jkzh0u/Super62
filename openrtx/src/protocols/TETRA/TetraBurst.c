@@ -20,6 +20,10 @@
 #define HIST_SCALE 4096.0f
 /* Full turn of 4 times the phase change = 256 table steps */
 #define ANGLE_SCALE (4 * 256 / (2 * PI_F * HIST_SCALE))
+/* The equalizer for the detector, which runs on every sample at 144 kHz: in
+ * integers, as an angle in 256 steps is all it needs */
+#define EQ_SHIFT 13
+#define ANGLE_MUL ((int32_t)(ANGLE_SCALE * 65536 + 0.5f))
 /*
  * Detection thresholds, part of the sum's maximum. Noise alone exceeds 0.2
  * once or twice a second (and is then decoded as noise). Weaker bursts are
@@ -107,6 +111,16 @@ static float point(int q)
     return (2 * q - 3) * (PI_F / 4);
 }
 
+/** The detector's equalizer, after a change of the equalizer */
+static void setDetector(struct tetraBurst *b)
+{
+    for (int i = 0; i < EQ_TAPS; i++) {
+        float v = b->eq[i] * (1 << EQ_SHIFT);
+        v = v > 32767 ? 32767 : (v < -32768 ? -32768 : v);
+        b->eqInt[i] = (int16_t)lrintf(v);
+    }
+}
+
 void tetraBurst_init(struct tetraBurst *b, float gain, const float *eq)
 {
     memset(b, 0, sizeof(*b));
@@ -135,6 +149,7 @@ void tetraBurst_init(struct tetraBurst *b, float gain, const float *eq)
         memcpy(b->eq, eq, sizeof(b->eq));
     else
         b->eq[EQ_HALF] = 1.0f;
+    setDetector(b);
     b->errPow = 1.0f;
 }
 
@@ -271,6 +286,7 @@ static size_t demodulate(struct tetraBurst *b, int8_t *soft)
             for (int i = 0; i < EQ_TAPS; i++)
                 b->eq[i] -= mu * (raw[j + i] - (i == EQ_HALF ? mean : 0));
         }
+        setDetector(b);
     }
 
     /* Context correction (TetraDemod.c), then soft bits */
@@ -360,10 +376,12 @@ static size_t detect(struct tetraBurst *b, int8_t *soft)
 {
     /* Equalized phase change of the symbol EQ_HALF symbols ago */
     uint32_t now = b->written - 1 - EQ_HALF * SPS;
-    float z = 0;
-    for (int i = 0; i < EQ_TAPS; i++)
-        z += b->eq[i] * b->hist[(now + (i - EQ_HALF) * SPS) & HIST_MASK];
-    uint8_t a = (uint8_t)(int32_t)lrintf(z * ANGLE_SCALE);
+    int32_t z = 0;
+    uint32_t at = now - EQ_HALF * SPS;
+    for (int i = 0; i < EQ_TAPS; i++, at += SPS)
+        z += (int32_t)b->eqInt[i] * b->hist[at & HIST_MASK];
+    z >>= EQ_SHIFT;
+    uint8_t a = (uint8_t)((z * ANGLE_MUL + (1 << 15)) >> 16);
     uint8_t old = b->angle[b->anglePos];
     bool full = b->written > (LEN + EQ_TAPS) * SPS;
     b->angle[b->anglePos] = a;
@@ -431,12 +449,13 @@ size_t tetraBurst_process(struct tetraBurst *b, const int16_t *in, size_t n,
             float acc = 0;
             for (int j = 0; j < TETRA_BURST_INTERP; j++)
                 acc += b->fir[p][j] * x[TETRA_BURST_INTERP - 1 - j];
-            b->sum[b->written % SPS] = acc;
-            float d = 0;
-            for (int i = 0; i < SPS; i++)
-                d += b->sum[i];
+            /* In integers: a running sum that doesn't drift */
+            const int32_t v = (int32_t)(acc * 64);
+            b->total += v - b->sum[b->written % SPS];
+            b->sum[b->written % SPS] = v;
+            int32_t d = (b->total + 32) >> 6;
             d = d > 32767 ? 32767 : (d < -32767 ? -32767 : d);
-            b->hist[b->written & HIST_MASK] = (int16_t)lrintf(d);
+            b->hist[b->written & HIST_MASK] = (int16_t)d;
             b->written++;
             out += detect(b, soft + out);
         }

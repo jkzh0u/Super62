@@ -7660,20 +7660,74 @@ static void _ui_replayKey(kbd_msg_t msg)
     struct replayStatus r;
 
     replay_get(&r);
+    uint8_t total = r.count;
+#ifdef CONFIG_REPLAY_SAVED
+    total += replay_savedCount();
+#endif
+#ifdef CONFIG_REPLAY_SAVED
+    if (msg.long_press && (msg.keys & KEY_STAR)
+        && ui_state.menu_selected >= r.count) {
+        if (r.playing)
+            _ui_keyNote("Stop it first");
+        else if (replay_savedDelete(
+                     (uint8_t)(ui_state.menu_selected - r.count)))
+            _ui_keyNote("Deleted");
+        return;
+    }
+#endif
     if (msg.long_press || msg.keys == 0)
         return;
     if (msg.keys & KEY_ESC) {
         _ui_menuBack(MENU_TOP);
     } else if (msg.keys & KEY_ENTER) {
-        if (r.playing && r.index == ui_state.menu_selected + 1)
+        uint8_t index = (uint8_t)(ui_state.menu_selected + 1);
+#ifdef CONFIG_REPLAY_SAVED
+        if (index > r.count) {
+            struct replaySaved s;
+            const uint8_t n = index - r.count - 1;
+            if (!replay_savedInfo(n, &s))
+                return;
+            if (!s.playable) {
+                _ui_keyNote(!replay_possible() ? "Needs the extra memory"
+                            : (s.tag.mode == OPMODE_FM
+                               || s.tag.mode == OPMODE_TETRA)
+                                ? "Play it in FM or TETRA"
+                                : "Play it in a digital mode");
+                return;
+            }
+            index = REPLAY_SAVED(n);
+        }
+#endif
+        if (r.playing && r.index == index)
             replay_stop();
         else
-            replay_playIndex((uint8_t)(ui_state.menu_selected + 1));
+            replay_playIndex(index);
+#ifdef CONFIG_REPLAY_SAVED
+    } else if (msg.keys & KEY_STAR) {
+        const uint8_t on = ui_state.menu_selected;
+        if (r.playing) {
+            _ui_keyNote("Stop it first");
+        } else if (on < r.count) {
+            datetime_t when = { 0 };
+            if (state.time.year != 0)
+                when = state.time;
+            switch (replay_save((uint8_t)(on + 1), &when)) {
+                case REPLAY_SAVE_DONE: _ui_keyNote("Saved"); break;
+                case REPLAY_SAVE_CUT: _ui_keyNote("Saved what fits"); break;
+                case REPLAY_SAVE_FULL:
+                    _ui_keyNote("Full: delete one first");
+                    break;
+                default: _ui_keyNote("Not saved"); break;
+            }
+        } else if (on < total) {
+            _ui_keyNote("Hold * to delete");
+        }
+#endif
     } else if (msg.keys & (KEY_UP | KNOB_LEFT)) {
         if (ui_state.menu_selected > 0)
             ui_state.menu_selected--;
     } else if (msg.keys & (KEY_DOWN | KNOB_RIGHT)) {
-        if (ui_state.menu_selected + 1 < r.count)
+        if (ui_state.menu_selected + 1 < total)
             ui_state.menu_selected++;
     }
 }

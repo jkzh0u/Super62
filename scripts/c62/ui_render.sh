@@ -54,7 +54,7 @@ if [ ! -s "$BUILD/ui_layout.inc" ]; then
 fi
 
 # The menu entries ui_menu.c draws are defined in ui.c too
-awk '/^const char \*menu_items\[\]/,/^const uint8_t author_num/' \
+awk '/^const char \*const menu_items\[\]/,/^const uint8_t author_num/' \
     "$ROOT/openrtx/src/ui/default/ui.c" > "$BUILD/ui_items.inc"
 if [ ! -s "$BUILD/ui_items.inc" ]; then
     echo "menu entries not found in ui.c" >&2

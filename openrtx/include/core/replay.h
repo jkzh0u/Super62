@@ -10,6 +10,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include "core/datetime.h"
 #include "hwconfig.h"
 
 #ifdef __cplusplus
@@ -157,6 +158,49 @@ bool replay_next(enum replayKind *kind, uint8_t bytes[REPLAY_FRAME_BYTES]);
 
 /** The speaker is free again */
 void replay_end(void);
+
+#ifdef CONFIG_REPLAY_SAVED
+/*
+ * Calls saved, one at a time as the user asks, in flash that the radio gives:
+ * they stay over other modes and switching off. No index is kept in RAM: the
+ * sectors' headers are read each time.
+ */
+#define REPLAY_STORE_SECTOR 4096u
+#define REPLAY_STORE_SECTORS 12u
+/** To play the saved call n (0 the newest): replay_playIndex() with this */
+#define REPLAY_SAVED(n) ((uint8_t)(0x80 + (n)))
+
+enum replaySave {
+    REPLAY_SAVE_DONE,
+    REPLAY_SAVE_CUT,    /**< Its beginning: no room for all */
+    REPLAY_SAVE_FULL,   /**< No room: nothing saved */
+    REPLAY_SAVE_FAILED, /**< Not kept any more, or the flash's fault */
+};
+
+struct replaySaved {
+    struct replayTag tag;
+    datetime_t when;  /**< When it was saved, UTC; month 0: not known */
+    uint16_t seconds; /**< Its length, rounded up */
+    bool playable;    /**< In the mode in use */
+};
+
+/** Save a call kept, 1 the last (UI): takes up to a second and a half */
+enum replaySave replay_save(uint8_t index, const datetime_t *when);
+
+/** @return how many are saved (UI) */
+uint8_t replay_savedCount(void);
+
+/** A saved call, 0 the newest. @return false if there is none (UI) */
+bool replay_savedInfo(uint8_t n, struct replaySaved *out);
+
+/** Delete it (UI) */
+bool replay_savedDelete(uint8_t n);
+
+/* The radio's: from the start of that flash */
+bool replayStore_read(uint32_t at, void *data, size_t len);
+bool replayStore_write(uint32_t at, const void *data, size_t len);
+bool replayStore_erase(unsigned sector);
+#endif
 #endif
 
 /** Stop playing (UI). */

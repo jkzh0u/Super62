@@ -128,6 +128,7 @@
 /* The calls heard played again, with the extra memory */
 #define CONFIG_REPLAY
 #define CONFIG_REPLAY_COMPACT
+#define CONFIG_REPLAY_SAVED
 #define CONFIG_REPLAY_SECTION ".bss.extra"
 #define CONFIG_REPLAY_PLAYER_SECTION ".bss.extra.player"
 /* The board takes the lows off what is received */
@@ -145,13 +146,13 @@
 #ifdef CONFIG_TETRA
 /*
  * TETRA receive (make TETRA=0 leaves it out): Super62's receiver, less
- * what the 96 KB of RAM have no room for. No direct mode, saved calls or
- * decryption.
+ * what the RAM has no room for: no decryption, and direct mode only with the
+ * extra memory.
  */
 #define CONFIG_TETRA_SPEECH
 #define CONFIG_TETRA_FOLLOW
 #define CONFIG_TETRA_ROAM
-#define CONFIG_TETRA_NO_DMO
+#define CONFIG_TETRA_DMO_EXTRA __attribute__((section(".bss.extra")))
 /* The board and the chip take the lows and highs off what is received */
 #define CONFIG_TETRA_RESTORE
 #endif

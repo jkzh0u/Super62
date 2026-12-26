@@ -21,6 +21,12 @@ _Static_assert(FILTERS == TETRA_RESTORE_FILTERS, "as many as in the header");
 #define GOOD_ERROR 38
 #define LEVEL 6000.0f /* RMS given to the demodulator */
 
+/* The bursts' level is that of the quietest of the last 1 to 2 s: windows of
+ * a third of a burst, so that one lies within each */
+#define WINDOW 240
+#define WINDOWS_KEPT 200
+#define BURST_LEVEL 3000.0f
+
 enum { SEARCH, WAIT, LOCKED };
 
 static struct {
@@ -33,6 +39,9 @@ static struct {
     uint8_t state;
     uint8_t filter;
     bool found;
+    float gain;           /* The last block's */
+    float quiet, quietWas; /* The least power of a window: now, before */
+    uint16_t windows;
 } r;
 
 void tetraRestore_start(void)
@@ -87,6 +96,7 @@ bool tetraRestore_process(int16_t *samples, size_t n)
         power += v * v;
         samples[i] = lowsRestore_clip(v * gain);
     }
+    r.gain = gain;
     const float rms = sqrtf(power / (float)n);
     /* Over some 0.25 s, whatever the blocks' size */
     r.rms += (rms - r.rms) * (r.rms == 0 ? 1.0f : (float)n / 12288);
@@ -96,6 +106,35 @@ bool tetraRestore_process(int16_t *samples, size_t n)
         return false;
     }
     return true;
+}
+
+void tetraRestore_forBursts(int16_t *samples, size_t n)
+{
+    for (size_t i = 0; i + WINDOW <= n; i += WINDOW) {
+        float sum = 0, power = 0;
+        for (size_t k = i; k < i + WINDOW; k++) {
+            const float v = samples[k];
+            sum += v;
+            power += v * v;
+        }
+        /* Without the carrier's offset; as it was before the gain */
+        power = (power - sum * sum / WINDOW) / WINDOW / (r.gain * r.gain);
+        if (power >= 1 && (r.quiet == 0 || power < r.quiet))
+            r.quiet = power;
+        if (++r.windows >= WINDOWS_KEPT) {
+            r.windows = 0;
+            r.quietWas = r.quiet;
+            r.quiet = 0;
+        }
+    }
+    float least = r.quiet;
+    if (least == 0 || (r.quietWas != 0 && r.quietWas < least))
+        least = r.quietWas;
+    if (least == 0)
+        return;
+    const float gain = BURST_LEVEL / sqrtf(least) / r.gain;
+    for (size_t i = 0; i < n; i++)
+        samples[i] = lowsRestore_clip((float)samples[i] * gain);
 }
 
 bool tetraRestore_steer(size_t n, bool decoded, uint8_t phaseError)

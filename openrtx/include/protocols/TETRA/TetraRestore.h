@@ -45,6 +45,16 @@ void tetraRestore_start(void);
 bool tetraRestore_process(int16_t *samples, size_t n);
 
 /**
+ * The same block for direct mode (TetraBurst.h), after the trunked receiver
+ * had it: at the level of the bursts, not of the noise between them, which is
+ * the louder. In place.
+ */
+void tetraRestore_forBursts(int16_t *samples, size_t n);
+
+/** The gain of that receiver for it: radians per unit, integrated */
+#define TETRA_RESTORE_BURST_GAIN 6.65e-5f
+
+/**
  * After each block the demodulator had: moves on to the next filter when
  * this one leads nowhere.
  *

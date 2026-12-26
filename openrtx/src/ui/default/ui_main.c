@@ -1431,6 +1431,7 @@ static void _ui_tallTetraIdle(const struct tetraStatus *ts, bool memory)
     const bool hunting = ts->searching && ts->huntPercent <= 100;
     char big[CPS_STR_SIZE + 8], from[32], where[CPS_STR_SIZE + 12] = "VFO";
     char error[8], off[16], lost[8], group[32] = "All", code[8] = "-";
+    char net[16];
     const long long now = getTick();
 
     if (ts->searching || !ts->sync)
@@ -1441,11 +1442,13 @@ static void _ui_tallTetraIdle(const struct tetraStatus *ts, bool memory)
         snprintf(where, sizeof(where), "Ch %u  %s", last_state.channel_number,
                  last_state.channel.name);
     const bool moved = ts->sync && ts->sysinfo && _ui_tetraMoveShown(ts, now);
+    const bool direct = ts->sync && ts->dmo;
     struct tallSide s = {
         .where = where,
         .state = hunting         ? "Finding a cell"
                  : ts->searching ? "Scanning"
                  : moved         ? "New cell"
+                 : direct        ? "Direct mode"
                  : ts->sync      ? "On a cell"
                                  : "Listening",
         .stateColour = ts->searching ? tetraTalk
@@ -1466,6 +1469,11 @@ static void _ui_tallTetraIdle(const struct tetraStatus *ts, bool memory)
     } else if (!ts->sync) {
         snprintf(big, sizeof(big), "No cell");
         s.colour = tetraMuted;
+    } else if (direct) {
+        if (ts->relay == 0)
+            snprintf(big, sizeof(big), "Direct");
+        else
+            _ui_formatDmo(big, sizeof(big), ts);
     } else if (!ts->sysinfo) {
         _ui_tetraNetText(ts->mcc, ts->mnc, big, sizeof(big));
     } else {
@@ -1506,6 +1514,13 @@ static void _ui_tallTetraIdle(const struct tetraStatus *ts, bool memory)
         s.line[1][0] = (struct tallDetail){ "Error", error, color_white };
         s.line[1][1] = (struct tallDetail){ "Off", off, color_white };
         s.line[1][2] = (struct tallDetail){ "Lost", lost, color_white };
+    } else if (direct) {
+        snprintf(net, sizeof(net), "-");
+        if (ts->dmoMni != 0)
+            _ui_tetraNetText((uint16_t)(ts->dmoMni >> 14),
+                             (uint16_t)(ts->dmoMni & 0x3FFF), net,
+                             sizeof(net));
+        s.line[1][0] = (struct tallDetail){ "Network", net, color_white };
     } else {
         static const char *const loads[] = { "-", "Low", "Medium", "High" };
         const bool cell = ts->sync && ts->cell;

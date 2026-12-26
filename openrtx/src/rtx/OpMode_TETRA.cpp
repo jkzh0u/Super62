@@ -147,13 +147,32 @@ static bool tetraKeyProvider(void *user,
  */
 #ifdef PLATFORM_C62
 #define DMO_SECTION __attribute__((section(".psram_section")))
+#elif defined(CONFIG_TETRA_DMO_EXTRA)
+#define DMO_SECTION CONFIG_TETRA_DMO_EXTRA /* The RT-950 Pro's extra memory */
 #else
 #define DMO_SECTION
 #endif
 #ifndef CONFIG_TETRA_NO_DMO
 static struct tetraBurst burst DMO_SECTION;
 static struct tetra_dmo_rx dmo DMO_SECTION;
+#ifdef CONFIG_TETRA_RESTORE
+/* Clear bursts before, and when there were some more */
+static uint32_t burstsSeen DMO_SECTION;
+static long long burstsAt DMO_SECTION;
 #endif
+#endif
+
+/** @return true if there is the memory for direct mode */
+static bool dmoPossible()
+{
+#ifdef CONFIG_TETRA_NO_DMO
+    return false;
+#elif defined(CONFIG_TETRA_DMO_EXTRA)
+    return platform_extraRam();
+#else
+    return true;
+#endif
+}
 
 /** @return true while a direct mode signal decodes. */
 static bool dmoLocked()
@@ -161,10 +180,16 @@ static bool dmoLocked()
 #ifdef CONFIG_TETRA_NO_DMO
     return false;
 #else
-    return tetra_dmo_locked(&dmo);
+    return dmoPossible() && tetra_dmo_locked(&dmo);
 #endif
 }
 
+#ifdef CONFIG_TETRA_RESTORE
+#define CONFIG_TETRA_BURST_GAIN TETRA_RESTORE_BURST_GAIN
+/* Phase error of direct mode's bursts, %, when they are one */
+#define DMO_ERROR_MIN 4
+#define DMO_ERROR_MAX 38
+#endif
 #ifndef CONFIG_TETRA_BURST_GAIN
 #define CONFIG_TETRA_BURST_GAIN 1.9e-5f
 #endif
@@ -1502,7 +1527,14 @@ void OpMode_TETRA::initDemod()
 /* The direct mode receiver from scratch */
 void OpMode_TETRA::resetDmo()
 {
+    dmoLastCrc = getTick() - MODE_HOLD_MS;
+    if (!dmoPossible())
+        return;
 #ifndef CONFIG_TETRA_NO_DMO
+#ifdef CONFIG_TETRA_RESTORE
+    burstsSeen = 0;
+    burstsAt = 0;
+#endif
     memset(&burst, 0, sizeof(burst));
     memset(&dmo, 0, sizeof(dmo));
 #ifdef CONFIG_TETRA_EQ_INIT
@@ -1520,7 +1552,6 @@ void OpMode_TETRA::resetDmo()
     tetra_dmo_init(&dmo, &cfg);
     dmoCrc = 0;
 #endif
-    dmoLastCrc = getTick() - MODE_HOLD_MS;
 }
 
 void OpMode_TETRA::reset()
@@ -1685,7 +1716,22 @@ void OpMode_TETRA::stopSampling()
  */
 void OpMode_TETRA::restoreSteer(size_t len, bool decoded)
 {
-    if (tetraRestore_steer(len, decoded, tetraDemod_phaseError(&demod))) {
+    uint8_t error = tetraDemod_phaseError(&demod);
+#ifndef CONFIG_TETRA_NO_DMO
+    /* Direct mode's clear bursts are a signal in sight too */
+    if (dmoPossible()) {
+        const uint8_t bursts = tetraBurst_phaseError(&burst);
+        if (burst.goodBursts >= burstsSeen + 4) {
+            burstsSeen = burst.goodBursts;
+            burstsAt = getTick();
+        }
+        if (burstsAt != 0 && getTick() - burstsAt < 400
+            && bursts >= DMO_ERROR_MIN && bursts < DMO_ERROR_MAX)
+            error = bursts;
+    }
+#endif
+    if (tetraRestore_steer(len, decoded, error)) {
+        resetDmo(); /* Its equalizer is another filter's */
         initDemod();
         if (!tetraFollow_target(&follower).away)
             resync(false);
@@ -1892,6 +1938,7 @@ void OpMode_TETRA::update(rtxStatus_t *const rtx, const bool newCfg)
     bool runTmo = away || !dmoLocked()
                || blockStart - dmoLastCrc >= MODE_HOLD_MS;
     bool runDmo = !away
+               && dmoPossible()
                && (!tetra_tmo_locked(&tmo)
                    || blockStart - tmoLastCrc >= MODE_HOLD_MS);
 
@@ -1908,6 +1955,9 @@ void OpMode_TETRA::update(rtxStatus_t *const rtx, const bool newCfg)
     (void)runDmo;
 #else
     if (runDmo) {
+#ifdef CONFIG_TETRA_RESTORE
+        tetraRestore_forBursts(block.data, block.len);
+#endif
         size_t n = tetraBurst_process(&burst, block.data, block.len, soft);
         tetra_dmo_push_soft(&dmo, soft, n);
         if (tetra_dmo_crc_ok(&dmo) != dmoCrc) {
@@ -2106,8 +2156,8 @@ void tetra_getDiag(struct tetraDiag *out)
     out->dmoBursts = 0;
     out->dmoGood = 0;
 #else
-    out->dmoBursts = burst.bursts;
-    out->dmoGood = burst.goodBursts;
+    out->dmoBursts = dmoPossible() ? burst.bursts : 0;
+    out->dmoGood = dmoPossible() ? burst.goodBursts : 0;
     if (out->dmoLocked) {
         out->phaseErr = tetraBurst_phaseError(&burst);
         out->carrierHz = tetraBurst_carrierOffset(&burst);

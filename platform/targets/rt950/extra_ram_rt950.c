@@ -60,15 +60,18 @@ bool platform_extraRam(void)
 void *platform_replayMemory(uint8_t mode, size_t *size)
 {
     /* rt950.ld */
-    extern uint8_t _mode_free[], _mode_end[], _extra_ambe[], _extra_player[];
+    extern uint8_t _extra_tetra_end[], _mode_free[], _mode_end[], _extra_ambe[], _extra_player[];
     uint8_t *const extra = (uint8_t *)0x20018000;
     uint8_t *from, *to;
 
     if (!platform_extraRam())
         return NULL;
     switch (mode) {
-        case OPMODE_FM:
         case OPMODE_TETRA:
+            from = _extra_tetra_end; /* After direct mode's receiver */
+            to = _extra_player;
+            break;
+        case OPMODE_FM:
             from = extra; /* No speech decoder in there */
             to = _extra_player;
             break;
