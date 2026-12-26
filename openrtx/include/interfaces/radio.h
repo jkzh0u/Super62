@@ -213,6 +213,15 @@ void radio_bcastPower(uint32_t hz);
 /** @param hz: frequency to tune, Hz. */
 void radio_bcastTune(uint32_t hz);
 
+#ifdef CONFIG_BCAST_SSB
+/** Can it receive a single sideband? */
+bool radio_bcastSsb(void);
+
+/** What the next radio_bcastPower() and radio_bcastTune() are for.
+ * @param side: -1 the lower sideband, 1 the upper one, 0 neither. */
+void radio_bcastSide(int8_t side);
+#endif
+
 /** @param mute: true to mute the broadcast receiver's audio. */
 void radio_bcastMute(bool mute);
 

@@ -41,6 +41,7 @@ enum bcastState {
     BCAST_OFF,     /**< Not running */
     BCAST_PLAYING, /**< On a station */
     BCAST_SEEKING, /**< Looking for the next station */
+    BCAST_STARTING, /**< The receiver is getting ready for a sideband */
 };
 
 struct bcastStatus {
@@ -59,10 +60,17 @@ struct bcastBand {
     const char *name;
     uint32_t lo, hi, step; /**< Hz */
     bool am;
+    int8_t side; /**< Single sideband: -1 the lower one, 1 the upper one */
 };
 enum { BCAST_BAND_FM, BCAST_BAND_AM10, BCAST_BAND_AM9, BCAST_BAND_SW,
+#ifdef CONFIG_BCAST_SSB
+       BCAST_BAND_LSB, BCAST_BAND_USB,
+#endif
        BCAST_BANDS };
 extern const struct bcastBand bcastBands[BCAST_BANDS];
+
+/** How many of them, from the first, this radio can receive */
+uint8_t bcast_bands(void);
 
 /** The band bcast_clamp(), bcast_step() and seeking use (UI) */
 void bcast_setBand(uint8_t band);

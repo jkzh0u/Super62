@@ -97,6 +97,7 @@ SECTIONS
         _edata = .;
     } > RAM AT > FLASH
     _sidata = LOADADDR(.data);
+    _image_end = LOADADDR(.data) + SIZEOF(.data);
 
     /* One digital mode at a time: their receivers in the same place. Not
      * cleared at the start: each sets its own up. The names are those of

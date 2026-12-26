@@ -2793,6 +2793,11 @@ void _ui_drawBcast(ui_state_t *ui_state)
     const bool am = bcastBands[band].am;
     const settings_t *set = &last_state.settings;
     const uint32_t unit = am ? 1000 : 100000;
+#ifdef CONFIG_BCAST_SSB
+    const bool ssb = bcastBands[band].side != 0;
+#else
+    const bool ssb = false;
+#endif
 
     bcast_get(&st);
     gfx_clearScreen();
@@ -2811,6 +2816,9 @@ void _ui_drawBcast(ui_state_t *ui_state)
         _ui_framePill(UI_PILL_SCAN);
 
     const uint32_t hz = (st.state != BCAST_OFF) ? st.hz
+#ifdef CONFIG_BCAST_SSB
+                      : ssb ? set->bcastSsbHz[band - BCAST_BAND_LSB]
+#endif
                       : am ? set->bcastKhz[band - 1] * unit
                            : set->bcastFreq * unit;
     const long long now = getTick();
@@ -2827,22 +2835,28 @@ void _ui_drawBcast(ui_state_t *ui_state)
         snprintf(t, sizeof(t), "%s", ui_state->bcast_note);
     else
         snprintf(t, sizeof(t), "%s", st.state == BCAST_SEEKING ? "Seeking"
+                                     : st.state == BCAST_STARTING ? "Starting"
                                      : st.channelBusy ? "Muted" : "Playing");
     gfxFull_text(TALL_RIGHT, 46, FULL_8PT, TEXT_ALIGN_RIGHT,
                  (typing || st.state == BCAST_SEEKING) ? yellow_fab413
                                                        : mdMuted, t);
 
     /* The station */
-    const color_t c = (st.state == BCAST_SEEKING || st.channelBusy)
+    const color_t c = (st.state == BCAST_SEEKING || st.channelBusy
+                       || st.state == BCAST_STARTING)
                           ? mdMuted : color_white;
     if (am)
         snprintf(t, sizeof(t), "%lu", (unsigned long)(hz / 1000));
     else
         snprintf(t, sizeof(t), "%lu.%lu", (unsigned long)(hz / 1000000),
                  (unsigned long)(hz % 1000000 / 100000));
-    gfxFull_text(6, 95, FULL_24PT, TEXT_ALIGN_LEFT, c, t);
-    gfxFull_text(14 + gfxFull_width(FULL_24PT, t), 95, FULL_12PT,
-                 TEXT_ALIGN_LEFT, c, am ? "kHz" : "MHz");
+    if (ssb) {
+        tall_freq(6, 95, FULL_24PT, hz, c);
+    } else {
+        gfxFull_text(6, 95, FULL_24PT, TEXT_ALIGN_LEFT, c, t);
+        gfxFull_text(14 + gfxFull_width(FULL_24PT, t), 95, FULL_12PT,
+                     TEXT_ALIGN_LEFT, c, am ? "kHz" : "MHz");
+    }
 
     /* Its signal: 60 dBuV fills the dots, 3 dB each */
     const int level = st.rssi > 57 ? 57 : st.rssi;
@@ -2853,8 +2867,10 @@ void _ui_drawBcast(ui_state_t *ui_state)
 
     /* The channel heard over it, else the stations saved */
     if (st.channelBusy) {
-        gfxFull_text(TALL_LEFT, 157, FULL_9PT, TEXT_ALIGN_LEFT, mdVoice,
-                     "Hearing the FM channel");
+        const bool tx = rtx_getCurrentStatus().opStatus == TX;
+        gfxFull_text(TALL_LEFT, 157, FULL_9PT, TEXT_ALIGN_LEFT,
+                     tx ? mdTx : mdVoice,
+                     tx ? "Transmitting on FM" : "Hearing the FM channel");
     } else {
         gfxFull_text(TALL_LEFT, 157, FULL_8PT, TEXT_ALIGN_LEFT, mdMuted,
                      "Saved stations");
@@ -2863,8 +2879,11 @@ void _ui_drawBcast(ui_state_t *ui_state)
     }
     for (int i = 0; i < BCAST_PRESETS; i++) {
         const int x = TALL_LEFT + (i % 3) * 76, y = 182 + (i / 3) * 26;
-        const uint16_t saved = am ? set->bcastAmPreset[i]
-                                  : set->bcastPreset[i];
+        const uint16_t saved =
+#ifdef CONFIG_BCAST_SSB
+            ssb ? (uint16_t)(set->bcastSsbPreset[i] / 1000) :
+#endif
+            am ? set->bcastAmPreset[i] : set->bcastPreset[i];
         const bool here = saved != 0 && saved == hz / unit;
         snprintf(t, sizeof(t), "%d", i + 1);
         gfxFull_text(x, y, FULL_8PT, TEXT_ALIGN_LEFT, mdMuted, t);
@@ -2879,7 +2898,8 @@ void _ui_drawBcast(ui_state_t *ui_state)
                      : saved ? color_white : mdMuted, t);
     }
     gfxFull_text(TALL_LEFT, 266, FULL_8PT, TEXT_ALIGN_LEFT, mdMuted,
-                 "Knob tunes, left and right seek");
+                 ssb ? "Knob 100 Hz, up, down 1 kHz"
+                     : "Knob tunes, left and right seek");
     gfxFull_text(TALL_LEFT, 284, FULL_8PT, TEXT_ALIGN_LEFT, mdMuted,
                  "* and # go through the saved");
     _ui_frameDraw(ui_state);

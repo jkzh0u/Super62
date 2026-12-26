@@ -55,6 +55,8 @@
 /* The SI4732: broadcast FM, AM and short wave */
 #define CONFIG_BCAST_FM
 #define CONFIG_BCAST_AM
+/* With a personal update file: radio_rt950.cpp */
+#define CONFIG_BCAST_SSB
 
 /* Menu > Weather: the weather channels of the US and Canada */
 #define CONFIG_WEATHER

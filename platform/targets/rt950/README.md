@@ -39,6 +39,8 @@ settings code, with drivers for this radio beside those of the C62.
   power and squelch; in DMR and TETRA the colour code, timeslot or load
 - Broadcast radio through the SI4732: FM, AM and short wave, with presets and
   seek
+- Single sideband, 0.5 to 30 MHz, as the bands LSB and USB in Menu > Broadcast,
+  with a personal update file (below)
 - Weather: the seven weather channels of the US and Canada; it opens on the
   strongest. Alerts (SAME) are shown with their areas and how long they hold;
   \# keeps the speaker off until one comes, \* clears it
@@ -57,7 +59,7 @@ Not there yet:
 - TETRA's direct mode, saved calls and
   automatic frequency correction
 - Loading a channel list from a computer
-- Single sideband, Bluetooth
+- Bluetooth
 
 Only a radio can show whether these work:
 
@@ -72,7 +74,7 @@ Only a radio can show whether these work:
 - Turning the extra memory on and off
 - Weather alerts and APRS: the level of the chip's audio with the speaker off
 - The processor's load and the battery use at 240 MHz
-- The broadcast receiver's antenna and audio path, and the GPS
+- The broadcast receiver's antenna and audio path, sideband, and the GPS
 
 ## Transmitting
 
@@ -155,6 +157,21 @@ Needs `arm-none-eabi-gcc` with newlib, and python3. The result is
     scripts/c62/ui_render.sh -r screens
 
 draws the screens on a computer.
+
+### Single sideband
+
+The broadcast receiver chip needs a patch of its own firmware for it. The patch
+is not free software and is not in here, but in Radtel's update files. With one of
+those that you have:
+
+    python3 scripts/rt950/mkbtf.py build_rt950/super950.bin \
+        super950-sideband.BTF --ssb-from RADTEL.BTF
+
+makes an update file with both, for your own radio: don't pass it on. Without the
+patch the LSB and USB bands are not offered.
+
+They take about three seconds to start. The knob tunes 100 Hz, up and down 1 kHz
+(held 10 kHz), left and right 10 Hz; or type the kHz.
 
 ## How it fits together
 

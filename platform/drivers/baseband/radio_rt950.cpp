@@ -17,6 +17,7 @@
  * firmware writes.
  */
 
+#include <string.h>
 #include "hwconfig.h"
 #include "interfaces/radio.h"
 #include "interfaces/delays.h"
@@ -697,22 +698,88 @@ extern "C" const struct SI4732 rt950_si4732 = { { &GpioB, 6 },
                                                 { &GpioA, 6 } };
 /* Its antenna input: both low for FM, both high for AM */
 static const struct gpioPin siInput[] = { { &GpioA, 7 }, { &GpioC, 5 } };
-static bool bcastAm;
+static enum si4732Mode bcastNow, bcastSide;
+static bool bcastMuted;
+/* A sideband: where the chip is tuned. The rest is a shift of its own, so
+ * that tuning does not break the sound */
+static uint32_t bcastAt;
+#define BCAST_GRID 28000u
 
-/** Start it for the frequency's mode, if it is not in it */
-static void bcastMode(uint32_t hz, bool start)
+/* The chip's patch for single sideband: Radtel's, so not in this firmware. A
+ * personal update file has it after the image (scripts/rt950/mkbtf.py). */
+struct ssbHead {
+    char magic[8];
+    uint32_t len;
+    uint32_t sum; /* Of its words */
+};
+extern "C" const uint8_t _image_end[];
+#define PATCH_MAX 32768u
+#define FLASH_END 0x080F0000u
+
+static struct si4732Patch ssbPatch(void)
 {
-    const bool am = hz < 64000000;
-    if (!start && am == bcastAm)
-        return;
-    bcastAm = am;
-    for (const auto &pin : siInput) {
-        if (am)
-            gpioPin_set(&pin);
-        else
-            gpioPin_clear(&pin);
+    static struct si4732Patch found;
+    static bool looked;
+    if (looked)
+        return found;
+    looked = true;
+    const uintptr_t at = ((uintptr_t)_image_end + 1023) & ~(uintptr_t)1023;
+    struct ssbHead head;
+    if (at + sizeof(head) + PATCH_MAX > FLASH_END)
+        return found;
+    memcpy(&head, reinterpret_cast<const void *>(at), sizeof(head));
+    if (memcmp(head.magic, "SI4732SB", 8) != 0 || head.len == 0
+        || head.len > PATCH_MAX || head.len % 8 != 0)
+        return found;
+    const uint32_t *w = reinterpret_cast<const uint32_t *>(at + sizeof(head));
+    uint32_t sum = 0;
+    for (uint32_t i = 0; i < head.len / 4; i++)
+        sum = (sum << 1 | sum >> 31) + w[i];
+    if (sum == head.sum)
+        found = { reinterpret_cast<const uint8_t *>(w), head.len };
+    return found;
+}
+
+bool radio_bcastSsb(void)
+{
+    return ssbPatch().data != nullptr;
+}
+
+void radio_bcastSide(int8_t side)
+{
+    bcastSide = (side < 0) ? SI4732_LSB : (side > 0) ? SI4732_USB : SI4732_FM;
+}
+
+/** Start it for what is wanted there, if it is not in it, and tune */
+static void bcastTune(uint32_t hz, bool start)
+{
+    const enum si4732Mode mode = (hz >= 64000000)          ? SI4732_FM
+                               : (bcastSide != SI4732_FM) ? bcastSide
+                                                          : SI4732_AM;
+    const bool sideband = mode >= SI4732_LSB;
+    if (start || (mode != bcastNow && !(sideband && bcastNow >= SI4732_LSB))) {
+        const struct si4732Patch patch = ssbPatch();
+        for (const auto &pin : siInput) {
+            if (mode != SI4732_FM)
+                gpioPin_set(&pin);
+            else
+                gpioPin_clear(&pin);
+        }
+        SI4732_start(&rt950_si4732, mode, &patch);
+        if (bcastMuted && !start)
+            SI4732_mute(&rt950_si4732, true);
+        bcastAt = 0;
     }
-    SI4732_start(&rt950_si4732, am);
+    if (!sideband) {
+        SI4732_tune(&rt950_si4732, mode, hz);
+    } else {
+        const uint32_t at = (hz + BCAST_GRID / 2) / BCAST_GRID * BCAST_GRID;
+        if (at != bcastAt || mode != bcastNow)
+            SI4732_tune(&rt950_si4732, mode, at);
+        bcastAt = at;
+        SI4732_shift(&rt950_si4732, (int16_t)((int32_t)hz - (int32_t)at));
+    }
+    bcastNow = mode;
 }
 
 void radio_bcastPower(uint32_t hz)
@@ -723,25 +790,24 @@ void radio_bcastPower(uint32_t hz)
             gpioPin_clear(&pin);
         return;
     }
-    bcastMode(hz, true);
-    SI4732_tune(&rt950_si4732, bcastAm, hz);
+    bcastTune(hz, true);
 }
 
 void radio_bcastTune(uint32_t hz)
 {
-    bcastMode(hz, false);
-    SI4732_tune(&rt950_si4732, bcastAm, hz);
+    bcastTune(hz, false);
 }
 
 void radio_bcastMute(bool mute)
 {
+    bcastMuted = mute;
     SI4732_mute(&rt950_si4732, mute);
 }
 
 void radio_bcastSignal(uint8_t *rssi, uint8_t *snr, bool *railed)
 {
     struct si4732Signal s;
-    SI4732_signal(&rt950_si4732, bcastAm, &s);
+    SI4732_signal(&rt950_si4732, bcastNow, &s);
     *rssi = s.rssi;
     *snr = s.snr;
     *railed = !s.station;
