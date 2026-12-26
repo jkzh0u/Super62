@@ -34,6 +34,7 @@
 #include <zlib.h>
 #include "hwconfig.h"
 #include "ui/ui_default.h"
+#include "core/heard.h"
 #include "rtx/rtx.h"
 #include "core/graphics.h"
 #include "interfaces/display.h"
@@ -1785,6 +1786,18 @@ static void fmScenes(void)
     last_state.rssi = -72;
     fmRxOpen = true;
     scene("fm-2-receiving", false);
+#ifndef CONFIG_UI_TALL
+    {
+        long long t = getTick();
+        heard_update(true, 462562500, "GMRS 1", -88, t - 75000);
+        heard_update(false, 462562500, "GMRS 1", -127, t - 74000);
+        heard_update(true, 146940000, "", -70, t - 9000);
+        heard_update(false, 146940000, "", -127, t - 8000);
+        fmRxOpen = false;
+        scene("fm-2b-last-heard", false);
+        fmRxOpen = true;
+    }
+#endif
 
     /* A repeater: shift and tones */
     last_state.channel.rx_frequency = 443150000;

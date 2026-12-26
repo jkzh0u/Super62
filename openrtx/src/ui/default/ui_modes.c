@@ -15,6 +15,8 @@
 #include <stdio.h>
 #include <string.h>
 #include "ui/ui_default.h"
+#include "ui/ui_small.h"
+#include "core/heard.h"
 #include "ui/utils.h"
 #include "ui/ui_strings.h"
 #ifdef CONFIG_UI_TALL
@@ -454,6 +456,15 @@ static void _ui_mdFreq(char *buf, size_t len, uint32_t hz)
 static const char *_ui_mdCardWhere(char *buf, size_t len, uint32_t hz,
                                    bool memory)
 {
+#ifdef CONFIG_UI_TALL
+    /* Only of a call followed to another frequency: no room for more */
+    (void)memory;
+    buf[0] = '\0';
+    if (hz == last_state.channel.rx_frequency)
+        return NULL;
+    _ui_mdFreq(buf, len, hz);
+    return buf;
+#else
     char freq[16];
     _ui_mdFreq(freq, sizeof(freq), hz);
     if (memory)
@@ -461,6 +472,7 @@ static const char *_ui_mdCardWhere(char *buf, size_t len, uint32_t hz,
     else
         snprintf(buf, len, "%s", freq);
     return buf;
+#endif
 }
 #endif
 
@@ -924,6 +936,61 @@ static bool _ui_mdScanText(const ui_state_t *ui_state, point_t small,
 #endif
 }
 
+#ifdef UI_SMALL
+static void _ui_mdAge(char *buf, size_t len, long long ms);
+static bool _ui_mdZonePlace(char *buf, size_t len);
+#ifdef CONFIG_CHLIST
+static bool _ui_mdKeyed(int ch);
+#endif
+
+/** Where the main screen is: VFO, Ch 7, or the zone and place in it */
+void _ui_smPlace(struct smallMain *m, char *buf, size_t len, bool memory)
+{
+    m->placeColour = mdMuted;
+    m->place = buf;
+    snprintf(buf, len, "VFO");
+    if (!memory)
+        return;
+    snprintf(buf, len, "Ch %u", last_state.channel_number);
+#ifdef CONFIG_CHLIST
+    if (_ui_mdKeyed(state_listChannel(last_state.channel.mode)))
+        _ui_frameKeyed(); /* A padlock on the status bar, by the mode */
+    char at[12];
+    const char *zone = last_state.bank_enabled
+                           ? chlist_zoneName(last_state.bank) : NULL;
+    if (zone != NULL && _ui_mdZonePlace(at, sizeof(at))) {
+        snprintf(buf, len, "%.16s %s", zone, at);
+        m->placeColour = mdGroup;
+    }
+#endif
+}
+
+/** While scanning: what, and in VFO mode the range, for the second block */
+static bool _ui_smScan(const ui_state_t *ui_state, struct smallMain *m,
+                       char *buf, size_t len, bool memory)
+{
+#ifdef CONFIG_SCAN
+    if (!ui_state->scan_on)
+        return false;
+    _ui_mdScanLine(ui_state, memory, buf, len);
+    m->note = buf;
+    m->noteColour = yellow_fab413;
+    if (!memory) {
+        m->lo = ui_state->scan_lo;
+        m->hi = ui_state->scan_hi;
+    }
+    return true;
+#else
+    (void)ui_state;
+    (void)m;
+    (void)buf;
+    (void)len;
+    (void)memory;
+    return false;
+#endif
+}
+#endif
+
 #ifdef CONFIG_UI_FM_SCREEN
 
 /** Tone index as text, e.g. 67.0 */
@@ -1237,6 +1304,127 @@ static void _ui_drawFmTall(const ui_state_t *ui_state, bool memory, bool tx,
 }
 #endif
 
+#ifdef UI_SMALL
+/** Tone, shift and step of a channel */
+static void _ui_smFmDetails(struct smallDetail d[3], const channel_t *ch,
+                            char tone[24], char shift[12], char step[16])
+{
+    char t[10], r[10], k[12];
+
+    _ui_toneName(t, sizeof(t), ch->fm.txTone, ch->txDcs, ch->txDcsInv);
+    _ui_toneName(r, sizeof(r), ch->fm.rxTone, ch->rxDcs, ch->rxDcsInv);
+    const bool sends = ch->fm.txToneEn && !ch->am;
+    const bool needs = ch->fm.rxToneEn && !ch->am;
+    snprintf(tone, 24, "Off");
+    if (sends && needs && strcmp(t, r) != 0)
+        snprintf(tone, 24, "%s/%s", t, r);
+    else if (sends || needs)
+        snprintf(tone, 24, "%s", sends ? t : r);
+    d[0].label = (sends && !needs) ? "TX tone" :
+                 (needs && !sends) ? "RX tone" : "Tone";
+    d[0].value = tone;
+    d[0].colour = (sends || needs) ? color_white : mdMuted;
+
+    const int32_t by = (int32_t)(ch->tx_frequency - ch->rx_frequency);
+    const unsigned long a = (unsigned long)(by < 0 ? -by : by);
+    if (ch->rx_only || ch->am)
+        snprintf(shift, 12, "RX only");
+    else if (a >= 1000000)
+        snprintf(shift, 12, "%c%lu.%luM", by < 0 ? '-' : '+', a / 1000000,
+                 a % 1000000 / 100000);
+    else if (a != 0)
+        snprintf(shift, 12, "%c%luk", by < 0 ? '-' : '+', a / 1000);
+    else
+        shift[0] = '\0'; /* Simplex: nothing to say */
+    d[1].label = ""; /* Its sign tells what it is */
+    d[1].value = shift;
+    d[1].colour = (a != 0 && !ch->rx_only && !ch->am) ? color_white : mdMuted;
+
+    freq_stepKhz(k, sizeof(k), freq_steps[last_state.step_index]);
+    size_t n = strlen(k);
+    if (strchr(k, '.') != NULL && k[n - 1] == '0')
+        k[n - 1] = '\0'; /* 12.50 is 12.5 */
+    snprintf(step, 16, "%sk", k);
+    d[2].label = "Step";
+    d[2].value = step;
+    d[2].colour = color_white;
+}
+
+/** The main screen of FM, not transmitting (ui/ui_small.h) */
+static void _ui_drawFmSmall(const ui_state_t *ui_state, bool memory, bool rx)
+{
+    const channel_t *ch = &last_state.channel;
+    char place[32], doing[20], tone[24], shift[12], step[16], note[32];
+    struct smallMain m = { .badge = "A", .thin = true, .hz = ch->rx_frequency,
+                           .colour = rx ? mdVoice : color_white,
+                           .doingColour = rx ? mdVoice : mdMuted };
+
+    if (rx)
+        snprintf(doing, sizeof(doing), "S%u", rssiToSlevel(last_state.rssi));
+    /* Nothing when idle: the status tag says so */
+    m.doing = rx ? doing : NULL;
+    m.name = memory ? ch->name : NULL;
+    _ui_smPlace(&m, place, sizeof(place), memory);
+    _ui_smFmDetails(m.detail, ch, tone, shift, step);
+
+#ifdef CONFIG_SCAN
+    if (last_state.settings.dwEnabled && (last_state.settings.dwFreq != 0)
+        && !ui_state->scan_on) {
+        /* A, the channel, and B, the watch frequency: the one picked, which
+         * transmits, has the outline and the filled badge */
+        const bool onB = (last_state.watchHz != 0);
+        const bool useB = (last_state.dwSide != 0);
+        const struct smallSide a = {
+            .badge = "A", .badgeColour = yellow_fab413, .picked = !useB,
+            .place = place, .doing = onB ? NULL : m.doing,
+            .doingColour = m.doingColour, .name = m.name, .hz = m.hz,
+            .colour = onB ? color_white : m.colour,
+        };
+        const struct smallSide b = {
+            .badge = "B", .badgeColour = mdGroup, .picked = useB,
+            .place = "Watch", .doing = onB ? m.doing : NULL,
+            .doingColour = m.doingColour, .hz = last_state.settings.dwFreq,
+            .colour = onB ? m.colour : color_white,
+        };
+        channel_t used = *ch;
+        if (useB) {
+            /* B has no tone and no shift (threads.c) */
+            used.tx_frequency = used.rx_frequency;
+            used.fm.rxToneEn = used.fm.txToneEn = 0;
+        }
+        _ui_smFmDetails(m.detail, &used, tone, shift, step);
+        small_side(18, &a);
+        small_side(58, &b);
+        small_line(99, m.detail);
+        return;
+    }
+#endif
+    /* Receiving, a scan stands still: the details are the channel's */
+    if (!rx)
+        _ui_smScan(ui_state, &m, note, sizeof(note), memory);
+
+    m.section = "Last heard";
+    char who[2][24], level[2][8], ago[2][16];
+    struct smallHeard rows[2];
+    for (uint8_t i = 0; i < 2; i++) {
+        const struct heardEntry *e = heard_get(i);
+        if (e == NULL)
+            break;
+        if (e->name[0] != '\0')
+            snprintf(who[i], sizeof(who[i]), "%s", e->name);
+        else
+            _ui_mdFreq(who[i], sizeof(who[i]), e->hz);
+        snprintf(level[i], sizeof(level[i]), "S%u", rssiToSlevel(e->rssi));
+        _ui_mdAge(ago[i], sizeof(ago[i]), getTick() - e->when);
+        rows[i] = (struct smallHeard){ who[i], color_white, level[i], mdMuted,
+                                       ago[i] };
+        m.nHeard++;
+    }
+    m.heard = rows;
+    small_main(&m);
+}
+#endif
+
 /** Those of the channel in use, on the first line */
 static void _ui_drawFmInfo(void)
 {
@@ -1332,6 +1520,21 @@ void _ui_drawFmMain(ui_state_t *ui_state, bool memory)
     return;
 #endif
 
+#ifdef UI_SMALL
+    if (last_state.settings.voxLevel != 0)
+        _ui_frameNote("VOX", true);
+#ifdef CONFIG_SCAN
+    if (last_state.settings.dwEnabled && (last_state.settings.dwFreq != 0))
+        _ui_frameNote((last_state.settings.voxLevel != 0) ? "VOX DW" : "DW",
+                      true);
+#endif
+    (void)color;
+    (void)text;
+    (void)freq;
+    (void)small;
+    _ui_drawFmSmall(ui_state, memory, rx);
+    goto meter;
+#endif
     _ui_mdLines(&big, &small);
     bool dwScreen = false;
 #ifdef CONFIG_SCAN
@@ -1515,7 +1718,7 @@ void _ui_drawFmMain(ui_state_t *ui_state, bool memory)
     if (!tx && !rx)
         _ui_mdDetail(ui_state, small, memory);
 
-#ifdef CONFIG_SCAN
+#if defined(CONFIG_SCAN) || defined(UI_SMALL)
 meter:
 #endif
     /* Signal, with the squelch level as a tick; the squelch opens at
@@ -2099,6 +2302,7 @@ void _ui_drawFastCopy(ui_state_t *ui_state)
 }
 #endif
 
+#ifndef CONFIG_UI_TALL /* That one is in ui_menu.c */
 /* In ui_menu.c */
 extern void _ui_drawToneScanSet(uint8_t sel, const char *tone);
 
@@ -2251,6 +2455,7 @@ void _ui_drawToneScan(ui_state_t *ui_state)
     (void)red;
 #endif
 }
+#endif
 
 #endif
 
@@ -3447,6 +3652,65 @@ static void _ui_drawDmrTx(bool memory, long long since)
 }
 #endif
 
+#ifdef UI_SMALL
+/** The DMR main screen with no call (ui/ui_small.h) */
+static void _ui_drawDmrSmall(const ui_state_t *ui_state,
+                             const struct dmrStatus *ds, bool memory)
+{
+    char place[32], note[32], code[8] = "Any", slot[8] = "Both";
+    char held[12] = "All", who[24], from[24] = "", ago[16];
+    const bool station = ds->locked && ds->sync == DMR_SYNC_BS;
+    struct smallMain m = {
+        .hz = _ui_tunedHz(ds->tunedHz), .colour = color_white,
+        .name = memory ? last_state.channel.name : NULL,
+        .doing = station      ? (ds->tier3 ? "Trunked" : "Repeater") :
+                 ds->locked   ? "Radio heard" : NULL,
+        .doingColour = ds->locked ? mdVoice : mdMuted,
+        .section = "Last calls",
+    };
+    _ui_smPlace(&m, place, sizeof(place), memory);
+    _ui_smScan(ui_state, &m, note, sizeof(note), memory);
+
+    /* What lets only some calls through is amber */
+    const uint8_t cc = last_state.settings.dmrColourCode;
+    const uint8_t slots = last_state.settings.dmrSlotFilter;
+    const uint32_t hold = dmrStatus_hold();
+    const bool heardCc = ds->locked && ds->ccKnown;
+    if (cc != 0)
+        snprintf(code, sizeof(code), "%u", cc - 1);
+    else if (heardCc)
+        snprintf(code, sizeof(code), "%u", ds->colourCode);
+    if (slots != 0)
+        snprintf(slot, sizeof(slot), "TS%u", slots);
+    if (hold != 0) {
+        snprintf(held, sizeof(held), "%lu", (unsigned long)hold);
+        _ui_frameDropHeld();
+    }
+    m.detail[0] = (struct smallDetail){
+        "Colour", code, cc != 0 ? mdTalk : heardCc ? color_white : mdMuted };
+    m.detail[1] = (struct smallDetail){ "Slot", slot,
+                                        slots != 0 ? mdTalk : mdMuted };
+    m.detail[2] = (struct smallDetail){ hold != 0 ? "Held" : "Calls", held,
+                                        hold != 0 ? mdTalk : mdMuted };
+
+    struct smallHeard row = { who, color_white, from, mdMuted, ago };
+    if (ds->nRecent > 0) {
+        const struct dmrStatusCall *r = &ds->recent[0];
+        _ui_mdCallDst(who, sizeof(who), &r->call);
+        if (r->call.encrypted) {
+            snprintf(from, sizeof(from), "encrypted");
+            row.middleColour = mdWarn;
+        } else if (r->call.ids) {
+            _ui_mdId(from, sizeof(from), r->call.src);
+        }
+        _ui_mdAge(ago, sizeof(ago), getTick() - r->last);
+        m.heard = &row;
+        m.nHeard = 1;
+    }
+    small_main(&m);
+}
+#endif
+
 #ifdef CONFIG_UI_TALL
 /** The DMR calls heard last, from a row down to the footer */
 static void _ui_dmrTallCalls(int y, const struct dmrStatus *ds)
@@ -3513,7 +3777,8 @@ static void _ui_dmrTallIdle(ui_state_t *ui_state, const struct dmrStatus *ds,
     else
         snprintf(t, sizeof(t), "VFO");
     gfxFull_text(TALL_LEFT, 46, FULL_8PT, TEXT_ALIGN_LEFT, mdMuted, t);
-    if (_ui_mdScanText(ui_state, memory, t, sizeof(t))) {
+    if (ui_state->scan_on) {
+        _ui_mdScanLine(ui_state, memory, t, sizeof(t));
         tall_fit(t, FULL_8PT, 150);
         gfxFull_text(TALL_RIGHT, 46, FULL_8PT, TEXT_ALIGN_RIGHT, yellow_fab413,
                      t);
@@ -3624,12 +3889,18 @@ void _ui_drawDmrMain(ui_state_t *ui_state, bool memory)
                 snprintf(dst, sizeof(dst), "Voice");
             }
             /* Tier I direct, II a conventional repeater, III trunked */
+#ifdef CONFIG_UI_TALL /* The tier is on a line of its own there */
+            snprintf(place, sizeof(place), "%s  CC %u%s",
+                     _ui_mdSlotName(c->slot), c->colourCode,
+                     c->lateEntry ? "  late" : "");
+#else
             snprintf(place, sizeof(place), "%s  CC %u  %s%s",
                      _ui_mdSlotName(c->slot), c->colourCode,
                      (ds.sync != DMR_SYNC_BS) ? "Tier I"
                      : ds.tier3               ? "Tier III"
                                               : "Tier II",
                      c->lateEntry ? "  late" : "");
+#endif
             struct uiCallCard card = {
                 .label = _ui_mdCardLabel(emergency, c->ids, c->group),
                 .labelColor = emergency ? mdTx :
@@ -3716,6 +3987,11 @@ void _ui_drawDmrMain(ui_state_t *ui_state, bool memory)
 
 #ifdef CONFIG_UI_TALL
     _ui_dmrTallIdle(ui_state, &ds, memory);
+    return;
+#endif
+#ifdef UI_SMALL
+    _ui_drawDmrSmall(ui_state, &ds, memory);
+    _ui_drawDmrMeter(&ds);
     return;
 #endif
 

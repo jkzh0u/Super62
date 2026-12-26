@@ -13,6 +13,7 @@
 #include <inttypes.h>
 #include "core/utils.h"
 #include "ui/ui_default.h"
+#include "ui/ui_small.h"
 #ifdef CONFIG_UI_TALL
 #include "ui/ui_tall.h"
 #endif
@@ -285,7 +286,7 @@ static void _ui_selectBar(point_t at, uint16_t h, color_t colour, bool full)
     (void)colour;
     tall_selected(at.y * 3 / 2, h * 3 / 2, !full);
 #else
-    gfx_drawRect(at, CONFIG_SCREEN_WIDTH, h, colour, full);
+    small_selected(at, h, colour, full);
 #endif
 }
 
@@ -1281,8 +1282,7 @@ static void _ui_tonePickRow(point_t *pos, bool selected, const char *name,
 
     if (selected) {
         point_t r = { 0, (uint16_t)(pos->y - layout.menu_h + 3) };
-        gfx_drawRect(r, CONFIG_SCREEN_WIDTH, layout.menu_h, color_white,
-                     true);
+        small_selected(r, layout.menu_h, color_white, true);
         text = color_black;
         side = color_black;
     }
@@ -1554,7 +1554,7 @@ void _ui_drawToneScanSet(uint8_t sel, const char *tone)
     for (uint8_t i = 0; i < 3; i++) {
         if (i == sel) {
             point_t box = { 0, (uint16_t)(pos.y - rowH + 3) };
-            gfx_drawRect(box, CONFIG_SCREEN_WIDTH, rowH, color_white, true);
+            small_selected(box, rowH, color_white, true);
         }
         gfx_print(pos, layout.menu_font, TEXT_ALIGN_LEFT,
                   (i == sel) ? color_black : color_white, "%s", sets[i]);
@@ -5069,8 +5069,7 @@ static void _ui_drawFreqRow(point_t pos, uint16_t rowH, char *name,
         point_t box = { 0, (uint16_t)(pos.y - rowH + 3) };
         if (digits == NULL)
             color = color_black;
-        gfx_drawRect(box, CONFIG_SCREEN_WIDTH, rowH, color_white,
-                     digits == NULL);
+        small_selected(box, rowH, color_white, digits == NULL);
         if (digits == NULL)
             announceMenuItemIfNeeded(name, value, false);
     }
@@ -5246,8 +5245,7 @@ void _ui_drawRangeSetup(ui_state_t *ui_state)
             else {
                 /* An outline, the value as it is */
                 point_t box = { 0, (uint16_t)(pos.y - rowH + 3) };
-                gfx_drawRect(box, CONFIG_SCREEN_WIDTH, rowH, color_white,
-                             false);
+                small_selected(box, rowH, color_white, false);
             }
         }
         _ui_drawFreqRow(pos, rowH, name, value,
@@ -5741,8 +5739,8 @@ void _ui_drawTetraHunt(ui_state_t* ui_state)
         if (h->hz != 0)
             tall_freq(6, 111, FULL_24PT, h->hz, color_white);
         if (h->hi > h->lo) {
-            _ui_huntShortMhz(mhz, sizeof(mhz), h->lo);
-            _ui_huntShortMhz(mhz2, sizeof(mhz2), h->hi);
+            _ui_shortMhz(mhz, sizeof(mhz), h->lo);
+            _ui_shortMhz(mhz2, sizeof(mhz2), h->hi);
             snprintf(t, sizeof(t), "%s to %s MHz", mhz, mhz2);
             gfxFull_text(TALL_LEFT, 142, FULL_8PT, TEXT_ALIGN_LEFT, tallMuted,
                          t);
@@ -5795,7 +5793,7 @@ void _ui_drawTetraHunt(ui_state_t* ui_state)
     if (country != NULL) {
         snprintf(t, sizeof(t), "%s", country);
     } else if (ts.nNets == 0 && h->resultHz != 0) {
-        _ui_huntMhz(mhz, sizeof(mhz), h->resultHz);
+        _ui_fullMhz(mhz, sizeof(mhz), h->resultHz);
         snprintf(t, sizeof(t), "Back on %s", mhz);
     }
     gfxFull_text(TALL_LEFT, 80, FULL_8PT, TEXT_ALIGN_LEFT, tallMuted, t);
@@ -5815,7 +5813,7 @@ void _ui_drawTetraHunt(ui_state_t* ui_state)
         char name[24], level[12];
         if (r < ts.nNets) {
             _ui_huntCellName(name, sizeof(name), &ts, r);
-            _ui_huntMhz(mhz, sizeof(mhz), ts.net[r].freq);
+            _ui_fullMhz(mhz, sizeof(mhz), ts.net[r].freq);
             snprintf(level, sizeof(level), "%d dBm", (int)ts.net[r].rssi);
             row.left = mhz;
             row.sub = name;
@@ -6064,7 +6062,7 @@ void _ui_drawTetraHistory(ui_state_t* ui_state)
         snprintf(name, sizeof(name), "%u-%u%s%s", (unsigned)e->mcc,
                  (unsigned)e->mnc, country ? " " : "", country ? country : "");
         _ui_huntAgo(ago, sizeof(ago), now - e->when);
-        _ui_huntMhz(mhz, sizeof(mhz), e->freq);
+        _ui_fullMhz(mhz, sizeof(mhz), e->freq);
         if (e->la != 0)
             snprintf(where, sizeof(where), "LA %u  %s", (unsigned)e->la, mhz);
         else

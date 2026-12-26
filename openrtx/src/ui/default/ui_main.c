@@ -12,6 +12,15 @@
 #include <stdio.h>
 #include <stdint.h>
 #include "ui/ui_default.h"
+#include "ui/ui_small.h"
+
+/* What gfx_clearScreen() leaves: to erase a part of the screen */
+#ifdef UI_SMALL
+#define bodyBack smallBack
+#else
+#define bodyBack color_black
+#endif
+
 #ifdef CONFIG_UI_TALL
 #include "ui/ui_tall.h"
 #endif
@@ -1513,6 +1522,136 @@ static void _ui_tallTetraIdle(const struct tetraStatus *ts, bool memory)
 }
 #endif
 
+#ifdef UI_SMALL
+/* In ui_modes.c */
+extern void _ui_smPlace(struct smallMain *m, char *buf, size_t len,
+                        bool memory);
+
+/** The TETRA main screen with no call (ui/ui_small.h) */
+static void _ui_drawTetraSmall(ui_state_t *ui_state,
+                               const struct tetraStatus *ts, bool memory)
+{
+    static const char *const loads[] = { "-", "Low", "Medium", "High" };
+    const long long now = getTick();
+    const bool hunting = ts->searching && ts->huntPercent <= 100;
+    const bool moved = ts->sync && ts->sysinfo && !ts->dmo
+                    && _ui_tetraMoveShown(ts, now);
+    const bool cell = ts->sync && ts->cell && !ts->dmo;
+    char place[32], big[CPS_STR_SIZE + 8], note[80], group[32] = "All";
+    char code[8] = "-", third[16], who[24], from[24] = "", ago[16];
+    struct smallMain m = {
+        .hz = (ts->tunedHz != 0) ? ts->tunedHz
+                                 : last_state.channel.rx_frequency,
+        .name = big,
+        .colour = tetraStation,
+        .doing = hunting                       ? "Hunting" :
+                 ts->searching                 ? "Scanning" :
+                 moved                         ? "New cell" :
+                 (ts->sync && ts->dmo)         ? "Direct mode" :
+                 (ts->sync && ts->airEncryption) ? "Encrypted" :
+                                                 NULL,
+        .doingColour = ts->searching                   ? tetraTalk :
+                       (ts->sync && ts->airEncryption) ? tetraWarn :
+                       ts->sync                        ? tetraVoice :
+                                                         tetraMuted,
+    };
+
+    if (ts->searching || !ts->sync)
+        _ui_framePill(UI_PILL_SCAN);
+    _ui_smPlace(&m, place, sizeof(place), memory);
+
+    /* The cell, large, its frequency below it */
+    if (hunting) {
+        snprintf(big, sizeof(big), "%s %u%%",
+                 ts->huntRange ? "Range" : ts->huntAny ? "All bands" : "Nearby",
+                 (unsigned)ts->huntPercent);
+        m.colour = tetraTalk;
+    } else if (!ts->sync) {
+        /* The channel being tried, by its name if it has one */
+        if (!ts->searching
+            || !_ui_tetraChannelName(m.hz, big, sizeof(big)))
+            snprintf(big, sizeof(big), "%s",
+                     ts->searching ? "Scanning" : "Searching");
+        m.colour = tetraMuted;
+    } else if (ts->dmo) {
+        _ui_formatDmo(big, sizeof(big), ts);
+    } else if (!ts->sysinfo) {
+        _ui_tetraNetText(ts->mcc, ts->mnc, big, sizeof(big));
+    } else {
+        _ui_tetraLocation(ts, big, sizeof(big));
+        if (moved)
+            m.colour = tetraVoice;
+    }
+
+    /* A message just in, how well it decodes (switched on the keypad), else
+     * who is listened to and what the cell says of itself */
+    char error[8], off[16], sender[24];
+    if (_ui_tetraSdsShown(ts, now)) {
+        _ui_tetraSsiName(from, sizeof(from), ts->sdsSrc, false);
+        snprintf(sender, sizeof(sender), "%s", from);
+        from[0] = '\0';
+        _ui_scrollFit(note, sizeof(note), FONT_SIZE_8PT,
+                      CONFIG_SCREEN_WIDTH - 12, "", ts->sds, "");
+        m.note = note;
+        m.noteColour = tetraText;
+        m.noteLabel = sender;
+    } else if (tetraShowSignal) {
+        snprintf(error, sizeof(error), "%u%%", ts->phaseErr);
+        snprintf(off, sizeof(off), "%+d Hz", ts->carrierHz);
+        snprintf(third, sizeof(third), "%u", ts->overruns);
+        m.detail[0] = (struct smallDetail){ "Error", error, color_white };
+        m.detail[1] = (struct smallDetail){ "Off by", off, color_white };
+        m.detail[2] = (struct smallDetail){ "Lost", third, color_white };
+    } else {
+        const size_t f = tetraIds_selectedFilter();
+        const uint8_t load = (cell && ts->load < 4) ? ts->load : 0;
+        color_t groupColour = tetraMuted;
+        const char *label = "Group";
+        if (tetraIds_held() != 0) {
+            label = "Held";
+            _ui_tetraSsiName(group, sizeof(group), tetraIds_held(),
+                             _ui_tetraIsGroup(tetraIds_held()));
+            groupColour = tetraHeld;
+            _ui_frameDropHeld();
+        } else if (f != 0 && f < tetraIds_filterCount()
+                   && tetraIds_filterApplies(f)) {
+            snprintf(group, sizeof(group), "%s", tetraIds_filterName(f));
+            groupColour = tetraTalk;
+        }
+        if (cell)
+            snprintf(code, sizeof(code), "%u", ts->colourCode);
+        m.detail[0] = (struct smallDetail){ label, group, groupColour };
+        m.detail[1] = (struct smallDetail){ "Colour", code,
+                                            cell ? color_white : tetraMuted };
+        m.detail[2] = (struct smallDetail){
+            "Load", loads[load], load != 0 ? color_white : tetraMuted };
+    }
+
+    struct smallHeard row = { who, color_white, from, tetraMuted, ago };
+    if (!last_state.settings.tetraLastCallOff) {
+        m.section = "Last calls";
+        if (ts->recent.count > 0) {
+            const struct tetraCallEntry *e = &ts->recent.entry[0];
+            const uint32_t ssi = (e->dst != 0) ? e->dst : e->src;
+            _ui_tetraSsiName(who, sizeof(who), ssi, (e->dst != 0) && e->group);
+            if (ssi == tetraIds_held())
+                row.leftColour = tetraHeld;
+            if (e->encrypted) {
+                snprintf(from, sizeof(from), "encrypted");
+                row.middleColour = tetraWarn;
+            } else if (e->src != 0 && e->dst != 0) {
+                _ui_tetraSsiName(from, sizeof(from), e->src, false);
+            }
+            _ui_tetraAge(ago, sizeof(ago), now - e->time);
+            m.heard = &row;
+            m.nHeard = 1;
+        }
+    }
+    (void)ui_state;
+    small_main(&m);
+}
+#endif
+
 /**
  * TETRA main screen, in VFO or memory mode: the call, else line 1 and the
  * station.
@@ -1530,6 +1669,14 @@ static void _ui_drawTetraMain(ui_state_t *ui_state, bool memory)
         _ui_tallTetraIdle(&ts, memory);
     }
     return;
+#endif
+#ifdef UI_SMALL
+    struct tetraStatus ts;
+    _ui_tetraGet(&ts);
+    if (!_ui_tetraCallShown(&ts)) {
+        _ui_drawTetraSmall(ui_state, &ts, memory);
+        return;
+    }
 #endif
     _ui_drawTetraInfo(memory);
     /* Line 1 a little lower: room for the header above it */
@@ -1760,7 +1907,7 @@ void _ui_drawTetraActivity(ui_state_t *ui_state)
 
         if (selected) {
             point_t bar = { 0, (uint16_t)(pos.y - layout.menu_h + 3) };
-            gfx_drawRect(bar, CONFIG_SCREEN_WIDTH, rowH, color_white, true);
+            small_selected(bar, rowH, color_white, true);
         }
 
         _ui_activityTime(talk, sizeof(talk), e.talkMs);
@@ -1997,7 +2144,7 @@ void _ui_drawTetraMessages(ui_state_t *ui_state)
 
         if (selected) {
             point_t bar = { 0, (uint16_t)(pos.y - layout.menu_h + 3) };
-            gfx_drawRect(bar, CONFIG_SCREEN_WIDTH, rowH, color_white, true);
+            small_selected(bar, rowH, color_white, true);
         }
 
         _ui_tetraAge(age, sizeof(age), now - m.time);
@@ -2719,7 +2866,7 @@ void _ui_drawTetraRecent(ui_state_t *ui_state)
 #endif
         if (selected) {
             point_t bar = { 0, (uint16_t)(pos.y - layout.menu_h + 3) };
-            gfx_drawRect(bar, CONFIG_SCREEN_WIDTH, rowH, color_white, true);
+            small_selected(bar, rowH, color_white, true);
         }
 
         // A recorded call: its length on the right, green while it plays
@@ -3425,11 +3572,11 @@ static struct {
 /* The main screen drawn is the memory one (red goes back to VFO) */
 static bool frameMemory;
 
-static const color_t barBg = { 52, 52, 58, 255 };    /* Dark grey */
-static const color_t barText = { 235, 235, 240, 255 };
-static const color_t barEmpty = { 88, 88, 96, 255 };
-static const color_t footBg = { 36, 36, 40, 255 };
-static const color_t footText = { 180, 180, 186, 255 };
+static const color_t barBg = { 32, 32, 32, 255 };    /* Dark grey */
+static const color_t barText = { 200, 200, 200, 255 };
+static const color_t barEmpty = { 72, 72, 72, 255 };
+static const color_t footBg = { 24, 24, 24, 255 };
+static const color_t footText = { 200, 200, 200, 255 };
 static const color_t keyGreen = { 61, 220, 95, 255 };
 static const color_t keyRed = { 255, 90, 82, 255 };
 
@@ -3793,15 +3940,13 @@ void _ui_drawStatusBar(ui_state_t *ui_state)
     point_t origin = { 0, 0 };
     gfx_drawRect(origin, CONFIG_SCREEN_WIDTH, h, barBg, true);
 
-    /* Left: the tag, square on the left, its right corners cut a pixel */
+    /* Left: the tag, its corners cut, 2 px of the bar around it */
     const char *pt = pillText[frame.pill];
-    uint16_t pw = _ui_frameTextWidth(font, pt) + 9;
-    gfx_drawRect(origin, pw, h, pillBg[frame.pill], true);
-    point_t corner = { (uint16_t)(pw - 1), 0 };
-    gfx_setPixel(corner, barBg);
-    corner.y = h - 1;
-    gfx_setPixel(corner, barBg);
-    point_t text = { 4, BAR_TEXT_Y };
+    uint16_t pw = _ui_frameTextWidth(font, pt) + 11;
+#ifdef UI_SMALL
+    small_box(2, 2, pw - 2, h - 4, 2, pillBg[frame.pill]);
+#endif
+    point_t text = { 6, BAR_TEXT_Y };
     color_t pf = (frame.pill >= UI_PILL_TX) ? color_white : color_black;
     gfx_print(text, font, TEXT_ALIGN_LEFT, pf, "%s", pt);
     /* Twice, a pixel apart: a little heavier than the other text */
@@ -4231,7 +4376,7 @@ void _ui_drawCallCard(const struct uiCallCard *c)
 void _ui_drawCallCard(const struct uiCallCard *c)
 {
     static const color_t grey = { 150, 150, 150, 255 };
-    static const color_t darkRule = { 46, 46, 51, 255 };
+    static const color_t darkRule = { 72, 72, 72, 255 };
     static const color_t green = { 61, 220, 95, 255 };
     const color_t muted = c->plain ? color_white : grey;
     const color_t rule = c->plain ? color_white : darkRule;
@@ -5212,7 +5357,7 @@ static void _ui_drawFreqEntry(const ui_state_t *ui_state)
 #endif
     point_t box = { 0, (int16_t)layout.top_h };
     gfx_drawRect(box, CONFIG_SCREEN_WIDTH, (uint16_t)(meterY - box.y - 1),
-                 color_black, true);
+                 bodyBack, true);
 
     point_t l1 = layout.line1_pos;
     point_t small = layout.line4_pos;
@@ -5287,7 +5432,7 @@ static void _ui_drawChannelEntry(const ui_state_t *ui_state)
     /* The whole body, as the frequency typed in VFO mode, and its keys */
     point_t body = { 0, (int16_t)layout.top_h };
     gfx_drawRect(body, CONFIG_SCREEN_WIDTH, UI_FOOTER_Y - layout.top_h,
-                 color_black, true);
+                 bodyBack, true);
     point_t hint = { 0, (uint16_t)(layout.line1_pos.y + 2) };
     gfx_print(hint, FONT_SIZE_6PT, TEXT_ALIGN_CENTER, color_grey, "Channel");
     point_t num = { 0, (uint16_t)(layout.line3_pos.y - 6) };
@@ -5300,7 +5445,7 @@ static void _ui_drawChannelEntry(const ui_state_t *ui_state)
     uint16_t h = gfx_getFontHeight(layout.line3_large_font);
     point_t box = { 0, (int16_t)(layout.line3_large_pos.y - h - 8) };
 
-    gfx_drawRect(box, CONFIG_SCREEN_WIDTH, h + 10, color_black, true);
+    gfx_drawRect(box, CONFIG_SCREEN_WIDTH, h + 10, bodyBack, true);
     gfx_print(layout.line3_large_pos, layout.line3_large_font,
               TEXT_ALIGN_CENTER, yellow_fab413, "Ch %u", ui_state->ch_entry);
 }

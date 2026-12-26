@@ -52,7 +52,7 @@
 #include <stdlib.h>
 #include <math.h>
 #include "ui/ui_default.h"
-#ifdef CONFIG_UI_TALL
+#ifdef CONFIG_UI_STATUS_BAR
 #include "core/heard.h"
 #endif
 #include "core/tx_band.h"
@@ -11061,7 +11061,7 @@ void ui_saveState()
 {
     _ui_rememberMemory();
     last_state = state;
-#ifdef CONFIG_UI_TALL
+#ifdef CONFIG_UI_STATUS_BAR
     // A channel in memory mode, in a menu opened from it too
     bool channel = (state.ui_screen == MAIN_MEM)
                 || ((state.ui_screen != MAIN_VFO)

@@ -25,7 +25,7 @@ SRC := $(addprefix openrtx/src/core/, \
     voicePromptUtils.c voicePromptData.S) \
   $(addprefix openrtx/src/rtx/, rtx.cpp OpMode_FM.cpp) \
   $(addprefix openrtx/src/ui/default/, \
-    ui.c ui_main.c ui_menu.c ui_modes.c ui_strings.c ui_tall.c) \
+    ui.c ui_main.c ui_menu.c ui_modes.c ui_small.c ui_strings.c ui_tall.c) \
   lib/QRCode/qrcode.c lib/minmea/minmea.c \
   $(addprefix platform/drivers/, \
     CPS/cps_io_builtin.c GPIO/gpio_at32.c NVM/eeep.c NVM/nvmem_rt950.c \

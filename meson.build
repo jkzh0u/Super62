@@ -83,6 +83,8 @@ ui_src_default = ['openrtx/src/ui/default/ui.c',
                   'openrtx/src/ui/default/ui_main.c',
                   'openrtx/src/ui/default/ui_menu.c',
                   'openrtx/src/ui/default/ui_modes.c',
+                  'openrtx/src/ui/default/ui_small.c',
+                  'openrtx/src/core/heard.c',
                   'openrtx/src/ui/default/ui_strings.c']
 
 ##

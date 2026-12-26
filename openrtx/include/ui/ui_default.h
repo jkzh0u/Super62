@@ -1445,6 +1445,7 @@ struct uiCallCard {
     const char *src;    /* The talker, or NULL: unknown */
     const char *place;  /* LA 1  392.51250, NAC 293  Phase 1 */
     const char *where;  /* 462.70000  Home Channel, or NULL */
+    const char *info;   /* A line below the talker, or NULL (tall screens) */
     bool plain;         /* Grey and green in white (the red alarm screen) */
     bool noMast;        /* The place line is not a place (a saved call) */
 };
