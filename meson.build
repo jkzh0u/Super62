@@ -918,6 +918,9 @@ scan_found_test = executable('scan_found_test',
 scan_zone_test = executable('scan_zone_test',
                             sources : ['tests/unit/scan_zone.cpp'],
                             kwargs  : unit_test_opts)
+scan_resume_test = executable('scan_resume_test',
+                            sources : ['tests/unit/scan_resume.cpp'],
+                            kwargs  : unit_test_opts)
 
 # A list channel's edits
 chedits_am_test = executable('chedits_am_test',
@@ -1007,6 +1010,7 @@ test('Frequency Step Test', freq_step_test)
 test('Busy Lockout Test', busy_lockout_test)
 test('Scan Found Test', scan_found_test)
 test('Scan Zone Test', scan_zone_test)
+test('Scan Resume Test', scan_resume_test)
 test('Channel Edits AM Test', chedits_am_test)
 test('DMR Talker Alias Test', dmr_alias_test)
 test('D-STAR Receiver Test', dstar_rx_test)

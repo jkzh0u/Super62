@@ -836,6 +836,8 @@ int callStore_delete(uint32_t seq)
 
 /* CRCs of what is stored, to skip writes of unchanged data */
 static uint16_t settingsCrc;
+/* eeep.c refuses 255 bytes and more: they would never be saved */
+_Static_assert(sizeof(settings_t) < 255, "settings_t too long to be saved");
 static uint16_t vfoCrc;
 static bool ready;
 

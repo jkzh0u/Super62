@@ -3503,8 +3503,7 @@ static void _ui_changeRadioSetting(uint8_t item, int step)
 #ifdef CONFIG_SCAN
         case R_SCAN_RESUME:
             state.settings.scanResume =
-                (uint8_t)((state.settings.scanResume + SCAN_RESUME_NUM + step)
-                          % SCAN_RESUME_NUM);
+                scanResume_step(state.settings.scanResume, step);
             break;
         case R_SCAN_MODES:
             state.settings.scanAllModes = !state.settings.scanAllModes;
@@ -4302,8 +4301,6 @@ static void _ui_fastCopyApply(bool *sync_rtx)
 #define SCAN_TONE_MS 600
 /* Status updates in a row with the squelch open before stopping */
 #define SCAN_OPENS 2
-/* Carrier resume: going on once nothing is heard for this long */
-#define SCAN_CARRIER_MS 2000
 /* Time resume: going on this long after stopping */
 #define SCAN_TIME_MS 5000
 
@@ -5540,9 +5537,7 @@ static void _ui_rangeKey(kbd_msg_t msg, bool *sync_rtx)
             r->mode = _ui_scanNextMode(r->mode, down);
         else if((up || down) && (r->typing == RS_RESUME))
             state.settings.scanResume =
-                (uint8_t)((state.settings.scanResume
-                           + (up ? 1 : SCAN_RESUME_NUM - 1))
-                          % SCAN_RESUME_NUM);
+                scanResume_step(state.settings.scanResume, up ? 1 : -1);
         else if(up || down)
             state.settings.scanRangeStep =
                 (uint8_t)((v + (up ? 1u : n - 1u)) % n);
@@ -5932,7 +5927,8 @@ static void _ui_scanTick(long long now, bool *sync_rtx)
         if(state.settings.scanResume == SCAN_RESUME_TIME)
             resume = (now - ui_state.scan_tick) >= SCAN_TIME_MS;
         else
-            resume = (now - ui_state.scan_heard) >= SCAN_CARRIER_MS;
+            resume = (now - ui_state.scan_heard)
+                  >= scanResume_quietMs(state.settings.scanResume);
         if(resume)
             _ui_scanHop(now, sync_rtx);
         return;
@@ -6821,7 +6817,7 @@ struct progKey {
     uint8_t savedSql;
 };
 
-static struct progKey p1State, p2State;
+static struct progKey p1State, p2State, redState;
 #ifdef CONFIG_TORCH
 static bool torchOn;
 #endif
@@ -6894,6 +6890,9 @@ static void _ui_swapRxTx(void)
 static void _ui_keyHoldStart(struct progKey *k, uint8_t act, bool *sync_rtx)
 {
     if (act == P2_MONITOR) {
+        if (state.monitor)
+            return; /* The other key has it, with the squelch to restore */
+        state.monitor = true;
         k->savedSql = state.settings.sqlLevel;
         state.settings.sqlLevel = 0;
     } else if (state.channel.rx_frequency != state.channel.tx_frequency) {
@@ -6908,10 +6907,12 @@ static void _ui_keyHoldStart(struct progKey *k, uint8_t act, bool *sync_rtx)
 
 static void _ui_keyHoldStop(struct progKey *k, bool *sync_rtx)
 {
-    if (k->heldAct == P2_MONITOR)
+    if (k->heldAct == P2_MONITOR) {
         state.settings.sqlLevel = k->savedSql;
-    else
+        state.monitor = false;
+    } else {
         _ui_swapRxTx();
+    }
     k->held = false;
     *sync_rtx = true;
 }
@@ -7074,12 +7075,8 @@ static bool _ui_progKey(kbd_msg_t msg, uint32_t key, uint8_t shortAct,
 {
     bool down = (msg.keys & key) != 0;
 
-    if (k->held) {
-        if (down)
-            return true;
-        _ui_keyHoldStop(k, sync_rtx);
-        return msg.keys == 0;
-    }
+    if (k->held)
+        return true; /* Let go: _ui_keysLetGo() */
     if (k->pending) {
         if (!down) {
             k->pending = false;
@@ -7122,6 +7119,30 @@ static bool _ui_progKey(kbd_msg_t msg, uint32_t key, uint8_t shortAct,
     return true;
 }
 
+/**
+ * End Monitor or Reverse of a key no longer down, wherever its release went:
+ * a menu, the side key's menu, DTMF while transmitting, the screen off.
+ * Reverse waits for a transmission to end: no retune during it.
+ *
+ * @param keys: the keys down, from the last keyboard event.
+ * @return true if one ended.
+ */
+static bool _ui_keysLetGo(uint32_t keys, bool txNow, bool *sync_rtx)
+{
+    struct progKey *const k[] = { &p1State, &p2State, &redState };
+    static const uint32_t key[] = { KEY_F1, KEY_F2, KEY_ESC };
+    bool any = false;
+
+    for (unsigned i = 0; i < 3; i++) {
+        if (!k[i]->held || (keys & key[i])
+            || (txNow && k[i]->heldAct == P2_REVERSE))
+            continue;
+        _ui_keyHoldStop(k[i], sync_rtx);
+        any = true;
+    }
+    return any;
+}
+
 #ifdef CONFIG_TORCH
 /** P1, on any screen, before the display wakes */
 static bool _ui_p1Key(kbd_msg_t msg, bool *sync_rtx)
@@ -7141,8 +7162,6 @@ static bool _ui_p2Key(kbd_msg_t msg, bool *sync_rtx)
                        settings_keyLong(state.settings.p2Long), &p2State,
                        sync_rtx);
 }
-
-static struct progKey redState;
 
 /**
  * Red on the main screens: short and long actions (settings.redShort,
@@ -11738,6 +11757,18 @@ void ui_updateFSM(bool *sync_rtx)
         #endif
     }
     wasTx = nowTx;
+
+    // Monitor or Reverse, before anything can swallow the release
+    static uint32_t keysDown;
+    if(event.type == EVENT_KBD)
+    {
+        kbd_msg_t m;
+        m.value = event.payload;
+        keysDown = m.keys;
+    }
+    if(_ui_keysLetGo(keysDown, txNow, sync_rtx)
+       && (event.type == EVENT_KBD) && (keysDown == 0))
+        return;
 
     // Unlatch and exit from macro menu on PTT press
     if(macro_latched && txOngoing)

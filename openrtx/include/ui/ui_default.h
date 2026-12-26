@@ -17,6 +17,7 @@
 #include "core/ui.h"
 #ifdef CONFIG_SCAN
 #include "core/scan_found.h"
+#include "core/scan_resume.h"
 #include "core/scan_watch.h"
 #include "core/tone_scan.h"
 #endif
@@ -134,15 +135,6 @@ enum radioGroup
     && defined(CONFIG_TETRA_CALLREC)
 #define UI_CALL_HISTORY
 #endif
-
-/* FM scan: what it does after stopping on a signal (settings.scanResume) */
-enum scanResume
-{
-    SCAN_RESUME_CARRIER = 0, // Goes on once the signal has gone a while
-    SCAN_RESUME_TIME,        // Goes on after a few seconds, signal or not
-    SCAN_RESUME_STOP,        // Ends the scan there
-    SCAN_RESUME_NUM
-};
 
 enum SetRxTx
 {

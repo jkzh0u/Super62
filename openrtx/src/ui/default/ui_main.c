@@ -3337,6 +3337,18 @@ static void _ui_frameLock(point_t pos, color_t color)
 /* Baseline of the text in the status bar */
 #define BAR_TEXT_Y 12
 
+/** A filled box with rounded (2 px cut) corners, for the status tag */
+static void _ui_tagBox(int16_t x, int16_t y, uint16_t w, uint16_t h,
+                       color_t colour)
+{
+    point_t wide = { (int16_t)(x + 2), y };
+    gfx_drawRect(wide, w - 4, h, colour, true);
+    point_t mid = { (int16_t)(x + 1), (int16_t)(y + 1) };
+    gfx_drawRect(mid, w - 2, h - 2, colour, true);
+    point_t tall = { x, (int16_t)(y + 2) };
+    gfx_drawRect(tall, w, h - 4, colour, true);
+}
+
 void _ui_drawStatusBar(ui_state_t *ui_state)
 {
     static const color_t pillBg[] = {
@@ -3356,15 +3368,11 @@ void _ui_drawStatusBar(ui_state_t *ui_state)
     point_t origin = { 0, 0 };
     gfx_drawRect(origin, CONFIG_SCREEN_WIDTH, h, barBg, true);
 
-    /* Left: the tag, square on the left, its right corners cut a pixel */
+    /* Left: the tag, its corners cut, 2 px of the bar around it */
     const char *pt = pillText[frame.pill];
-    uint16_t pw = _ui_frameTextWidth(font, pt) + 9;
-    gfx_drawRect(origin, pw, h, pillBg[frame.pill], true);
-    point_t corner = { (uint16_t)(pw - 1), 0 };
-    gfx_setPixel(corner, barBg);
-    corner.y = h - 1;
-    gfx_setPixel(corner, barBg);
-    point_t text = { 4, BAR_TEXT_Y };
+    uint16_t pw = _ui_frameTextWidth(font, pt) + 11;
+    _ui_tagBox(2, 2, pw - 2, h - 4, pillBg[frame.pill]);
+    point_t text = { 6, BAR_TEXT_Y };
     color_t pf = (frame.pill >= UI_PILL_TX) ? color_white : color_black;
     gfx_print(text, font, TEXT_ALIGN_LEFT, pf, "%s", pt);
     /* Twice, a pixel apart: a little heavier than the other text */
@@ -3409,7 +3417,8 @@ void _ui_drawStatusBar(ui_state_t *ui_state)
                      : (last_state.channel.mode == OPMODE_FM
                         && last_state.channel.am)
                      ? "AM" : _ui_frameModeName(last_state.channel.mode);
-    point_t mp = { (uint16_t)(pw + 4), BAR_TEXT_Y };
+    /* pw + 2: the rounded tag takes 2 px of the gap, no room lost */
+    point_t mp = { (uint16_t)(pw + 2), BAR_TEXT_Y };
     int room = (int)right - 4 - (int)mp.x;
     uint16_t wm = _ui_frameTextWidth(font, mode);
 #ifdef CONFIG_NXDN_RX

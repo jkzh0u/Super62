@@ -127,6 +127,7 @@ void *ui_threadFunc(void *arg)
             rtx_cfg.txFrequency = state.channel.tx_frequency;
             rtx_cfg.txPower     = state.channel.power;
             rtx_cfg.sqlLevel    = state.settings.sqlLevel;
+            rtx_cfg.monitor     = state.monitor;
             rtx_cfg.rxToneEn    = state.channel.fm.rxToneEn;
             rtx_cfg.rxTone      = toneConfig(state.channel.fm.rxTone,
                                              state.channel.rxDcs,

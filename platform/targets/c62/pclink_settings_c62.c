@@ -21,6 +21,7 @@
 #include <zephyr/kernel.h>
 #include "core/state.h"
 #include "core/settings.h"
+#include "core/scan_resume.h"
 #include "core/ui.h"
 #include "core/voicePrompts.h"
 #include "core/startup_sound.h"
@@ -108,7 +109,7 @@ static const struct item items[] = {
     { "vsc", ON, 0, 1, 0 },
 #endif
 #ifdef CONFIG_SCAN
-    { "scanr", NUMBER, 0, 2, 0 },
+    { "scanr", NUMBER, 0, SCAN_RESUME_NUM - 1, 0 },
     { "scanall", ON, 0, 1, 0 },
     /* Range scan and Dual-Watch: frequencies in Hz, 0 not set */
     { "scanlo", NUMBER, 0, 999999999, 0 },

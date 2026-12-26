@@ -845,13 +845,10 @@ int _ui_getRadioValueName(char *buf, uint8_t max_len, uint8_t index)
             sniprintf(buf, max_len, "%s", last_state.settings.scanAllModes ?
                                           "All modes" : "This mode");
             return 0;
-        case R_SCAN_RESUME: {
-            static const char *names[] = { "Carrier", "Time", "Stop" };
-            uint8_t r = last_state.settings.scanResume;
+        case R_SCAN_RESUME:
             sniprintf(buf, max_len, "%s",
-                      names[(r < SCAN_RESUME_NUM) ? r : 0]);
+                      scanResume_name(last_state.settings.scanResume));
             return 0;
-        }
         case R_SCAN_LO:
             _ui_menuFreq(buf, max_len, last_state.settings.scanRangeLo,
                          "Band start");
@@ -4543,14 +4540,10 @@ static void _ui_rangeHelp(const struct rangeSetup *r, char *buf, size_t len)
             snprintf(buf, len, (r->typing != 0) ? "Up and down change it"
                                                 : "For range and all");
             break;
-        case RS_RESUME: {
-            static const char *const what[] = { "On when the signal ends",
-                                                "On after 5 seconds",
-                                                "The scan ends there" };
-            uint8_t v = last_state.settings.scanResume;
-            snprintf(buf, len, "%s", what[(v < SCAN_RESUME_NUM) ? v : 0]);
+        case RS_RESUME:
+            snprintf(buf, len, "%s",
+                     scanResume_help(last_state.settings.scanResume));
             break;
-        }
         case RS_FOUND:
             snprintf(buf, len, "Where the scan stopped");
             break;
@@ -4623,15 +4616,11 @@ void _ui_drawRangeSetup(ui_state_t *ui_state)
                 snprintf(name, sizeof(name), "Mode");
                 snprintf(value, sizeof(value), "%s", _ui_modeShort(r->mode));
                 break;
-            case RS_RESUME: {
-                static const char *const names[] = { "Carrier", "Time",
-                                                     "Stop" };
-                uint8_t v = last_state.settings.scanResume;
+            case RS_RESUME:
                 snprintf(name, sizeof(name), "On signal");
                 snprintf(value, sizeof(value), "%s",
-                         names[(v < SCAN_RESUME_NUM) ? v : 0]);
+                         scanResume_name(last_state.settings.scanResume));
                 break;
-            }
             case RS_FOUND:
                 snprintf(name, sizeof(name), "Found");
                 snprintf(value, sizeof(value), "%u",

@@ -41,6 +41,12 @@
  * and 1.77 W at 145 MHz, and at 2 % on 146 MHz the BK4819's PA bias (REG_36
  * <15:8>) at 1/4, 2/4 and 3/4 gave 1.84 W each. So the VHF 1 W point is not
  * reached by the duty here or by that bias.
+ *
+ * Do not turn the BK4819's PA gain (REG_36 <5:0>) down to get there: with
+ * lower gain steps at 145 and 146 MHz the output was erratic (2.7 to 10 W
+ * at one setting, the meter showing another band), 2026-12-26. Probably the
+ * amplifier oscillates with too little drive. The gain stays as it is, and
+ * 1 W on VHF is about 1.7 W.
  */
 struct paPoint {
     uint16_t mW;

@@ -483,6 +483,78 @@ static void _ui_mdBigFreq(point_t pos, uint32_t hz, color_t color)
     gfx_print(pos, FONT_SIZE_10PT, TEXT_ALIGN_LEFT, color, "%s", small);
 }
 
+#ifdef CONFIG_SCAN
+/** A filled box, its corners cut by 1 or 2 px */
+static void _ui_dwBox(int x, int y, int w, int h, int cut, color_t color)
+{
+    for (int i = 0; i <= cut; i++) {
+        point_t at = { (uint16_t)(x + cut - i), (uint16_t)(y + i) };
+        gfx_drawRect(at, w - 2 * (cut - i), h - 2 * i, color, true);
+    }
+}
+
+/**
+ * One side of Dual-Watch. The one picked with * and #, which transmits, has
+ * an outline and a filled letter in its own colour and white text; the other
+ * is grey, without an outline.
+ *
+ * @param y, h: where, all of the screen's width.
+ * @param hz: the channel's frequency, small on the right; "" in VFO mode.
+ * @param name: the channel's name, num its number; "" for the frequency.
+ * @param live: receiving or transmitting on this side: the colour of it.
+ */
+static void _ui_dwSide(int y, int h, bool isB, bool picked, const char *info,
+                       const char *hz, const char *num, char *name,
+                       uint32_t freq, const color_t *live)
+{
+    static const color_t grey = { 136, 136, 136, 255 };
+    static const color_t colours[2] = { { 245, 181, 36, 255 },
+                                        { 90, 200, 250, 255 } };
+    const color_t own = colours[isB ? 1 : 0];
+    const int w = CONFIG_SCREEN_WIDTH - 4;
+
+    if (picked) {
+        _ui_dwBox(2, y, w, h, 2, own);
+        _ui_dwBox(4, y + 2, w - 4, h - 4, 1, color_black);
+    }
+
+    /* The letter in its rounded square */
+    const char *letter = isB ? "B" : "A";
+    _ui_dwBox(7, y + 4, 12, 12, 2, own);
+    if (!picked)
+        _ui_dwBox(8, y + 5, 10, 10, 1, color_black);
+    point_t at = { (uint16_t)(7 + (13 - _ui_mdTextWidth(FONT_SIZE_6PT, letter))
+                                  / 2),
+                   (uint16_t)(y + 13) };
+    gfx_print(at, FONT_SIZE_6PT, TEXT_ALIGN_LEFT, picked ? color_black : own,
+              "%s", letter);
+
+    at.x = 23;
+    gfx_print(at, FONT_SIZE_6PT, TEXT_ALIGN_LEFT, grey, "%s", info);
+    if (hz[0] != '\0') {
+        at.x = CONFIG_SCREEN_WIDTH - 8 - _ui_mdTextWidth(FONT_SIZE_6PT, hz);
+        gfx_print(at, FONT_SIZE_6PT, TEXT_ALIGN_LEFT, grey, "%s", hz);
+    }
+
+    const color_t text = (live != NULL) ? *live : picked ? color_white : grey;
+    point_t big = { 8, (uint16_t)(y + h - 6) };
+    if (name[0] != '\0') {
+        big.y -= 3; /* Room for a g or a y */
+        big.x += _ui_numChip(big, FONT_SIZE_12PT, num);
+        _ui_mdFit(name, FONT_SIZE_12PT, CONFIG_SCREEN_WIDTH - 8 - big.x);
+        gfx_print(big, FONT_SIZE_12PT, TEXT_ALIGN_LEFT, text, "%s", name);
+        return;
+    }
+    char mhz[12], end[4];
+    snprintf(mhz, sizeof(mhz), "%lu.%03lu", (unsigned long)(freq / 1000000),
+             (unsigned long)(freq % 1000000 / 1000));
+    snprintf(end, sizeof(end), "%02lu", (unsigned long)(freq % 1000 / 10));
+    gfx_print(big, FONT_SIZE_16PT, TEXT_ALIGN_LEFT, text, "%s", mhz);
+    big.x += _ui_mdTextWidth(FONT_SIZE_16PT, mhz) + 2;
+    gfx_print(big, FONT_SIZE_10PT, TEXT_ALIGN_LEFT, text, "%s", end);
+}
+#endif
+
 /**
  * The line below the big one, centred. When it ends with a frequency (MHz
  * with 5 decimals, "Ch 3  146.52000"), its last 2 digits are smaller, as on
@@ -1098,94 +1170,40 @@ void _ui_drawFmMain(ui_state_t *ui_state, bool memory)
 #endif
 
 #ifdef CONFIG_SCAN
-    /*
-     * Dual-Watch on: A (the channel) on top, B (Watch freq) below, each a
-     * medium line; the side tuned now green while receiving, red while
-     * transmitting, the other grey; the main side (TX, picked with * and #)
-     * has its letter in yellow
-     */
+    /* Dual-Watch on: A (the channel) on top, B (Watch freq) below */
     if (last_state.settings.dwEnabled && (last_state.settings.dwFreq != 0)
         && !ui_state->scan_on) {
-        bool onB = (last_state.watchHz != 0);
-        color_t live = tx ? mdTx : (rx ? mdVoice : color_white);
-        color_t info = { 120, 150, 210, 255 };
-        int16_t top = layout.top_pos.y + 6;
-        int16_t bottom = big.y + (small.y - big.y) + 14;
-        int16_t half = (bottom - top) / 2;
+        const bool onB = (last_state.watchHz != 0);
+        const color_t live = tx ? mdTx : (rx ? mdVoice : color_white);
+        const int16_t top = layout.top_h + 3;
+        const int16_t half = (UI_FOOTER_Y - top) / 2;
         for (int side = 0; side < 2; side++) {
-            bool isB = (side == 1);
-            bool main = (isB == last_state.dwOnB);
-            bool tuned = (isB == onB);
-            int16_t y0 = top + side * half;
-            char f[24], line[32], tone[12];
+            const bool isB = (side == 1);
+            const bool tuned = (isB == onB) && (rx || tx);
+            char name[24] = "", num[8] = "", info[32], tone[12] = "";
+            char hz[16] = "";
 
-            /* Info line: letter, width, tone, the channel's name */
-            point_t at = { (uint16_t)(layout.horizontal_pad + 2),
-                           (uint16_t)(y0 + 9) };
-            gfx_print(at, FONT_SIZE_6PT, TEXT_ALIGN_LEFT,
-                      main ? yellow_fab413 : info, isB ? "B" : "A");
-            at.x += 12;
-            tone[0] = '\0';
             if (!isB && ch->fm.txToneEn) {
                 char t[8];
                 _ui_mdTone(t, sizeof(t), ch->fm.txTone);
-                snprintf(tone, sizeof(tone), "CTC %s", t);
+                snprintf(tone, sizeof(tone), "  CTC %s", t);
             }
-            /* A channel: its name is the big line, its frequency here */
-            char hz[16] = "";
-            if (!isB && memory)
+            /* A channel: its name is the big line, its frequency small */
+            if (!isB && memory) {
+                snprintf(name, sizeof(name), "%s", ch->name);
+                snprintf(num, sizeof(num), "%u", last_state.channel_number);
                 _ui_mdFreq(hz, sizeof(hz), ch->rx_frequency);
-            snprintf(line, sizeof(line), "%s %s %s",
+            }
+            snprintf(info, sizeof(info), "%s%s",
                      (isB ? airBand_watchAm(last_state.settings.dwFreq,
                                             ch->rx_frequency, ch->am)
                           : ch->am) ? "AM" :
-                     (ch->bandwidth == BW_12_5) ? "N" : "W", tone, hz);
-            gfx_print(at, FONT_SIZE_6PT, TEXT_ALIGN_LEFT, info, "%s", line);
-
-            /* MAIN: the side that transmits */
-            if (main) {
-                uint16_t w = _ui_mdTextWidth(FONT_SIZE_6PT, "MAIN") + 6;
-                point_t box = { (uint16_t)(CONFIG_SCREEN_WIDTH
-                                           - layout.horizontal_pad - w - 2),
-                                (uint16_t)(y0 + 1) };
-                gfx_drawRect(box, w, 10, yellow_fab413, true);
-                point_t t = { (uint16_t)(box.x + 3), (uint16_t)(y0 + 9) };
-                gfx_print(t, FONT_SIZE_6PT, TEXT_ALIGN_LEFT, color_black,
-                          "MAIN");
-            }
-
-            /* The frequency, large, left */
-            _ui_mdFreq(f, sizeof(f), isB ? last_state.settings.dwFreq
-                                         : ch->rx_frequency);
-            point_t fp = { (uint16_t)(layout.horizontal_pad + 7),
-                           (uint16_t)(y0 + half - 8) };
-            color_t fc = tuned ? live : color_white;
-            if (!isB && memory) {
-                /* As the main screen: the number small, then the name */
-                char num[8];
-                snprintf(num, sizeof(num), "%u", last_state.channel_number);
-                fp.x += _ui_numChip(fp, FONT_SIZE_12PT, num);
-                char name[24];
-                snprintf(name, sizeof(name), "%s", ch->name);
-                _ui_mdFit(name, FONT_SIZE_12PT,
-                          CONFIG_SCREEN_WIDTH - layout.horizontal_pad - fp.x);
-                gfx_print(fp, FONT_SIZE_12PT, TEXT_ALIGN_LEFT, fc, "%s", name);
-            } else {
-                gfx_print(fp, FONT_SIZE_12PT, TEXT_ALIGN_LEFT, fc, "%s", f);
-            }
-            /* Tuned here now: a mark left of the frequency */
-            if (tuned && (rx || tx)) {
-                point_t m = { (uint16_t)(layout.horizontal_pad + 1),
-                              (uint16_t)(fp.y - 10) };
-                gfx_drawRect(m, 4, 10, live, true);
-            }
+                     (ch->bandwidth == BW_12_5) ? "12.5k" : "25k", tone);
+            _ui_dwSide(top + side * half, half - 3, isB,
+                       isB == last_state.dwOnB, info, hz, num, name,
+                       isB ? last_state.settings.dwFreq : ch->rx_frequency,
+                       tuned ? &live : NULL);
         }
-        /* A line between the two */
-        point_t l0 = { (uint16_t)layout.horizontal_pad,
-                       (uint16_t)(top + half - 1) };
-        point_t l1 = { (uint16_t)(CONFIG_SCREEN_WIDTH - layout.horizontal_pad),
-                       (uint16_t)(top + half - 1) };
-        gfx_drawLine(l0, l1, color_grey);
         goto meter;
     }
 #endif

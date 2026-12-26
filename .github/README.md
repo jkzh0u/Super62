@@ -941,7 +941,7 @@ Menu > Settings is grouped:
 
 | Page | What is on it |
 |---|---|
-| General | Callsign, D-STAR repeater, D-STAR to, Boot message (a line under the splash, up to 16 characters), Step, Mode change, Low battery (a beep and a note at that charge, 0 off), the modes on/off |
+| General | Callsign, D-STAR repeater, D-STAR to, Boot message (the station on the start screen, up to 16 characters), Step, Mode change, Low battery (a beep and a note at that charge, 0 off), the modes on/off |
 | Display | Brightness, contrast, timers, Keypad light (Auto: dims with the screen; Full; Off) |
 | Sound | Speaker boost, Boot sound, Key beep, Talk permit, Roger beep, Scrambler, Voice squelch, Voice, Phonetic |
 | Custom Keys | Key map (what each key does on the main screen), P1 short, P1 long, P2 short, P2 long, Macro latch, Auto lock (seconds without a key before the keys lock, 0 off) |
@@ -958,7 +958,8 @@ choice under the cursor, quietly. Each page opens on the row it was left on.
 - **Boot sound**: Motorola (the default), Arpeggio, Data burst, Three beeps,
   Beep, Off.
 - **P1 short / long, P2 short / long, Red short / long**: each one of Replay (the instant
-  replay), Monitor (squelch open while held), Reverse (listen on the
+  replay), Monitor (hear everything while held: squelch open, and on FM
+  whatever the receive tone), Reverse (listen on the
   transmit frequency while held), Scan, Dual-Watch on/off, Power
   (low/high), Key lock, Spectrum (FM), Tone scan (FM), Torch, TG hold (TETRA, DMR, NXDN
   and P25: hear only the talkgroup of the call, until pressed again; pink
@@ -1394,7 +1395,7 @@ direction:
 | VOX delay | How long VOX keeps transmitting after you stop talking: 0.5, 1 (at first), 1.5, 2 or 3 s. Saved |
 | Scrambler | FM voice scrambler: Off (at first) or code 1 to 10 (a list). Scrambles what you transmit and descrambles what you receive, in FM only (not AM, not in the other modes). Both radios need the same code. Saved. See Scrambler and voice squelch below. On Sound |
 | Voice squelch | Off (at first) or On: in FM, a signal that opens the squelch is heard only while it sounds like speech. Saved. On Sound |
-| Scan resume | What scan does after stopping on a signal: Carrier (at first: goes on 2 s after the signal ends), Time (goes on after 5 s, signal or not) or Stop (the scan ends there). Saved |
+| Scan resume | What scan does after stopping on a signal: Carrier 2s (at first), 3s, 5s or 10s (goes on once the signal has been gone that long; if it comes back, the wait starts again), Time (goes on after 5 s, signal or not) or Stop (the scan ends there). Saved |
 | Scan | This mode (at first) or All modes: a memory scan goes through the FM, M17, DMR and NXDN channels. In a zone the scan always goes through all the zone's channels, any mode but TETRA and trunked ones, and says the zone and how many at the start (`Scan Home: 4 ch`) |
 | Scan from / Scan to | Range scan: the VFO scan goes between these two frequencies instead of the whole band (Band start / Band end at first). The screen that long **0** opens sets the same two. See Range scan below. Saved |
 | Scan step | The step of the VFO scan: VFO step (at first, the step you tune with) or 1 to 100 kHz (3.125 kHz, the NXDN raster, and 8.33 kHz, the air band's, included). Saved |
@@ -1683,8 +1684,9 @@ the `Scan` screen. It is on what you chose last, so **green** starts the same sc
   **0** in memory mode. A zone keeps to its channels: there the range and
   `Scan all` are refused.
 - `Mode`: **green**, then **Up** / **Down**: the mode the range is scanned in.
-- `On signal`: Carrier (goes on when the signal ends), Time (after 5 s) or
-  Stop. The same setting as Settings > Scan > Resume.
+- `On signal`: Carrier 2s, 3s, 5s or 10s (goes on that long after the signal
+  ends), Time (after 5 s) or Stop. The same setting as Settings > Scan >
+  Resume. Pick a longer one if the other station's answer gets missed.
 - `Found`: the last 16 frequencies the VFO scan stopped on, newest first,
   each with its mode, the last call there (or how often the scan stopped)
   and how long ago. **Green** tunes the one selected in its mode, **red**
@@ -1733,8 +1735,8 @@ the top while Dual-Watch is on.
   in use.
 - Each look mutes the channel in use for about a quarter of a second.
 - The screen shows both: A (the channel or VFO) on top, B (the Watch freq)
-  below; the side tuned now is lit, the side that transmits has a yellow
-  `MAIN`. Short `*` transmits on A, short `#` on B (or the DW A/B key). With
+  below. The side that transmits has a coloured box around it, the other is
+  grey; the side receiving turns green. Short `*` transmits on A, short `#` on B (or the DW A/B key). With
   B picked in VFO mode, tuning and typed frequencies change B.
 - Turned on with no Watch freq, B starts as A's frequency.
 

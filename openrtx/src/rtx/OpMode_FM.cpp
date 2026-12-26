@@ -297,7 +297,7 @@ void OpMode_FM::update(rtxStatus_t *const status, const bool newCfg)
     // Voice squelch: the audio of an open squelch is heard only while it
     // sounds like speech. Off (or not receiving FM): all of it as before
     audio_setVsc((state.settings.fmVsc != 0) && (status->opStatus == RX)
-                 && (status->am == 0));
+                 && (status->am == 0) && (status->monitor == 0));
     #endif
 
     // RX logic
@@ -318,7 +318,8 @@ void OpMode_FM::update(rtxStatus_t *const status, const bool newCfg)
         // Local flags for current RF and tone squelch status
         bool rfSql   = ((status->rxToneEn == 0) && (rfSqlOpen == true));
         bool toneSql = ((status->rxToneEn == 1) && radio_checkRxDigitalSquelch());
-        chanOpen = rfSql || toneSql;
+        // Monitor: heard whatever the squelch and the tone
+        chanOpen = rfSql || toneSql || (status->monitor != 0);
     }
     else if((status->opStatus == OFF) && enterRx)
     {

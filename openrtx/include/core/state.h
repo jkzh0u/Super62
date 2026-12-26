@@ -54,6 +54,7 @@ typedef struct {
     bool backup_eflash;
     bool restore_eflash;
     bool txDisable;
+    bool monitor;        // Monitor key held: FM open whatever the tone
     bool txTimedOut;     // Transmit > TX timeout passed: off until PTT lets go
     bool txBusy;         // Transmit > Busy lockout: off until PTT lets go
     bool dwOnB;          // Dual-Watch: B (Watch freq) is the main side
