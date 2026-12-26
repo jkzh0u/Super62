@@ -149,6 +149,8 @@ void audio_disconnect(const enum AudioSource source, const enum AudioSink sink)
         amplifier();
         if (!adcOn)
             radio_disableAfOutput();
+        else
+            radio_enableAfOutput(); /* Off for the second receiver, maybe */
     } else if (source == SOURCE_RTX && sink == SINK_MCU) {
         adcOn = false;
         if (!rxOn)

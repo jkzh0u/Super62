@@ -223,7 +223,9 @@ void OpMode_FM::disable()
     #ifdef CONFIG_BCAST_FM
     bcast_halt();
     #endif
-    #ifdef CONFIG_FM_VSC
+    #if defined(CONFIG_FM_VSC_TAP)
+    fmData_speech(false);
+    #elif defined(CONFIG_FM_VSC)
     audio_setVsc(false);
     #endif
     #ifdef CONFIG_FM_SCRAMBLER
@@ -314,7 +316,7 @@ void OpMode_FM::update(rtxStatus_t *const status, const bool newCfg)
     // The voice scrambler's code, for receiving and transmitting
     radio_setScrambler(state.settings.fmScrambler);
     #endif
-    #ifdef CONFIG_FM_VSC
+    #if defined(CONFIG_FM_VSC) && !defined(CONFIG_FM_VSC_TAP)
     // Voice squelch: the audio of an open squelch is heard only while it
     // sounds like speech. Off (or not receiving FM): all of it as before
     audio_setVsc((state.settings.fmVsc != 0) && (status->opStatus == RX)
@@ -362,6 +364,17 @@ void OpMode_FM::update(rtxStatus_t *const status, const bool newCfg)
              && (status->opStatus == RX);
     #endif
 
+    #ifdef CONFIG_FM_VSC_TAP
+    // Voice squelch: the speaker stays off until speech is heard. Not with
+    // the second receiver, whose audio is in the same place
+    bool judged = (state.settings.fmVsc != 0) && chanOpen
+                  && (status->opStatus == RX) && (status->am == 0);
+    #ifdef CONFIG_SIDES
+    judged = judged && !secondOpen;
+    #endif
+    const bool noSpeech = !fmData_speech(judged);
+    #endif
+
     // Audio control
     if(status->opStatus == RX)
     {
@@ -369,6 +382,9 @@ void OpMode_FM::update(rtxStatus_t *const status, const bool newCfg)
         #ifdef CONFIG_FM_DATA
         // Alerts and packets are received without the speaker too
         silent = fmData_silent();
+        #endif
+        #ifdef CONFIG_FM_VSC_TAP
+        silent = silent || noSpeech;
         #endif
         bool want = (heard && !silent) || bcastPlay;
         if(!audioOpen && want)
@@ -416,7 +432,7 @@ void OpMode_FM::update(rtxStatus_t *const status, const bool newCfg)
     struct replayStatus replay;
     replay_get(&replay);
     fmData_record(sqlOpen && (status->opStatus == RX) && !replay.playing
-                  && replay_possible());
+                  && !fmData_waitsForSpeech() && replay_possible());
     #else
     audio_setRxRecord(sqlOpen && (status->opStatus == RX));
     #endif

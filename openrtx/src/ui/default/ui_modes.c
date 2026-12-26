@@ -1481,7 +1481,12 @@ static void _ui_drawFmTall(const ui_state_t *ui_state, bool memory, bool rx,
             _ui_mdDuration(d, sizeof(d), txMs);
             snprintf(state, sizeof(state), "Sending %s", d);
         } else if (hears) {
-            snprintf(state, sizeof(state), "Receiving");
+#ifdef CONFIG_FM_VSC_TAP
+            const bool muted = side == use && fmData_waitsForSpeech();
+#else
+            const bool muted = false;
+#endif
+            snprintf(state, sizeof(state), muted ? "No speech" : "Receiving");
         } else if (ui_state->scan_on) {
             _ui_tallScanText(ui_state, state, sizeof(state));
             s.stateColour = yellow_fab413;

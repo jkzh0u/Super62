@@ -47,6 +47,10 @@
 
 /* FM */
 #define CONFIG_DCS
+#define CONFIG_FM_SCRAMBLER
+/* Voice squelch: the received audio is judged in core/fm_data.c */
+#define CONFIG_FM_VSC
+#define CONFIG_FM_VSC_TAP
 #define CONFIG_SCAN
 #define CONFIG_TRIPLE_WATCH
 #define CONFIG_SPECTRUM
