@@ -26,6 +26,8 @@ settings code, with drivers for this radio beside those of the C62.
 - Menu > Tools has them in one place, with the TETRA finder and the tests. Before a
   scan or a fast copy: from where to where, or everything (18 to 600 MHz). The last
   4 frequencies a scan stopped on are in Scan > Found
+- The scan looks at the signal strength of about 80 MHz in 7 seconds (DMR: 17)
+  and receives only where there is a signal
 - Settings > Transmit > Busy lockout: no transmitting while the channel is busy
 - The voice scrambler (the radio chips' own frequency inversion), and a voice
   squelch: the speaker stays off until the received audio sounds like speech

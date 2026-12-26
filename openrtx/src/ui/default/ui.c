@@ -226,7 +226,7 @@ static bool _ui_exitStandby(long long now);
 extern bool _ui_drawMacroMenu(ui_state_t* ui_state);
 extern void _ui_reset_menu_anouncement_tracking();
 // TODO: get these from ui strings / currentLanguage
-const char *menu_items[] =
+const char *const menu_items[] =
 {
     "Settings",
 #ifndef CONFIG_CHLIST
@@ -271,7 +271,7 @@ const char *menu_items[] =
     "About"
 };
 
-const char *settings_items[] =
+const char *const settings_items[] =
 {
     "Display",
 #ifdef CONFIG_RTC
@@ -313,7 +313,7 @@ const char *settings_items[] =
     "Default Settings"
 };
 
-const char *display_items[] =
+const char *const display_items[] =
 {
 #ifdef CONFIG_SCREEN_BRIGHTNESS
     "Brightness",
@@ -333,7 +333,7 @@ const char *display_items[] =
 };
 
 #ifdef CONFIG_GPS
-const char *settings_gps_items[] =
+const char *const settings_gps_items[] =
 {
     "GPS Enabled",
 #ifdef CONFIG_RTC
@@ -343,7 +343,7 @@ const char *settings_gps_items[] =
 };
 #endif
 
-const char *settings_radio_items[] =
+const char *const settings_radio_items[] =
 {
     "Offset",
     "Direction",
@@ -447,7 +447,7 @@ const char *settings_radio_items[] =
 #endif
 };
 
-const char * settings_m17_items[] =
+const char *const settings_m17_items[] =
 {
     "Meta Txt",
     "CAN",
@@ -457,7 +457,7 @@ const char * settings_m17_items[] =
 #endif
 };
 
-const char* settings_fm_items[] =
+const char *const settings_fm_items[] =
 {
     "Squelch",
     "Width",
@@ -477,7 +477,7 @@ const char* settings_fm_items[] =
 };
 
 #ifdef CONFIG_DMR_RX
-const char *settings_dmr_items[] =
+const char *const settings_dmr_items[] =
 {
     "RX timeslot",
     "RX colour code",
@@ -495,7 +495,7 @@ const char *settings_dmr_items[] =
 #endif
 
 #ifdef CONFIG_NXDN_RX
-const char *settings_nxdn_items[] =
+const char *const settings_nxdn_items[] =
 {
     "Rate",
     "RAN",
@@ -514,7 +514,7 @@ const char *settings_nxdn_items[] =
 #endif
 
 #ifdef CONFIG_DPMR
-const char *settings_dpmr_items[] =
+const char *const settings_dpmr_items[] =
 {
     "Channel code",
 #ifdef CONFIG_DPMR_TX
@@ -528,7 +528,7 @@ const uint8_t settings_dpmr_num = sizeof(settings_dpmr_items) / sizeof(settings_
 #endif
 
 #ifdef CONFIG_P25_RX
-const char *settings_p25_items[] =
+const char *const settings_p25_items[] =
 {
     "Follow calls",
     "Encrypted",
@@ -545,7 +545,7 @@ const char *settings_p25_items[] =
 #endif
 
 #ifdef CONFIG_TETRA
-const char *settings_tetra_items[] =
+const char *const settings_tetra_items[] =
 {
     "Follow calls",
     "Late join",
@@ -568,14 +568,14 @@ const char *settings_tetra_items[] =
 };
 #endif
 
-const char * settings_accessibility_items[] =
+const char *const settings_accessibility_items[] =
 {
     "Macro Latch",
     "Voice",
     "Phonetic"
 };
 
-const char *backup_restore_items[] =
+const char *const backup_restore_items[] =
 {
     "Backup",
     "Restore"
@@ -583,7 +583,7 @@ const char *backup_restore_items[] =
 
 #ifdef CONFIG_CHLIST_EDIT
 /* Menu > Programming (enum programItems) */
-const char *programming_items[] =
+const char *const programming_items[] =
 {
     "Channels",
     "Zones",
@@ -593,7 +593,7 @@ const char *programming_items[] =
 
 #ifdef UI_TOOLS
 /* Menu > Tools (enum toolsItems) */
-const char *tools_items[TL_NUM] =
+const char *const tools_items[TL_NUM] =
 {
 #ifdef CONFIG_FAST_COPY
     "FM fast copy",
@@ -632,7 +632,7 @@ const char *tools_items[TL_NUM] =
 };
 #endif
 
-const char *info_items[] =
+const char *const info_items[] =
 {
     "Version",
     "Bat. Voltage",
@@ -651,7 +651,7 @@ const char *info_items[] =
 #endif
 };
 
-const char *authors[] =
+const char *const authors[] =
 {
 #if defined(CONFIG_TETRA) || defined(PLATFORM_RT950)
     "Super" CONFIG_SPLASH_NUMBER " by:",
@@ -993,7 +993,7 @@ const uint8_t settings_m17_num = sizeof(settings_m17_items)/sizeof(settings_m17_
 #endif
 const uint8_t settings_fm_num = sizeof(settings_fm_items) / sizeof(settings_fm_items[0]);
 #ifdef CONFIG_MEMCH
-const char *settings_memory_items[] =
+const char *const settings_memory_items[] =
 {
     "Edit",
     "Go to channel",
@@ -6693,6 +6693,22 @@ static void _ui_scanTick(long long now, bool *sync_rtx)
                                                              : SCAN_DIGITAL_MS);
         if(ui_state.scan_switched)
             wait += SCAN_SWITCH_SETTLE_MS;
+        #ifdef SCAN_DMR_LOCKED_MS
+        // DMR it is: who calls is spread over four bursts, 360 ms, and may
+        // have to be heard from its start
+        if((state.channel.mode == OPMODE_DMR) && (since >= wait))
+        {
+            struct dmrStatus ds;
+            dmr_getStatus(&ds);
+            if(ds.locked && (ds.tunedHz == state.channel.rx_frequency))
+                wait += SCAN_DMR_LOCKED_MS;
+        }
+        #endif
+        #ifdef SCAN_DSTAR_MS
+        // Joined late, a call shows in its slow data first
+        if(state.channel.mode == OPMODE_DSTAR)
+            wait = extra + SCAN_DSTAR_MS;
+        #endif
         #ifdef CONFIG_SCAN_LOOK
         // DMR comes in bursts, and the look saw one: this reading may be
         // between two

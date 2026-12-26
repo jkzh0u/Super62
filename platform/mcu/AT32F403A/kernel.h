@@ -16,6 +16,7 @@
 #define KERNEL_PRIO_MAIN 2
 #define KERNEL_PRIO_DECODER 2 /* DMR's speech: half the time, in turns */
 #define KERNEL_PRIO_UI 3
+#define KERNEL_PRIO_SEARCH 4 /* The RTX thread while it reads one frequency after another */
 
 /** Start the 1 ms tick: delays work from here on */
 void kernel_startTick(void);
@@ -32,6 +33,9 @@ void kernel_start(void *(*entry)(void *));
  * @return bytes, or -1 if there is no such thread.
  */
 int kernel_stackFree(unsigned thread);
+
+/** Another priority for the calling thread. */
+void kernel_setPriority(int priority);
 
 /** Called every millisecond from the tick interrupt; the target's */
 void platform_tick(void);

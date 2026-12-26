@@ -69,7 +69,7 @@ static char priorSelectedMenuValue[MAX_ENTRY_LEN] = "\0";
 static bool priorEditMode = false;
 static uint32_t lastValueUpdate=0;
 
-const char *display_timer_values[] =
+const char *const display_timer_values[] =
 {
     "OFF",
     "5 s",
@@ -6589,7 +6589,7 @@ void _ui_drawSettingsDmr(ui_state_t* ui_state)
 #endif
 
 #ifdef CONFIG_NXDN_RX
-extern const char *settings_nxdn_items[];
+extern const char *const settings_nxdn_items[];
 
 static int _ui_getNxdnEntryName(char *buf, uint8_t max_len, uint8_t index)
 {
@@ -6665,7 +6665,7 @@ void _ui_drawSettingsNxdn(ui_state_t* ui_state)
 #endif
 
 #ifdef CONFIG_DPMR
-extern const char *settings_dpmr_items[];
+extern const char *const settings_dpmr_items[];
 
 static int _ui_getDpmrEntryName(char *buf, uint8_t max_len, uint8_t index)
 {
@@ -6729,7 +6729,7 @@ void _ui_drawSettingsDpmr(ui_state_t* ui_state)
 #endif
 
 #ifdef CONFIG_P25_RX
-extern const char *settings_p25_items[];
+extern const char *const settings_p25_items[];
 
 static int _ui_getP25EntryName(char *buf, uint8_t max_len, uint8_t index)
 {

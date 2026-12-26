@@ -63,6 +63,13 @@
 #define CONFIG_FAST_COPY
 /* In D-STAR, YSF and dPMR too, and * saves what it found as a channel */
 #define CONFIG_FAST_COPY_ALL
+/* The scan looks at the signal strength of many channels, and receives the
+ * ones with a signal only (core/scan_look.h) */
+#define CONFIG_SCAN_LOOK
+/* The scan stays this much longer on a DMR signal for its call */
+#define SCAN_DMR_LOCKED_MS 700
+/* ... and in all, on a signal in D-STAR */
+#define SCAN_DSTAR_MS 1600
 
 /* The SI4732: broadcast FM, AM and short wave */
 #define CONFIG_BCAST_FM

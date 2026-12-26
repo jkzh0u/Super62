@@ -2391,27 +2391,7 @@ static void _ui_drawFastCopyReading(uint32_t hz, uint8_t mode, point_t l1,
 #define FAST_COPY_LINE1 "Copy: use it in the VFO"
 #define FAST_COPY_LINE2 "*: also save it as a channel"
 
-/** The parts of the fast copy screen under its title */
-static void _ui_fastCopyTall(color_t colour, const char *state, uint32_t hz,
-                             const char *info, color_t infoColour,
-                             const char *more, const char *line1,
-                             const char *line2)
-{
-    gfxFull_text(TALL_LEFT, 60, FULL_10PT, TEXT_ALIGN_LEFT, colour, state);
-    if (hz != 0)
-        tall_freq(6, 111, FULL_24PT, hz, colour);
-    else
-        gfxFull_text(TALL_LEFT, 111, FULL_24PT, TEXT_ALIGN_LEFT, mdMuted,
-                     "---.---");
-    gfxFull_text(TALL_LEFT, 146, FULL_12PT, TEXT_ALIGN_LEFT, infoColour, info);
-    gfxFull_text(TALL_LEFT, 172, FULL_9PT, TEXT_ALIGN_LEFT, mdMuted, more);
-    tall_rule(236);
-    gfxFull_text(TALL_LEFT, 257, FULL_8PT, TEXT_ALIGN_LEFT, mdMuted, line1);
-    gfxFull_text(TALL_LEFT, 276, FULL_8PT, TEXT_ALIGN_LEFT, mdMuted, line2);
-}
-
-#ifdef CONFIG_DMR_RX
-/** What a mode calls its code */
+/** What a mode's channel is told apart by, as in "Wait for the ..." */
 static const char *_ui_codeName(uint8_t mode)
 {
     switch (mode) {
@@ -2426,104 +2406,159 @@ static const char *_ui_codeName(uint8_t mode)
     }
 }
 
+/** What fast copy is doing, over the frequency in large, in a block of its
+ * own; the caller adds the bar or the signal below */
+static void _ui_fastCopyHead(const char *state, color_t stateColour,
+                             const char *right, const char *word, uint32_t hz,
+                             color_t colour)
+{
+    tall_block(30, 116, false);
+    gfxFull_text(TALL_LEFT, 50, FULL_9PT, TEXT_ALIGN_LEFT, stateColour, state);
+    gfxFull_text(TALL_RIGHT, 50, FULL_9PT, TEXT_ALIGN_RIGHT, mdMuted, right);
+    if (word != NULL)
+        gfxFull_text(TALL_LEFT, 98, FULL_24PT, TEXT_ALIGN_LEFT, colour, word);
+    else
+        tall_freq(6, 98, FULL_24PT, hz, colour);
+}
+
+/** The two lines above the footer */
+static void _ui_fastCopyHelp(const char *line1, const char *line2)
+{
+    tall_rule(TALL_NOTE_Y);
+    gfxFull_text(TALL_LEFT, TALL_NOTE_Y + 18, FULL_8PT, TEXT_ALIGN_LEFT,
+                 mdMuted, line1);
+    gfxFull_text(TALL_LEFT, TALL_NOTE_Y + 36, FULL_8PT, TEXT_ALIGN_LEFT,
+                 mdMuted, line2);
+}
+
+/** Something read from the other radio: the next row of the block below */
+static void _ui_fastCopyRow(unsigned *row, const char *name, const char *value,
+                            color_t colour)
+{
+    char t[24];
+    if (value[0] == '\0' || *row >= 4)
+        return;
+    const int y = 171 + 23 * (int)(*row)++;
+    snprintf(t, sizeof(t), "%s", value);
+    gfxFull_text(TALL_LEFT, y, FULL_9PT, TEXT_ALIGN_LEFT, mdMuted, name);
+    tall_fit(t, FULL_10PT, TALL_RIGHT - TALL_LEFT - 12
+                               - gfxFull_width(FULL_9PT, name));
+    gfxFull_text(TALL_RIGHT, y, FULL_10PT, TEXT_ALIGN_RIGHT, colour, t);
+}
+
 /** Reading the code and the call on the frequency found */
 static void _ui_fastCopyTallRead(uint32_t hz, uint8_t mode)
 {
     struct fastCopyIds ids;
-    char info[32], more[32], note[32];
+    char t[24], note[32];
     uint8_t tryN, tryOf;
+    unsigned row = 0;
 
     _ui_fastCopyReadIds(hz, mode, &ids);
-    if (mode == OPMODE_P25 && ids.codeKnown)
-        snprintf(info, sizeof(info), "NAC %03X", ids.code);
-    else if (ids.codeKnown || ids.codeHeard)
-        snprintf(info, sizeof(info), "%s %u%s",
-                 mode == OPMODE_DMR    ? "Colour code" :
-                 mode == OPMODE_DPMR   ? "Channel code" :
-                                         _ui_codeName(mode),
-                 ids.code, ids.codeKnown ? "" : "?");
-    else if (ids.from[0] != '\0')
-        snprintf(info, sizeof(info), "%s", ids.from);
-    else if (ids.locked)
-        snprintf(info, sizeof(info), "%s received",
-                 mode == OPMODE_DSTAR ? "D-STAR" :
-                 mode == OPMODE_YSF   ? "YSF" :
-                                        "dPMR");
-    else
-        snprintf(info, sizeof(info), "Reading");
-
-    more[0] = '\0';
-    if (_ui_fastCopyTrying(&tryN, &tryOf))
-        snprintf(more, sizeof(more), "Trying %u of %u", tryN, tryOf);
-    else if (ids.to[0] != '\0' && ids.via[0] != '\0')
-        snprintf(more, sizeof(more), "To %s via %s", ids.to, ids.via);
-    else if (ids.to[0] != '\0' && ids.codeKnown && ids.from[0] != '\0')
-        snprintf(more, sizeof(more), "%s to %s", ids.from, ids.to);
-    else if (ids.to[0] != '\0')
-        snprintf(more, sizeof(more), "To %s", ids.to);
-    else if (ids.dstKnown && ids.srcKnown)
-        snprintf(more, sizeof(more), "%s %lu from %lu",
-                 ids.group ? "TG" : "To", (unsigned long)ids.dst,
-                 (unsigned long)ids.src);
-    else if (ids.dstKnown)
-        snprintf(more, sizeof(more), "%s %lu", ids.group ? "TG" : "To",
-                 (unsigned long)ids.dst);
-
     /* Copied now, only the frequency would be kept. D-STAR and YSF have
      * nothing else to keep */
     const bool dv = mode == OPMODE_DSTAR || mode == OPMODE_YSF;
     const bool wait = dv ? !ids.locked && ids.from[0] == '\0' : !ids.codeKnown;
+
+    snprintf(t, sizeof(t), "%d dBm", (int)last_state.rssi);
+    _ui_fastCopyHead(wait ? "Found, reading" : "Found",
+                     wait ? yellow_fab413 : mdVoice, t, NULL, hz, mdVoice);
+    tall_meter(118, last_state.rssi, 0, mdVoice, true);
+
+    tall_block(150, 98, false);
+    if (ids.codeKnown || ids.codeHeard) {
+        if (mode == OPMODE_P25)
+            snprintf(t, sizeof(t), "%03X", ids.code);
+        else
+            snprintf(t, sizeof(t), "%u%s", ids.code,
+                     ids.codeKnown ? "" : "?");
+        _ui_fastCopyRow(&row, mode == OPMODE_DMR    ? "Colour code" :
+                              mode == OPMODE_DPMR   ? "Channel code" :
+                                                      _ui_codeName(mode),
+                        t, ids.codeKnown ? mdGroup : mdMuted);
+    }
+    /* Numbers, or as the mode writes them */
+    if (ids.dstKnown && ids.to[0] == '\0') {
+        snprintf(t, sizeof(t), "%lu", (unsigned long)ids.dst);
+        _ui_fastCopyRow(&row, ids.group ? "Talkgroup" : "To", t, color_white);
+    }
+    if (ids.srcKnown && ids.from[0] == '\0') {
+        snprintf(t, sizeof(t), "%lu", (unsigned long)ids.src);
+        _ui_fastCopyRow(&row, "From", t, color_white);
+    }
+    _ui_fastCopyRow(&row, "From", ids.from, color_white);
+    _ui_fastCopyRow(&row, "To", ids.to, color_white);
+    _ui_fastCopyRow(&row, "Via", ids.via, color_white);
+    if (_ui_fastCopyTrying(&tryN, &tryOf)) {
+        snprintf(t, sizeof(t), "%u of %u", tryN, tryOf);
+        _ui_fastCopyRow(&row, "Trying next to it", t, mdMuted);
+    }
+    if (row == 0)
+        gfxFull_text(TALL_LEFT, 171, FULL_9PT, TEXT_ALIGN_LEFT, mdMuted,
+                     "Keep the other radio keyed");
+
     snprintf(note, sizeof(note), "Wait for the %s, or",
              dv ? "signal" : _ui_codeName(mode));
     tall_footer("Copy", "Cancel");
-    _ui_fastCopyTall(mdVoice, "Found", hz, info, wait ? mdMuted : mdGroup,
-                     more, wait ? note : FAST_COPY_LINE1,
+    _ui_fastCopyHelp(wait ? note : FAST_COPY_LINE1,
                      wait ? "copy the frequency alone" : FAST_COPY_LINE2);
 }
-#endif
 
-/** DMR: searching the band for the other radio's bursts */
+/** Searching by signal strength for the other radio */
 static void _ui_fastCopyTallSweep(const struct fastCopyResult *r)
 {
-    char info[32], more[32] = "", from[12], to[12];
-    _ui_shortMhz(from, sizeof(from), r->lo);
-    _ui_shortMhz(to, sizeof(to), r->hi);
-    snprintf(info, sizeof(info), "%s-%s MHz", from, to);
-    if (r->bestRssi > -200)
-        snprintf(more, sizeof(more), "Strongest %lu.%03lu",
-                 (unsigned long)(r->bestHz / 1000000u),
-                 (unsigned long)((r->bestHz / 1000u) % 1000u));
+    char t[24];
+    const bool none = r->timedOut && !r->fine;
+
+    snprintf(t, sizeof(t), "%u%%", r->percent);
+    _ui_fastCopyHead(r->fine  ? "Narrowing down" :
+                     r->known ? "Your channels first" :
+                     none     ? "Nothing heard yet" :
+                                "Searching",
+                     none ? mdTx : yellow_fab413, t, NULL, r->sweepHz,
+                     color_white);
+    tall_progress(112, r->percent, yellow_fab413);
+    _ui_shortMhz(t, sizeof(t), r->lo);
+    gfxFull_text(TALL_LEFT, 138, FULL_8PT, TEXT_ALIGN_LEFT, mdMuted, t);
+    _ui_shortMhz(t, sizeof(t), r->hi);
+    gfxFull_text(TALL_RIGHT, 138, FULL_8PT, TEXT_ALIGN_RIGHT, mdMuted, t);
+
+    tall_block(150, 98, false);
+    tall_section(169, mdMuted, "Strongest so far");
+    if (r->bestRssi > -200) {
+        /* One this strong is close by */
+        const color_t c = (r->bestRssi >= -70) ? mdGroup : mdMuted;
+        tall_freq(6, 203, FULL_16PT, r->bestHz, c);
+        snprintf(t, sizeof(t), "%d dBm", (int)r->bestRssi);
+        gfxFull_text(TALL_RIGHT, 203, FULL_9PT, TEXT_ALIGN_RIGHT, c, t);
+        tall_meter(221, r->bestRssi, 0, c, true);
+    }
     tall_footer(NULL, "Stop");
-    _ui_fastCopyTall(mdMuted,
-                     r->fine       ? "Narrowing down"
-                     : r->known    ? "Your channels first"
-                     : r->timedOut ? "Nothing heard yet"
-                                   : "Searching",
-                     r->sweepHz, info, mdMuted, more,
-                     "Hold the other radio close", "and keep transmitting");
-    tall_progress(196, r->percent, yellow_fab413);
+    _ui_fastCopyHelp("Hold the other radio close", "and keep it transmitting");
 }
 
 void _ui_drawFastCopy(ui_state_t *ui_state)
 {
     struct fastCopyResult r;
-    char tone[24] = "", only[32] = "";
-    const char *state, *line1, *line2;
-    color_t colour = mdMuted;
-    uint32_t hz = 0;
-    (void)ui_state;
+    char t[32] = "";
+    unsigned row = 0;
 
     fastCopy_get(&r);
     const bool found = r.state == FAST_COPY_FOUND;
     gfx_clearScreen();
-    tall_title(color_white, "Fast copy");
 #ifdef CONFIG_DMR_RX
     uint32_t readHz;
     uint8_t readMode;
-    if (_ui_fastCopyReading(&readHz, &readMode)) {
+    const bool reading = _ui_fastCopyReading(&readHz, &readMode);
+    snprintf(t, sizeof(t), "%s fast copy",
+             _ui_frameModeName(reading ? readMode : r.mode));
+    tall_title(color_white, t);
+    if (reading) {
         _ui_fastCopyTallRead(readHz, readMode);
         return;
     }
+#else
+    tall_title(color_white, "Fast copy");
 #endif
     if (r.state == FAST_COPY_FREQ && r.sweepHz != 0) {
         _ui_fastCopyTallSweep(&r);
@@ -2532,46 +2567,46 @@ void _ui_drawFastCopy(ui_state_t *ui_state)
     tall_footer(found ? "Copy" : NULL, found ? "Cancel" : "Stop");
 
     if (r.state == FAST_COPY_FREQ || r.state == FAST_COPY_OFF) {
-        state = "Listening";
-        line1 = "Hold the other radio close";
-        line2 = "and transmit with it";
-        if (r.timedOut)
-            snprintf(tone, sizeof(tone), "Nothing heard yet");
+        snprintf(t, sizeof(t), "Any frequency");
 #ifdef CONFIG_SCAN
         if (ui_state->range.copy && ui_state->range.row == RS_START) {
             /* Only a frequency in the range chosen is taken */
             char a[12], b[12];
             _ui_shortMhz(a, sizeof(a), ui_state->range.lo);
             _ui_shortMhz(b, sizeof(b), ui_state->range.hi);
-            snprintf(only, sizeof(only), "Only %s-%s MHz", a, b);
+            snprintf(t, sizeof(t), "Only %s-%s MHz", a, b);
         }
+#else
+        (void)ui_state;
 #endif
-    } else {
-        colour = found ? mdVoice : color_white;
-        hz = fastCopy_channel(r.hz);
-        if (!found) {
-            state = "Frequency found";
-            snprintf(tone, sizeof(tone), "Reading the tone");
-            line1 = "Keep transmitting with the";
-            line2 = "other radio";
-        } else {
-            state = "Found";
-            line1 = FAST_COPY_LINE1;
-            line2 = FAST_COPY_LINE2;
-            if (!r.toneFound)
-                snprintf(tone, sizeof(tone), "No tone");
-            else if (r.tone & RTX_TONE_DCS)
-                snprintf(tone, sizeof(tone), "DCS D%03o%c", r.tone & 0x1ff,
-                         (r.tone & RTX_TONE_DCS_INV) ? 'I' : 'N');
-            else
-                snprintf(tone, sizeof(tone), "CTCSS %u.%u", r.tone / 10,
-                         r.tone % 10);
-        }
+        _ui_fastCopyHead(r.timedOut ? "Nothing heard yet" : "Ready",
+                         r.timedOut ? mdTx : yellow_fab413, "", "Listening",
+                         0, color_white);
+        gfxFull_text(TALL_LEFT, 130, FULL_8PT, TEXT_ALIGN_LEFT, mdMuted, t);
+        _ui_fastCopyHelp("Hold the other radio close", "and transmit with it");
+        return;
     }
-    _ui_fastCopyTall(colour, state, hz, tone,
-                     r.timedOut ? mdTx
-                     : found && r.toneFound ? mdGroup : mdMuted, only, line1,
-                     line2);
+
+    _ui_fastCopyHead(found ? "Found" : "Found, reading the tone",
+                     found ? mdVoice : yellow_fab413, "", NULL,
+                     fastCopy_channel(r.hz), found ? mdVoice : color_white);
+    tall_block(150, 98, false);
+    if (!found) {
+        gfxFull_text(TALL_LEFT, 171, FULL_9PT, TEXT_ALIGN_LEFT, mdMuted,
+                     "Keep the other radio keyed");
+        return;
+    }
+    if (!r.toneFound)
+        _ui_fastCopyRow(&row, "Tone", "None", mdMuted);
+    else if (r.tone & RTX_TONE_DCS) {
+        snprintf(t, sizeof(t), "D%03o%c", r.tone & 0x1ff,
+                 (r.tone & RTX_TONE_DCS_INV) ? 'I' : 'N');
+        _ui_fastCopyRow(&row, "DCS code", t, mdGroup);
+    } else {
+        snprintf(t, sizeof(t), "%u.%u Hz", r.tone / 10, r.tone % 10);
+        _ui_fastCopyRow(&row, "CTCSS tone", t, mdGroup);
+    }
+    _ui_fastCopyHelp(FAST_COPY_LINE1, FAST_COPY_LINE2);
 }
 #else
 void _ui_drawFastCopy(ui_state_t *ui_state)

@@ -960,6 +960,10 @@ static bool screenPacket(long long now)
         screen.crc = crc16(list, length);
         screen.known = true;
         screen.complete = false;
+        /* The computer drops what is past the end of a shorter list */
+        for (size_t b = (length + PATCH_BYTES - 1) / PATCH_BYTES;
+             b < PATCH_BLOCKS; b++)
+            screen.sent[b] = 0;
     }
     if (screen.complete)
         return false;
