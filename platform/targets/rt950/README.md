@@ -28,6 +28,8 @@ settings code, with drivers for this radio beside those of the C62.
   4 frequencies a scan stopped on are in Scan > Found
 - The scan looks at the signal strength of about 80 MHz in 7 seconds (DMR: 17)
   and receives only where there is a signal
+- TETRA direct mode with the extra memory: calls, repeaters, gateways and text
+  messages, found by itself on the frequency. Not transmitting
 - Menu > Replay: * saves a call, hold * deletes it. 48 KB of the SPI flash:
   about two minutes of DMR, or 11 seconds of FM or TETRA
 - Settings > Transmit > Busy lockout: no transmitting while the channel is busy

@@ -47,6 +47,10 @@ SECTIONS
         *graphics_scaled.c.o(.text .text.*)
         *display_rt950.c.o(.text .text.*)
         *TetraRestore.c.o(.text .text.* .rodata .rodata.*)
+        *TetraBurst.c.o(.text .text.* .rodata .rodata.*)
+        *libtetra/src/l1/*.o(.text .text.* .rodata .rodata.*)
+        *libtetra/src/l2/*.o(.text .text.* .rodata .rodata.*)
+        *libtetra/src/dmo_rx.c.o(.text .text.* .rodata .rodata.*)
         *OpMode_*.cpp.o(.text.*update* .text.*process*)
         *OpMode_TETRA.cpp.o(.text .text.* .rodata .rodata.*)
         *mbe_*.c.o(.text .text.*)
@@ -125,6 +129,8 @@ SECTIONS
     /* The extra memory. Its modes too run one at a time, each clearing its
      * own at the start; so do the two speech decoders with their tables. */
     OVERLAY ORIGIN(EXTRA) : {
+        /* TETRA's direct mode; after it the calls kept */
+        .extra_tetra { *OpMode_TETRA.cpp.o(.bss.extra) *TetraBurst.c.o(.bss .bss.*) . = ALIGN(8); _extra_tetra_end = .; }
         .extra_nxdn { *OpMode_NXDN.cpp.o(.bss.extra) *protocols/NXDN/*.o(.bss.extra) }
         .extra_p25 { *OpMode_P25.cpp.o(.bss.extra) }
         .extra_dv { *OpMode_DV.cpp.o(.bss.extra) *OpMode_DPMR.cpp.o(.bss.extra) }
