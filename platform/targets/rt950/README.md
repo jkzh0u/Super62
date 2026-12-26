@@ -80,6 +80,10 @@ settings code, with drivers for this radio beside those of the C62.
   \# keeps the speaker off until one comes, \* clears it
 - APRS: the stations heard, where they are and how far, their messages and
   weather. Left and right pick the region's frequency, \# the speaker
+- Pagers: messages of POCSAG at 512, 1200 and 2400 baud, the last 24. Left and
+  right switch between the amateurs' frequency (439.9875 MHz) and the main
+  screen's, \# the speaker. In many places only messages meant for everyone, or
+  for you, may be read.
 - Custom keys: what A/B/C, the lower side key and V/M do, pressed and held
 - GPS: position, locator, height, speed, time and satellites
 - The self test: the radio's chips, live readings, keys and registers

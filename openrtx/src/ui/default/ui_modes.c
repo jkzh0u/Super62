@@ -1319,6 +1319,114 @@ void _ui_drawAprsDetail(ui_state_t *ui_state)
     }
     _ui_frameDraw(ui_state);
 }
+
+/* ---- Menu > Pagers ---- */
+
+/** Where the message chosen is in the list, 0 if it is not there */
+uint8_t _ui_pagerIndex(const ui_state_t *ui_state)
+{
+    struct pocsagPage p;
+    uint16_t id;
+    if (ui_state->pager_id != 0)
+        for (uint8_t i = 0; fmData_page(i, &p, NULL, &id); i++)
+            if (id == ui_state->pager_id)
+                return i;
+    return 0;
+}
+
+/** The frequency listened to */
+uint32_t _ui_pagerHz(const ui_state_t *ui_state)
+{
+    return ui_state->pager_here ? last_state.channel.rx_frequency : PAGER_HZ;
+}
+
+void _ui_drawPagerList(ui_state_t *ui_state)
+{
+    const uint8_t on = _ui_pagerIndex(ui_state);
+    const uint8_t rows = TALL_ROWS(60);
+    const uint8_t first = on < rows ? 0 : (uint8_t)(on - rows + 1);
+    const uint32_t hz = _ui_pagerHz(ui_state);
+    struct pocsagPage p;
+    uint32_t age;
+    char t[24], sub[POCSAG_TEXT];
+    const bool any = fmData_page(0, &p, NULL, NULL);
+
+    gfx_clearScreen();
+    _ui_frameMode("Pagers");
+    _ui_frameKeys(any ? "Read" : NULL, "Back");
+
+    snprintf(t, sizeof(t), "%lu.%04lu", (unsigned long)(hz / 1000000),
+             (unsigned long)(hz % 1000000 / 100));
+    gfxFull_text(TALL_LEFT, 48, FULL_10PT, TEXT_ALIGN_LEFT,
+                 fmData_paging() ? mdVoice : color_white, t);
+    gfxFull_text(TALL_RIGHT, 48, FULL_8PT, TEXT_ALIGN_RIGHT, mdMuted,
+                 ui_state->pager_sound ? "#  Speaker on" : "#  Speaker off");
+    if (!any) {
+        gfxFull_text(TALL_LEFT, 92, FULL_10PT, TEXT_ALIGN_LEFT, color_white,
+                     fmData_paging() ? "Receiving" : "Listening");
+        gfxFull_text(TALL_LEFT, 116, FULL_8PT, TEXT_ALIGN_LEFT, mdMuted,
+                     ui_state->pager_here
+                         ? "On the main screen's frequency."
+                         : "The amateur pager channel.");
+        gfxFull_text(TALL_LEFT, 134, FULL_8PT, TEXT_ALIGN_LEFT, mdMuted,
+                     ui_state->pager_here ? "Left, right: amateur pagers."
+                                          : "Left, right: main frequency.");
+    }
+    for (uint8_t i = 0; i < rows; i++) {
+        char address[12];
+        if (!fmData_page((uint8_t)(first + i), &p, &age, NULL))
+            break;
+        snprintf(address, sizeof(address), "%lu", (unsigned long)p.address);
+        snprintf(sub, sizeof(sub), "%s",
+                 p.kind == POCSAG_TONE ? "Beep only" : p.text);
+        tall_fit(sub, FULL_8PT, TALL_RIGHT - TALL_LEFT - 8);
+        _ui_mdAge(t, sizeof(t), (long long)age * 1000);
+        const struct tallRow row = {
+            .left = address, .leftColour = color_white,
+            .right = t,      .rightColour = mdMuted,
+            .sub = sub,      .subColour = mdMuted,
+        };
+        tall_row(60 + i * TALL_ROW_H, first + i == on, &row);
+    }
+    _ui_frameDraw(ui_state);
+}
+
+void _ui_drawPagerDetail(ui_state_t *ui_state)
+{
+    struct pocsagPage p;
+    uint32_t age;
+    char t[40];
+
+    gfx_clearScreen();
+    _ui_frameMode("Pagers");
+    _ui_frameKeys(NULL, "Back");
+    if (!fmData_page(_ui_pagerIndex(ui_state), &p, &age, NULL)) {
+        _ui_frameDraw(ui_state);
+        return;
+    }
+
+    tall_block(29, 86, false);
+    gfxFull_text(TALL_LEFT, 46, FULL_8PT, TEXT_ALIGN_LEFT, mdMuted, "To pager");
+    _ui_mdAge(t, sizeof(t), (long long)age * 1000);
+    gfxFull_text(TALL_RIGHT, 46, FULL_8PT, TEXT_ALIGN_RIGHT, mdMuted, t);
+    snprintf(t, sizeof(t), "%lu", (unsigned long)p.address);
+    gfxFull_text(TALL_LEFT, 79, FULL_18PT, TEXT_ALIGN_LEFT, color_white, t);
+    snprintf(t, sizeof(t), "%u baud  Function %u", p.baud, p.function + 1);
+    gfxFull_text(TALL_LEFT, 104, FULL_8PT, TEXT_ALIGN_LEFT, mdMuted, t);
+
+    if (p.kind == POCSAG_TONE) {
+        gfxFull_text(TALL_LEFT, 142, FULL_10PT, TEXT_ALIGN_LEFT, color_white,
+                     "Beep only");
+    } else {
+        tall_section(137, mdMuted,
+                     p.kind == POCSAG_NUMBER ? "Number" : "Message");
+        tall_wrap(159, FULL_10PT, 20, color_white, p.text);
+        if (p.cut)
+            gfxFull_text(TALL_LEFT, 285, FULL_8PT, TEXT_ALIGN_LEFT, mdMuted,
+                         "Parts of it were not received.");
+    }
+    _ui_frameDraw(ui_state);
+}
 #endif
 
 void _ui_drawWeather(ui_state_t *ui_state)

@@ -11,18 +11,19 @@
 #include <stdint.h>
 #include "protocols/AFSK/Aprs.h"
 #include "protocols/AFSK/Same.h"
+#include "protocols/POCSAG/Pocsag.h"
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
 /*
- * Data heard in FM (CONFIG_FM_DATA): weather alerts or APRS, out of the
+ * Data heard in FM (CONFIG_FM_DATA): weather alerts, APRS or pagers, out of the
  * audio that also goes to the speaker. A screen asks for one of them while it
  * is open; OpMode_FM has the receiver, on the rtx thread. The same audio is
  * what is kept to be played again.
  */
-enum fmData { FM_DATA_NONE, FM_DATA_SAME, FM_DATA_APRS };
+enum fmData { FM_DATA_NONE, FM_DATA_SAME, FM_DATA_APRS, FM_DATA_PAGER };
 
 /* ---- For the UI ---- */
 
@@ -30,12 +31,13 @@ enum fmData { FM_DATA_NONE, FM_DATA_SAME, FM_DATA_APRS };
 void fmData_want(enum fmData kind);
 
 /**
- * Keep the speaker off: APRS's packets, or a weather channel until an alert.
+ * Keep the speaker off: APRS's packets, pagers, or a weather channel until an alert.
  * From an alert to its end it plays all the same.
  */
 void fmData_setQuiet(bool quiet);
 
-/** @return a number that changes with each alert, packet and end of alert */
+/** @return a number that changes with each alert, packet, message and end of
+ * alert */
 uint32_t fmData_news(void);
 
 /**
@@ -62,6 +64,23 @@ bool fmData_station(uint8_t index, struct aprsPacket *packet, uint32_t *age);
 
 /** @return how many there are */
 uint8_t fmData_stations(void);
+
+#define FM_DATA_PAGES 24
+
+/**
+ * A pager message heard, the last one first. One that is sent again is there
+ * once. They make way for APRS's stations, and those for them.
+ *
+ * @param index: from 0.
+ * @param age: seconds since; may be NULL.
+ * @param id: a number of its own, above 0; may be NULL.
+ * @return false if there are no more.
+ */
+bool fmData_page(uint8_t index, struct pocsagPage *page, uint32_t *age,
+                 uint16_t *id);
+
+/** @return true while a transmission to pagers comes in */
+bool fmData_paging(void);
 
 /* ---- For OpMode_FM ---- */
 

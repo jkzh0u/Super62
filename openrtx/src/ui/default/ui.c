@@ -220,6 +220,10 @@ extern void _ui_drawWeather(ui_state_t *ui_state);
 extern void _ui_drawAprsList(ui_state_t *ui_state);
 extern void _ui_drawAprsDetail(ui_state_t *ui_state);
 extern uint8_t _ui_aprsIndex(const ui_state_t *ui_state);
+extern void _ui_drawPagerList(ui_state_t *ui_state);
+extern void _ui_drawPagerDetail(ui_state_t *ui_state);
+extern uint8_t _ui_pagerIndex(const ui_state_t *ui_state);
+extern uint32_t _ui_pagerHz(const ui_state_t *ui_state);
 static bool _ui_exitStandby(long long now);
 #endif
 #endif
@@ -259,6 +263,7 @@ const char *const menu_items[] =
 #endif
 #ifdef CONFIG_FM_DATA
     "APRS",
+    "Pagers",
 #endif
 #ifdef UI_TOOLS
     "Tools",
@@ -5987,19 +5992,25 @@ static void _ui_weatherTick(long long now, bool *sync_rtx)
 #ifdef CONFIG_FM_DATA
     const bool aprs = state.ui_screen == APRS_LIST
                    || state.ui_screen == APRS_DETAIL;
+    const bool pager = state.ui_screen == PAGER_LIST
+                    || state.ui_screen == PAGER_DETAIL;
     fmData_want(aprs                           ? FM_DATA_APRS
+                : pager                        ? FM_DATA_PAGER
                 : state.ui_screen != WEATHER
                       || ui_state.weather_finding ? FM_DATA_NONE
                                                : FM_DATA_SAME);
-    fmData_setQuiet(aprs ? !ui_state.aprs_sound : ui_state.weather_quiet);
+    fmData_setQuiet(aprs    ? !ui_state.aprs_sound
+                    : pager ? !ui_state.pager_sound
+                            : ui_state.weather_quiet);
     if (fmData_news() != ui_state.data_news) {
         ui_state.data_news = fmData_news();
         /* An alert lights the screen; packets come all the time */
         if (state.ui_screen == WEATHER)
             _ui_exitStandby(now);
     }
-    if (aprs) {
-        const uint32_t on = aprs_hz(state.settings.aprsArea);
+    if (aprs || pager) {
+        const uint32_t on = aprs ? aprs_hz(state.settings.aprsArea)
+                                 : _ui_pagerHz(&ui_state);
         if (!state.weather || state.watchHz != on || state.watchTxOk) {
             state.weather = true;
             state.watchHz = on;
@@ -6128,6 +6139,52 @@ static void _ui_aprsKey(kbd_msg_t msg)
         state.settings.aprsArea =
             (uint8_t)((state.settings.aprsArea + step) % APRS_AREAS);
         ui_state.aprs_call[0] = '\0';
+    }
+}
+
+/* Menu > Pagers: the messages heard, the last one first */
+static void _ui_pagerOpen(void)
+{
+#ifdef CONFIG_SCAN
+    if (ui_state.scan_on)
+        _ui_scanStop();
+#endif
+    ui_state.pager_id = 0;
+    state.ui_screen = PAGER_LIST;
+}
+
+/** Up and down pick a message, left and right the frequency, # the speaker */
+static void _ui_pagerKey(kbd_msg_t msg)
+{
+    const bool detail = state.ui_screen == PAGER_DETAIL;
+    uint8_t at = _ui_pagerIndex(&ui_state);
+    struct pocsagPage p;
+    uint16_t id;
+
+    if (msg.long_press || msg.keys == 0)
+        return;
+    if (msg.keys & KEY_ESC) {
+        state.ui_screen = detail ? PAGER_LIST : ui_state.last_main_state;
+    } else if (msg.keys & KEY_ENTER) {
+        if (!detail && fmData_page(at, &p, NULL, &id)) {
+            ui_state.pager_id = id;
+            state.ui_screen = PAGER_DETAIL;
+        }
+    } else if (msg.keys & KEY_HASH) {
+        ui_state.pager_sound = !ui_state.pager_sound;
+    } else if (msg.keys & (KEY_UP | KNOB_LEFT | KEY_DOWN | KNOB_RIGHT)) {
+        if (msg.keys & (KEY_DOWN | KNOB_RIGHT))
+            at++;
+        else if (at > 0)
+            at--;
+        /* At the top it stays on whichever was heard last */
+        if (at == 0 && !detail)
+            ui_state.pager_id = 0;
+        else if (fmData_page(at, &p, NULL, &id))
+            ui_state.pager_id = id;
+    } else if (!detail && (msg.keys & (KEY_LEFT | KEY_RIGHT))) {
+        ui_state.pager_here = !ui_state.pager_here;
+        ui_state.pager_id = 0;
     }
 }
 #endif
@@ -6347,7 +6404,8 @@ static void _ui_sidesTick(long long now, bool *sync_rtx)
 #endif
 #ifdef CONFIG_WEATHER
     others = others || state.ui_screen == WEATHER || state.ui_screen == APRS_LIST
-          || state.ui_screen == APRS_DETAIL;
+          || state.ui_screen == APRS_DETAIL || state.ui_screen == PAGER_LIST
+          || state.ui_screen == PAGER_DETAIL;
 #endif
     if (others)
         also = SIDE_NONE;
@@ -6521,7 +6579,8 @@ static void _ui_dualWatchTick(long long now, bool *sync_rtx)
 #endif
 #ifdef CONFIG_WEATHER
     if(state.ui_screen == WEATHER || state.ui_screen == APRS_LIST
-       || state.ui_screen == APRS_DETAIL)
+       || state.ui_screen == APRS_DETAIL || state.ui_screen == PAGER_LIST
+       || state.ui_screen == PAGER_DETAIL)
         return; /* _ui_weatherTick() has it */
 #endif
     if((want != state.watchHz) || (txOk != state.watchTxOk))
@@ -14263,6 +14322,9 @@ void ui_updateFSM(bool *sync_rtx)
                         case M_APRS:
                             _ui_aprsOpen();
                             break;
+                        case M_PAGERS:
+                            _ui_pagerOpen();
+                            break;
 #endif
 #ifdef UI_TOOLS
                         case M_TOOLS:
@@ -15358,6 +15420,10 @@ void ui_updateFSM(bool *sync_rtx)
             case APRS_DETAIL:
                 _ui_aprsKey(msg);
                 break;
+            case PAGER_LIST:
+            case PAGER_DETAIL:
+                _ui_pagerKey(msg);
+                break;
             #endif
             #endif
 
@@ -16010,6 +16076,12 @@ bool ui_updateGUI()
             break;
         case APRS_DETAIL:
             _ui_drawAprsDetail(&ui_state);
+            break;
+        case PAGER_LIST:
+            _ui_drawPagerList(&ui_state);
+            break;
+        case PAGER_DETAIL:
+            _ui_drawPagerDetail(&ui_state);
             break;
 #endif
 #ifdef CONFIG_TETRA

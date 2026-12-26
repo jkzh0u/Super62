@@ -268,6 +268,7 @@ static const struct {
     { "Menu", "Broadcast", "FM, AM and short wave", "stations" },
     { "Menu", "Weather", "Weather radio in the US", "and Canada, with alerts" },
     { "Menu", "APRS", "Stations nearby: where", "they are, what they say" },
+    { "Menu", "Pagers", "Messages sent to pagers", "" },
     { "Menu", "Tools", "Fast copy, scan, spectrum", "and tests" },
     { "Tools", "FM fast copy", "Copies the frequency and", "tone of a radio near you" },
     { "Tools", "DMR fast copy", "Its frequency, colour", "code and talkgroup" },

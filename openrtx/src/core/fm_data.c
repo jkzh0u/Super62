@@ -12,6 +12,7 @@
 #include <string.h>
 #include "core/audio_path.h"
 #include "core/audio_stream.h"
+#include "core/lows_restore.h"
 #include "interfaces/delays.h"
 #include "interfaces/radio.h"
 #ifdef CONFIG_REPLAY_COMPACT
@@ -42,19 +43,35 @@ static stream_sample_t samples[2 * HALF_SAMPLES] FM_RAM;
 static union {
     struct same same;
     struct aprs aprs;
+    struct {
+        struct lowsRestore lows;
+        struct pocsag pocsag;
+    } pager;
 } receiver FM_RAM;
-static struct {
-    struct aprsPacket packet;
-    long long at;
-} stations[FM_DATA_STATIONS] FM_RAM;
+static union {
+    struct {
+        struct aprsPacket packet;
+        long long at;
+    } stations[FM_DATA_STATIONS];
+    struct {
+        struct pocsagPage page;
+        uint16_t id;
+        long long at;
+    } pages[FM_DATA_PAGES];
+} heard FM_RAM;
+#define stations heard.stations
+#define pages heard.pages
+_Static_assert(FM_DATA_PAGES <= FM_DATA_STATIONS, "order[] is for both");
 static uint8_t order[FM_DATA_STATIONS] FM_RAM; /* The last one first */
 
 static pthread_mutex_t mutex = PTHREAD_MUTEX_INITIALIZER;
 static bool kept;
 static uint8_t count;
+static uint8_t listed; /* FM_DATA_APRS or FM_DATA_PAGER: what is counted */
+static uint16_t pageId;
 
 static volatile uint8_t wanted, running;
-static volatile bool quiet;
+static volatile bool quiet, paging;
 static bool record, recording;
 static volatile uint32_t news;
 static pathId path = -1;
@@ -108,7 +125,7 @@ void fmData_dismiss(void)
 bool fmData_station(uint8_t index, struct aprsPacket *packet, uint32_t *age)
 {
     pthread_mutex_lock(&mutex);
-    const bool there = kept && index < count;
+    const bool there = kept && listed == FM_DATA_APRS && index < count;
     if (there) {
         *packet = stations[order[index]].packet;
         if (age != NULL)
@@ -121,9 +138,30 @@ bool fmData_station(uint8_t index, struct aprsPacket *packet, uint32_t *age)
 uint8_t fmData_stations(void)
 {
     pthread_mutex_lock(&mutex);
-    const uint8_t n = kept ? count : 0;
+    const uint8_t n = (kept && listed == FM_DATA_APRS) ? count : 0;
     pthread_mutex_unlock(&mutex);
     return n;
+}
+
+bool fmData_page(uint8_t index, struct pocsagPage *page, uint32_t *age,
+                 uint16_t *id)
+{
+    pthread_mutex_lock(&mutex);
+    const bool there = kept && listed == FM_DATA_PAGER && index < count;
+    if (there) {
+        *page = pages[order[index]].page;
+        if (age != NULL)
+            *age = (uint32_t)((getTick() - pages[order[index]].at) / 1000);
+        if (id != NULL)
+            *id = pages[order[index]].id;
+    }
+    pthread_mutex_unlock(&mutex);
+    return there;
+}
+
+bool fmData_paging(void)
+{
+    return paging && running == FM_DATA_PAGER;
 }
 
 /* ---- What is received ---- */
@@ -176,8 +214,59 @@ static void heardStation(const struct aprsPacket *p)
     news++;
 }
 
+static void heardPage(const struct pocsagPage *p)
+{
+    pthread_mutex_lock(&mutex);
+    uint8_t at = 0;
+    for (; at < count; at++) {
+        const struct pocsagPage *old = &pages[order[at]].page;
+        if (old->address == p->address && old->function == p->function
+            && strcmp(old->text, p->text) == 0)
+            break;
+    }
+    const bool known = at < count;
+    if (!known && count < FM_DATA_PAGES) {
+        order[count] = count;
+        count++;
+    } else if (!known) {
+        at = FM_DATA_PAGES - 1; /* The oldest makes room */
+    }
+    const uint8_t slot = order[at];
+    if (!known) {
+        if (++pageId == 0)
+            pageId = 1;
+        pages[slot].id = pageId;
+    }
+    pages[slot].page = *p;
+    pages[slot].at = getTick();
+    memmove(order + 1, order, at);
+    order[0] = slot;
+    pthread_mutex_unlock(&mutex);
+    news++;
+}
+
+static void receivePages(const stream_sample_t *in, size_t n)
+{
+    struct lowsRestore *lows = &receiver.pager.lows;
+    struct pocsagPage page;
+
+    if (lowsRestore_measure(lows, in, n))
+        return;
+    for (size_t i = 0; i + 1 < n; i += IN_RATE / POCSAG_RATE) {
+        const float x = lowsRestore_sample(lows, in[i])
+                      + lowsRestore_sample(lows, in[i + 1]);
+        if (pocsag_sample(&receiver.pager.pocsag, x * 0.5f, &page))
+            heardPage(&page);
+    }
+    paging = pocsag_receiving(&receiver.pager.pocsag);
+}
+
 static void receive(const stream_sample_t *in, size_t n)
 {
+    if (running == FM_DATA_PAGER) {
+        receivePages(in, n);
+        return;
+    }
     for (size_t i = 0; i + AFSK_DOWN <= n; i += AFSK_DOWN) {
         int32_t sum = 0;
         for (int k = 0; k < AFSK_DOWN; k++)
@@ -279,12 +368,21 @@ static bool start(uint8_t kind)
     pthread_mutex_lock(&mutex);
     if (!kept)
         count = 0;
+    if (kind >= FM_DATA_APRS && listed != kind) {
+        listed = kind;
+        count = 0;
+    }
     kept = true;
     pthread_mutex_unlock(&mutex);
     if (kind == FM_DATA_SAME)
         same_init(&receiver.same);
     else if (kind == FM_DATA_APRS)
         aprs_init(&receiver.aprs);
+    else if (kind == FM_DATA_PAGER) {
+        memset(&receiver.pager.lows, 0, sizeof(receiver.pager.lows));
+        pocsag_init(&receiver.pager.pocsag);
+        paging = false;
+    }
     stream = audioStream_start(path, samples, 2 * HALF_SAMPLES, IN_RATE,
                                STREAM_INPUT | BUF_CIRC_DOUBLE);
     running = kind;

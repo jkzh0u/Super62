@@ -852,6 +852,12 @@ afsk_test = executable('afsk_test',
                                   'tests/unit/afsk.cpp'],
                        kwargs  : unit_test_opts)
 
+# Pager messages (POCSAG): made-up transmissions with noise and damage
+pocsag_test = executable('pocsag_test',
+                         sources : ['openrtx/src/protocols/POCSAG/Pocsag.c',
+                                    'tests/unit/pocsag.cpp'],
+                         kwargs  : unit_test_opts)
+
 # dPMR transmit: frames against another encoder's, and through the NXDN48
 # modulator into the receiver
 dpmr_tx_test = executable('dpmr_tx_test',
@@ -1034,6 +1040,7 @@ test('YSF Receiver Test',    ysf_rx_test)
 test('dPMR Receive Test',    dpmr_rx_test, timeout : 120) # ~40 s in Docker
 test('dPMR Transmit Test',   dpmr_tx_test)
 test('Weather Alerts and APRS Test', afsk_test)
+test('Pager Messages Test',          pocsag_test)
 test('D-STAR and YSF Transmit Test', dv_tx_test)
 test('D-STAR Reference Test', dstar_ref_test)
 test('NXDN Scrambler Test',  nxdn_crypt_test)
