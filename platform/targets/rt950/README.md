@@ -90,8 +90,7 @@ Not there yet:
 
 - Transmitting in digital modes and APRS. Settings and
   menus this radio doesn't have yet are greyed out and marked "later".
-- TETRA's direct mode, saved calls and
-  automatic frequency correction
+- TETRA's automatic frequency correction
 - Bluetooth
 
 Only a radio can show whether these work:
