@@ -24,15 +24,26 @@ settings code, with drivers for this radio beside those of the C62.
   (Settings > Scan > Watch; * picks A, # B and C)
 - TETRA receive: calls in clear speech, who is calling, messages, talkgroup
   activity, the cell finder and the field test
-- DMR receive, without sound: who is calling and which talkgroup, the timeslot,
+- DMR receive: who is calling and which talkgroup, the timeslot,
   colour code and kind of station, the calls heard last, talkgroup hold, and
   fast copy. TETRA and DMR share their memory: one runs at a time.
+- With the extra memory on (below): the sound of DMR calls, and NXDN, P25,
+  D-STAR, YSF and dPMR receive with who is calling and their speech
+- M17 receive: who is calling whom, the text sent with a call and the calls
+  heard last; its speech with the extra memory on
+- Menu > Replay, with the extra memory on: the last calls heard, up to eight,
+  to hear again. Only those of the mode in use: about 25 seconds of FM or
+  TETRA, 17 of NXDN, P25 or YSF, and 25 to 100 of the others. A custom key can
+  play the last one.
 - The main screen says what the channel is set to: tone, shift, step, width,
   power and squelch; in DMR and TETRA the colour code, timeslot or load
 - Broadcast radio through the SI4732: FM, AM and short wave, with presets and
   seek
 - Weather: the seven weather channels of the US and Canada; it opens on the
-  strongest. No alerts yet
+  strongest. Alerts (SAME) are shown with their areas and how long they hold;
+  \# keeps the speaker off until one comes, \* clears it
+- APRS: the stations heard, where they are and how far, their messages and
+  weather. Left and right pick the region's frequency, \# the speaker
 - Custom keys: what A/B/C, the lower side key and V/M do, pressed and held
 - GPS: position, locator, height, speed, time and satellites
 - The self test: the radio's chips, live readings, keys and registers
@@ -44,20 +55,49 @@ Not there yet:
 - **Transmit.** PTT does nothing and the power amplifiers are never switched
   on, although the settings still list power, offset and TX tones. Settings
   and menus this radio doesn't have yet are greyed out and marked "later".
-- The sound of DMR calls
-- M17 and the other digital modes, and TETRA's direct mode, saved calls and
+- TETRA's direct mode, saved calls and
   automatic frequency correction
 - Loading a channel list from a computer
-- Weather alerts, APRS, single sideband, Bluetooth
+- Single sideband, Bluetooth
 
 Only a radio can show whether these work:
 
 - TETRA: whether the receiver chip's audio is clean enough to decode, and how
   the speech sounds. The chip's audio pin also feeds the speaker amplifier.
-- DMR: whether the receiver chip's audio decodes. The filter in front of it is
-  chosen from simulation.
+- DMR and the other digital modes: whether the receiver chip's audio decodes.
+  The filter in front of them is chosen from simulation.
+- Whether the raw signal is heard under the decoded speech: both reach the same
+  amplifier
+- Turning the extra memory on and off
+- Weather alerts and APRS: the level of the chip's audio with the speaker off
 - The processor's load and the battery use at 240 MHz
 - The broadcast receiver's antenna and audio path, and the GPS
+
+## The extra memory
+
+The processor starts with 96 KB of memory and 256 KB of flash at full speed. A
+setting inside it, which stays when the radio is off, makes that 224 KB and
+128 KB. NXDN, P25, D-STAR, YSF, dPMR, the sound of DMR and M17, and replay need the extra
+128 KB; everything else works without, in the same firmware.
+
+Only **Settings > Extra memory** changes it: it says what it does and wants 950
+typed. Neither flashing nor starting this firmware does. The radio restarts, and
+the same page turns it off again.
+
+**Not yet tried on a radio.** What can go wrong:
+
+- That part of the flash can only be erased whole, so the page writes back what
+  else was in it. It takes less than a tenth of a second. If the power fails in
+  just that time, the memory stays at 96 KB and the processor's read protection
+  is on. By the manual the radio still works, but turning the protection off
+  later, with a programmer, erases the whole flash, the bootloader too.
+- The page keeps the read protection as it found it, for that reason. It doesn't
+  start with a low battery, or where part of the flash is locked.
+- Other firmware sees the setting too: with it on, half as much of its code runs
+  at full speed. Turn it off before going back to Radtel's.
+
+`platform/targets/rt950/extra_ram_rt950.c` does it; `rt950.ld` says what is in
+which memory.
 
 ## Keys
 
@@ -83,7 +123,7 @@ listens to it and MENU tunes to it.
 Needs `arm-none-eabi-gcc` with newlib, and python3. The result is
 `build_rt950/super950.BTF`, for the radio's own update mode, and
 `super950.bin`, the same image without the update file's header (it starts at
-0x08003000). `TETRA=0` leaves TETRA out and runs the processor at 120 MHz.
+0x08003000). `TETRA=0` leaves TETRA out.
 
     scripts/c62/ui_render.sh -r screens
 
@@ -108,7 +148,9 @@ In the radio's flash, only 0x0C8000 to 0x0DFFFF is written. The calibration
 ## Sources and licence
 
 GPL-3.0-or-later, as OpenRTX. The TETRA receiver and speech decoder built in are
-GPL-3.0 too; TETRA's decryption code, which is AGPL, is not built. Pins and register values were taken as facts
+GPL-3.0 too; TETRA's decryption code, which is AGPL, is not built. The decoder of the other digital modes' speech is mbelib-neo
+(GPL-2.0-or-later); such decoders may be covered by patents, see
+`lib/mbelib-neo/README.OpenRTX`. Pins and register values were taken as facts
 from Ferrite's description of the radio and of Radtel's firmware. No code of
 Ferrite is in here: its licence (PolyForm Noncommercial) can't be combined with
 the GPL in one firmware.

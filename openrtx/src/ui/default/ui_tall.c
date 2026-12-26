@@ -234,7 +234,6 @@ void tall_title(color_t colour, const char *text)
 static const struct {
     const char *menu, *after, *name;
 } later[] = {
-    { "Menu", "Contacts", "TETRA finder" },
     { "Menu", "Contacts", "Messages" },
     { "Menu", "Contacts", "Activity" },
     { "Settings", "FM", "M17" },
@@ -272,8 +271,10 @@ static const struct {
     { "Menu", "Programming", "Save, change and delete", "channels" },
     { "Menu", "Contacts", "Talkgroups, for the", "digital modes" },
     { "Menu", "GPS", "Where you are, height,", "speed and satellites" },
+    { "Menu", "Replay", "Play the last calls", "again" },
     { "Menu", "Broadcast", "FM, AM and short wave", "stations" },
-    { "Menu", "Weather", "Weather radio in the US", "and Canada" },
+    { "Menu", "Weather", "Weather radio in the US", "and Canada, with alerts" },
+    { "Menu", "APRS", "Stations nearby: where", "they are, what they say" },
     { "Menu", "TETRA finder", "Looks for TETRA cells", "near you" },
     { "Menu", "Messages", "TETRA texts and status", "messages heard" },
     { "Menu", "Activity", "TETRA talkgroups, the", "busiest first" },

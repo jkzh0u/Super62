@@ -14,6 +14,10 @@
 #include "interfaces/delays.h"
 #include "interfaces/platform.h"
 #include "interfaces/radio.h"
+#ifdef CONFIG_DMR_RESTORE
+#include "core/lows_restore.h"
+#endif
+#include "core/replay.h"
 #include "protocols/DMR/DmrSpeech.h"
 #include "protocols/DV/DvStatus.h"
 #ifdef CONFIG_DSTAR
@@ -69,6 +73,9 @@
  * dPMR's is in it too (OpMode_DPMR.cpp)
  */
 extern int16_t dmrBaseband[2 * HALF_SAMPLES];
+#ifdef CONFIG_DMR_RESTORE
+static struct lowsRestore lows;
+#endif
 #define baseband dmrBaseband
 
 union dvReceivers {
@@ -106,6 +113,15 @@ static void callStart(long long now, bool late)
 
 static void callLog(void)
 {
+#ifdef CONFIG_REPLAY
+    struct replayTag tag;
+    memset(&tag, 0, sizeof(tag));
+    tag.mode = modeOn;
+    tag.hz = st.tunedHz;
+    snprintf(tag.from, sizeof(tag.from), "%.9s", st.call.src);
+    snprintf(tag.to, sizeof(tag.to), "%.9s", st.call.dst);
+    replay_setTag(&tag);
+#endif
     DLOG("%s call from %s to %s%s%s%s", modeName(),
          st.call.src[0] ? st.call.src : "?", st.call.dst[0] ? st.call.dst : "?",
          st.call.rpt1[0] ? " via " : "", st.call.rpt1,
@@ -656,6 +672,9 @@ void OpMode_DV::disable()
 
 void OpMode_DV::startSampling()
 {
+#ifdef CONFIG_DMR_RESTORE
+    lows = {};
+#endif
     basebandPath = audioPath_request(SOURCE_RTX, SINK_MCU, PRIO_RX);
     basebandId = audioStream_start(basebandPath, baseband, 2 * HALF_SAMPLES,
                                    IN_RATE, STREAM_INPUT | BUF_CIRC_DOUBLE);
@@ -783,6 +802,10 @@ void OpMode_DV::update(rtxStatus_t *const rtx, const bool newCfg)
         settle -= (block.len < settle) ? block.len : settle;
         return;
     }
+#ifdef CONFIG_DMR_RESTORE
+    if (!lowsRestore_block(&lows, block.data, block.len))
+        return;
+#endif
 
 #ifdef CONFIG_DSTAR
     if (id == OPMODE_DSTAR)

@@ -202,7 +202,8 @@ typedef struct
     uint8_t  nxdnRan;             // NXDN RAN shown: 0 any, else RAN + 1
     uint8_t  nxdnNoFollow  : 1,   // Trunked: stay on the control channel
              nxdnHideEnc   : 1,   // Encrypted calls not shown or saved
-             _nxdnReserved : 6;
+             aprsArea      : 4,   // APRS frequency (aprs_hz(), ui_default.h)
+             _nxdnReserved : 2;
     /* NXDN transmission, in every build; zero means the default */
     uint8_t  nxdnTxRan;           // RAN sent + 1, 0 for RAN 1
     uint16_t nxdnTxTg;            // Talkgroup called, 0 for 1
@@ -388,9 +389,9 @@ static inline uint8_t settings_p1Short(const settings_t *s)
  *  P2 replay and, long, talkgroup hold */
 static inline void settings_defaultKeys(settings_t *s)
 {
-#ifndef CONFIG_REPLAY
-    /* No replay, torch or zones: which side of Dual-Watch and, long,
-     * Dual-Watch itself; monitor and, long, talkgroup hold */
+#if !defined(CONFIG_REPLAY) || defined(CONFIG_REPLAY_COMPACT)
+    /* No torch or zones, and replay only with more memory: which side of
+     * Dual-Watch and, long, Dual-Watch itself; monitor and, long, talkgroup hold */
     s->p1Short = P2_DW_SWAP + 1;
     s->p1Long = P2_DUAL_WATCH + 1;
     s->p2Key = P2_MONITOR;

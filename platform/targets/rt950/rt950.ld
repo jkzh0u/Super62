@@ -15,6 +15,8 @@ MEMORY
 {
     FLASH (rx)  : ORIGIN = 0x08003000, LENGTH = 0x080F0000 - 0x08003000
     RAM   (rwx) : ORIGIN = 0x20000000, LENGTH = 96K
+    /* There once the option byte is set: see extra_ram_rt950.c */
+    EXTRA (rwx) : ORIGIN = 0x20018000, LENGTH = 128K
 }
 
 SECTIONS
@@ -31,22 +33,33 @@ SECTIONS
 
     .text : {
         /*
-         * The first 256 KB of the flash run at full speed, the rest waits:
-         * first what the receivers and the screen need, at the end of
-         * .text the words of the voice prompts.
+         * The first 256 KB of the flash run at full speed, 128 KB with the
+         * extra memory (extra_ram_rt950.c); the rest waits. First what runs
+         * on every sample and draws the screen, then the speech decoders;
+         * at the end of .text the words of the voice prompts.
          */
         *kernel.c.o(.text .text.* .rodata .rodata.*)
         *audio_rt950.c.o(.text .text.*)
-        *TetraDemod.c.o(.text .text.* .rodata .rodata.*)
+        *Demod.c.o(.text .text.* .rodata .rodata.*)
+        *DstarRx.c.o(.text .text.* .rodata .rodata.*)
+        *P25P2.c.o(.text .text.* .rodata .rodata.*)
+        *protocols/conv.c.o(.text .text.* .rodata .rodata.*)
+        *graphics_scaled.c.o(.text .text.*)
+        *display_rt950.c.o(.text .text.*)
         *TetraRestore.c.o(.text .text.* .rodata .rodata.*)
+        *OpMode_*.cpp.o(.text.*update* .text.*process*)
         *OpMode_TETRA.cpp.o(.text .text.* .rodata .rodata.*)
-        *libtetra/src/*.o(.text .text.* .rodata .rodata.*)
-        *openacelp/src/*.o(.text .text.* .rodata .rodata.*)
+        *mbe_*.c.o(.text .text.*)
+        *mbelib.c.o(.text .text.*)
+        *pffft.c.o(.text.*radf* .text.*radb* .text.*pass* .text.*rfft* .text.*cfft* .text.*transform*)
         *libm.a:*(.text .text.* .rodata .rodata.*)
         *libgcc.a:*(.text .text.* .rodata .rodata.*)
         *libc*.a:*mem*(.text .text.*)
-        *graphics_scaled.c.o(.text .text.*)
-        *display_rt950.c.o(.text .text.*)
+        *libtetra/src/*.o(.text .text.* .rodata .rodata.*)
+        *openacelp/src/*.o(.text .text.* .rodata .rodata.*)
+        *ambe*.c.o(.text .text.*)
+        *imbe7200x4400.c.o(.text .text.*)
+        *ecc*.c.o(.text .text.*)
         *(EXCLUDE_FILE(*voicePromptData.S.o) .text EXCLUDE_FILE(*voicePromptData.S.o) .text.*)
         *(.rodata .rodata.*)
         . = ALIGN(4);
@@ -90,14 +103,72 @@ SECTIONS
      * CONFIG_MODE_SECTION and CONFIG_UI_SCRATCH_SECTION (hwconfig.h). */
     OVERLAY : {
         .mode_tetra { *(.bss.mode.tetra) }
-        .mode_dmr { *(.bss.mode.dmr) }
+        /* The samples are all the digital modes' but TETRA's; after them the
+         * modes with receivers in the extra memory keep calls to replay */
+        .mode_dmr { _mode = .; *(.bss.mode.samples) _mode_free = .; *(.bss.mode.dmr) }
+        .mode_m17 { . += 5760; *(.bss.mode.m17) }
+        .mode_fm { *(.bss.mode.fm) }
     } > RAM
+    _mode_end = .;
+    ASSERT(_mode_free - _mode == 5760, "M17's receiver over the samples")
     OVERLAY : {
         .scratch_calls { *(.bss.scratch.calls) }
         .scratch_test { *(.bss.scratch.test) }
         .scratch_finder { *(.bss.scratch.finder) }
         .scratch_dmr { *(.bss.scratch.dmr1) *(.bss.scratch.dmr2) }
+        .scratch_spectrum { *(.bss.scratch.spectrum) }
+        .scratch_nxdn { *(.bss.scratch.nxdn) }
+        .scratch_p25 { *(.bss.scratch.p25) }
     } > RAM
+
+    /* The extra memory. Its modes too run one at a time, each clearing its
+     * own at the start; so do the two speech decoders with their tables. */
+    OVERLAY ORIGIN(EXTRA) : {
+        .extra_nxdn { *OpMode_NXDN.cpp.o(.bss.extra) *protocols/NXDN/*.o(.bss.extra) }
+        .extra_p25 { *OpMode_P25.cpp.o(.bss.extra) }
+        .extra_dv { *OpMode_DV.cpp.o(.bss.extra) *OpMode_DPMR.cpp.o(.bss.extra) }
+        /* IMBE's table, for P25 and NXDN: after the longer of the two */
+        .extra_imbe { . += 24K; *imbe7200x4400.c.o(.bss.extra) }
+        /* AMBE's tables, after all of these */
+        .extra_ambe { . += 35456; _extra_ambe = .; *ambe3600x2450.c.o(.bss.extra) }
+        .extra_dstar { . += 35456; *ambe3600x2400.c.o(.bss.extra) }
+        /* M17 has neither: Codec2 */
+        .extra_m17 { *(.bss.extra.codec) }
+    } > EXTRA
+    ASSERT(SIZEOF(.extra_nxdn) <= 24K && SIZEOF(.extra_p25) <= 24K,
+           "IMBE's table over the receivers that use it")
+    ASSERT(SIZEOF(.extra_dv) <= 35456 && SIZEOF(.extra_imbe) <= 35456
+           && SIZEOF(.extra_m17) <= SIZEOF(.extra_ambe),
+           "A receiver over AMBE's tables, or Codec2 past them")
+    /* The AMBE and IMBE modes' speech; the others have the player of the
+     * calls kept at its end, and all before that to keep them in */
+    OVERLAY : {
+        .extra_speech { _extra_speech = .; *DmrSpeech.c.o(.bss.extra) }
+        .extra_player { . += 48K; _extra_player = .; *(.bss.extra.player) }
+    } > EXTRA
+    ASSERT(SIZEOF(.extra_player) <= SIZEOF(.extra_speech),
+           "The player past the speech decoder")
+    .extra (NOLOAD) : {
+        . = ALIGN(4);
+        _sextra = .;
+        /* All else of the modes and decoders that need it, but what the UI
+         * reads of them at any time (*Status.c) */
+        *mbelib-neo/*.o(.bss .bss.*)
+        *OpMode_NXDN.cpp.o(.bss .bss.*)
+        *OpMode_P25.cpp.o(.bss .bss.*)
+        *OpMode_DV.cpp.o(.bss .bss.*)
+        *OpMode_DPMR.cpp.o(.bss .bss.*)
+        *protocols/NXDN/*.o(EXCLUDE_FILE(*Status.c.o) .bss EXCLUDE_FILE(*Status.c.o) .bss.*)
+        *protocols/P25/*.o(EXCLUDE_FILE(*Status.c.o) .bss EXCLUDE_FILE(*Status.c.o) .bss.*)
+        *protocols/DV/*.o(EXCLUDE_FILE(*Status.c.o) .bss EXCLUDE_FILE(*Status.c.o) .bss.*)
+        *protocols/DSTAR/*.o(.bss .bss.*)
+        *protocols/YSF/*.o(.bss .bss.*)
+        *protocols/DPMR/*.o(EXCLUDE_FILE(*Status.c.o) .bss EXCLUDE_FILE(*Status.c.o) .bss.*)
+        *protocols/conv.c.o(.bss .bss.*)
+        *(.bss.extra .psram_section)
+        . = ALIGN(4);
+        _eextra = .;
+    } > EXTRA
 
     .bss (NOLOAD) : {
         . = ALIGN(4);

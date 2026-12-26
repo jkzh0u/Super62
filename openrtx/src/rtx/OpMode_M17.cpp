@@ -24,6 +24,9 @@ static char taggedSrc[10];
 #include "core/state.h"
 #include "core/utils.h"
 #include "rtx/rtx.h"
+#ifdef CONFIG_M17_CALLS
+#include "protocols/M17/M17Calls.h"
+#endif
 #ifdef CONFIG_TETRA_LOG
 #include "protocols/TETRA/TetraLog.h"
 #endif
@@ -60,6 +63,7 @@ static bool rtxPrioRaised;
 static struct voxState vox;
 static bool voxMonitoring;
 #endif
+#ifndef CONFIG_NO_TX
 /* A Codec2 3200 frame of silence (what the encoder gives for zeros) */
 static const uint8_t M17_C2_SILENCE[8] = { 0x01, 0x00, 0x09, 0x43,
                                            0x9c, 0xe4, 0x21, 0x08 };
@@ -67,6 +71,8 @@ static bool txByPtt;
 static bool txFinishing;
 static unsigned txTail; /* Frames still to send once the tones are encoded */
 static unsigned txFinishFrames; /* Stream frames left before giving up */
+
+#endif /* CONFIG_NO_TX */
 
 /** A log line for each encoder or decoder that stopped (the receive log is
  * the TETRA one, written by the rtx thread only) */
@@ -90,6 +96,7 @@ static void m17LogCodec(void)
 #endif
 }
 
+#ifndef CONFIG_NO_TX
 /** @return true while PTT or VOX keys the transmitter */
 static bool m17Keyed(const rtxStatus_t *status, bool busy, bool transmitting)
 {
@@ -132,6 +139,7 @@ static bool m17Keyed(const rtxStatus_t *status, bool busy, bool transmitting)
         txByPtt = ptt;
     return ptt || voice;
 }
+#endif /* CONFIG_NO_TX */
 
 #ifdef PLATFORM_MOD17
 #include "calibration/calibInfo_Mod17.h"
@@ -155,10 +163,22 @@ OpMode_M17::~OpMode_M17()
     disable();
 }
 
+#ifdef CONFIG_DMR_RESTORE
+static bool rxUpsideDown; // Kept from one time to the next
+#endif
+
 void OpMode_M17::enable()
 {
+    #ifdef CONFIG_DMR_RESTORE
+    invertRxPhase = rxUpsideDown;
+    #endif
     codec_init();
+    #ifndef CONFIG_NO_TX
     modulator.init();
+    #endif
+    #ifdef CONFIG_M17_CALLS
+    m17Calls_start();
+    #endif
     demodulator.init();
     locked       = false;
     dataValid    = false;
@@ -185,7 +205,12 @@ void OpMode_M17::disable()
     audioPath_release(txAudioPath);
     codec_terminate();
     radio_disableRtx();
+    #ifndef CONFIG_NO_TX
     modulator.terminate();
+    #endif
+    #ifdef CONFIG_M17_CALLS
+    m17Calls_stop();
+    #endif
     demodulator.terminate();
 #ifdef CONFIG_VOX
     if(voxMonitoring)
@@ -241,9 +266,11 @@ void OpMode_M17::update(rtxStatus_t *const status, const bool newCfg)
             rxState(status);
             break;
 
+        #ifndef CONFIG_NO_TX
         case TX:
             txState(status);
             break;
+        #endif
 
         default:
             break;
@@ -279,6 +306,7 @@ void OpMode_M17::offState(rtxStatus_t *const status)
     codec_stop(txAudioPath);
     audioPath_release(txAudioPath);
 
+    #ifndef CONFIG_NO_TX
     // Transmit first: rxState() asks for both, so that a PTT let go before
     // this point goes back to receiving
     if(m17Keyed(status, false, false) && (status->txDisable == 0))
@@ -287,6 +315,7 @@ void OpMode_M17::offState(rtxStatus_t *const status)
         status->opStatus = TX;
         return;
     }
+    #endif
 
     if(startRx)
     {
@@ -339,6 +368,21 @@ void OpMode_M17::rxState(rtxStatus_t *const status)
             auto  type    = decoder.decodeFrame(frame);
             auto  lsf     = decoder.getLsf();
             status->lsfOk = lsf.valid();
+
+            #ifdef CONFIG_DMR_RESTORE
+            // Which way up this board gives the signal is not known: a stream
+            // names its caller within six frames, or it is upside down
+            static uint8_t unnamed;
+            if(status->lsfOk)
+                unnamed = 0;
+            else if(++unnamed >= 10)
+            {
+                unnamed = 0;
+                rxUpsideDown = !rxUpsideDown;
+                decoder.reset();
+            }
+            invertRxPhase = rxUpsideDown;
+            #endif
 
             if(status->lsfOk)
             {
@@ -407,6 +451,12 @@ void OpMode_M17::rxState(rtxStatus_t *const status)
                 }
                 #endif
 
+                #ifdef CONFIG_M17_CALLS
+                m17Calls_heard(status->M17_src, status->M17_dst,
+                               extendedCall ? status->M17_link : "",
+                               status->M17_meta_text, streamType.fields.CAN);
+                #endif
+
                 // Check CAN on RX, if enabled.
                 // If check is disabled, force match to true.
                 bool canMatch =  (streamType.fields.CAN == status->can)
@@ -414,8 +464,14 @@ void OpMode_M17::rxState(rtxStatus_t *const status)
 
                 // Check if the destination callsign of the incoming transmission
                 // matches with ours
+                #ifdef CONFIG_NO_TX
+                // A radio that only listens has no callsign of its own to be
+                // called by: it plays all it hears
+                bool callMatch = true;
+                #else
                 bool callMatch = (Callsign(status->source_address) == dst)
                                || dst.isSpecial();
+                #endif
 
                 // Open audio path only if CAN and callsign match
                 uint8_t pthSts = audioPath_getStatus(rxAudioPath);
@@ -424,6 +480,16 @@ void OpMode_M17::rxState(rtxStatus_t *const status)
                     rxAudioPath = audioPath_request(SOURCE_MCU, SINK_SPK, PRIO_RX);
                     pthSts = audioPath_getStatus(rxAudioPath);
                 }
+
+                #ifdef CONFIG_REPLAY_COMPACT
+                // Kept as it came, also while the speaker is taken
+                if((type == FrameType::STREAM) && canMatch && callMatch)
+                {
+                    StreamFrame kept = decoder.getStreamFrame();
+                    replay_frame(OPMODE_M17, REPLAY_CODEC2, kept.data());
+                    replay_frame(OPMODE_M17, REPLAY_CODEC2, kept.data() + 8);
+                }
+                #endif
 
                 // Extract audio data and sent it to codec
                 if((type == FrameType::STREAM) && (pthSts == PATH_OPEN))
@@ -442,6 +508,7 @@ void OpMode_M17::rxState(rtxStatus_t *const status)
 
     locked = lock;
 
+    #ifndef CONFIG_NO_TX
     if(m17Keyed(status, locked, false) && (status->txDisable == 0))
     {
         demodulator.stopBasebandSampling();
@@ -449,6 +516,7 @@ void OpMode_M17::rxState(rtxStatus_t *const status)
         startRx = true;
         status->opStatus = OFF;
     }
+    #endif
 
     // Force invalidation of LSF data as soon as lock is lost (for whatever cause)
     if(locked == false)
@@ -463,12 +531,16 @@ void OpMode_M17::rxState(rtxStatus_t *const status)
         status->M17_link[0] = '\0';
         status->M17_refl[0] = '\0';
 
+        #ifdef CONFIG_M17_CALLS
+        m17Calls_end();
+        #endif
         metaText.reset();
         codec_stop(rxAudioPath);
         audioPath_release(rxAudioPath);
     }
 }
 
+#ifndef CONFIG_NO_TX
 void OpMode_M17::txState(rtxStatus_t *const status)
 {
     frame_t m17Frame;
@@ -612,6 +684,8 @@ void OpMode_M17::txState(rtxStatus_t *const status)
         modulator.stop();
     }
 }
+
+#endif /* CONFIG_NO_TX */
 
 bool OpMode_M17::compareCallsigns(const std::string& localCs,
                                   const std::string& incomingCs)

@@ -1,0 +1,305 @@
+/*
+ * SPDX-FileCopyrightText: Copyright 2020-2026 OpenRTX Contributors
+ *
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+#include "core/fm_data.h"
+#include "hwconfig.h"
+
+#ifdef CONFIG_FM_DATA
+#include <pthread.h>
+#include <string.h>
+#include "core/audio_path.h"
+#include "core/audio_stream.h"
+#include "interfaces/delays.h"
+#include "interfaces/radio.h"
+#ifdef CONFIG_REPLAY_COMPACT
+#include "core/replay.h"
+#include "rtx/rtx.h"
+#endif
+
+#define IN_RATE (AFSK_RATE * AFSK_DOWN)
+#define HALF_SAMPLES (IN_RATE * 30 / 1000)
+
+/* From an alert, the speaker is on until its end, or this long */
+#define ALERT_PLAY_MS (5 * 60 * 1000)
+
+#ifdef CONFIG_MODE_SECTION
+#define FM_RAM CONFIG_MODE_SECTION("fm")
+#else
+#define FM_RAM
+#endif
+
+/*
+ * In the RAM of the digital modes' receivers where they share it: there only
+ * while FM is received, `kept` tells whether what is in it is still ours.
+ */
+static stream_sample_t samples[2 * HALF_SAMPLES] FM_RAM;
+static union {
+    struct same same;
+    struct aprs aprs;
+} receiver FM_RAM;
+static struct {
+    struct aprsPacket packet;
+    long long at;
+} stations[FM_DATA_STATIONS] FM_RAM;
+static uint8_t order[FM_DATA_STATIONS] FM_RAM; /* The last one first */
+
+static pthread_mutex_t mutex = PTHREAD_MUTEX_INITIALIZER;
+static bool kept;
+static uint8_t count;
+
+static volatile uint8_t wanted, running;
+static volatile bool quiet;
+static bool record, recording;
+static volatile uint32_t news;
+static pathId path = -1;
+static streamId stream = -1;
+
+static struct sameAlert alert;
+static bool alerted, playing;
+static long long alertAt;
+
+/* ---- For the UI ---- */
+
+void fmData_want(enum fmData kind)
+{
+    wanted = (uint8_t)kind;
+}
+
+void fmData_setQuiet(bool on)
+{
+    quiet = on;
+}
+
+uint32_t fmData_news(void)
+{
+    return news;
+}
+
+bool fmData_alert(struct sameAlert *a, uint32_t *age)
+{
+    pthread_mutex_lock(&mutex);
+    const uint32_t s = (uint32_t)((getTick() - alertAt) / 1000);
+    if (alerted && s >= alert.minutes * 60u && !playing)
+        alerted = false;
+    const bool there = alerted;
+    if (there) {
+        *a = alert;
+        if (age != NULL)
+            *age = s;
+    }
+    pthread_mutex_unlock(&mutex);
+    return there;
+}
+
+void fmData_dismiss(void)
+{
+    pthread_mutex_lock(&mutex);
+    alerted = false;
+    playing = false;
+    pthread_mutex_unlock(&mutex);
+}
+
+bool fmData_station(uint8_t index, struct aprsPacket *packet, uint32_t *age)
+{
+    pthread_mutex_lock(&mutex);
+    const bool there = kept && index < count;
+    if (there) {
+        *packet = stations[order[index]].packet;
+        if (age != NULL)
+            *age = (uint32_t)((getTick() - stations[order[index]].at) / 1000);
+    }
+    pthread_mutex_unlock(&mutex);
+    return there;
+}
+
+uint8_t fmData_stations(void)
+{
+    pthread_mutex_lock(&mutex);
+    const uint8_t n = kept ? count : 0;
+    pthread_mutex_unlock(&mutex);
+    return n;
+}
+
+/* ---- What is received ---- */
+
+static void heardAlert(enum sameResult what, const struct sameAlert *a)
+{
+    pthread_mutex_lock(&mutex);
+    if (what == SAME_ALERT) {
+        alert = *a;
+        alerted = true;
+        alertAt = getTick();
+        /* The weekly tests don't wake anyone */
+        playing = !same_isTest(a->event);
+    } else {
+        playing = false;
+    }
+    pthread_mutex_unlock(&mutex);
+    news++;
+}
+
+static void heardStation(const struct aprsPacket *p)
+{
+    pthread_mutex_lock(&mutex);
+    uint8_t at = 0;
+    while (at < count && strcmp(stations[order[at]].packet.call, p->call) != 0)
+        at++;
+    const bool known = at < count;
+    if (!known && count < FM_DATA_STATIONS) {
+        order[count] = count;
+        count++;
+    } else if (!known) {
+        at = FM_DATA_STATIONS - 1; /* The oldest makes room */
+    }
+
+    const uint8_t slot = order[at];
+    struct aprsPacket *to = &stations[slot].packet;
+    const struct aprsPacket before = *to;
+    *to = *p;
+    if (known && !p->located && before.located) {
+        /* A message or status: it is still where it was */
+        to->located = true;
+        to->latitude = before.latitude;
+        to->longitude = before.longitude;
+        memcpy(to->symbol, before.symbol, sizeof(to->symbol));
+    }
+    stations[slot].at = getTick();
+    memmove(order + 1, order, at);
+    order[0] = slot;
+    pthread_mutex_unlock(&mutex);
+    news++;
+}
+
+static void receive(const stream_sample_t *in, size_t n)
+{
+    for (size_t i = 0; i + AFSK_DOWN <= n; i += AFSK_DOWN) {
+        int32_t sum = 0;
+        for (int k = 0; k < AFSK_DOWN; k++)
+            sum += in[i + k];
+        const float x = (float)sum * (1.0f / AFSK_DOWN);
+        if (running == FM_DATA_SAME) {
+            struct sameAlert a;
+            const enum sameResult r = same_sample(&receiver.same, x, &a);
+            if (r != SAME_NONE)
+                heardAlert(r, &a);
+        } else {
+            struct aprsPacket p;
+            if (aprs_sample(&receiver.aprs, x, &p))
+                heardStation(&p);
+        }
+    }
+}
+
+#ifdef CONFIG_REPLAY_COMPACT
+/** To 8 kHz, without the ADC's resting level */
+static void keep(const stream_sample_t *in, size_t n)
+{
+    static int32_t rest; /* 1/1024 */
+    static int16_t out[REPLAY_BLOCK] FM_RAM;
+    const size_t down = IN_RATE / REPLAY_RATE;
+    if (n != REPLAY_BLOCK * down)
+        return;
+    for (size_t i = 0; i < REPLAY_BLOCK; i++, in += down) {
+        int32_t sum = 0;
+        for (size_t k = 0; k < down; k++)
+            sum += in[k];
+        sum = sum / (int32_t)down;
+        rest += sum - rest / 1024;
+        sum -= rest / 1024;
+        out[i] = (int16_t)(sum > INT16_MAX   ? INT16_MAX
+                           : sum < INT16_MIN ? INT16_MIN
+                                             : sum);
+    }
+    replay_record(OPMODE_FM, out, REPLAY_BLOCK);
+}
+#endif
+
+/* ---- For OpMode_FM ---- */
+
+static void halt(void)
+{
+    if (stream >= 0)
+        audioStream_terminate(stream);
+    if (path >= 0)
+        audioPath_release(path);
+    stream = -1;
+    path = -1;
+    running = FM_DATA_NONE;
+}
+
+static bool start(uint8_t kind)
+{
+    path = audioPath_request(SOURCE_RTX, SINK_MCU, PRIO_RX);
+    if (path < 0)
+        return false;
+    pthread_mutex_lock(&mutex);
+    if (!kept)
+        count = 0;
+    kept = true;
+    pthread_mutex_unlock(&mutex);
+    if (kind == FM_DATA_SAME)
+        same_init(&receiver.same);
+    else if (kind == FM_DATA_APRS)
+        aprs_init(&receiver.aprs);
+    stream = audioStream_start(path, samples, 2 * HALF_SAMPLES, IN_RATE,
+                               STREAM_INPUT | BUF_CIRC_DOUBLE);
+    running = kind;
+    if (stream < 0)
+        halt();
+    return stream >= 0;
+}
+
+bool fmData_run(bool off)
+{
+    const uint8_t kind = off ? FM_DATA_NONE : wanted;
+    const bool rec = record && !off;
+    if (kind != running)
+        halt();
+    if ((kind == FM_DATA_NONE && !rec) || (stream < 0 && !start(kind))) {
+        halt();
+        return false;
+    }
+    const dataBlock_t block = inputStream_getData(stream);
+    if (block.data == NULL)
+        return false;
+    if (kind != FM_DATA_NONE)
+        receive(block.data, block.len);
+#ifdef CONFIG_REPLAY_COMPACT
+    /* Not the half that was coming in as the squelch opened */
+    if (rec && recording)
+        keep(block.data, block.len);
+    recording = rec;
+#endif
+    return true;
+}
+
+bool fmData_running(void)
+{
+    return stream >= 0;
+}
+
+void fmData_record(bool on)
+{
+    record = on;
+}
+
+void fmData_stop(void)
+{
+    halt();
+    pthread_mutex_lock(&mutex);
+    kept = false;
+    pthread_mutex_unlock(&mutex);
+}
+
+bool fmData_silent(void)
+{
+    if (wanted == FM_DATA_NONE || !quiet)
+        return false;
+    if (playing && getTick() - alertAt > ALERT_PLAY_MS)
+        playing = false;
+    return !playing;
+}
+#endif

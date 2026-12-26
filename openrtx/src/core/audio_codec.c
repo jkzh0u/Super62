@@ -26,9 +26,15 @@
 #include <math.h>
 #include "core/roger_beep.h"
 #endif
+#include "rtx/rtx.h"
+#ifdef CONFIG_EXTRA_RAM
+#include "interfaces/platform.h"
+#endif
+#ifdef CONFIG_STATIC_STACKS
+#include "kernel.h"
+#endif
 #ifdef CONFIG_REPLAY
 #include "core/replay.h"
-#include "rtx/rtx.h"
 #ifdef CONFIG_TETRA_CALLREC
 #include "protocols/TETRA/TetraCallRec.h"
 #endif
@@ -85,6 +91,25 @@ static uint8_t writePos;
 static uint8_t numElements;
 static uint64_t dataBuffer[BUF_SIZE];
 
+#ifdef CONFIG_STATIC_STACKS
+/* Its stack is set aside for good: the next start waits for its end */
+static bool threadMade;
+static void threadOver(void)
+{
+}
+/* Two may use the decoder, the receiver and the replay (replay_compact.c): a
+ * start or a stop is done whole before the other's begins */
+#define WHOLE_LOCK() pthread_mutex_lock(&init_mutex)
+#define WHOLE_UNLOCK() pthread_mutex_unlock(&init_mutex)
+#else
+#define WHOLE_LOCK()
+#define WHOLE_UNLOCK()
+static void threadOver(void)
+{
+    pthread_detach(pthread_self());
+}
+#endif
+
 static void *encodeFunc(void *arg);
 static void *decodeFunc(void *arg);
 static bool startThread(const pathId path, void *(*func)(void *));
@@ -114,9 +139,21 @@ void codec_terminate()
     if (initCnt > 0)
         return;
 
+    WHOLE_LOCK();
     if (running)
         stopThread();
+    WHOLE_UNLOCK();
 }
+
+#ifdef CONFIG_STATIC_STACKS
+void codec_halt(void)
+{
+    WHOLE_LOCK();
+    if (threadMade)
+        stopThread();
+    WHOLE_UNLOCK();
+}
+#endif
 
 void codec_setMicGain(int8_t steps)
 {
@@ -135,13 +172,10 @@ bool codec_startDecode(const pathId path)
 
 void codec_stop(const pathId path)
 {
-    if (running == false)
-        return;
-
-    if (audioPath != path)
-        return;
-
-    stopThread();
+    WHOLE_LOCK();
+    if (running && audioPath == path)
+        stopThread();
+    WHOLE_UNLOCK();
 }
 
 bool codec_running()
@@ -323,6 +357,12 @@ static void codecStopped(void)
 /** Bring a frame of microphone samples to its level, for the encoder */
 static void micLevel(struct micAgc *agc, int16_t *pcm, size_t n)
 {
+#ifdef CONFIG_NO_TX
+    // Nothing is spoken into this one
+    (void)agc;
+    (void)pcm;
+    (void)n;
+#else
     // The encoding thread only, and not on its stack: codec2 uses most of it
 #ifdef CONFIG_CODEC2_STACK_SECTION
     static float x[CODEC2_FRAME_SAMPLES]
@@ -337,6 +377,7 @@ static void micLevel(struct micAgc *agc, int16_t *pcm, size_t n)
     micAgc_process(agc, micTrim, x, n);
     for (size_t i = 0; i < n; i++)
         pcm[i] = (int16_t)(x[i] * 32767.0f);
+#endif
 }
 
 static void *encodeFunc(void *arg)
@@ -463,7 +504,7 @@ exit:
     // In case thread terminates due to invalid path or stream error, detach it
     // to ensure that its memory gets freed by the OS.
     if (reqStop == false)
-        pthread_detach(pthread_self());
+        threadOver();
 
     codecStopped();
     return NULL;
@@ -485,7 +526,7 @@ static void *decodeFunc(void *arg)
     oStream = audioStream_start(oPath, audioBuf, DMA_BUF_SAMPLES, 8000,
                                 STREAM_OUTPUT | BUF_CIRC_DOUBLE);
     if (oStream < 0) {
-        pthread_detach(pthread_self());
+        threadOver();
         running = false;
         return NULL;
     }
@@ -493,7 +534,7 @@ static void *decodeFunc(void *arg)
     codec2 = createCodec(false);
     if (codec2 == NULL) {
         audioStream_stop(oStream);
-        pthread_detach(pthread_self());
+        threadOver();
         running = false;
         return NULL;
     }
@@ -564,7 +605,7 @@ static void *decodeFunc(void *arg)
     // In case thread terminates due to invalid path or stream error, detach it
     // to ensure that its memory gets freed by the OS.
     if (reqStop == false)
-        pthread_detach(pthread_self());
+        threadOver();
 
     running = false;
     return NULL;
@@ -572,6 +613,12 @@ static void *decodeFunc(void *arg)
 
 static bool startThread(const pathId path, void *(*func)(void *))
 {
+#ifdef CONFIG_EXTRA_RAM
+    // Codec2's memory: there only if turned on, and M17's own only in M17
+    if (!platform_extraRam()
+        || rtx_getCurrentStatus().opMode != OPMODE_M17)
+        return false;
+#endif
     // Bad incoming path
     if (audioPath_getStatus(path) != PATH_OPEN)
         return false;
@@ -598,9 +645,16 @@ static bool startThread(const pathId path, void *(*func)(void *))
         }
     }
 
+#ifdef CONFIG_STATIC_STACKS
+    if (threadMade)
+        pthread_join(codecThread, NULL);
+    threadMade = false;
+#endif
     running = true;
     audioPath = path;
+#ifndef CONFIG_STATIC_STACKS
     pthread_mutex_unlock(&init_mutex);
+#endif
 
     readPos = 0;
     writePos = 0;
@@ -629,12 +683,23 @@ static bool startThread(const pathId path, void *(*func)(void *))
     void *codec_thread_stack = malloc(CODEC2_THREAD_STKSIZE * sizeof(uint8_t));
     pthread_attr_setstack(&codecAttr, codec_thread_stack,
                           CODEC2_THREAD_STKSIZE);
+#elif defined(CONFIG_STATIC_STACKS)
+    static uint64_t codecStack[CODEC2_THREAD_STKSIZE / 8]
+        __attribute__((section(CONFIG_CODEC2_STACK_SECTION)));
+    struct sched_param first = { .sched_priority = KERNEL_PRIO_SPEECH };
+    pthread_attr_setstack(&codecAttr, codecStack, sizeof(codecStack));
+    pthread_attr_setschedparam(&codecAttr, &first);
 #endif
 
     // Start thread
     int ret = pthread_create(&codecThread, &codecAttr, func, &audioPath);
     if (ret != 0)
         running = false;
+#ifdef CONFIG_STATIC_STACKS
+    threadMade = (ret == 0);
+    pthread_mutex_unlock(&init_mutex);
+    return ret == 0;
+#endif
 
     return running;
 }
@@ -642,7 +707,13 @@ static bool startThread(const pathId path, void *(*func)(void *))
 static void stopThread()
 {
     reqStop = true;
+#ifdef CONFIG_STATIC_STACKS
+    if (threadMade)
+        pthread_join(codecThread, NULL);
+    threadMade = false;
+#else
     pthread_join(codecThread, NULL);
+#endif
     running = false;
 
 #if defined(__ZEPHYR__) && !defined(CONFIG_CODEC2_STACK_SECTION)

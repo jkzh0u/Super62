@@ -67,4 +67,21 @@ static inline int16_t lowsRestore_clip(float v)
     return (int16_t)(v > 32767 ? 32767 : v < -32768 ? -32768 : v);
 }
 
+/**
+ * Correct a block of samples, once the resting level is known. Halved: room
+ * for the noise while there is no signal.
+ *
+ * @return false while it is not: nothing to decode yet.
+ */
+static inline bool lowsRestore_block(struct lowsRestore *l, int16_t *samples,
+                                     size_t n)
+{
+    if (lowsRestore_measure(l, samples, n))
+        return false;
+    for (size_t i = 0; i < n; i++)
+        samples[i] =
+            lowsRestore_clip(lowsRestore_sample(l, samples[i]) * 0.5f);
+    return true;
+}
+
 #endif /* LOWS_RESTORE_H */

@@ -832,6 +832,14 @@ dpmr_rx_test = executable('dpmr_rx_test',
                                      'tests/unit/dpmr_rx.cpp'],
                           kwargs  : unit_test_opts)
 
+# Weather alerts (SAME) and APRS: made-up audio with noise and damage
+afsk_test = executable('afsk_test',
+                       sources : ['openrtx/src/protocols/AFSK/Afsk.c',
+                                  'openrtx/src/protocols/AFSK/Aprs.c',
+                                  'openrtx/src/protocols/AFSK/Same.c',
+                                  'tests/unit/afsk.cpp'],
+                       kwargs  : unit_test_opts)
+
 # dPMR transmit: frames against another encoder's, and through the NXDN48
 # modulator into the receiver
 dpmr_tx_test = executable('dpmr_tx_test',
@@ -1012,6 +1020,7 @@ test('D-STAR Receiver Test', dstar_rx_test)
 test('YSF Receiver Test',    ysf_rx_test)
 test('dPMR Receive Test',    dpmr_rx_test, timeout : 120) # ~40 s in Docker
 test('dPMR Transmit Test',   dpmr_tx_test)
+test('Weather Alerts and APRS Test', afsk_test)
 test('D-STAR and YSF Transmit Test', dv_tx_test)
 test('D-STAR Reference Test', dstar_ref_test)
 test('NXDN Scrambler Test',  nxdn_crypt_test)

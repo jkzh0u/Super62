@@ -83,6 +83,9 @@ enum uiScreen
     SETTINGS_FM,
     SETTINGS_ACCESSIBILITY,
     SETTINGS_RESET2DEFAULTS,
+#ifdef CONFIG_EXTRA_RAM
+    SETTINGS_EXTRA_RAM, /* Settings > Extra memory */
+#endif
     LOW_BAT,
     TETRA_RECENT,
     TETRA_RECENT_DETAIL,
@@ -116,7 +119,10 @@ enum uiScreen
     RANGE_SETUP,      /* Before a VFO scan or a fast copy: from where to
                          where (struct rangeSetup) */
     SCAN_FOUND,       /* VFO scan > Found: the frequencies it stopped on */
-    WEATHER           /* The weather channels */
+    WEATHER,          /* The weather channels */
+    APRS_LIST,        /* APRS stations heard, and one of them */
+    APRS_DETAIL,
+    REPLAY_LIST       /* Menu > Replay: the calls kept to hear again */
 };
 
 /*
@@ -157,6 +163,17 @@ enum radioGroup
 static inline uint32_t weather_hz(uint8_t channel)
 {
     return 162400000u + channel * 25000u;
+}
+
+/* APRS's frequency, by where in the world (settings.aprsArea) */
+#define APRS_AREAS 10
+static inline uint32_t aprs_hz(uint8_t area)
+{
+    static const uint32_t hz[APRS_AREAS] = {
+        144390000, 144800000, 144640000, 144660000, 144575000,
+        144930000, 145175000, 145570000, 145825000, 432500000,
+    };
+    return hz[area < APRS_AREAS ? area : 0];
 }
 
 /* What a screen fills in and reads within one go: with
@@ -217,11 +234,17 @@ enum menuItems
 #ifdef CONFIG_GPS
     M_GPS,
 #endif
+#ifdef CONFIG_REPLAY_COMPACT
+    M_REPLAY,
+#endif
 #ifdef CONFIG_BCAST_FM
     M_BCAST,
 #endif
 #ifdef CONFIG_WEATHER
     M_WEATHER,
+#endif
+#ifdef CONFIG_FM_DATA
+    M_APRS,
 #endif
 #ifdef UI_TOOLS
     M_TOOLS,
@@ -305,6 +328,9 @@ enum settingsItems
     S_DPMR,
 #endif
     S_ACCESSIBILITY,
+#ifdef CONFIG_EXTRA_RAM
+    S_EXTRA_RAM,
+#endif
     S_RESET2DEFAULTS,
 };
 
@@ -1066,12 +1092,23 @@ typedef struct ui_state_t
     long long weather_tick;   /* When it went to this one */
     int16_t weather_rssi[WEATHER_CHANNELS]; /* Heard on each, 0 not yet */
 #endif
+#ifdef CONFIG_FM_DATA
+    bool weather_quiet;  /* Silent until an alert */
+    bool aprs_sound;     /* APRS's packets heard too */
+    char aprs_call[10];  /* The station chosen, empty for the last one */
+    uint32_t data_news;  /* fmData_news() when last looked at */
+#endif
 #ifdef CONFIG_SPECTRUM
     // Spectrum view: the frequency in the middle and the zoom
     uint32_t spec_center;
     uint8_t spec_zoom;
     // A frequency being typed on the keypad, MHz digits then the rest
     char spec_digits[9];
+#ifdef CONFIG_EXTRA_RAM
+    // Settings > Extra memory: the number typed to go on, and what kept it
+    char extra_digits[4];
+    bool extra_failed;
+#endif
 #ifdef CONFIG_UI_TALL
     // The marker's point of the view, and listening on it
     uint8_t spec_marker;
@@ -1106,6 +1143,9 @@ uint32_t _ui_spectrumStep(uint8_t zoom);
 /** @return the marker's frequency, Hz. */
 uint32_t _ui_spectrumMarkerHz(const ui_state_t *ui_state);
 #endif
+
+/** The spectrum view opens: an empty waterfall. */
+void _ui_specWfClear(void);
 
 /** @return the strongest point of a sweep, or -1 before the first. */
 int _ui_spectrumPeak(const struct spectrumSweep *s);
@@ -1333,15 +1373,17 @@ uint8_t _ui_radioItemMode(uint8_t item);
 
 /** @return false for a mode turned off in Settings > Radio (never FM) */
 bool _ui_modeOn(uint8_t mode);
+#ifdef CONFIG_EXTRA_RAM
+/** The number to type in Settings > Extra memory */
+#define EXTRA_RAM_CODE "950"
+void _ui_drawExtraRam(ui_state_t *ui_state);
+#endif
 extern const uint8_t settings_m17_num;
 extern const uint8_t settings_fm_num;
 extern const uint8_t settings_accessibility_num;
 extern const uint8_t backup_restore_num;
 #ifdef CONFIG_CHLIST_EDIT
 extern const char *programming_items[];
-#ifdef UI_TOOLS
-extern const char *tools_items[TL_NUM];
-#endif
 extern const uint8_t programming_num;
 #endif
 extern const uint8_t info_num;
@@ -1451,6 +1493,11 @@ struct uiCallCard {
 };
 
 void _ui_drawCallCard(const struct uiCallCard *c);
+
+#ifdef UI_TOOLS
+/* The rows of Menu > Tools (ui.c) */
+extern const char *tools_items[TL_NUM];
+#endif
 
 /** A mode's header under the status bar: mode, filter, zone (ui_modes.c) */
 void _ui_mdHeader(const char *mode, const char *filter);

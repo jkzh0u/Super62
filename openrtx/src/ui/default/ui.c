@@ -161,6 +161,9 @@ extern void _ui_drawMenuChannel(ui_state_t* ui_state);
 extern void _ui_drawRangeSetup(ui_state_t* ui_state);
 extern void _ui_drawScanFound(ui_state_t* ui_state);
 #endif
+#ifdef CONFIG_M17_CALLS
+#include "protocols/M17/M17Calls.h"
+#endif
 #ifdef UI_CALL_HISTORY
 /* In ui_menu.c: Menu > Saved calls */
 extern void _ui_drawCallsMenu(ui_state_t *ui_state);
@@ -211,6 +214,13 @@ extern void _ui_drawKeyMap(ui_state_t *ui_state);
 extern uint8_t _ui_keyMapLines(void);
 #ifdef CONFIG_WEATHER
 extern void _ui_drawWeather(ui_state_t *ui_state);
+#ifdef CONFIG_FM_DATA
+#include "core/fm_data.h"
+extern void _ui_drawAprsList(ui_state_t *ui_state);
+extern void _ui_drawAprsDetail(ui_state_t *ui_state);
+extern uint8_t _ui_aprsIndex(const ui_state_t *ui_state);
+static bool _ui_exitStandby(long long now);
+#endif
 #endif
 extern bool _ui_drawMacroMenu(ui_state_t* ui_state);
 extern void _ui_reset_menu_anouncement_tracking();
@@ -232,6 +242,9 @@ const char *menu_items[] =
 #ifdef CONFIG_GPS
     "GPS",
 #endif
+#ifdef CONFIG_REPLAY_COMPACT
+    "Replay",
+#endif
 #ifdef CONFIG_BCAST_AM
     "Broadcast",
 #elif defined(CONFIG_BCAST_FM)
@@ -239,6 +252,9 @@ const char *menu_items[] =
 #endif
 #ifdef CONFIG_WEATHER
     "Weather",
+#endif
+#ifdef CONFIG_FM_DATA
+    "APRS",
 #endif
 #ifdef UI_TOOLS
     "Tools",
@@ -287,6 +303,9 @@ const char *settings_items[] =
     "dPMR",
 #endif
     "Accessibility",
+#ifdef CONFIG_EXTRA_RAM
+    "Extra memory",
+#endif
     "Default Settings"
 };
 
@@ -729,6 +748,9 @@ static const uint8_t settingsOtherItems[] = {
 #ifdef CONFIG_GPS
                                               S_GPS,
 #endif
+#ifdef CONFIG_EXTRA_RAM
+                                              S_EXTRA_RAM,
+#endif
                                               S_RESET2DEFAULTS };
 
 uint8_t _ui_settingsItemAt(uint8_t row, uint8_t mode)
@@ -935,6 +957,10 @@ bool _ui_modeOn(uint8_t mode)
 {
     if(mode == OPMODE_FM)
         return true;
+#ifdef CONFIG_EXTRA_RAM
+    if(rtx_needsExtraRam(mode) && !platform_extraRam())
+        return false;
+#endif
     return !settings_modeOff(&state.settings, mode);
 }
 
@@ -2969,6 +2995,18 @@ static void _ui_nxdnStrongestTick(bool *sync_rtx)
 
 static bool _ui_dmrKeys(kbd_msg_t msg)
 {
+#ifdef CONFIG_M17_CALLS
+    /* M17: 0 lists the calls heard */
+    if(state.channel.mode == OPMODE_M17)
+    {
+        if(msg.long_press || !(msg.keys & KEY_0))
+            return false;
+        ui_state.last_main_state = state.ui_screen;
+        ui_state.menu_selected = 0;
+        state.ui_screen = DMR_RECENT;
+        return true;
+    }
+#endif
 #if defined(CONFIG_CHLIST) && defined(CONFIG_TETRA) \
     && (defined(CONFIG_NXDN_RX) || defined(CONFIG_P25_RX))
     /* N and P mode: # and * pick the talkgroup filter */
@@ -3576,6 +3614,10 @@ static void _ui_changeRadioSetting(uint8_t item, int step)
         {
             // A mode on or off; leaving the one in use: _ui_leaveModeOff()
             uint8_t mode = _ui_radioItemMode(item);
+#ifdef CONFIG_EXTRA_RAM
+            if(rtx_needsExtraRam(mode) && !platform_extraRam())
+                break; // Its value says why
+#endif
             if(mode != OPMODE_NONE)
                 settings_setModeOff(&state.settings, mode,
                                     !settings_modeOff(&state.settings, mode));
@@ -5884,6 +5926,31 @@ static void _ui_weatherOpen(void)
 /** On each status update */
 static void _ui_weatherTick(long long now, bool *sync_rtx)
 {
+#ifdef CONFIG_FM_DATA
+    const bool aprs = state.ui_screen == APRS_LIST
+                   || state.ui_screen == APRS_DETAIL;
+    fmData_want(aprs                           ? FM_DATA_APRS
+                : state.ui_screen != WEATHER
+                      || ui_state.weather_finding ? FM_DATA_NONE
+                                               : FM_DATA_SAME);
+    fmData_setQuiet(aprs ? !ui_state.aprs_sound : ui_state.weather_quiet);
+    if (fmData_news() != ui_state.data_news) {
+        ui_state.data_news = fmData_news();
+        /* An alert lights the screen; packets come all the time */
+        if (state.ui_screen == WEATHER)
+            _ui_exitStandby(now);
+    }
+    if (aprs) {
+        const uint32_t on = aprs_hz(state.settings.aprsArea);
+        if (!state.weather || state.watchHz != on || state.watchTxOk) {
+            state.weather = true;
+            state.watchHz = on;
+            state.watchTxOk = false;
+            *sync_rtx = true;
+        }
+        return;
+    }
+#endif
     if (state.ui_screen != WEATHER) {
         if (state.weather) {
             state.weather = false; /* Dual-Watch's tick sets watchHz */
@@ -5931,6 +5998,16 @@ static void _ui_weatherKey(kbd_msg_t msg)
         _ui_weatherFind();
         return;
     }
+#ifdef CONFIG_FM_DATA
+    if (msg.keys & KEY_HASH) {
+        ui_state.weather_quiet = !ui_state.weather_quiet;
+        return;
+    }
+    if (msg.keys & KEY_STAR) {
+        fmData_dismiss();
+        return;
+    }
+#endif
     if (msg.keys & (KEY_DOWN | KEY_RIGHT | KNOB_RIGHT))
         ch = (uint8_t)((ch + 1) % WEATHER_CHANNELS);
     else if (msg.keys & (KEY_UP | KEY_LEFT | KNOB_LEFT))
@@ -5944,6 +6021,58 @@ static void _ui_weatherKey(kbd_msg_t msg)
     ui_state.weather_finding = false;
     ui_state.weather_ch = ch;
 }
+
+#ifdef CONFIG_FM_DATA
+/*
+ * Menu > APRS: the stations heard on APRS's frequency, the last one first.
+ * The radio is there as it is on a weather channel.
+ */
+static void _ui_aprsOpen(void)
+{
+#ifdef CONFIG_SCAN
+    if (ui_state.scan_on)
+        _ui_scanStop();
+#endif
+    ui_state.aprs_call[0] = '\0';
+    state.ui_screen = APRS_LIST;
+}
+
+/** Up and down pick a station, left and right the frequency, # the speaker */
+static void _ui_aprsKey(kbd_msg_t msg)
+{
+    const bool detail = state.ui_screen == APRS_DETAIL;
+    uint8_t at = _ui_aprsIndex(&ui_state);
+    struct aprsPacket p;
+
+    if (msg.long_press || msg.keys == 0)
+        return;
+    if (msg.keys & KEY_ESC) {
+        state.ui_screen = detail ? APRS_LIST : ui_state.last_main_state;
+    } else if (msg.keys & KEY_ENTER) {
+        if (!detail && fmData_station(at, &p, NULL)) {
+            strcpy(ui_state.aprs_call, p.call);
+            state.ui_screen = APRS_DETAIL;
+        }
+    } else if (msg.keys & KEY_HASH) {
+        ui_state.aprs_sound = !ui_state.aprs_sound;
+    } else if (msg.keys & (KEY_UP | KNOB_LEFT | KEY_DOWN | KNOB_RIGHT)) {
+        if (msg.keys & (KEY_DOWN | KNOB_RIGHT))
+            at++;
+        else if (at > 0)
+            at--;
+        /* At the top it stays on whichever was heard last */
+        if (at == 0 && !detail)
+            ui_state.aprs_call[0] = '\0';
+        else if (fmData_station(at, &p, NULL))
+            strcpy(ui_state.aprs_call, p.call);
+    } else if (!detail && (msg.keys & (KEY_LEFT | KEY_RIGHT))) {
+        const uint8_t step = (msg.keys & KEY_RIGHT) ? 1 : APRS_AREAS - 1;
+        state.settings.aprsArea =
+            (uint8_t)((state.settings.aprsArea + step) % APRS_AREAS);
+        ui_state.aprs_call[0] = '\0';
+    }
+}
+#endif
 #endif
 
 /**
@@ -5985,7 +6114,8 @@ static void _ui_dualWatchTick(long long now, bool *sync_rtx)
         return; /* _ui_spectrumTick() has the radio */
 #endif
 #ifdef CONFIG_WEATHER
-    if(state.ui_screen == WEATHER)
+    if(state.ui_screen == WEATHER || state.ui_screen == APRS_LIST
+       || state.ui_screen == APRS_DETAIL)
         return; /* _ui_weatherTick() has it */
 #endif
     if((want != state.watchHz) || (txOk != state.watchTxOk))
@@ -6216,6 +6346,7 @@ static void _ui_spectrumOpen(void)
     ui_state.last_main_state = state.ui_screen;
     ui_state.spec_center = state.channel.rx_frequency;
     ui_state.spec_zoom = SPECTRUM_ZOOM_START;
+    _ui_specWfClear();
     ui_state.spec_digits[0] = '\0';
 #ifdef CONFIG_UI_TALL
     ui_state.spec_marker = SPECTRUM_BINS / 2;
@@ -6667,6 +6798,9 @@ static bool _ui_dtmfKey(kbd_msg_t msg)
 
 /* In ui_modes.c */
 extern void _ui_drawReplay(void);
+#ifdef CONFIG_REPLAY_COMPACT
+extern void _ui_drawReplayList(ui_state_t *ui_state);
+#endif
 extern long long replayNothingUntil;
 extern const char *keyNoteText;
 extern long long keyNoteUntil;
@@ -6998,7 +7132,7 @@ static void _ui_tgHoldKey(void)
 #endif
 #ifdef CONFIG_NXDN_RX
         case OPMODE_NXDN: {
-            static struct nxdnStatus st;
+            static struct nxdnStatus st UI_SCRATCH(nxdn);
             held = nxdnStatus_hold();
             nxdn_getStatus(&st);
             have = st.heardKnown && st.heard.group;
@@ -7008,7 +7142,7 @@ static void _ui_tgHoldKey(void)
 #endif
 #ifdef CONFIG_P25_RX
         case OPMODE_P25: {
-            static struct p25Status st;
+            static struct p25Status st UI_SCRATCH(p25);
             held = p25Status_hold();
             p25_getStatus(&st);
             have = st.heardKnown && st.heard.group && st.heard.dstKnown;
@@ -7079,6 +7213,32 @@ struct progKey {
 static struct progKey p1State, p2State;
 #ifdef CONFIG_TORCH
 static bool torchOn;
+#endif
+
+#ifdef CONFIG_REPLAY_COMPACT
+/** Menu > Replay: up and down pick a call, green plays it or stops it */
+static void _ui_replayKey(kbd_msg_t msg)
+{
+    struct replayStatus r;
+
+    replay_get(&r);
+    if (msg.long_press || msg.keys == 0)
+        return;
+    if (msg.keys & KEY_ESC) {
+        _ui_menuBack(MENU_TOP);
+    } else if (msg.keys & KEY_ENTER) {
+        if (r.playing && r.index == ui_state.menu_selected + 1)
+            replay_stop();
+        else
+            replay_playIndex((uint8_t)(ui_state.menu_selected + 1));
+    } else if (msg.keys & (KEY_UP | KNOB_LEFT)) {
+        if (ui_state.menu_selected > 0)
+            ui_state.menu_selected--;
+    } else if (msg.keys & (KEY_DOWN | KNOB_RIGHT)) {
+        if (ui_state.menu_selected + 1 < r.count)
+            ui_state.menu_selected++;
+    }
+}
 #endif
 
 /** Red stops a replay playing, on any screen, and does nothing else */
@@ -10118,6 +10278,49 @@ static void _ui_leaveModeOff(bool *sync_rtx)
         state.ui_screen = screen;
 }
 
+#ifdef CONFIG_EXTRA_RAM
+/**
+ * Settings > Extra memory: green, then a number typed to the end. Only that
+ * changes the setting; the radio restarts at once.
+ */
+static void _ui_extraRamKey(kbd_msg_t msg)
+{
+    char *digits = ui_state.extra_digits;
+    size_t n = strlen(digits);
+
+    if(msg.repeat)
+        return;
+    if(!ui_state.edit_mode)
+    {
+        if(msg.keys & KEY_ESC)
+            _ui_menuBack(MENU_SETTINGS);
+        else if((msg.keys & KEY_ENTER)
+                && (platform_extraRamBlock() == EXTRA_RAM_FREE))
+        {
+            digits[0] = '\0';
+            ui_state.extra_failed = false;
+            ui_state.edit_mode = true;
+        }
+        return;
+    }
+    if(msg.keys & KEY_ESC)
+        ui_state.edit_mode = false;
+    else if(input_isNumberPressed(msg) && (n < sizeof(ui_state.extra_digits) - 1))
+    {
+        digits[n] = (char)('0' + input_getPressedNumber(msg));
+        digits[n + 1] = '\0';
+        if(n + 2 < sizeof(ui_state.extra_digits))
+            return;
+        ui_state.edit_mode = false;
+        if(strcmp(digits, EXTRA_RAM_CODE) != 0)
+            return;
+        nvm_writeSettings(&state.settings);
+        platform_setExtraRam(!platform_extraRam());
+        ui_state.extra_failed = true; // Still here: nothing was changed
+    }
+}
+#endif
+
 /* Settings changed from outside the UI (ui_settingsChanged()) */
 static volatile bool settingsChanged = false;
 
@@ -12370,7 +12573,7 @@ void ui_updateFSM(bool *sync_rtx)
                     }
                     else if(msg.keys & KEY_HASH)
                     {
-                        #ifdef CONFIG_M17
+                        #if defined(CONFIG_M17) && !defined(CONFIG_NO_TX)
                         // Only enter edit mode when using M17
                         if(state.channel.mode == OPMODE_M17)
                         {
@@ -12656,6 +12859,7 @@ void ui_updateFSM(bool *sync_rtx)
                     }
                     else if(msg.keys & KEY_HASH)
                     {
+                        #ifndef CONFIG_NO_TX
                         // Only enter edit mode when using M17
                         if(state.channel.mode == OPMODE_M17)
                         {
@@ -12666,6 +12870,7 @@ void ui_updateFSM(bool *sync_rtx)
                                     sizeof(ui_state.new_callsign));
                         }
                         else
+                        #endif
                         {
                             if(!state.tone_enabled)
                             {
@@ -12779,6 +12984,13 @@ void ui_updateFSM(bool *sync_rtx)
                         ds.nRecent = ps.nRecent;
                     }
                     #endif
+                    #ifdef CONFIG_M17_CALLS
+                    if(state.channel.mode == OPMODE_M17)
+                    {
+                        struct m17Call calls[M17_CALLS];
+                        ds.nRecent = (uint8_t)m17Calls_get(calls, M17_CALLS);
+                    }
+                    #endif
                     if(ui_state.menu_selected + 1 < ds.nRecent)
                         ui_state.menu_selected++;
                 }
@@ -12786,6 +12998,11 @@ void ui_updateFSM(bool *sync_rtx)
                 {
                     state.ui_screen = ui_state.last_main_state;
                 }
+                break;
+            #endif
+            #ifdef CONFIG_REPLAY_COMPACT
+            case REPLAY_LIST:
+                _ui_replayKey(msg);
                 break;
             #endif
             #ifdef CONFIG_SPECTRUM
@@ -12925,6 +13142,12 @@ void ui_updateFSM(bool *sync_rtx)
                             state.ui_screen = MENU_GPS;
                             break;
 #endif
+#ifdef CONFIG_REPLAY_COMPACT
+                        case M_REPLAY:
+                            ui_state.menu_selected = 0;
+                            state.ui_screen = REPLAY_LIST;
+                            break;
+#endif
 #ifdef CONFIG_BCAST_FM
                         case M_BCAST:
                             _ui_bcastOpen(sync_rtx);
@@ -12933,6 +13156,11 @@ void ui_updateFSM(bool *sync_rtx)
 #ifdef CONFIG_WEATHER
                         case M_WEATHER:
                             _ui_weatherOpen();
+                            break;
+#endif
+#ifdef CONFIG_FM_DATA
+                        case M_APRS:
+                            _ui_aprsOpen();
                             break;
 #endif
 #ifdef UI_TOOLS
@@ -13261,6 +13489,13 @@ void ui_updateFSM(bool *sync_rtx)
                         case S_ACCESSIBILITY:
                             state.ui_screen = SETTINGS_ACCESSIBILITY;
                             break;
+#ifdef CONFIG_EXTRA_RAM
+                        case S_EXTRA_RAM:
+                            state.ui_screen = SETTINGS_EXTRA_RAM;
+                            ui_state.edit_mode = false;
+                            ui_state.extra_failed = false;
+                            break;
+#endif
                         case S_RESET2DEFAULTS:
                             state.ui_screen = SETTINGS_RESET2DEFAULTS;
                             break;
@@ -13994,8 +14229,13 @@ void ui_updateFSM(bool *sync_rtx)
             case WEATHER:
                 _ui_weatherKey(msg);
                 break;
+            #ifdef CONFIG_FM_DATA
+            case APRS_LIST:
+            case APRS_DETAIL:
+                _ui_aprsKey(msg);
+                break;
             #endif
-
+            #endif
 
             #ifdef CONFIG_TETRA
             // Messages: up / down select, green opens one, red goes back
@@ -14220,6 +14460,11 @@ void ui_updateFSM(bool *sync_rtx)
                     _ui_menuBack(MENU_SETTINGS);
                 break;
 #endif
+#ifdef CONFIG_EXTRA_RAM
+            case SETTINGS_EXTRA_RAM:
+                _ui_extraRamKey(msg);
+                break;
+#endif
             case SETTINGS_RESET2DEFAULTS:
                 if(! ui_state.edit_mode){
                     //require a confirmation ENTER, then another
@@ -14354,6 +14599,11 @@ void ui_updateFSM(bool *sync_rtx)
         #ifdef CONFIG_TETRA
         // A TETRA call wakes the screen and keeps it on
         tetraCall = _ui_tetraCallActive();
+        #endif
+        #ifdef CONFIG_M17_CALLS
+        // So does an M17 call
+        if(state.channel.mode == OPMODE_M17)
+            tetraCall = tetraCall || rtx_getCurrentStatus().lsfOk;
         #endif
         #ifdef CONFIG_DMR_RX
         // So does a DMR call
@@ -14540,6 +14790,11 @@ bool ui_updateGUI()
             _ui_drawToneScan(&ui_state);
             break;
 #endif
+#ifdef CONFIG_REPLAY_COMPACT
+        case REPLAY_LIST:
+            _ui_drawReplayList(&ui_state);
+            break;
+#endif
 #ifdef CONFIG_SPECTRUM
         case SPECTRUM:
             _ui_drawSpectrum(&ui_state);
@@ -14625,6 +14880,14 @@ bool ui_updateGUI()
             _ui_drawWeather(&ui_state);
             break;
 #endif
+#ifdef CONFIG_FM_DATA
+        case APRS_LIST:
+            _ui_drawAprsList(&ui_state);
+            break;
+        case APRS_DETAIL:
+            _ui_drawAprsDetail(&ui_state);
+            break;
+#endif
 #ifdef CONFIG_TETRA
         case TETRA_MESSAGES:
             _ui_drawTetraMessages(&ui_state);
@@ -14663,6 +14926,11 @@ bool ui_updateGUI()
         case SETTINGS_ACCESSIBILITY:
             _ui_drawSettingsAccessibility(&ui_state);
             break;
+#ifdef CONFIG_EXTRA_RAM
+        case SETTINGS_EXTRA_RAM:
+            _ui_drawExtraRam(&ui_state);
+            break;
+#endif
         // Screen to support resetting Settings and VFO to defaults
         case SETTINGS_RESET2DEFAULTS:
             _ui_drawSettingsReset2Defaults(&ui_state);

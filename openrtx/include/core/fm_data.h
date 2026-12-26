@@ -1,0 +1,88 @@
+/*
+ * SPDX-FileCopyrightText: Copyright 2020-2026 OpenRTX Contributors
+ *
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+#ifndef FM_DATA_H
+#define FM_DATA_H
+
+#include <stdbool.h>
+#include <stdint.h>
+#include "protocols/AFSK/Aprs.h"
+#include "protocols/AFSK/Same.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/*
+ * Data heard in FM (CONFIG_FM_DATA): weather alerts or APRS, out of the
+ * audio that also goes to the speaker. A screen asks for one of them while it
+ * is open; OpMode_FM has the receiver, on the rtx thread. The same audio is
+ * what is kept to be played again.
+ */
+enum fmData { FM_DATA_NONE, FM_DATA_SAME, FM_DATA_APRS };
+
+/* ---- For the UI ---- */
+
+/** What to receive from now on */
+void fmData_want(enum fmData kind);
+
+/**
+ * Keep the speaker off: APRS's packets, or a weather channel until an alert.
+ * From an alert to its end it plays all the same.
+ */
+void fmData_setQuiet(bool quiet);
+
+/** @return a number that changes with each alert, packet and end of alert */
+uint32_t fmData_news(void);
+
+/**
+ * The last weather alert, for as long as it holds.
+ *
+ * @param age: seconds since it was heard; may be NULL.
+ * @return false if there is none.
+ */
+bool fmData_alert(struct sameAlert *alert, uint32_t *age);
+
+/** Seen: don't show it any more, and be quiet again */
+void fmData_dismiss(void);
+
+#define FM_DATA_STATIONS 24
+
+/**
+ * An APRS station heard, the last one first.
+ *
+ * @param index: from 0.
+ * @param age: seconds since; may be NULL.
+ * @return false if there are no more.
+ */
+bool fmData_station(uint8_t index, struct aprsPacket *packet, uint32_t *age);
+
+/** @return how many there are */
+uint8_t fmData_stations(void);
+
+/* ---- For OpMode_FM ---- */
+
+/** Take the audio, if data is wanted. @param off: something else needs it.
+ * @return true after waiting for the next of it, about 30 ms. */
+bool fmData_run(bool off);
+
+/** @return whether it has the audio now */
+bool fmData_running(void);
+
+/** Keep what is heard to play it again (core/replay.h), from now on or not */
+void fmData_record(bool on);
+
+/** Another mode takes over the memory */
+void fmData_stop(void);
+
+/** @return true if the speaker is to stay off */
+bool fmData_silent(void);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* FM_DATA_H */

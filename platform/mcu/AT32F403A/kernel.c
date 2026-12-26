@@ -16,10 +16,12 @@
 #include "interfaces/delays.h"
 #include "kernel.h"
 
-#define MAX_THREADS 5 /* Main, rtx, UI, TETRA's speech and the idle one */
+/* Idle, main, rtx, UI, TETRA's speech, the other modes' decoder and what feeds
+ * the speaker from it */
+#define MAX_THREADS 7
 #define STACK_FILL 0x5AFE5AFEu
 
-enum { READY, SLEEPING, ON_MUTEX, ON_COND };
+enum { READY, SLEEPING, ON_MUTEX, ON_COND, ON_JOIN, ENDED, JOINED };
 
 struct kThread {
     uint32_t *sp; /* First: PendSV uses it */
@@ -29,6 +31,7 @@ struct kThread {
     uint32_t wake;    /* Tick to wake at */
     pthread_mutex_t *mutex;
     pthread_cond_t *cond;
+    struct kThread *joins;
     uint32_t *stack;
 };
 
@@ -126,18 +129,23 @@ void SysTick_Handler(void)
     irqRestore(s);
 }
 
+/* A thread's function returned: its place is free once it is joined */
 static void threadEnd(void)
 {
-    /* OpenRTX's threads end when the radio turns off */
+    irqSave();
+    kCurrent->state = ENDED;
+    for (unsigned i = 0; i < nThreads; i++)
+        if (threads[i].state == ON_JOIN && threads[i].joins == kCurrent)
+            threads[i].state = READY;
+    SCB_ICSR = 1u << 28;
+    __asm__ volatile("cpsie i\n isb");
     for (;;)
-        sleepFor(1, 0);
+        ;
 }
 
 static struct kThread *addThread(void *(*entry)(void *), void *arg,
                                  uint32_t *stack, size_t size, int priority)
 {
-    if (nThreads >= MAX_THREADS)
-        return NULL;
     size_t words = size / 4;
     for (size_t i = 0; i < words; i++)
         stack[i] = STACK_FILL;
@@ -152,7 +160,14 @@ static struct kThread *addThread(void *(*entry)(void *), void *arg,
     sp -= 8;                           /* r4 to r11 */
 
     uint32_t s = irqSave();
-    struct kThread *t = &threads[nThreads];
+    unsigned n = 0;
+    while (n < nThreads && threads[n].state != JOINED)
+        n++;
+    if (n >= MAX_THREADS) {
+        irqRestore(s);
+        return NULL;
+    }
+    struct kThread *t = &threads[n];
     t->sp = sp;
     t->state = READY;
     t->priority = (uint8_t)priority;
@@ -160,7 +175,8 @@ static struct kThread *addThread(void *(*entry)(void *), void *arg,
     t->mutex = NULL;
     t->cond = NULL;
     t->stack = stack;
-    nThreads++;
+    if (n == nThreads)
+        nThreads++;
     reschedule();
     irqRestore(s);
     return t;
@@ -309,6 +325,23 @@ int pthread_create(pthread_t *thread, const pthread_attr_t *attr,
 pthread_t pthread_self(void)
 {
     return kCurrent;
+}
+
+int pthread_join(pthread_t thread, void **value)
+{
+    if (value != NULL)
+        *value = NULL; /* Not kept */
+    uint32_t s = irqSave();
+    while (thread->state != ENDED) {
+        kCurrent->joins = thread;
+        kCurrent->state = ON_JOIN;
+        reschedule();
+        irqRestore(s); /* The switch happens here */
+        s = irqSave();
+    }
+    thread->state = JOINED;
+    irqRestore(s);
+    return 0;
 }
 
 int pthread_detach(pthread_t thread)

@@ -66,7 +66,8 @@ typedef struct {
     uint32_t watchHz;
     bool watchTxOk;
 #ifdef CONFIG_WEATHER
-    bool weather; // watchHz is a weather channel: FM, 25 kHz, in any mode
+    bool weather; // watchHz is a weather channel or APRS's: FM, 25 kHz, in
+                  // any mode
 #endif
 #endif
 #ifdef CONFIG_TETRA

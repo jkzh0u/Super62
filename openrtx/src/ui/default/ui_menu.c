@@ -12,6 +12,7 @@
 #include <stdlib.h>
 #include <inttypes.h>
 #include "core/utils.h"
+#include "rtx/rtx.h"
 #include "ui/ui_default.h"
 #include "ui/ui_small.h"
 #ifdef CONFIG_UI_TALL
@@ -986,6 +987,13 @@ int _ui_getRadioValueName(char *buf, uint8_t max_len, uint8_t index)
     uint8_t mode = _ui_radioItemMode(index);
     if(mode != OPMODE_NONE)
     {
+#ifdef CONFIG_EXTRA_RAM
+        if(rtx_needsExtraRam(mode) && !platform_extraRam())
+        {
+            sniprintf(buf, max_len, "No memory");
+            return 0;
+        }
+#endif
         sniprintf(buf, max_len, "%s",
                   settings_modeOff(&last_state.settings, mode) ? "Off" : "On");
         return 0;
@@ -6371,6 +6379,55 @@ void _ui_drawSettingsP25(ui_state_t* ui_state)
     _ui_title(color_white, "P25");
     _ui_drawMenuListValue(ui_state, ui_state->menu_selected,
                           _ui_getP25EntryName, _ui_getP25ValueName);
+}
+#endif
+
+#ifdef CONFIG_EXTRA_RAM
+/** Settings > Extra memory (_ui_extraRamKey() in ui.c) */
+void _ui_drawExtraRam(ui_state_t *ui_state)
+{
+    const bool on = platform_extraRam();
+    const enum extraRamBlock block = platform_extraRamBlock();
+    const char *text;
+
+    gfx_clearScreen();
+    if (ui_state->edit_mode) {
+        tall_title(color_white, on ? "Turn it off?" : "Turn it on?");
+        tall_wrap(60, FULL_9PT, 20, color_white,
+                  on ? "Back to how the radio was made. The radio restarts."
+                     : "This changes a setting in the processor itself, "
+                       "which other firmware sees too. Don't switch off "
+                       "meanwhile. The radio restarts. You can turn it off "
+                       "here again.");
+        gfxFull_text(TALL_LEFT, 226, FULL_9PT, TEXT_ALIGN_LEFT, tallMuted,
+                     "Type " EXTRA_RAM_CODE " to go on");
+        gfxFull_text(TALL_LEFT, 262, FULL_18PT, TEXT_ALIGN_LEFT, color_white,
+                     ui_state->extra_digits[0] ? ui_state->extra_digits : "_");
+        tall_footer(NULL, "Back");
+        return;
+    }
+    tall_title(color_white, "Extra memory");
+    gfxFull_text(TALL_LEFT, 70, FULL_18PT, TEXT_ALIGN_LEFT, color_white,
+                 on ? "On" : "Off");
+    if (on)
+        text = "NXDN, P25, D-STAR, YSF, dPMR and DMR speech are there. Some "
+               "of the rest runs a little slower.";
+    else
+        text = "Needed for NXDN, P25, D-STAR, YSF, dPMR and DMR speech. "
+               "Everything else works without.";
+    tall_wrap(100, FULL_9PT, 20, tallMuted, text);
+    if (ui_state->extra_failed)
+        text = "The processor refused. Nothing was changed.";
+    else if (block == EXTRA_RAM_BATTERY)
+        text = "Charge the battery to change it.";
+    else if (block == EXTRA_RAM_LOCKED)
+        text = "Part of this radio's flash is locked, so it can't be changed.";
+    else
+        text = NULL;
+    if (text != NULL)
+        tall_wrap(222, FULL_9PT, 20, color_white, text);
+    tall_footer(block != EXTRA_RAM_FREE ? NULL : on ? "Turn off" : "Turn on",
+                "Back");
 }
 #endif
 

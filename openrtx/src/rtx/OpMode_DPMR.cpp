@@ -12,6 +12,9 @@
 #endif
 #include "core/replay.h"
 #include "core/state.h"
+#ifdef CONFIG_DMR_RESTORE
+#include "core/lows_restore.h"
+#endif
 #include "interfaces/audio.h"
 #include "interfaces/delays.h"
 #include "interfaces/platform.h"
@@ -70,6 +73,9 @@
  * and YSF ones (OpMode_DV.cpp), which clear it when they start, as this does
  */
 extern int16_t dmrBaseband[2 * HALF_SAMPLES];
+#ifdef CONFIG_DMR_RESTORE
+static struct lowsRestore lows;
+#endif
 #define baseband dmrBaseband
 #ifdef CONFIG_YSF
 union dvReceivers;
@@ -537,6 +543,9 @@ void OpMode_DPMR::disable()
 
 void OpMode_DPMR::startSampling()
 {
+#ifdef CONFIG_DMR_RESTORE
+    lows = {};
+#endif
     basebandPath = audioPath_request(SOURCE_RTX, SINK_MCU, PRIO_RX);
     basebandId = audioStream_start(basebandPath, baseband, 2 * HALF_SAMPLES,
                                    NXDN_DEMOD_IN_RATE,
@@ -655,6 +664,10 @@ void OpMode_DPMR::update(rtxStatus_t *const rtx, const bool newCfg)
         settle -= (block.len < settle) ? block.len : settle;
         return;
     }
+#ifdef CONFIG_DMR_RESTORE
+    if (!lowsRestore_block(&lows, block.data, block.len))
+        return;
+#endif
 
     dpmrLink_process(&receiver, block.data, (unsigned)block.len);
     dpmrStatus_setLink(&receiver);

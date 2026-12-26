@@ -123,15 +123,11 @@ struct timer {
 #define NVIC_ICPR(n) REG32(0xE000E280 + 4 * (n))
 
 /*
- * 240 MHz, the most this chip does: the TETRA receiver takes about half of
- * it. The peripheral buses run at 60 MHz whichever it is, and the timers at
+ * 240 MHz, the most this chip does: the digital modes' receivers take up to
+ * two thirds of it. The peripheral buses run at 60 MHz, and the timers at
  * twice that.
  */
-#ifdef CONFIG_TETRA
 #define CPU_HZ 240000000u
-#else
-#define CPU_HZ 120000000u
-#endif
 #define TIMER_HZ 120000000u
 
 #endif /* AT32F403A_H */

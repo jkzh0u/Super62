@@ -32,6 +32,14 @@ void codec_init();
 void codec_terminate();
 
 /**
+ * With CONFIG_STATIC_STACKS: stop the thread, whoever uses it, and wait for
+ * its very end. For when its memory goes to something else: codec_terminate()
+ * leaves it be while another user is left, and a thread that ended by itself
+ * may still have to return.
+ */
+void codec_halt(void);
+
+/**
  * Start encoding of audio data from a given audio source.
  * Only an encoding or decoding operation at a time is possible: in case there
  * is already an operation in progress, this function returns false.

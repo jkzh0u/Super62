@@ -21,7 +21,9 @@
 extern "C" {
 #endif
 
+#ifndef SCAN_FOUND_MAX /* Fewer on a radio short of RAM */
 #define SCAN_FOUND_MAX 16
+#endif
 #define SCAN_FOUND_WHO 28
 
 struct scanFoundEntry {

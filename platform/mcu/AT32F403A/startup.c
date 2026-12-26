@@ -7,9 +7,10 @@
 #include <stdint.h>
 #include <string.h>
 #include "at32f403a.h"
+#include "interfaces/platform.h"
 
 extern uint32_t _isr_stack_end[], _sidata[], _sdata[], _edata[], _sbss[],
-    _ebss[];
+    _ebss[], _sextra[], _eextra[];
 extern void (*__init_array_start[])(void), (*__init_array_end[])(void);
 
 int main(void);
@@ -47,6 +48,8 @@ __attribute__((noreturn, used)) static void start(void)
 
     memcpy(_sdata, _sidata, (size_t)((char *)_edata - (char *)_sdata));
     memset(_sbss, 0, (size_t)((char *)_ebss - (char *)_sbss));
+    if (platform_extraRam())
+        memset(_sextra, 0, (size_t)((char *)_eextra - (char *)_sextra));
     __asm__ volatile("cpsie i");
     for (void (**f)(void) = __init_array_start; f < __init_array_end; f++)
         (*f)();

@@ -97,7 +97,9 @@ extern "C" {
 #define FCSWEEP_CLIMBS 3
 /** Known frequencies (the channel list's, the last one found) read before
  * the band */
+#ifndef FCSWEEP_LIST_MAX /* Fewer on a radio short of RAM */
 #define FCSWEEP_LIST_MAX 128
+#endif
 /** The first of them are read again after this many groups of the band (half
  * a second): the other radio may be keyed at any time */
 #define FCSWEEP_HOT_EVERY 8
