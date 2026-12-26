@@ -767,45 +767,15 @@ int chlist_find(const char *name, size_t nameSize, uint8_t mode)
     return -1;
 }
 
-#ifdef CONFIG_MEMZONE
-/* The radio's own zones, of its saved channels (core/memzone.h), which come
- * after the list's */
-size_t chlist_zoneCount(void)
-{
-    return memzone_count();
-}
-
-const char *chlist_zoneName(size_t z)
-{
-    return (z < MEMZONE_MAX) ? memzone_name((uint8_t)z) : NULL;
-}
-
-size_t chlist_zoneSize(size_t z)
-{
-    return (z < MEMZONE_MAX) ? memzone_size((uint8_t)z) : 0;
-}
-
-int chlist_zoneChannel(size_t z, size_t i)
-{
-    if (z >= MEMZONE_MAX || i >= MEMCH_SLOTS)
-        return -1;
-    const int slot = memzone_slot((uint8_t)z, (uint16_t)i);
-    if (slot < 0)
-        return -1;
-    int at = (int)chlist_channelCount();
-    for (int s = 0; s < slot; s++)
-        at += memch_used((uint16_t)s) ? 1 : 0;
-    return at;
-}
-#else
-size_t chlist_zoneCount(void)
+/* The list's zones */
+static size_t imageZones(void)
 {
     return (img != NULL && zoneImg != NULL) ? nZones : 0;
 }
 
-const char *chlist_zoneName(size_t z)
+static const char *imageZoneName(size_t z)
 {
-    if (z >= chlist_zoneCount())
+    if (z >= imageZones())
         return NULL;
     uint32_t namesAt = ZONE_HEADER_SIZE + (uint32_t)nZones * ZONE_SIZE
                      + 2u * nZoneIdx;
@@ -813,20 +783,73 @@ const char *chlist_zoneName(size_t z)
            + rd32(zoneImg + ZONE_HEADER_SIZE + z * ZONE_SIZE);
 }
 
-size_t chlist_zoneSize(size_t z)
+static size_t imageZoneSize(size_t z)
 {
-    if (z >= chlist_zoneCount())
+    if (z >= imageZones())
         return 0;
     return rd16(zoneImg + ZONE_HEADER_SIZE + z * ZONE_SIZE + 6);
 }
 
-int chlist_zoneChannel(size_t z, size_t i)
+static int imageZoneChannel(size_t z, size_t i)
 {
-    if (i >= chlist_zoneSize(z))
+    if (i >= imageZoneSize(z))
         return -1;
     uint16_t first = rd16(zoneImg + ZONE_HEADER_SIZE + z * ZONE_SIZE + 4);
     uint16_t c = rd16(zoneImg + ZONE_HEADER_SIZE + (uint32_t)nZones * ZONE_SIZE
                       + 2u * (first + i));
     return (c < nChannels) ? c : -1;
 }
+
+/* Before them the radio's own (core/memzone.h), of its saved channels, which
+ * come after the list's channels */
+static size_t ownZones(void)
+{
+#ifdef CONFIG_MEMZONE
+    return memzone_count();
+#else
+    return 0;
 #endif
+}
+
+size_t chlist_zoneCount(void)
+{
+    return ownZones() + imageZones();
+}
+
+const char *chlist_zoneName(size_t z)
+{
+    const size_t own = ownZones();
+#ifdef CONFIG_MEMZONE
+    if (z < own)
+        return memzone_name((uint8_t)z);
+#endif
+    return imageZoneName(z - own);
+}
+
+size_t chlist_zoneSize(size_t z)
+{
+    const size_t own = ownZones();
+#ifdef CONFIG_MEMZONE
+    if (z < own)
+        return memzone_size((uint8_t)z);
+#endif
+    return imageZoneSize(z - own);
+}
+
+int chlist_zoneChannel(size_t z, size_t i)
+{
+    const size_t own = ownZones();
+#ifdef CONFIG_MEMZONE
+    if (z < own) {
+        const int slot = (i < MEMCH_SLOTS) ? memzone_slot((uint8_t)z,
+                                                          (uint16_t)i) : -1;
+        if (slot < 0)
+            return -1;
+        int at = (int)chlist_channelCount();
+        for (int s = 0; s < slot; s++)
+            at += memch_used((uint16_t)s) ? 1 : 0;
+        return at;
+    }
+#endif
+    return imageZoneChannel(z - own, i);
+}

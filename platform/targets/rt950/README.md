@@ -18,6 +18,9 @@ settings code, with drivers for this radio beside those of the C62.
 - FM receive, with CTCSS and DCS, step, squelch and the channel knob
 - FM transmit (below), with CTCSS and DCS, the repeater's shift, DTMF, 1750 Hz,
   roger beep, talk permit and a time limit. Digital modes only receive.
+- VOX, in FM (Settings > Transmit): sends when you talk. Only from the main
+  screen, not while scanning, nor for 1.5 seconds after the speaker was on, nor
+  with anything plugged in at the side, which may be the programming cable
 - The shortcuts grid (hold the upper side key), the spectrum, scan, tone scan
   and fast copy
 - Programming: up to 200 channels saved on the radio, and memory mode and scan
@@ -45,6 +48,8 @@ settings code, with drivers for this radio beside those of the C62.
 - Zones: left and right go through them in memory mode. Menu > Zones makes them
   and picks their channels, up to 32; a channel's page in Menu > Programming has
   its zones too.
+- A channel list in the update file (below): its channels and zones are there
+  along with those saved on the radio
 - A frequency tuned into the airband (108 to 137 MHz) is AM by itself
 - The time on the status bar. The radio has no clock that runs while it is off:
   after it is switched on, the GPS runs until it has the time, 5 minutes at
@@ -71,15 +76,15 @@ settings code, with drivers for this radio beside those of the C62.
 
 Not there yet:
 
-- Transmitting in digital modes and APRS, VOX, the voice scrambler. Settings and
+- Transmitting in digital modes and APRS, the voice scrambler. Settings and
   menus this radio doesn't have yet are greyed out and marked "later".
 - TETRA's direct mode, saved calls and
   automatic frequency correction
-- Loading a channel list from a computer
 - Bluetooth
 
 Only a radio can show whether these work:
 
+- **VOX**: whether its levels fit the microphone
 - **Transmit**: power, deviation, the microphone's level, the tones, harmonics
   and heat
 - TETRA: whether the receiver chip's audio is clean enough to decode, and how
@@ -176,6 +181,18 @@ Needs `arm-none-eabi-gcc` with newlib, and python3. The result is
     scripts/c62/ui_render.sh -r screens
 
 draws the screens on a computer.
+
+### A channel list
+
+    python3 scripts/rt950/mkbtf.py build_rt950/super950.bin \
+        super950-channels.BTF --channels my_channels.csv
+
+puts a list in the update file: a CSV file saved from CHIRP, whose FM, NFM and AM
+channels are taken, or a text file of `scripts/chlist.py`, which has zones, the
+digital modes' channels and names too. A column named Zone in the CSV file puts
+channels in zones. Those a list has can't be changed on the radio; the ones saved
+there stay, after them. Menu > Channels shows the first 255 of a kind, the main
+screen and the zones have all.
 
 ### Single sideband
 

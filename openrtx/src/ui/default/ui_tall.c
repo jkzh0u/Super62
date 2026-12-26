@@ -320,6 +320,8 @@ static const struct {
     { "Transmit", "Mic gain", "How loud others hear you", "" },
     { "Transmit", "Talk permit", "A beep before you talk", "" },
     { "Transmit", "Roger beep", "A beep when you let go", "" },
+    { "Transmit", "VOX", "Sends when you talk, in", "FM. 10 is most sensitive" },
+    { "Transmit", "VOX delay", "Keeps sending this long", "after you stop talking" },
     { "Transmit", "TX timeout", "Stops a PTT held too", "long" },
     { "Transmit", "Offset", "Between a repeater's two", "frequencies" },
     { "Transmit", "Direction", "Transmit above or below", "" },

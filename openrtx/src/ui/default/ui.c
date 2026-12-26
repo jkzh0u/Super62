@@ -4397,7 +4397,9 @@ static int32_t _ui_memoryChannelOfMode(int32_t from, int dir, uint8_t mode)
     for(uint16_t tries = 0; tries < count; tries++)
     {
         int32_t idx = ((from + dir * (int32_t)tries) % count + count) % count;
-        if((_ui_readMemoryChannel(idx, &ch) != -1) && (ch.mode == mode))
+        /* Not one this radio can't tune: loading it would do nothing */
+        if((_ui_readMemoryChannel(idx, &ch) != -1) && (ch.mode == mode)
+           && _ui_channel_valid(&ch))
             return idx;
     }
 
@@ -5503,7 +5505,7 @@ static bool _ui_zoneArrows(kbd_msg_t msg, bool *sync_rtx)
                       : state.settings.sideChannel[side - 1] == 0))
         return true;
 
-    const int n = memzone_count() + 1;
+    const int n = (int)chlist_zoneCount() + 1;
     if (n == 1) {
         _ui_keyNote("No zones: Menu > Zones");
         return true;
@@ -5522,7 +5524,7 @@ static bool _ui_zoneArrows(kbd_msg_t msg, bool *sync_rtx)
             : _ui_scanChannelCount() > 0 ? 0
                                          : -1;
         const int32_t at = _ui_zoneToList(idx);
-        const char *name = zone != 0 ? memzone_name((uint8_t)(zone - 1))
+        const char *name = zone != 0 ? chlist_zoneName(zone - 1u)
                                      : "All channels";
         if (side != 0 || idx < 0)
             _ui_zoneBack(kept);
@@ -7653,7 +7655,9 @@ static void _ui_memFormOpen(uint8_t slot)
     } else {
 #ifdef CONFIG_MEMZONE
         /* A new one goes in the zone in use */
-        ui_state.zones.ofSlot = state.bank_enabled ? 1ul << state.bank : 0;
+        ui_state.zones.ofSlot =
+            state.bank_enabled && state.bank < memzone_count()
+                ? 1ul << state.bank : 0;
 #endif
         *ch = state.channel;
         ch->name[0] = '\0';
@@ -8034,7 +8038,7 @@ static void _ui_zonesOpen(void)
     ui_state.edit_mode = false;
     ui_state.zones.page = ZP_LIST;
     ui_state.zones.status = NULL;
-    if (ui_state.zones.zone >= memzone_count())
+    if (ui_state.zones.zone >= chlist_zoneCount())
         ui_state.zones.zone = 0;
 }
 
@@ -8070,6 +8074,14 @@ static void _ui_zoneNamed(void)
     ui_state.zones.zone = zone;
     if (!ui_state.zones.fresh)
         return;
+    /* The list's zones come after it */
+    if (state.bank_enabled && state.bank >= zone)
+        state.bank++;
+#ifdef CONFIG_SIDES
+    for (int i = 0; i < 2; i++)
+        if (state.settings.sideZone[i] > zone)
+            state.settings.sideZone[i]++;
+#endif
     if (back == ZP_OF_SLOT) {
         ui_state.zones.ofSlot |= 1ul << zone;
     } else if (memch_count() > 0) {
@@ -8243,7 +8255,9 @@ static void _ui_zonesKeys(kbd_msg_t msg, bool *sync_rtx)
             break;
 
         default:
-            if (_ui_zoneMove(msg, zone, rows))
+            /* The list's zones after them, only to go to */
+            if (_ui_zoneMove(msg, zone,
+                             (uint8_t)(rows + chlist_zoneCount() - zones)))
                 break;
             if (msg.keys & KEY_ESC) {
                 _ui_menuBack(MENU_TOP);
@@ -8251,6 +8265,8 @@ static void _ui_zonesKeys(kbd_msg_t msg, bool *sync_rtx)
                 ui_state.zones.page = ZP_ACTIONS;
                 ui_state.zones.action = 0;
                 ui_state.zones.armed = false;
+            } else if ((msg.keys & KEY_ENTER) && *zone >= rows) {
+                _ui_zoneGo((uint8_t)(*zone - rows + zones), sync_rtx);
             } else if (msg.keys & KEY_ENTER) {
                 _ui_zoneName(true);
             }
@@ -10907,6 +10923,34 @@ static void _ui_numberInputDel(uint32_t *num)
     ui_state.input_set = 0;
 }
 
+#ifdef CONFIG_SIDES
+/** B and C on saved channels, which moved if the channel list is another. One
+ * on a channel of the old list goes to its frequency */
+static void _ui_sidesOfList(void)
+{
+    const uint16_t now = (uint16_t)chlist_channelCount();
+    const uint16_t was = state.settings.listChannels;
+    if (now == was)
+        return;
+    for (int i = 0; i < 2; i++) {
+        const uint16_t at = state.settings.sideChannel[i];
+        state.settings.sideChannel[i] =
+            (at > was) ? (uint16_t)(at - was + now) : 0;
+        if (state.settings.sideZone[i] > memzone_count())
+            state.settings.sideZone[i] = 0;
+    }
+    state.settings.listChannels = now;
+}
+#endif
+
+#ifdef CONFIG_VOX_TAP
+bool ui_voxAllowed(void)
+{
+    return (state.ui_screen == MAIN_MEM || state.ui_screen == MAIN_VFO)
+        && !ui_state.scan_on && !macro_menu;
+}
+#endif
+
 void ui_init()
 {
     last_event_tick = getTick();
@@ -10925,6 +10969,9 @@ void ui_init()
         && state.settings.tetraFilter < tetraIds_filterCount()) {
         tetraIds_selectFilter(state.settings.tetraFilter);
     }
+#endif
+#ifdef CONFIG_SIDES
+    _ui_sidesOfList();
 #endif
 #ifdef UI_MEMORY_BY_MODE
     _ui_checkStartChannel();
