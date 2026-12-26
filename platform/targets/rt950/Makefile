@@ -19,7 +19,7 @@ TETRA ?= 1
 
 SRC := $(addprefix openrtx/src/core/, \
     audio_path.cpp audio_stream.c battery.c bcast.c chlist.c cps.c crc.c datetime.c dtmf.c \
-    fast_copy.c fm_data.c vsc.c gps.c graphics.c graphics_scaled.c heard.c input.c mic_agc.c nvmem_access.c \
+    fast_copy.c fm_data.c vsc.c gps.c graphics.c graphics_scaled.c heard.c input.c mic_agc.c nvmem_access.c scan_look.c \
     openrtx.c replay_compact.c roger_beep.c scan_skip.c spectrum.c \
     startup_sound.c state.c threads.c tone_scan.c utils.c voicePrompts.c \
     voicePromptUtils.c voicePromptData.S) \
@@ -96,8 +96,8 @@ TETRA_INCS := -isystem $(TETRA_DIR)/config -isystem $(TETRA_DIR)/libtetra/includ
 endif
 
 CPU := -mcpu=cortex-m4 -mthumb -mfpu=fpv4-sp-d16 -mfloat-abi=hard
-# Short lists, for the RAM: 4 keys, 4 frequencies found, 16 tried first, 16 trunked channels. newlib's own thread types give way to those of our pthread.h
-DEFS := -D_SYS__PTHREADTYPES_H_ -DPLATFORM_RT950 -DFONT_UBUNTU_REGULAR -DCONFIG_CHLIST -DKEYRING_MAX_ENTRIES=4 -DSCAN_FOUND_MAX=4 -DFCSWEEP_LIST_MAX=16 -DDMR_TRUNK_LISTED=16 -DDMR_TRUNK_LEARNT=16 -DMBE_STATIC -DGIT_VERSION='"$(VERSION)"' $(TETRA_DEFS)
+# Short lists, for the RAM: 4 keys, 4 frequencies found, 14 channels looked at in one go, 8 signals passed over, 16 tried first, 16 trunked channels. newlib's own thread types give way to those of our pthread.h
+DEFS := -D_SYS__PTHREADTYPES_H_ -DPLATFORM_RT950 -DFONT_UBUNTU_REGULAR -DCONFIG_CHLIST -DKEYRING_MAX_ENTRIES=4 -DSCAN_FOUND_MAX=4 -DSCAN_LOOK_MAX=14 -DSCAN_SWEEP_SKIPS=8 -DFCSWEEP_LIST_MAX=16 -DDMR_TRUNK_LISTED=16 -DDMR_TRUNK_LEARNT=16 -DMBE_STATIC -DGIT_VERSION='"$(VERSION)"' $(TETRA_DEFS)
 INCS := $(addprefix -I$(ROOT)/, platform/targets/rt950 platform/mcu/AT32F403A \
     openrtx/include platform lib/mbelib-neo/include lib/QRCode/include lib/minmea/include) $(TETRA_INCS)
 FLAGS := $(CPU) -Os -g -ffunction-sections -fdata-sections -fno-common \

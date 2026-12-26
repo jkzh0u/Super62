@@ -107,7 +107,9 @@ extern "C" {
 #define SCAN_SWEEP_TDMA_MS 58
 
 /** Signals with no call on them, passed over for a while: at most */
+#ifndef SCAN_SWEEP_SKIPS
 #define SCAN_SWEEP_SKIPS 24
+#endif
 
 /** What to sweep */
 struct scanSweep {

@@ -31,7 +31,9 @@ extern "C" {
 #endif
 
 /** Channels in a batch, at most */
+#ifndef SCAN_LOOK_MAX
 #define SCAN_LOOK_MAX 40
+#endif
 /** After the retune, before the first reading, us. The fast copy sweep and
  * the spectrum view read after 1500 us; twice that, for weak signals */
 #define SCAN_LOOK_SETTLE_US 3000

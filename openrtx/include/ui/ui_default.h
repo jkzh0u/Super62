@@ -1299,20 +1299,20 @@ uint16_t _ui_listFirst(uint16_t sel, uint16_t rows, uint16_t count);
 extern layout_t layout;
 extern state_t last_state;
 extern bool    macro_latched;
-extern const char *menu_items[];
-extern const char *settings_items[];
-extern const char *display_items[];
-extern const char *settings_gps_items[];
-extern const char *settings_radio_items[];
-extern const char *settings_m17_items[];
-extern const char *settings_fm_items[];
+extern const char *const menu_items[];
+extern const char *const settings_items[];
+extern const char *const display_items[];
+extern const char *const settings_gps_items[];
+extern const char *const settings_radio_items[];
+extern const char *const settings_m17_items[];
+extern const char *const settings_fm_items[];
 #ifdef CONFIG_MEMCH
-extern const char *settings_memory_items[];
+extern const char *const settings_memory_items[];
 extern const uint8_t settings_memory_num;
 #endif
-extern const char * settings_accessibility_items[];
+extern const char *const settings_accessibility_items[];
 #ifdef CONFIG_TETRA
-extern const char *settings_tetra_items[];
+extern const char *const settings_tetra_items[];
 extern const uint8_t settings_tetra_num;
 #endif
 /**
@@ -1325,13 +1325,13 @@ extern const uint8_t settings_tetra_num;
  */
 uint8_t _ui_settingsItemAt(uint8_t row, uint8_t mode);
 #ifdef CONFIG_DMR_RX
-extern const char *settings_dmr_items[];
+extern const char *const settings_dmr_items[];
 extern const uint8_t settings_dmr_num;
 extern const uint8_t settings_nxdn_num;
 extern const uint8_t settings_dpmr_num;
 extern const uint8_t settings_p25_num;
 #endif
-extern const char *backup_restore_items[];
+extern const char *const backup_restore_items[];
 
 /**
  * A channel's FM tone as text: a CTCSS tone, e.g. 88.5, or a DCS code,
@@ -1390,8 +1390,8 @@ int _ui_tonePickFind(uint8_t kind, const char *digits);
 
 /** Draw the picker. */
 void _ui_drawTonePick(ui_state_t *ui_state);
-extern const char *info_items[];
-extern const char *authors[];
+extern const char *const info_items[];
+extern const char *const authors[];
 extern const uint8_t menu_num;
 extern const uint8_t settings_num;
 extern const uint8_t display_num;
@@ -1434,7 +1434,7 @@ extern const uint8_t settings_fm_num;
 extern const uint8_t settings_accessibility_num;
 extern const uint8_t backup_restore_num;
 #ifdef CONFIG_CHLIST_EDIT
-extern const char *programming_items[];
+extern const char *const programming_items[];
 extern const uint8_t programming_num;
 #endif
 extern const uint8_t info_num;
@@ -1559,7 +1559,7 @@ int _ui_tallCallSide(const struct uiCallCard *c, bool named, uint32_t hz,
 
 #ifdef UI_TOOLS
 /* The rows of Menu > Tools (ui.c) */
-extern const char *tools_items[TL_NUM];
+extern const char *const tools_items[TL_NUM];
 #endif
 
 /** A mode's header under the status bar: mode, filter, zone (ui_modes.c) */

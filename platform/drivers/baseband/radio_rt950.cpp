@@ -964,6 +964,58 @@ void radio_spectrumStop()
 }
 #endif
 
+#ifdef CONFIG_SCAN_LOOK
+/* The channel filter set, 0 not known */
+static uint16_t lookReg43;
+
+void radio_scanLookStart()
+{
+    secondOff();
+    BK4819_SetAF(chip, 0);
+    bk4819_disable_ctdcss(chip);
+    lookReg43 = 0;
+}
+
+static void lookTune(uint32_t hz, uint16_t reg43)
+{
+    if (chipFor(hz) != chip) {
+        select(hz);
+        lookReg43 = 0;
+        delayMs(2);
+    } else {
+        /* HF and VHF have a path each to one chip */
+        setPath(hz);
+    }
+    if (lookReg43 != reg43) {
+        BK4819_writeReg(chip, REG(0x43), reg43);
+        lookReg43 = reg43;
+    }
+    tune(chip, hz);
+}
+
+void radio_scanLookTune(uint32_t hz, bool wide)
+{
+    lookTune(hz, wide ? 0x3028 : 0x4008);
+}
+
+void radio_scanSweepTune(uint32_t hz, bool coarse)
+{
+    /* Coarse: the filter TETRA is received with */
+    lookTune(hz, coarse ? RAW_REG43 : 0x4008);
+}
+
+void radio_scanLookDrop()
+{
+    /* radio_enableRx() sets all of it */
+}
+
+void radio_scanLookStop()
+{
+    if (radioStatus == RX)
+        radio_enableRx();
+}
+#endif
+
 #ifdef CONFIG_FAST_COPY
 static uint16_t toneReg51; /* REG_51 before a tone was looked for */
 static const struct BK4819 *toneChip;

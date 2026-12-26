@@ -11,6 +11,7 @@
 #include "core/memory_profiling.h"
 #include "interfaces/audio.h"
 #include "interfaces/radio.h"
+#include "kernel.h"
 
 /* Codec2, for voice prompts: not built, for want of RAM */
 
@@ -47,10 +48,11 @@ void audio_setMicMonitor(bool on)
     (void)on;
 }
 
-/* For the C62's threads, all of one priority: not done here */
+/* A search waits spinning, for its timing: below the keys and the screen,
+ * which would get no time from it */
 void radio_sweepPriority(bool on)
 {
-    (void)on;
+    kernel_setPriority(on ? KERNEL_PRIO_SEARCH : KERNEL_PRIO_RTX);
 }
 
 /* The heap is what the linker script leaves; next to nothing uses it */

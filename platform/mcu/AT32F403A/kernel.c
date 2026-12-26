@@ -322,6 +322,19 @@ int pthread_create(pthread_t *thread, const pthread_attr_t *attr,
     return 0;
 }
 
+void kernel_setPriority(int priority)
+{
+    if (!running)
+        return;
+    uint32_t s = irqSave();
+    /* Higher for a mutex it holds: that stays until it lets go */
+    if (kCurrent->runs == kCurrent->priority || priority < kCurrent->runs)
+        kCurrent->runs = (uint8_t)priority;
+    kCurrent->priority = (uint8_t)priority;
+    reschedule();
+    irqRestore(s);
+}
+
 pthread_t pthread_self(void)
 {
     return kCurrent;
