@@ -19,18 +19,25 @@
 #define FOR_AM 0x20
 
 /* Properties */
+#define SSB_BFO 0x0100
+#define SSB_MODE 0x0101
 #define AM_CHANNEL_FILTER 0x3102
+#define AM_AVC_MAX_GAIN 0x3103
+#define AM_SOFT_MUTE_MAX_ATTENUATION 0x3302
 #define RX_VOLUME 0x4000
 #define RX_HARD_MUTE 0x4001
 
 #define CTS 0x80 /* Of the status byte: ready for a command */
 #define ERR 0x40
 
-/* ---- I2C, about 100 kHz ---- */
+/* ---- I2C, about 100 kHz; faster for the patch, but never less than the 1.3 us
+ * low that the chip wants ---- */
+
+static uint8_t halfUs = 4;
 
 static void half(void)
 {
-    delayUs(4);
+    delayUs(halfUs);
 }
 
 static void start(const struct SI4732 *d)
@@ -136,11 +143,32 @@ static bool setProperty(const struct SI4732 *d, uint16_t property,
     return ok;
 }
 
-bool SI4732_start(const struct SI4732 *dev, bool am)
+/** @return false if the chip did not take all of it */
+static bool sendPatch(const struct SI4732 *d, const struct si4732Patch *patch)
 {
     uint8_t status;
-    /* On its crystal, sound on its analog outputs */
-    const uint8_t up[] = { POWER_UP, (uint8_t)(0x10 | (am ? 1 : 0)), 0x05 };
+    bool ok = patch->data != NULL && patch->len != 0;
+    halfUs = 3;
+    for (uint32_t at = 0; ok && at + 8 <= patch->len; at += 8) {
+        ok = command(d, patch->data + at, 8, &status, 1);
+        /* The screen and the keys need some time too */
+        if (at % 32 == 24)
+            sleepFor(0, 1);
+    }
+    halfUs = 4;
+    return ok;
+}
+
+bool SI4732_start(const struct SI4732 *dev, enum si4732Mode mode,
+                  const struct si4732Patch *patch)
+{
+    uint8_t status;
+    const bool sideband = mode >= SI4732_LSB;
+    /* On its crystal, sound on its analog outputs, a patch to follow or not */
+    const uint8_t up[] = { POWER_UP,
+                           (uint8_t)(0x10 | (sideband ? 0x20 : 0)
+                                     | (mode != SI4732_FM ? 1 : 0)),
+                           0x05 };
 
     gpioPin_set(&dev->scl);
     gpioPin_set(&dev->sda);
@@ -150,14 +178,23 @@ bool SI4732_start(const struct SI4732 *dev, bool am)
     sleepFor(0, 10);
     gpioPin_set(&dev->reset);
     sleepFor(0, 10);
-    if (!command(dev, up, sizeof(up), &status, 1)) {
+    if (!command(dev, up, sizeof(up), &status, 1)
+        || (sideband && !sendPatch(dev, patch))) {
         SI4732_stop(dev);
         return false;
     }
     sleepFor(0, 500); /* Its crystal settles */
     setProperty(dev, RX_VOLUME, 50); /* Of 63; the knob comes after it */
-    if (am)
+    if (mode == SI4732_AM)
         setProperty(dev, AM_CHANNEL_FILTER, 1); /* 4 kHz */
+    if (sideband) {
+        /* 3 kHz of sound, all below it; its volume control on, its
+         * frequency control off */
+        setProperty(dev, SSB_MODE, 0x9012);
+        setProperty(dev, AM_AVC_MAX_GAIN, 0x7800);
+        /* Speech has pauses: not muted in them */
+        setProperty(dev, AM_SOFT_MUTE_MAX_ATTENUATION, 0);
+    }
     return true;
 }
 
@@ -166,16 +203,25 @@ void SI4732_stop(const struct SI4732 *dev)
     gpioPin_clear(&dev->reset);
 }
 
-void SI4732_tune(const struct SI4732 *dev, bool am, uint32_t hz)
+void SI4732_tune(const struct SI4732 *dev, enum si4732Mode mode, uint32_t hz)
 {
+    const bool am = mode != SI4732_FM;
+    const uint8_t side = (mode == SI4732_LSB) ? 0x40
+                       : (mode == SI4732_USB) ? 0x80 : 0;
     /* FM in 10 kHz, AM in 1 kHz; the antenna's capacitor by itself, but 1
      * for short wave */
     const uint16_t f = (uint16_t)(am ? hz / 1000 : hz / 10000);
-    const uint8_t cmd[] = { (uint8_t)(TUNE_FREQ + (am ? FOR_AM : 0)), 0,
+    const uint8_t cmd[] = { (uint8_t)(TUNE_FREQ + (am ? FOR_AM : 0)), side,
                             (uint8_t)(f >> 8), (uint8_t)f, 0,
                             (am && hz >= 2300000) ? 1 : 0 };
     uint8_t status;
     command(dev, cmd, am ? 6 : 5, &status, 1);
+}
+
+void SI4732_shift(const struct SI4732 *dev, int16_t hz)
+{
+    /* It hears that much below where it is tuned */
+    setProperty(dev, SSB_BFO, (uint16_t)-hz);
 }
 
 void SI4732_mute(const struct SI4732 *dev, bool mute)
@@ -183,8 +229,10 @@ void SI4732_mute(const struct SI4732 *dev, bool mute)
     setProperty(dev, RX_HARD_MUTE, mute ? 3 : 0);
 }
 
-bool SI4732_signal(const struct SI4732 *dev, bool am, struct si4732Signal *s)
+bool SI4732_signal(const struct SI4732 *dev, enum si4732Mode mode,
+                   struct si4732Signal *s)
 {
+    const bool am = mode != SI4732_FM;
     const uint8_t cmd[] = { (uint8_t)(RSQ_STATUS + (am ? FOR_AM : 0)), 1 };
     uint8_t a[6] = { 0 };
     bool ok = command(dev, cmd, sizeof(cmd), a, sizeof(a));
@@ -199,7 +247,7 @@ uint8_t SI4732_part(const struct SI4732 *dev)
     const uint8_t cmd[] = { GET_REV };
     uint8_t a[2] = { 0 };
     const bool off = !gpioPin_read(&dev->reset);
-    if (off && !SI4732_start(dev, false))
+    if (off && !SI4732_start(dev, SI4732_FM, NULL))
         return 0;
     if (!command(dev, cmd, 1, a, sizeof(a)))
         a[1] = 0;

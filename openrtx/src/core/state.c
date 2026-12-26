@@ -165,6 +165,7 @@ void state_init()
     if (nvm_readSettings(&state.settings) < 0) {
         state.settings = default_settings;
         settings_defaultKeys(&state.settings);
+        settings_defaultTx(&state.settings);
     }
 
 #ifdef CONFIG_P25_TX
@@ -436,5 +437,6 @@ void state_resetSettingsAndVfo()
 {
     state.settings = default_settings;
     settings_defaultKeys(&state.settings);
+    settings_defaultTx(&state.settings);
     state.channel = cps_getDefaultChannel();
 }

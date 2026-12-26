@@ -9,7 +9,6 @@
 #ifdef CONFIG_REPLAY_COMPACT
 #include <pthread.h>
 #include <string.h>
-#include "core/audio_codec.h"
 #include "core/audio_path.h"
 #include "core/audio_stream.h"
 #include "interfaces/delays.h"
@@ -28,7 +27,6 @@ struct adpcmBlock {
 };
 #define ADPCM_MS (REPLAY_BLOCK * 1000 / REPLAY_RATE)
 #define FRAME_MS 20
-#define CODEC2_BYTES 8
 
 /* Untouched unless platform_replayMemory() gave some: it is only then there */
 #define LARGE __attribute__((section(CONFIG_REPLAY_SECTION)))
@@ -208,16 +206,12 @@ void replay_setMode(uint8_t mode)
     if (playerMade)
         pthread_join(player, NULL);
     playerMade = false;
-#ifdef CONFIG_M17
-    codec_halt(); /* As M17's decoder */
-#endif
 
     size_t size = 0;
     pthread_mutex_lock(&mutex);
     ring = platform_replayMemory(mode, &size);
     ringMode = mode;
     unitBytes = !isCoded(mode)       ? sizeof(struct adpcmBlock)
-              : (mode == OPMODE_M17) ? 1 + CODEC2_BYTES
               /* Some of their speech is IMBE */
               : (mode == OPMODE_P25 || mode == OPMODE_NXDN
                  || mode == OPMODE_YSF)
@@ -266,9 +260,7 @@ void replay_frame(uint8_t mode, enum replayKind kind, const uint8_t *bytes)
         uint8_t *u = newUnit();
         u[0] = (uint8_t)kind;
         if (kind != REPLAY_SILENCE) {
-            const size_t n = (kind == REPLAY_IMBE)     ? 11
-                           : (kind == REPLAY_CODEC2) ? CODEC2_BYTES
-                                                     : 7;
+            const size_t n = (kind == REPLAY_IMBE) ? 11 : 7;
             if (n < unitBytes)
                 memcpy(u + 1, bytes, n);
             else
@@ -384,25 +376,6 @@ static void playSamples(pathId path)
     audioStream_stop(stream);
 }
 
-#ifdef CONFIG_M17
-/** M17's, through Codec2's own thread */
-static void playCodec2(pathId path)
-{
-    uint8_t u[1 + CODEC2_BYTES];
-    if (!codec_startDecode(path))
-        return;
-    while (nextUnit(u)) {
-        while (codec_pushFrame(u + 1, false) < 0) {
-            if (!codec_running())
-                return;
-            sleepFor(0, 5);
-        }
-    }
-    if (wantIndex != 0 && wantSeq == playSeq)
-        sleepFor(0, 5 * FRAME_MS); /* What it still has to say */
-    codec_stop(path);
-}
-#endif
 
 static void *playerMain(void *arg)
 {
@@ -421,11 +394,6 @@ static void *playerMain(void *arg)
         const pathId path =
             audioPath_request(SOURCE_MCU, SINK_SPK, PRIO_PROMPT);
         if (audioPath_getStatus(path) == PATH_OPEN) {
-#ifdef CONFIG_M17
-            if (ringMode == OPMODE_M17)
-                playCodec2(path);
-            else
-#endif
                 playSamples(path);
         }
         audioPath_release(path);
@@ -445,8 +413,7 @@ static void ask(uint8_t index)
     }
     wantIndex = index;
     wantSeq++;
-    const bool own = !isCoded(ringMode) || ringMode == OPMODE_M17;
-    if (own && !playerAlive) {
+    if (!isCoded(ringMode) && !playerAlive) {
         if (playerMade)
             pthread_join(player, NULL); /* It has only to return */
         pthread_attr_t attr;

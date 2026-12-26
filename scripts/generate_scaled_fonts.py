@@ -35,6 +35,8 @@ SYMBOL_POINTS = [5, 6, 8]
 
 # Sizes graphics.c has its own font for: those glyphs are used as they are
 OWN = [6, 8, 9, 10, 12, 16, 18, 24]
+# And one it has not, for small print on a screen that is not scaled
+EXTRA = [7]
 
 
 def pack(rows):
@@ -82,6 +84,10 @@ def symbol_glyphs(points):
 
 def own(points):
     return "UbuntuRegular%dpt7b" % points
+
+
+def full(points):
+    return "full%dpt" % points if points in EXTRA else own(points)
 
 
 def emit(name, glyphs, y_advance):
@@ -144,6 +150,9 @@ def main():
         name = "scaled%dpt" % points
         names.append(name)
         out += emit(name, face_glyphs(ubuntu), ubuntu.size.height >> 6)
+    for points in EXTRA:
+        ubuntu.set_char_size(points * 64, 0, DPI, 0)
+        out += emit(full(points), face_glyphs(ubuntu), ubuntu.size.height >> 6)
     for points in SYMBOL_POINTS:
         name = "scaledSymbols%dpt" % points
         names.append(name)
@@ -151,7 +160,7 @@ def main():
 
     out += "/* In the order of graphics.c's fonts, then enum fullFont */\n"
     out += "static const GFXfont *const scaledFonts[] = {\n"
-    out += "".join("    &%s,\n" % n for n in names + [own(p) for p in OWN])
+    out += "".join("    &%s,\n" % n for n in names + [full(p) for p in sorted(OWN + EXTRA)])
     out += "};\n\n#endif /* SCALED_FONTS_H */\n"
     with open(os.path.join(FONTS, "scaled_fonts.h"), "w") as f:
         f.write(out)
