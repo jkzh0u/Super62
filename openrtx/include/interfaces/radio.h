@@ -302,6 +302,29 @@ bool radio_txMustStop();
 const char *radio_txWhy();
 #endif
 
+#ifdef CONFIG_SIDES
+/**
+ * Whether two frequencies can be received at the same time, each on a
+ * receiver of its own.
+ */
+bool radio_together(uint32_t a, uint32_t b);
+
+/**
+ * The second receiver, on rtxStatus_t's second while the first receives FM.
+ * Set by radio_enableRx().
+ *
+ * @param rssi: its RSSI, dBm.
+ * @return false if it is off.
+ */
+bool radio_secondRssi(rssi_t *rssi);
+
+/** @return true if it hears its tone or code */
+bool radio_secondTone();
+
+/** Its audio, heard together with the first's */
+void radio_secondAudio(bool on);
+#endif
+
 /**
  * Get the current operating status of the radio module.
  *

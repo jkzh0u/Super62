@@ -63,6 +63,11 @@
 
 /* Menu > Weather: the weather channels of the US and Canada */
 #define CONFIG_WEATHER
+/* A frequency typed in the airband turns AM on */
+#define CONFIG_AIRBAND_AM
+/* Dual and Triple-Watch: B and C can be channels too, and one that the other
+ * BK4829 receives is listened to all the time (radio_together()) */
+#define CONFIG_SIDES
 /* Its alerts, and Menu > APRS: data heard in FM (core/fm_data.h) */
 #define CONFIG_FM_DATA
 
@@ -72,6 +77,10 @@
 
 /* The GPS module on USART3 (gps_rt950.c) */
 #define CONFIG_GPS
+/* The time: no clock runs with the radio off, the GPS sets it after each
+ * start (platform.c) */
+#define CONFIG_RTC
+#define CONFIG_GPS_CLOCK
 
 /* The console on a computer, over the cable or Bluetooth (pclink_rt950.c),
  * and Settings > General > Bluetooth */
@@ -134,6 +143,8 @@
 /* Settings and channels saved on the radio */
 #define CONFIG_MEMCH
 #define CONFIG_MEMCH_MENU
+#define TETRA_MESSAGES_KEPT 14 /* 152 bytes each */
+#define CONFIG_MEMZONE /* Zones of them, made on the radio */
 #define CONFIG_NVM_SAVE_ON_CHANGE
 #define CONFIG_SETTINGS_NR_GAP
 

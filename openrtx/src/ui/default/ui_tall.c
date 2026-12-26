@@ -24,12 +24,12 @@ const color_t tallGreen = { 60, 255, 120, 255 };
 const color_t tallBlue = { 90, 200, 255, 255 };
 const color_t tallTone = { 255, 215, 120, 255 };
 
-const color_t tallBlock = { 24, 24, 24, 255 };
+const color_t tallBlock = { 16, 16, 16, 255 };
 
 static const color_t bar = { 32, 32, 32, 255 };
-static const color_t foot = { 24, 24, 24, 255 };
+static const color_t foot = { 16, 16, 16, 255 };
 static const color_t barText = { 200, 200, 200, 255 };
-static const color_t unlit = { 48, 48, 48, 255 };
+static const color_t unlit = { 40, 40, 40, 255 };
 static const color_t red = { 255, 82, 82, 255 };
 
 void tall_bold(int x, int y, enum fullFont font, color_t colour,
@@ -180,11 +180,16 @@ void tall_status(const struct tallStatus *s)
         right -= 16;
     }
     int x = w + 9;
-    gfxFull_text(x, 18, FULL_8PT, TEXT_ALIGN_LEFT, color_white, s->mode);
-    x += gfxFull_width(FULL_8PT, s->mode) + 7;
+    if (s->mode != NULL) {
+        gfxFull_text(x, 18, FULL_8PT, TEXT_ALIGN_LEFT, color_white, s->mode);
+        x += gfxFull_width(FULL_8PT, s->mode) + 7;
+    }
     if (s->privacy)
         x = padlock(x, yellow_fab413);
-    if (s->note != NULL && right - x > 16) {
+    const bool noted = s->note != NULL && s->note[0] != '\0';
+    if (s->time != NULL && !noted)
+        gfxFull_text(x, 18, FULL_8PT, TEXT_ALIGN_LEFT, barText, s->time);
+    if (noted && right - x > 16) {
         char note[24];
         snprintf(note, sizeof(note), "%s", s->note);
         tall_fit(note, FULL_8PT, right - x);
@@ -261,6 +266,7 @@ static const struct {
     { "Menu", "Settings", "Radio, screen, sound,", "keys and scan" },
     { "Menu", "Channels", "Pick a saved channel", "" },
     { "Menu", "Programming", "Save, change and delete", "channels" },
+    { "Menu", "Zones", "Groups of channels, left", "and right change zone" },
     { "Menu", "Contacts", "Talkgroups, for the", "digital modes" },
     { "Menu", "GPS", "Where you are, height,", "speed and satellites" },
     { "Menu", "Replay", "Play the last calls", "again" },
@@ -284,6 +290,7 @@ static const struct {
     { "Settings", "TETRA", "Calls, cells and what", "the screen shows" },
     { "Settings", "DMR", "Timeslot and colour code", "received" },
     { "Settings", "GPS", "Turn the receiver on", "" },
+    { "Settings", "Time & Date", "The clock on the main", "screens" },
     { "Settings", "Default Settings", "Everything back as new", "" },
     { "General", "Callsign", "Yours, for the digital", "modes" },
     { "General", "Boot message", "Shown when it starts", "" },
@@ -295,6 +302,8 @@ static const struct {
     { "Display", "Dim timer", "Dimmed after this long", "without a key" },
     { "Display", "Dim level", "How bright when dimmed", "" },
     { "Display", "Battery", "How the status bar", "shows it" },
+    { "Display", "Key guide", "What the keys do, on", "the main screens" },
+    { "Display", "Guide rows", "One leaves more room", "for the last calls" },
     { "Display", "Keypad light", "When the keys light up", "" },
     { "Sound", "Key beep", "A short beep when a key", "is pressed" },
     { "Sound", "Voice", "Speaks the menus", "" },
@@ -499,19 +508,19 @@ void tall_row(int y, bool selected, const struct tallRow *r)
                      tallRule);
     }
     if (r->right != NULL) {
-        gfxFull_text(right, y + 20, FULL_8PT, TEXT_ALIGN_RIGHT,
-                     selected ? color_black : r->rightColour, r->right);
+        tall_text(right, y + 20, FULL_8PT, TEXT_ALIGN_RIGHT,
+                  selected ? color_black : r->rightColour, r->right);
         right -= gfxFull_width(FULL_8PT, r->right) + 8;
     }
     if (r->lock)
         x = padlockAt(x, y, selected ? color_black : yellow_fab413);
     snprintf(text, sizeof(text), "%s", r->left);
     tall_fit(text, FULL_9PT, right - x);
-    gfxFull_text(x, y + 20, FULL_9PT, TEXT_ALIGN_LEFT,
+    tall_text(x, y + 20, FULL_9PT, TEXT_ALIGN_LEFT,
                  selected ? color_black : r->leftColour, text);
     snprintf(text, sizeof(text), "%s", r->sub);
     tall_fit(text, FULL_8PT, TALL_RIGHT - TALL_LEFT);
-    gfxFull_text(TALL_LEFT, y + 37, FULL_8PT, TEXT_ALIGN_LEFT,
+    tall_text(TALL_LEFT, y + 37, FULL_8PT, TEXT_ALIGN_LEFT,
                  selected ? dark : r->subColour, text);
 }
 
@@ -563,24 +572,44 @@ void tall_progress(int y, unsigned percent, color_t colour)
 #define DOTS 19
 #define DOT_PITCH 10
 
-static struct {
+/* Painted after all else is listed: one for each half of the screen, as with
+ * two frequencies in dual watch */
+static struct dots {
     int y;
     uint8_t lit;
     uint8_t mark; /* Left of this dot; 0 for none */
     color_t colour;
-} dots;
+} upper, lower;
 
-static void paintDots(void)
+static void paintDots(const struct dots *d)
 {
     for (int i = 0; i < DOTS; i++) {
-        color_t c = i < dots.lit ? dots.colour : unlit;
+        color_t c = i < d->lit ? d->colour : unlit;
         int x = TALL_LEFT + i * DOT_PITCH;
-        gfxFull_fill(x + 1, dots.y, 5, 7, c);
-        gfxFull_fill(x, dots.y + 1, 7, 5, c);
+        gfxFull_fill(x + 1, d->y, 5, 7, c);
+        gfxFull_fill(x, d->y + 1, 7, 5, c);
     }
-    if (dots.mark != 0)
-        gfxFull_fill(TALL_LEFT + dots.mark * DOT_PITCH - 2, dots.y - 3, 1, 13,
+    if (d->mark != 0)
+        gfxFull_fill(TALL_LEFT + d->mark * DOT_PITCH - 2, d->y - 3, 1, 13,
                      tallMuted);
+}
+
+static void paintUpper(void)
+{
+    paintDots(&upper);
+}
+
+static void paintLower(void)
+{
+    paintDots(&lower);
+}
+
+static void showDots(int y, int lit, int mark, color_t colour)
+{
+    const bool low = y >= TALL_H / 2;
+    const struct dots d = { y, (uint8_t)lit, (uint8_t)mark, colour };
+    *(low ? &lower : &upper) = d;
+    gfxFull_paint(y - 3, 13, low ? paintLower : paintUpper);
 }
 
 static int dotsOf(int dbm)
@@ -602,11 +631,8 @@ void tall_meter(int y, rssi_t rssi, uint8_t squelch, color_t colour,
                 bool shown)
 {
     char text[8] = "S0";
-    dots.y = y;
-    dots.lit = shown ? (uint8_t)dotsOf(rssi) : 0;
-    dots.mark = (squelch == 0) ? 0 : (uint8_t)dotsOf(-127 + squelch * 66 / 15);
-    dots.colour = colour;
-    gfxFull_paint(y - 3, 13, paintDots);
+    showDots(y, shown ? dotsOf(rssi) : 0,
+             squelch == 0 ? 0 : dotsOf(-127 + squelch * 66 / 15), colour);
     if (shown)
         tall_sLevel(text, sizeof(text), rssi);
     gfxFull_text(TALL_RIGHT, y + 9, FULL_8PT, TEXT_ALIGN_RIGHT, colour, text);
@@ -614,11 +640,7 @@ void tall_meter(int y, rssi_t rssi, uint8_t squelch, color_t colour,
 
 void tall_level(int y, unsigned level, const char *label, color_t colour)
 {
-    dots.y = y;
-    dots.lit = (uint8_t)(level * DOTS / 255);
-    dots.mark = 0;
-    dots.colour = colour;
-    gfxFull_paint(y - 3, 13, paintDots);
+    showDots(y, (int)(level * DOTS / 255), 0, colour);
     gfxFull_text(TALL_RIGHT, y + 9, FULL_8PT, TEXT_ALIGN_RIGHT, tallMuted,
                  label);
 }
@@ -694,6 +716,53 @@ void tall_cell(uint8_t col, uint8_t row, uint8_t span, const char *key,
 
 /* ---- Main screen ---- */
 
+/** The font of a frequency's last two digits */
+static enum fullFont tailOf(enum fullFont font)
+{
+    return font >= FULL_24PT ? FULL_9PT
+         : font >= FULL_16PT ? FULL_7PT
+         : font >= FULL_12PT ? FULL_6PT
+                             : FULL_5PT;
+}
+
+static bool digit(char c)
+{
+    return c >= '0' && c <= '9';
+}
+
+void tall_text(int x, int y, enum fullFont font, textAlign_t align,
+               color_t colour, const char *text)
+{
+    /* After the third decimal of five, 0 without a frequency */
+    size_t head = 0;
+    for (const char *p = strchr(text, '.'); p != NULL && head == 0;
+         p = strchr(p + 1, '.')) {
+        size_t n = 0;
+        while (digit(p[1 + n]))
+            n++;
+        if (n == 5 && p != text && digit(p[-1]))
+            head = (size_t)(p - text) + 4;
+    }
+    char part[48];
+    if (head == 0 || head >= sizeof(part)) {
+        gfxFull_text(x, y, font, align, colour, text);
+        return;
+    }
+    const enum fullFont small = tailOf(font);
+    const char tail[3] = { text[head], text[head + 1], '\0' };
+    const char *rest = text + head + 2;
+    snprintf(part, sizeof(part), "%.*s", (int)head, text);
+    const int first = gfxFull_width(font, part) + 1;
+    const int second = gfxFull_width(small, tail);
+    if (align != TEXT_ALIGN_LEFT) {
+        const int all = first + second + gfxFull_width(font, rest);
+        x -= align == TEXT_ALIGN_CENTER ? all / 2 : all;
+    }
+    gfxFull_text(x, y, font, TEXT_ALIGN_LEFT, colour, part);
+    gfxFull_text(x + first, y, small, TEXT_ALIGN_LEFT, colour, tail);
+    gfxFull_text(x + first + second, y, font, TEXT_ALIGN_LEFT, colour, rest);
+}
+
 int tall_freq(int x, int y, enum fullFont font, uint32_t hz, color_t colour)
 {
     char t[12];
@@ -701,7 +770,7 @@ int tall_freq(int x, int y, enum fullFont font, uint32_t hz, color_t colour)
              (unsigned long)(hz % 1000000 / 1000));
     gfxFull_text(x, y, font, TEXT_ALIGN_LEFT, colour, t);
     x += gfxFull_width(font, t) + 3;
-    enum fullFont tail = font == FULL_24PT ? FULL_16PT : FULL_9PT;
+    const enum fullFont tail = tailOf(font);
     snprintf(t, sizeof(t), "%02lu", (unsigned long)(hz % 1000 / 10));
     gfxFull_text(x, y, tail, TEXT_ALIGN_LEFT, colour, t);
     return x + gfxFull_width(tail, t);
@@ -719,34 +788,247 @@ void tall_typing(const char *what, const char *digits, uint8_t missing)
         gfxFull_rect(x + 3, 150, wide - 5, 3, yellow_fab413);
 }
 
+/** Details one after the other, as many as fit */
+static void details(int x, int y, int end, const struct tallDetail *d)
+{
+    char t[24];
+    for (unsigned i = 0; i < 4 && d[i].value != NULL; i++) {
+        const int label = d[i].label[0] == '\0'
+                            ? 0 : gfxFull_width(FULL_7PT, d[i].label) + 4;
+        snprintf(t, sizeof(t), "%s", d[i].value);
+        const int wide = gfxFull_width(FULL_7PT, t);
+        if (x + label + wide > end)
+            break;
+        if (label != 0)
+            gfxFull_text(x, y, FULL_7PT, TEXT_ALIGN_LEFT, tallMuted,
+                         d[i].label);
+        tall_text(x + label, y, FULL_7PT, TEXT_ALIGN_LEFT, d[i].colour, t);
+        x += label + wide + 9;
+    }
+}
+
+/** The zone at the end of a line, between arrows if left and right change
+ * it. @return where it starts */
+static int zoneAt(int baseline, const char *name, bool keys, color_t colour)
+{
+    char t[24];
+    int end = TALL_RIGHT;
+    snprintf(t, sizeof(t), "%s", name);
+    tall_fit(t, FULL_7PT, keys ? 94 : 110);
+    if (keys)
+        end -= 9;
+    const int x = end - gfxFull_width(FULL_7PT, t);
+    gfxFull_text(end, baseline, FULL_7PT, TEXT_ALIGN_RIGHT, colour, t);
+    if (!keys)
+        return x;
+    for (int i = 0; i < 4; i++) {
+        gfxFull_rect(TALL_RIGHT - 1 - i, baseline - 5 - i, 1, 2 * i + 1,
+                     colour);
+        gfxFull_rect(x - 9 + i, baseline - 5 - i, 1, 2 * i + 1, colour);
+    }
+    return x - 9;
+}
+
+int tall_side(int y, enum tallShare share, const struct tallSide *s)
+{
+    /* The large line, who talks, the two lines below, the meter, the height */
+    static const uint8_t places[3][6] = { { 54, 75, 79, 97, 108, 122 },
+                                          { 45, 63, 64, 80, 87, 103 },
+                                          { 39, 57, 57, 0, 0, 68 } };
+    static const enum fullFont names[] = { FULL_18PT_BOLD, FULL_16PT_BOLD,
+                                           FULL_12PT_BOLD };
+    static const enum fullFont freqs[] = { FULL_24PT, FULL_16PT, FULL_12PT };
+    const uint8_t *at = places[share];
+    const int height = share == TALL_ONE ? 120 : share == TALL_TWO ? 99 : 64;
+    const int width = TALL_RIGHT - TALL_LEFT;
+    char t[48];
+
+    tall_block(y, height, s->outlined);
+
+    int x = TALL_LEFT;
+    if (s->letter != NULL) {
+        tall_badge(y + 16, s->letter, s->picked);
+        x = 30;
+    }
+    if (s->mode != NULL) {
+        gfxFull_text(x, y + 17, FULL_8PT, TEXT_ALIGN_LEFT, color_white,
+                     s->mode);
+        x += gfxFull_width(FULL_8PT, s->mode) + 7;
+    }
+    int end = TALL_RIGHT;
+    if (s->state != NULL) {
+        snprintf(t, sizeof(t), "%s", s->state);
+        tall_fit(t, FULL_8PT, end - x);
+        gfxFull_text(end, y + 17, FULL_8PT, TEXT_ALIGN_RIGHT, s->stateColour,
+                     t);
+        end -= gfxFull_width(FULL_8PT, t) + 7;
+    }
+    if (s->where != NULL && end > x + 12) {
+        snprintf(t, sizeof(t), "%s", s->where);
+        tall_fit(t, FULL_8PT, end - x);
+        gfxFull_text(x, y + 17, FULL_8PT, TEXT_ALIGN_LEFT, tallMuted, t);
+    }
+
+    /* With three there is no meter: the S level by the name */
+    int room = width;
+    if (share == TALL_THREE) {
+        tall_sLevel(t, sizeof(t), s->rssi);
+        if (s->signal && s->level < 0)
+            gfxFull_text(TALL_RIGHT, y + at[0], FULL_8PT, TEXT_ALIGN_RIGHT,
+                         s->meterColour, t);
+        room -= 30;
+    }
+
+    /* A line lower with room for a frequency this large */
+    const int lower = (share == TALL_ONE && s->name == NULL) ? 4 : 0;
+    if (s->name == NULL) {
+        tall_freq(share == TALL_ONE ? 6 : TALL_LEFT, y + at[0] + 2 * lower,
+                  freqs[share], s->hz, s->colour);
+    } else {
+        enum fullFont f = names[share];
+        snprintf(t, sizeof(t), "%s", s->name);
+        while (f > FULL_12PT_BOLD && gfxFull_width(f, t) > room)
+            f--;
+        tall_fit(t, f, room);
+        gfxFull_text(TALL_LEFT, y + at[0] - (s->who != NULL ? 5 : 0), f,
+                     TEXT_ALIGN_LEFT, s->colour, t);
+    }
+
+    /* A call has who talks for the first line, then the frequency */
+    int first = 0;
+    if (s->who != NULL) {
+        const enum fullFont f = share == TALL_ONE ? FULL_10PT : FULL_7PT;
+        end = TALL_RIGHT;
+        if (s->whom != NULL) {
+            snprintf(t, sizeof(t), "%s", s->whom);
+            tall_fit(t, FULL_8PT, 100);
+            gfxFull_text(end, y + at[1], FULL_8PT, TEXT_ALIGN_RIGHT, tallMuted,
+                         t);
+            end -= gfxFull_width(FULL_8PT, t) + 8;
+        }
+        snprintf(t, sizeof(t), "%s", s->who);
+        tall_fit(t, f, end - TALL_LEFT);
+        gfxFull_text(TALL_LEFT, y + at[1], f, TEXT_ALIGN_LEFT, color_white, t);
+        first = 1;
+    }
+    for (int i = first; i < 2 && at[2 + i] != 0; i++) {
+        const int line = y + at[2 + i] + lower;
+        end = TALL_RIGHT;
+        if (s->right[i] != NULL) {
+            snprintf(t, sizeof(t), "%s", s->right[i]);
+            tall_fit(t, FULL_7PT, 110);
+            gfxFull_text(end, line, FULL_7PT, TEXT_ALIGN_RIGHT,
+                         s->rightColour[i], t);
+            end -= gfxFull_width(FULL_7PT, t) + 8;
+        }
+        /* Three blocks have one line */
+        if (s->zone != NULL && (i == 1 || at[3] == 0))
+            end = zoneAt(line, s->zone, s->zoneKeys, tallMuted) - 6;
+        x = TALL_LEFT;
+        if (i == first && s->name != NULL) {
+            snprintf(t, sizeof(t), "%lu.%05lu",
+                     (unsigned long)(s->hz / 1000000),
+                     (unsigned long)(s->hz % 1000000 / 10));
+            tall_text(x, line, FULL_7PT, TEXT_ALIGN_LEFT, color_white, t);
+            x += gfxFull_width(FULL_7PT, t) + 6;
+        }
+        details(x, line, end, s->line[i]);
+    }
+
+    if (at[4] != 0 && s->level >= 0)
+        tall_level(y + at[4], (unsigned)s->level, "Mic", s->meterColour);
+    else if (at[4] != 0)
+        tall_meter(y + at[4], s->rssi, s->squelch, s->meterColour, s->signal);
+    return y + at[5];
+}
+
 void tall_details(int y, const struct tallDetail *d, unsigned count)
 {
-    const int wide = (TALL_RIGHT - TALL_LEFT + 8) / 3;
+    static const uint8_t left[] = { TALL_LEFT, 84, 162, TALL_RIGHT + 6 };
     char t[24];
 
-    tall_block(y, (int)(count + 2) / 3 * TALL_DETAIL_H + 4, false);
+    tall_block(y, TALL_DETAILS_H((int)(count + 2) / 3), false);
     for (unsigned i = 0; i < count; i++) {
-        const int x = TALL_LEFT + (int)(i % 3) * wide;
-        const int top = y + (int)(i / 3) * TALL_DETAIL_H;
-        gfxFull_text(x, top + 17, FULL_8PT, TEXT_ALIGN_LEFT, tallMuted,
-                     d[i].label);
+        int x = left[i % 3];
+        const int end = left[i % 3 + 1] - 6;
+        const int line = y + 16 + (int)(i / 3) * 17;
+        const int label =
+            d[i].label[0] != '\0' ? gfxFull_width(FULL_7PT, d[i].label) + 5 : 0;
         snprintf(t, sizeof(t), "%s", d[i].value);
-        enum fullFont f = FULL_10PT;
-        while (f > FULL_8PT && gfxFull_width(f, t) > wide - 8)
-            f--;
-        tall_fit(t, f, wide - 8);
-        gfxFull_text(x, top + 37, f, TEXT_ALIGN_LEFT, d[i].colour, t);
+        if (x + label + gfxFull_width(FULL_7PT, t) <= end) {
+            gfxFull_text(x, line, FULL_7PT, TEXT_ALIGN_LEFT, tallMuted,
+                         d[i].label);
+            x += label;
+        }
+        tall_fit(t, FULL_7PT, end - x);
+        gfxFull_text(x, line, FULL_7PT, TEXT_ALIGN_LEFT, d[i].colour, t);
+    }
+}
+
+/** Two small arrows, up and down, around the middle of a key's cell */
+static void arrows(int middleX, int baseline, color_t colour)
+{
+    for (int i = 0; i < 5; i++) {
+        gfxFull_rect(middleX - 8 - i, baseline - 7 + i, 2 * i + 1, 1, colour);
+        gfxFull_rect(middleX + 8 - i, baseline - 3 - i, 2 * i + 1, 1, colour);
+    }
+}
+
+int tall_guideRows(void)
+{
+    const settings_t *s = &last_state.settings;
+    return s->keyGuideOff ? 0 : s->keyGuideOne ? 1 : 2;
+}
+
+int tall_guideTop(int rows)
+{
+    return rows == 0 ? TALL_FOOT_Y : TALL_H - 2 - rows * TALL_GUIDE_H;
+}
+
+bool tall_lastFits(int y)
+{
+    return y + 4 <= tall_guideTop(tall_guideRows());
+}
+
+void tall_guide(const struct tallKey *k, int rows, bool dim)
+{
+    const int wide = (TALL_W - 4) / TALL_GUIDE_COLS;
+    const int rowH = TALL_GUIDE_H, y = tall_guideTop(rows);
+    const int count = rows * TALL_GUIDE_COLS;
+
+    tall_block(y, rows * rowH, false);
+    for (int i = 1; i < TALL_GUIDE_COLS; i++)
+        gfxFull_rect(2 + i * wide, y, 1, rows * rowH, tallRule);
+    for (int i = 1; i < rows; i++)
+        gfxFull_rect(2, y + i * rowH, TALL_W - 4, 1, tallRule);
+
+    for (int i = 0; i < count; i++) {
+        const int x = 2 + i % TALL_GUIDE_COLS * wide + wide / 2;
+        const int top = y + i / TALL_GUIDE_COLS * rowH;
+        const bool off = dim || k[i].label == NULL;
+        const color_t c = off ? tallOff : k[i].colour;
+        if (k[i].key != NULL)
+            gfxFull_text(x, top + 16, FULL_7PT, TEXT_ALIGN_CENTER, c,
+                         k[i].key);
+        else
+            arrows(x, top + 16, c);
+        if (k[i].label == NULL)
+            continue;
+        gfxFull_text(x, top + 32, FULL_7PT, TEXT_ALIGN_CENTER,
+                     off ? tallOff : color_white, k[i].label);
     }
 }
 
 void tall_heard(int y)
 {
-    tall_section(y + 18, tallMuted, "Last heard");
-    y += 38;
+    if (!tall_lastFits(y + TALL_LAST_FIRST))
+        return;
+    tall_section(y + TALL_LAST_TITLE, tallMuted, "Last heard");
+    y += TALL_LAST_FIRST;
     if (heard_get(0) == NULL)
         gfxFull_text(TALL_LEFT, y, FULL_8PT, TEXT_ALIGN_LEFT, tallOff,
                      "Nothing yet");
-    for (unsigned i = 0; y < TALL_FOOT_Y - 3; i++, y += 20) {
+    for (unsigned i = 0; tall_lastFits(y); i++, y += TALL_LAST_H) {
         const struct heardEntry *e = heard_get(i);
         if (e == NULL)
             break;
@@ -758,7 +1040,7 @@ void tall_heard(int y)
                      (unsigned long)(e->hz / 1000000),
                      (unsigned long)(e->hz % 1000000 / 10));
         tall_fit(t, FULL_8PT, 112);
-        gfxFull_text(TALL_LEFT, y, FULL_8PT, TEXT_ALIGN_LEFT, color_white, t);
+        tall_text(TALL_LEFT, y, FULL_8PT, TEXT_ALIGN_LEFT, color_white, t);
         tall_sLevel(t, sizeof(t), e->rssi);
         gfxFull_text(128, y, FULL_8PT, TEXT_ALIGN_LEFT, tallMuted, t);
         unsigned long s = (unsigned long)((getTick() - e->when) / 1000);

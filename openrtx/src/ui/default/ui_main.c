@@ -853,6 +853,11 @@ static void _ui_drawTetraIdle(const struct tetraStatus *ts, bool memory)
                   "enc");
 }
 
+#ifdef CONFIG_UI_TALL
+static void _ui_tallCalls(int y, const struct tetraStatus *ts);
+static void _ui_tallCallMore(const struct tetraStatus *ts);
+#endif
+
 /**
  * TETRA cell or call information: from line 1 to line 4 during a call,
  * else the station large and the frequency below it.
@@ -892,8 +897,7 @@ static void _ui_drawTetraInfo(bool memory)
                                          : last_state.channel.rx_frequency;
         _ui_tetraLocation(&ts, cell, sizeof(cell));
 #ifdef CONFIG_UI_TALL
-        /* _ui_tallCallMore() has the frequency */
-        (void)hz;
+        /* The frequency is with the signal */
         snprintf(place, sizeof(place), "%.24s", cell);
 #else
         snprintf(place, sizeof(place), "%.24s  %lu.%05lu", cell,
@@ -933,7 +937,17 @@ static void _ui_drawTetraInfo(bool memory)
             c.state = "Idle";
             c.stateColor = _ui_tetraColor(tetraMuted);
         }
+#ifdef CONFIG_UI_TALL
+        if (!tetraAlarmScreen) {
+            _ui_tallCalls(_ui_tallCallSide(&c, false, hz, last_state.rssi,
+                                           ts.voice), &ts);
+            return;
+        }
         _ui_drawCallCard(&c);
+        _ui_tallCallMore(&ts);
+#else
+        _ui_drawCallCard(&c);
+#endif
         return;
 #endif
         /*
@@ -1339,19 +1353,21 @@ static void _ui_drawTetraLine1(ui_state_t *ui_state)
 }
 
 #ifdef CONFIG_UI_TALL
-/** The calls heard last, from a row down to the footer */
+/** The calls heard last, from a row down to the guide */
 static void _ui_tallCalls(int y, const struct tetraStatus *ts)
 {
     long long now = getTick();
     const color_t muted = _ui_tetraColor(tetraMuted);
 
-    tall_section(y + 18, muted, "Last calls");
-    y += 38;
+    if (!tall_lastFits(y + TALL_LAST_FIRST))
+        return;
+    tall_section(y + TALL_LAST_TITLE, muted, "Last calls");
+    y += TALL_LAST_FIRST;
     if (ts->recent.count == 0)
-        gfxFull_text(TALL_LEFT, y, FULL_8PT, TEXT_ALIGN_LEFT, muted,
+        gfxFull_text(TALL_LEFT, y, FULL_8PT, TEXT_ALIGN_LEFT, tallOff,
                      "Nothing yet");
-    for (unsigned i = 0; i < ts->recent.count && y < TALL_FOOT_Y - 3;
-         i++, y += 20) {
+    for (unsigned i = 0; i < ts->recent.count && tall_lastFits(y);
+         i++, y += TALL_LAST_H) {
         const struct tetraCallEntry *e = &ts->recent.entry[i];
         const uint32_t ssi = (e->dst != 0) ? e->dst : e->src;
         char t[24];
@@ -1374,7 +1390,7 @@ static void _ui_tallCalls(int y, const struct tetraStatus *ts)
     }
 }
 
-/** Below a call's card: the signal, its frequency, more calls */
+/** The same below the card of an alarm call, which fills the screen */
 static void _ui_tallCallMore(const struct tetraStatus *ts)
 {
     char t[24];
@@ -1396,119 +1412,109 @@ static void _ui_tallCallMore(const struct tetraStatus *ts)
     if (ts->followHz != 0)
         gfxFull_text(TALL_RIGHT, 203, FULL_8PT, TEXT_ALIGN_RIGHT,
                      _ui_tetraColor(tetraMuted), "followed");
-    _ui_tallCalls(214, ts);
+    _ui_tallCalls(212, ts);
 }
 
 /** The main screen with no call on a tall screen (ui/ui_tall.h) */
 static void _ui_tallTetraIdle(const struct tetraStatus *ts, bool memory)
 {
-    const int width = TALL_RIGHT - TALL_LEFT;
     const bool hunting = ts->searching && ts->huntPercent <= 100;
-    const uint32_t hz = (ts->tunedHz != 0) ? ts->tunedHz
-                                           : last_state.channel.rx_frequency;
-    char big[CPS_STR_SIZE + 8], t[64];
-    color_t colour = tetraStation;
-    long long now = getTick();
+    char big[CPS_STR_SIZE + 8], from[32], where[CPS_STR_SIZE + 12] = "VFO";
+    char error[8], off[16], lost[8], group[32] = "All", code[8] = "-";
+    const long long now = getTick();
 
     if (ts->searching || !ts->sync)
         _ui_framePill(UI_PILL_SCAN);
 
-    tall_block(29, 122, false);
-
     /* The channel, and what it does */
     if (memory)
-        snprintf(t, sizeof(t), "Ch %u  %s", last_state.channel_number,
+        snprintf(where, sizeof(where), "Ch %u  %s", last_state.channel_number,
                  last_state.channel.name);
-    else
-        snprintf(t, sizeof(t), "VFO");
-    tall_fit(t, FULL_8PT, 130);
-    gfxFull_text(TALL_LEFT, 46, FULL_8PT, TEXT_ALIGN_LEFT, tetraMuted, t);
     const bool moved = ts->sync && ts->sysinfo && _ui_tetraMoveShown(ts, now);
-    const char *doing = hunting       ? "Finding a cell"
-                      : ts->searching ? "Scanning"
-                      : moved         ? "New cell"
-                      : ts->sync      ? "On a cell"
-                                      : "Listening";
-    gfxFull_text(TALL_RIGHT, 46, FULL_8PT, TEXT_ALIGN_RIGHT,
-                 ts->searching ? tetraTalk
-                 : ts->sync    ? tetraVoice
-                               : tetraMuted, doing);
+    struct tallSide s = {
+        .where = where,
+        .state = hunting         ? "Finding a cell"
+                 : ts->searching ? "Scanning"
+                 : moved         ? "New cell"
+                 : ts->sync      ? "On a cell"
+                                 : "Listening",
+        .stateColour = ts->searching ? tetraTalk
+                       : ts->sync    ? tetraVoice
+                                     : tetraMuted,
+        .name = big,
+        .hz = ts->tunedHz != 0 ? ts->tunedHz : last_state.channel.rx_frequency,
+        .colour = tetraStation,
+        .rssi = last_state.rssi,
+        .meterColour = ts->sync ? tetraVoice : tetraMuted,
+        .signal = true,
+        .level = -1,
+    };
 
     if (hunting) {
         snprintf(big, sizeof(big), "%u%%", (unsigned)ts->huntPercent);
-        colour = tetraTalk;
+        s.colour = tetraTalk;
     } else if (!ts->sync) {
         snprintf(big, sizeof(big), "No cell");
-        colour = tetraMuted;
+        s.colour = tetraMuted;
     } else if (!ts->sysinfo) {
         _ui_tetraNetText(ts->mcc, ts->mnc, big, sizeof(big));
     } else {
         _ui_tetraLocation(ts, big, sizeof(big));
         if (moved)
-            colour = tetraVoice;
+            s.colour = tetraVoice;
     }
-    enum fullFont font = tall_largest(big, FULL_24PT, width);
-    tall_fit(big, font, width);
-    gfxFull_text(6, 95, font, TEXT_ALIGN_LEFT, colour, big);
 
-    tall_freq(TALL_LEFT, 120, FULL_9PT, hz, tetraMuted);
-    tall_meter(132, last_state.rssi, 0, ts->sync ? tetraVoice : tetraMuted,
-               true);
-
-    /* A message just in, how well it decodes (switched on the keypad), else
-     * what is listened to and what the cell says of itself */
+    /* A message just in */
     if (_ui_tetraSdsShown(ts, now)) {
-        tall_block(155, TALL_DETAIL_H + 4, false);
-        _ui_tetraSsiName(t, sizeof(t), ts->sdsSrc, false);
-        tall_fit(t, FULL_8PT, width - 60);
-        gfxFull_text(TALL_LEFT, 173, FULL_8PT, TEXT_ALIGN_LEFT, tetraMuted,
-                     "Message");
-        gfxFull_text(TALL_RIGHT, 173, FULL_8PT, TEXT_ALIGN_RIGHT, tetraMuted,
-                     t);
-        snprintf(t, sizeof(t), "%s", ts->sds);
-        tall_fit(t, FULL_10PT, width);
-        gfxFull_text(TALL_LEFT, 191, FULL_10PT, TEXT_ALIGN_LEFT, tetraText, t);
-    } else if (tetraShowSignal) {
-        char error[8], off[16], lost[8];
+        _ui_tetraSsiName(from, sizeof(from), ts->sdsSrc, false);
+        s.state = "Message";
+        s.stateColour = tetraTalk;
+        s.who = ts->sds;
+        s.whom = from;
+    }
+    /* What is listened to */
+    const size_t f = tetraIds_selectedFilter();
+    struct tallDetail listens = { "Group", group, tetraMuted };
+    if (tetraIds_held() != 0) {
+        listens.label = "Held";
+        listens.colour = tetraHeld;
+        _ui_tetraSsiName(group, sizeof(group), tetraIds_held(),
+                         _ui_tetraIsGroup(tetraIds_held()));
+        _ui_frameDropHeld();
+    } else if (f != 0 && f < tetraIds_filterCount()
+               && tetraIds_filterApplies(f)) {
+        listens.colour = tetraTalk;
+        snprintf(group, sizeof(group), "%s", tetraIds_filterName(f));
+    }
+    s.line[0][0] = listens;
+    /* How well it decodes (switched on the keypad), else what the cell says
+     * of itself */
+    if (tetraShowSignal) {
         snprintf(error, sizeof(error), "%u%%", ts->phaseErr);
         snprintf(off, sizeof(off), "%+d Hz", ts->carrierHz);
         snprintf(lost, sizeof(lost), "%u", ts->overruns);
-        const struct tallDetail d[] = {
-            { "Phase error", error, color_white },
-            { "Off by", off, color_white },
-            { "Lost", lost, color_white },
-        };
-        tall_details(155, d, 3);
+        s.line[1][0] = (struct tallDetail){ "Error", error, color_white };
+        s.line[1][1] = (struct tallDetail){ "Off", off, color_white };
+        s.line[1][2] = (struct tallDetail){ "Lost", lost, color_white };
     } else {
         static const char *const loads[] = { "-", "Low", "Medium", "High" };
         const bool cell = ts->sync && ts->cell;
         const uint8_t load = (cell && ts->load < 4) ? ts->load : 0;
-        const size_t f = tetraIds_selectedFilter();
-        const char *label = "Group";
-        char group[32] = "All", code[8] = "-";
-        color_t groupColour = tetraMuted;
-        if (tetraIds_held() != 0) {
-            label = "Held";
-            _ui_tetraSsiName(group, sizeof(group), tetraIds_held(),
-                             _ui_tetraIsGroup(tetraIds_held()));
-            groupColour = tetraHeld;
-            _ui_frameDropHeld();
-        } else if (f != 0 && f < tetraIds_filterCount()
-                   && tetraIds_filterApplies(f)) {
-            snprintf(group, sizeof(group), "%s", tetraIds_filterName(f));
-            groupColour = tetraTalk;
-        }
         if (cell)
             snprintf(code, sizeof(code), "%u", ts->colourCode);
-        const struct tallDetail d[] = {
-            { label, group, groupColour },
-            { "Colour", code, cell ? color_white : tetraMuted },
-            { "Load", loads[load], load != 0 ? color_white : tetraMuted },
+        s.line[1][0] = (struct tallDetail){ "Colour", code,
+                                            cell ? color_white : tetraMuted };
+        s.line[1][1] = (struct tallDetail){
+            "Load", loads[load], load != 0 ? color_white : tetraMuted
         };
-        tall_details(155, d, 3);
     }
+    if (memory) {
+        s.zone = _ui_zoneText(0);
+        s.zoneKeys = true;
+    }
+    const int y = tall_side(29, TALL_ONE, &s);
     if (!last_state.settings.tetraLastCallOff)
-        _ui_tallCalls(201, ts);
+        _ui_tallCalls(y, ts);
 }
 #endif
 
@@ -1524,7 +1530,6 @@ static void _ui_drawTetraMain(ui_state_t *ui_state, bool memory)
     (void)ui_state;
     if (_ui_tetraCallShown(&ts)) {
         _ui_drawTetraInfo(memory);
-        _ui_tallCallMore(&ts);
     } else {
         _ui_tallTetraIdle(&ts, memory);
     }
@@ -3419,6 +3424,7 @@ static struct {
     const char *red;
     char centre[16];
     int mic; /* -1: none */
+    bool guide;    /* A main screen: the guide to the keys if it is on */
 } frame = { .mic = -1 };
 
 /* The main screen drawn is the memory one (red goes back to VFO) */
@@ -3547,7 +3553,7 @@ static uint16_t _ui_frameTextWidth(fontSize_t font, const char *text)
 }
 
 /** The name of a mode, as on the status bar */
-static const char *_ui_frameModeName(uint8_t mode)
+const char *_ui_frameModeName(uint8_t mode)
 {
     switch (mode) {
         case OPMODE_FM:
@@ -3766,14 +3772,27 @@ void _ui_drawStatusBar(ui_state_t *ui_state)
 #ifdef CONFIG_UI_TALL
     {
         static const color_t held = { 255, 80, 170, 255 };
+        /* The main screens have the mode by the frequency. TETRA, which is
+         * always alone, keeps it here. */
+        const bool main = frame.mode == NULL;
+        char now[8] = "--:--";
+#ifdef CONFIG_RTC
+        if (last_state.time.year != 0) {
+            const datetime_t local = utcToLocalTime(
+                last_state.time, last_state.settings.utc_timezone);
+            snprintf(now, sizeof(now), "%02u:%02u", local.hour % 24u,
+                     local.minute % 60u);
+        }
+#endif
         struct tallStatus s = {
             .tag = pillText[frame.pill],
             .tagBg = pillBg[frame.pill],
             .tagText = (frame.pill >= UI_PILL_TX) ? color_white : color_black,
-            .mode = (frame.mode != NULL) ? frame.mode
-                  : (last_state.channel.mode == OPMODE_FM
-                     && last_state.channel.am)
-                  ? "AM" : _ui_frameModeName(last_state.channel.mode),
+            .mode = !main ? frame.mode
+                  : last_state.channel.mode == OPMODE_TETRA
+                        ? _ui_frameModeName(OPMODE_TETRA)
+                        : NULL,
+            .time = main ? now : NULL,
             .note = frame.note,
             .noteColour = frame.noteHeld ? held
                         : frame.noteZone ? tallBlue
@@ -3941,6 +3960,40 @@ void _ui_drawFooter(const char *green, const char *red)
     }
 }
 
+#ifdef CONFIG_PROG_KEYS
+/** A key's action (enum p2Key) in a word, NULL for nothing */
+static const char *_ui_keyActLabel(uint8_t act)
+{
+    switch (act) {
+        case P2_SCAN:
+            return (last_state.channel.mode == OPMODE_TETRA) ? "Search"
+                                                             : "Scan";
+        case P2_NONE:     return NULL;
+        case P2_REPLAY:   return "Replay";
+        case P2_MONITOR:  return "Monitor";
+        case P2_REVERSE:  return "Reverse";
+        case P2_DUAL_WATCH: return "D-Watch";
+        case P2_POWER:    return "Power";
+        case P2_LOCK:     return "Lock";
+        case P2_SPECTRUM: return "Scope";
+        case P2_TORCH:    return "Torch";
+        case P2_TG_HOLD:  return "Hold";
+        case P2_DW_SWAP:  return "A/B";
+        case P2_STEP:     return "Step";
+        case P2_ZONES:    return "Zones";
+        case P2_KEEP_FREQ: return "Keep f";
+        case P2_TETRA_FINDER: return "Finder";
+        case P2_TONE_SCAN: return "Tone";
+        case P2_SKIP:     return "Skip";
+#ifdef CONFIG_WEATHER
+        case P2_WEATHER:  return "Weather";
+#endif
+        default:          break;
+    }
+    return frameMemory ? "VFO" : "Memory";
+}
+#endif
+
 /** What red does on the main screen now */
 static const char *_ui_frameRedLabel(const ui_state_t *ui_state)
 {
@@ -3965,52 +4018,82 @@ static const char *_ui_frameRedLabel(const ui_state_t *ui_state)
         return "Stop";
 #ifdef CONFIG_PROG_KEYS
     /* Red's own short action (settings.redShort) */
-    switch (settings_redShort(&last_state.settings)) {
-        case P2_CHAN_VFO: break;
-        case P2_SCAN:
-            return (last_state.channel.mode == OPMODE_TETRA) ? "Search"
-                                                             : "Scan";
-        case P2_NONE:     return NULL;
-        case P2_REPLAY:   return "Replay";
-        case P2_MONITOR:  return "Monitor";
-        case P2_REVERSE:  return "Reverse";
-        case P2_DUAL_WATCH: return "D-Watch";
-        case P2_POWER:    return "Power";
-        case P2_LOCK:     return "Lock";
-        case P2_SPECTRUM: return "Scope";
-        case P2_TORCH:    return "Torch";
-        case P2_TG_HOLD:  return "Hold";
-        case P2_DW_SWAP:  return "A/B";
-        case P2_STEP:     return "Step";
-        case P2_ZONES:    return "Zones";
-        case P2_KEEP_FREQ: return "Keep f";
-        case P2_TETRA_FINDER: return "Finder";
-        case P2_TONE_SCAN: return "Tone";
-        case P2_SKIP:     return "Skip";
-        default:          break;
-    }
+    return _ui_keyActLabel(settings_redShort(&last_state.settings));
 #endif
     return frameMemory ? "VFO" : "Memory";
 }
 
+#ifdef CONFIG_UI_TALL
+/** One of the programmable keys for the guide: what holding it does, or
+ * pressing it if that is nothing */
+static struct tallKey _ui_guideKey(const char *key, uint8_t shortAct,
+                                   uint8_t longAct)
+{
+    const bool hold = longAct != P2_NONE;
+    const uint8_t act = hold ? longAct : shortAct;
+    struct tallKey k = { key, _ui_keyActLabel(act), tallMuted };
+
+    /* These two last as long as the key is held */
+    if (hold || act == P2_MONITOR || act == P2_REVERSE)
+        k.colour = yellow_fab413;
+    if (act == P2_DUAL_WATCH)
+        k.label = "Watch";
+    /* For FM only */
+    if (last_state.channel.mode != OPMODE_FM
+        && (act == P2_DUAL_WATCH || act == P2_DW_SWAP || act == P2_SPECTRUM
+            || act == P2_TONE_SCAN))
+        k.label = NULL;
+    return k;
+}
+
+/** The guide to the keys of the main screens, as they are set */
+static void _ui_drawGuide(const ui_state_t *ui_state, const char *green,
+                          const char *red, bool dim)
+{
+    static const color_t back = { 255, 82, 82, 255 };
+    const settings_t *s = &last_state.settings;
+    const bool scan = ui_state->scan_on;
+    const bool fm = last_state.channel.mode == OPMODE_FM;
+    struct tallKey k[2 * TALL_GUIDE_COLS] = {
+        { "OK", green, tallGreen },
+        { "BACK", red, back },
+        { NULL, scan ? "Next" : frameMemory ? "Channel" : "Tune", tallMuted },
+        _ui_guideKey("A/B/C", settings_p1Short(s), settings_keyLong(s->p1Long)),
+        { "PF1", "Quick", yellow_fab413 },
+        _ui_guideKey("PF2", s->p2Key % P2_KEYS, settings_keyLong(s->p2Long)),
+        { "5", "Mode", yellow_fab413 },
+        { "0", fm ? "Scan" : "Calls", fm ? yellow_fab413 : tallMuted },
+    };
+    /* A key's press stops a scan, whatever else it does */
+    for (unsigned i = 3; scan && i < 2 * TALL_GUIDE_COLS; i++)
+        k[i].label = NULL;
+    tall_guide(k, tall_guideRows(), dim);
+}
+#endif
+
 void _ui_frameDraw(ui_state_t *ui_state)
 {
     rtxStatus_t rtx = rtx_getCurrentStatus();
+    const channel_t *ch = &last_state.channel; /* It would transmit on */
+#ifdef CONFIG_SIDES
+    if (last_state.sideTuned != 0 && last_state.watchHz != 0)
+        ch = &ui_sides.ch[last_state.sideTuned - 1];
+#endif
 
     /* What the radio does, from what the body told and what is known */
     if (rtx.opStatus == TX)
         frame.pill = UI_PILL_TX;
     /* PTT held on a channel, or at a moment, the radio may not transmit */
     else if (platform_getPttStatus()
-             && (last_state.channel.rx_only || last_state.txDisable
+             && (ch->rx_only || last_state.txDisable
                  || last_state.txTimedOut || last_state.settings.txOff
 #if defined(CONFIG_DPMR) && !defined(CONFIG_DPMR_TX)
                  || last_state.channel.mode == OPMODE_DPMR /* TX not built */
 #endif
 #ifdef CONFIG_FM_TX_ONLY
-                 || last_state.channel.mode != OPMODE_FM || last_state.channel.am
+                 || last_state.channel.mode != OPMODE_FM || ch->am
 #endif
-                 || !txBand_rated(last_state.channel.tx_frequency)
+                 || !txBand_rated(ch->tx_frequency)
 #ifdef CONFIG_SCAN
                  || (last_state.watchHz != 0 && !last_state.watchTxOk)
 #endif
@@ -4022,7 +4105,11 @@ void _ui_frameDraw(ui_state_t *ui_state)
 #endif
     if ((last_state.channel.mode == OPMODE_FM
          || last_state.channel.mode == OPMODE_M17)
-        && rtx_rxSquelchOpen())
+        && (rtx_rxSquelchOpen()
+#ifdef CONFIG_SIDES
+            || rtx_secondOpen(NULL)
+#endif
+                ))
         _ui_framePill(UI_PILL_RX);
 
     _ui_drawStatusBar(ui_state);
@@ -4037,6 +4124,15 @@ void _ui_frameDraw(ui_state_t *ui_state)
         green = frame.green;
         red = frame.red;
     }
+#ifdef CONFIG_UI_TALL
+    if (frame.guide && !frame.keysSet && tall_guideRows() != 0) {
+        _ui_drawGuide(ui_state, green, red,
+                      rtx.opStatus == TX || ui_state->input_locked);
+        memset(&frame, 0, sizeof(frame));
+        frame.mic = -1;
+        return;
+    }
+#endif
     _ui_drawFooter(green, red);
 
     /* The middle of the footer: the microphone, or a short text */
@@ -4510,7 +4606,7 @@ static uint16_t _ui_drawTopPercent(uint16_t right, uint8_t charge)
 
 void _ui_drawMainTop(ui_state_t * ui_state)
 {
-#ifdef CONFIG_RTC
+#if defined(CONFIG_RTC) && !defined(CONFIG_UI_TALL)
     // Print clock on top bar
     datetime_t local_time = utcToLocalTime(last_state.time,
                                            last_state.settings.utc_timezone);
@@ -5065,6 +5161,14 @@ static void _ui_mainFrame(ui_state_t *ui_state, bool memory)
 {
 #ifdef CONFIG_UI_STATUS_BAR
     frameMemory = memory;
+#ifdef CONFIG_SIDES
+    if (last_state.dwSide != 0)
+        frameMemory = last_state.settings.sideChannel[last_state.dwSide - 1]
+                   != 0;
+#endif
+#ifdef CONFIG_UI_TALL
+    frame.guide = true;
+#endif
     _ui_frameDraw(ui_state);
 #else
     (void)ui_state;

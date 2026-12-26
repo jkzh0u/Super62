@@ -88,6 +88,36 @@ static char dtmfSending;
 /* The transceiver's own audio on (the path turns it on when opened) */
 static bool afOn;
 
+#ifdef CONFIG_SIDES
+/* The second receiver (radio_secondRssi()) */
+static bool secondRf;   // Its signal is above the squelch
+static bool secondOpen; // It is heard
+static rssi_t secondLevel = -127;
+
+static void secondUpdate(const rtxStatus_t *status)
+{
+    const rssi_t squelch = -127 + (status->second.sqlLevel * 66) / 15;
+    rssi_t rssi;
+    if((status->opStatus != RX) || !radio_secondRssi(&rssi))
+    {
+        secondRf = secondOpen = false;
+        secondLevel = -127;
+        return;
+    }
+    secondLevel = (rssi * 3 + secondLevel) / 4;
+    if(!secondRf && (secondLevel > (squelch + 1))) secondRf = true;
+    if(secondRf && (secondLevel < (squelch - 1))) secondRf = false;
+    secondOpen = status->second.rxToneEn ? radio_secondTone() : secondRf;
+}
+
+bool rtx_secondOpen(rssi_t *rssi)
+{
+    if(rssi != nullptr)
+        *rssi = secondLevel;
+    return secondOpen;
+}
+#endif
+
 #ifdef CONFIG_VOX
 static bool voxKeyed;       // VOX has the transmitter keyed
 static bool voxMonitoring;  // The microphone is kept captured
@@ -189,6 +219,9 @@ void OpMode_FM::disable()
     radio_setScrambler(0);
     #endif
     radio_disableRtx();
+    #ifdef CONFIG_SIDES
+    secondRf = secondOpen = false;
+    #endif
     rfSqlOpen = false;
     sqlOpen   = false;
     enterRx   = false;
@@ -305,10 +338,16 @@ void OpMode_FM::update(rtxStatus_t *const status, const bool newCfg)
         enterRx = false;
     }
 
+    bool heard = chanOpen; // On either receiver
+    #ifdef CONFIG_SIDES
+    secondUpdate(status);
+    heard = heard || secondOpen;
+    #endif
+
     // The broadcast radio, muted while the channel is heard or keyed
     bool bcastPlay = false;
     #ifdef CONFIG_BCAST_FM
-    bcastPlay = bcast_update(chanOpen, status->opStatus == TX, getTick())
+    bcastPlay = bcast_update(heard, status->opStatus == TX, getTick())
              && (status->opStatus == RX);
     #endif
 
@@ -320,7 +359,7 @@ void OpMode_FM::update(rtxStatus_t *const status, const bool newCfg)
         // Alerts and packets are received without the speaker too
         silent = fmData_silent();
         #endif
-        bool want = (chanOpen && !silent) || bcastPlay;
+        bool want = (heard && !silent) || bcastPlay;
         if(!audioOpen && want)
         {
             rxAudioPath = audioPath_request(SOURCE_RTX, SINK_SPK, PRIO_RX);
@@ -338,9 +377,9 @@ void OpMode_FM::update(rtxStatus_t *const status, const bool newCfg)
             afOn = false;
         }
 
-        #ifdef CONFIG_BCAST_FM
+        #if defined(CONFIG_BCAST_FM) || defined(CONFIG_SIDES)
         // The transceiver's audio only for the channel: the broadcast radio
-        // alone is heard through the same path. Without it the path is only
+        // or the second receiver alone is heard through the same path. Without it the path is only
         // open for the channel, and the audio driver turns that audio on.
         if(audioOpen && (afOn != chanOpen))
         {
@@ -350,6 +389,10 @@ void OpMode_FM::update(rtxStatus_t *const status, const bool newCfg)
                 radio_disableAfOutput();
             afOn = chanOpen;
         }
+        #endif
+        #ifdef CONFIG_SIDES
+        // Both heard: together
+        radio_secondAudio(audioOpen && secondOpen);
         #endif
 
         sqlOpen = chanOpen && (audioOpen || silent);
@@ -386,7 +429,7 @@ void OpMode_FM::update(rtxStatus_t *const status, const bool newCfg)
     bool ptt   = platform_getPttStatus();
     bool keyed = ptt;
     #ifdef CONFIG_VOX
-    keyed = voxUpdate(status, sqlOpen || bcastPlay) || ptt;
+    keyed = voxUpdate(status, sqlOpen || heard || bcastPlay) || ptt;
     #endif
 
     // Transmit Off or the TX timeout, read here too: a missed RTX sync
@@ -502,7 +545,7 @@ void OpMode_FM::update(rtxStatus_t *const status, const bool newCfg)
                 platform_ledOn(GREEN);  // Red + green LEDs ("orange"): tone squelch open
                 platform_ledOn(RED);
             }
-            else if(rfSqlOpen)
+            else if(rfSqlOpen || heard)
             {
                 platform_ledOn(GREEN);  // Green LED only: RF squelch open
                 platform_ledOff(RED);

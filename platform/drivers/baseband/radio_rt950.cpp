@@ -191,9 +191,32 @@ static void setBandwidth(const struct BK4819 *dev, bool wide)
     BK4819_writeReg(dev, REG(0x43), wide ? 0x3028 : 0x4008);
 }
 
-/** Make a frequency's chip the one receiving, on its path */
+/* ---- The second receiver: the chip the first does not need ---- */
+
+static struct {
+    const struct BK4819 *chip; /* NULL: off */
+    uint32_t hz;
+    uint16_t tone; /* 0: none. Else as in rtxStatus_t, plus 1 */
+    bool am, wide, audio;
+    long long since;
+} second;
+
+static void secondOff()
+{
+    if (second.chip == nullptr)
+        return;
+    BK4819_SetAF(second.chip, 0);
+    bk4819_disable_ctdcss(second.chip);
+    BK4819_writeReg(second.chip, REG(0x30), POWER_OFF);
+    gpioPin_clear(second.chip == &rt950_vhf ? &pathVhf : &pathUhf);
+    second.chip = nullptr;
+}
+
+/** Make a frequency's chip the one receiving, on its path. Nothing else is
+ * received until radio_enableRx() */
 static void select(uint32_t hz)
 {
+    secondOff();
     const struct BK4819 *next = chipFor(hz);
     if (next != chip) {
         BK4819_SetAF(chip, 0);
@@ -203,7 +226,7 @@ static void select(uint32_t hz)
     setPath(hz);
 }
 
-static void setRxTone(uint16_t tone)
+static void setRxTone(const struct BK4819 *chip, uint16_t tone)
 {
 #ifdef CONFIG_DCS
     if (tone & RTX_TONE_DCS) {
@@ -218,6 +241,73 @@ static void setRxTone(uint16_t tone)
     }
 #endif
     bk4819_enable_rx_ctcss(chip, tone);
+}
+
+/** Both paths at once, and both chips: not with the relay at HF */
+extern "C" bool radio_together(uint32_t a, uint32_t b)
+{
+    return a >= 64000000 && b >= 64000000 && chipFor(a) != chipFor(b);
+}
+
+/** After the first is on its frequency. What stays the same goes on without
+ * a break */
+static void secondStart()
+{
+    const auto &want = config->second;
+    const uint16_t tone = want.rxToneEn ? want.rxTone + 1 : 0;
+    const bool wide = want.bandwidth == BW_25;
+    if (want.hz == 0 || !radio_together(want.hz, config->rxFrequency)) {
+        secondOff();
+        return;
+    }
+    if (second.chip != nullptr && second.hz == want.hz && second.am == want.am
+        && second.wide == wide && second.tone == tone)
+        return;
+    secondOff();
+    second = { chipFor(want.hz), want.hz, tone, want.am, wide, false,
+               getTick() };
+    setDemodulator(second.chip, want.am);
+    setBandwidth(second.chip, wide);
+    if (tone != 0)
+        setRxTone(second.chip, want.rxTone);
+    gpioPin_set(second.chip == &rt950_vhf ? &pathVhf : &pathUhf);
+    tune(second.chip, want.hz);
+}
+
+bool radio_secondRssi(rssi_t *rssi)
+{
+    if (second.chip == nullptr)
+        return false;
+    /* Just tuned: not to be trusted yet */
+    *rssi = (getTick() - second.since < 20) ? -127
+                                            : bk4819_get_rssi(second.chip);
+    return true;
+}
+
+static bool hearsTone(const struct BK4819 *dev, uint16_t tone)
+{
+#ifdef CONFIG_DCS
+    /* Either polarity, as on the C62 */
+    if (tone & RTX_TONE_DCS)
+        return (BK4819_readReg(dev, 0x0c)
+                & (BK4819_FLAG_CDCSS_PCR | BK4819_FLAG_CDCSS_PNR))
+            != 0;
+#endif
+    return bk4819_get_ctcss(dev) != 0;
+}
+
+bool radio_secondTone()
+{
+    return second.chip != nullptr && second.tone != 0
+        && hearsTone(second.chip, second.tone - 1);
+}
+
+void radio_secondAudio(bool on)
+{
+    if (second.chip == nullptr || second.audio == on)
+        return;
+    second.audio = on;
+    BK4819_SetAF(second.chip, on ? 1 : 0);
 }
 
 /* ---- interfaces/radio.h ---- */
@@ -241,14 +331,7 @@ void radio_setOpmode(const enum opmode mode)
 
 bool radio_checkRxDigitalSquelch()
 {
-#ifdef CONFIG_DCS
-    /* Either polarity, as on the C62 */
-    if (config->rxToneEn && (config->rxTone & RTX_TONE_DCS))
-        return (BK4819_readReg(chip, 0x0c)
-                & (BK4819_FLAG_CDCSS_PCR | BK4819_FLAG_CDCSS_PNR))
-            != 0;
-#endif
-    return bk4819_get_ctcss(chip) != 0;
+    return hearsTone(chip, config->rxToneEn ? config->rxTone : 0);
 }
 
 static bool nowAm;  /* What the demodulator is set to */
@@ -276,7 +359,13 @@ void radio_disableAfOutput()
 
 void radio_enableRx()
 {
-    select(config->rxFrequency);
+    /* Its chip may be the second receiver's: swapped, that starts again */
+    const bool keep = second.chip != nullptr
+                   && chipFor(config->rxFrequency) == chip
+                   && config->rxFrequency >= 64000000
+                   && radioStatus == RX && opmode == OPMODE_FM;
+    if (!keep)
+        select(config->rxFrequency);
     nowRaw = opmode != OPMODE_FM && opmode != OPMODE_NONE;
     nowAm = config->am && !nowRaw;
     setDemodulator(chip, nowAm);
@@ -293,9 +382,11 @@ void radio_enableRx()
         setBandwidth(chip, config->bandwidth == BW_25);
     }
     if (config->rxToneEn && !nowRaw)
-        setRxTone(config->rxTone);
+        setRxTone(chip, config->rxTone);
     tune(chip, config->rxFrequency);
     radioStatus = RX;
+    if (!nowRaw)
+        secondStart();
 }
 
 /* ---- Transmit ---- */
@@ -540,6 +631,7 @@ void radio_enableTx()
             return;
     }
 
+    secondOff();
     /* The speaker's amplifier takes the microphone's line */
     rt950_audioSending(true);
     gpioPin_set(&micSource);
@@ -662,6 +754,7 @@ void radio_disableRtx()
             sendTail();
         unkey();
     }
+    secondOff();
     BK4819_SetAF(chip, 0);
     bk4819_disable_ctdcss(chip);
     BK4819_writeReg(chip, REG(0x30), POWER_OFF);
@@ -820,6 +913,7 @@ void radio_bcastSignal(uint8_t *rssi, uint8_t *snr, bool *railed)
 
 void radio_spectrumStart()
 {
+    secondOff();
     BK4819_SetAF(chip, 0);
     bk4819_disable_ctdcss(chip);
 }
@@ -863,6 +957,7 @@ static void countersOff()
 
 void radio_fastCopyStart()
 {
+    secondOff();
     /* Each chip counts on its own path */
     BK4819_SetAF(chip, 0);
     gpioPin_clear(&relayHf);

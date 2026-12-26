@@ -100,7 +100,9 @@ const uint8_t *gfxScaled_frame(size_t *len, uint32_t *seq);
  * screen drawn without scaling has, in larger sizes too.
  */
 enum fullFont {
-    FULL_6PT = 10, /* After the fonts of graphics.c */
+    FULL_5PT = 10, /* After the fonts of graphics.c */
+    FULL_6PT,
+    FULL_7PT,
     FULL_8PT,
     FULL_9PT,
     FULL_10PT,
@@ -108,6 +110,9 @@ enum fullFont {
     FULL_16PT,
     FULL_18PT,
     FULL_24PT,
+    FULL_12PT_BOLD,
+    FULL_16PT_BOLD,
+    FULL_18PT_BOLD,
 };
 
 /** A filled rectangle */

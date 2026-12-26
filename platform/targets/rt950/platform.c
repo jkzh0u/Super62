@@ -265,6 +265,37 @@ const hwInfo_t *platform_getHwInfo()
     return &hwInfo;
 }
 
+/* ---- The time: counted from when it was set, lost when switched off ---- */
+
+static datetime_t clockTime; /* UTC. Year 0: not set */
+static long long clockAt;    /* The tick it was true at */
+static pthread_mutex_t clockMutex = PTHREAD_MUTEX_INITIALIZER;
+
+datetime_t platform_getCurrentTime()
+{
+    pthread_mutex_lock(&clockMutex);
+    const long long now = getTick();
+    if (clockTime.year == 0)
+        clockAt = now;
+    /* Asked for several times a second: at most a few steps */
+    for (; now - clockAt >= 1000; clockAt += 1000) {
+        if (++clockTime.second < 60)
+            continue;
+        realignTimeInfo(&clockTime);
+    }
+    const datetime_t t = clockTime;
+    pthread_mutex_unlock(&clockMutex);
+    return t;
+}
+
+void platform_setTime(datetime_t t)
+{
+    pthread_mutex_lock(&clockMutex);
+    clockTime = t;
+    clockAt = getTick();
+    pthread_mutex_unlock(&clockMutex);
+}
+
 /* ---- The knob ---- */
 
 static volatile int8_t knobSteps;

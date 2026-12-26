@@ -528,6 +528,16 @@ int _ui_getDisplayValueName(char *buf, uint8_t max_len, uint8_t index)
                       lights[last_state.settings.keypadLight % 3]);
             return 0;
         }
+#ifdef CONFIG_UI_TALL
+        case D_KEY_GUIDE:
+            sniprintf(buf, max_len, "%s",
+                      last_state.settings.keyGuideOff ? "Off" : "On");
+            return 0;
+        case D_GUIDE_ROWS:
+            sniprintf(buf, max_len, "%u",
+                      last_state.settings.keyGuideOne ? 1 : 2);
+            return 0;
+#endif
     }
     sniprintf(buf, max_len, "%d", value);
     return 0;
@@ -2287,6 +2297,9 @@ uint8_t _ui_memFormRows(const channel_t *ch, uint8_t *out)
 #endif
     if (tx)
         out[n++] = MF_RX_ONLY;
+#ifdef CONFIG_MEMZONE
+    out[n++] = MF_ZONES;
+#endif
     out[n++] = MF_SAVE;
     return n;
 }
@@ -2397,6 +2410,9 @@ static int _ui_getMemFormName(char *buf, uint8_t max_len, uint8_t index)
             break;
         case MF_RX_ONLY:
             name = "RX only";
+            break;
+        case MF_ZONES:
+            name = "Zones";
             break;
         case MF_SAVE:
             sniprintf(buf, max_len, "Save to #%u", memUi->mem_slot + 1);
@@ -2511,11 +2527,152 @@ static int _ui_getMemFormValue(char *buf, uint8_t max_len, uint8_t index)
         case MF_RX_ONLY:
             sniprintf(buf, max_len, "%s", ch->rx_only ? "Yes" : "No");
             break;
+#ifdef CONFIG_MEMZONE
+        case MF_ZONES: {
+            /* The first by its name, how many more */
+            const uint32_t in = memUi->zones.ofSlot;
+            const int more = __builtin_popcountl(in) - 1;
+            const char *first =
+                in != 0 ? memzone_name((uint8_t)__builtin_ctzl(in)) : NULL;
+            if (first == NULL)
+                sniprintf(buf, max_len, "None");
+            else if (more > 0)
+                sniprintf(buf, max_len, "%s +%d", first, more);
+            else
+                sniprintf(buf, max_len, "%s", first);
+            break;
+        }
+#endif
         default:
             break;
     }
     return 0;
 }
+
+#ifdef CONFIG_MEMZONE
+/* Menu > Zones */
+
+/** A zone, then New zone while there is room for one */
+static int _ui_getZoneName(char *buf, uint8_t max_len, uint8_t index)
+{
+    const uint8_t n = memzone_count();
+    if (index > n || index >= MEMZONE_MAX)
+        return -1;
+    const char *name = index < n ? memzone_name(index) : "New zone";
+    sniprintf(buf, max_len, "%s", name != NULL ? name : "?");
+    return 0;
+}
+
+static int _ui_getZoneSize(char *buf, uint8_t max_len, uint8_t index)
+{
+    buf[0] = '\0';
+    if (index < memzone_count())
+        sniprintf(buf, max_len, "%u ch", memzone_size(index));
+    return 0;
+}
+
+static int _ui_getZoneOfSlot(char *buf, uint8_t max_len, uint8_t index)
+{
+    buf[0] = '\0';
+    if (index < memzone_count())
+        sniprintf(buf, max_len, "%s",
+                  (memUi->zones.ofSlot >> index) & 1 ? "Yes" : "-");
+    return 0;
+}
+
+static int _ui_getZoneAction(char *buf, uint8_t max_len, uint8_t index)
+{
+    static const char *const names[ZA_NUM] = { "Go to it", "Pick its channels",
+                                               "Rename", "Delete" };
+    if (index >= ZA_NUM)
+        return -1;
+    sniprintf(buf, max_len, "%s",
+              index == ZA_DELETE && memUi->zones.armed ? "Green again: delete"
+                                                       : names[index]);
+    return 0;
+}
+
+static int _ui_getZoneChannel(char *buf, uint8_t max_len, uint8_t index)
+{
+    channel_t ch;
+    const int slot = memch_nth(index);
+    if (slot < 0 || !memch_read((uint16_t)slot, &ch))
+        return -1;
+    sniprintf(buf, max_len, "%s", ch.name);
+    return 0;
+}
+
+static int _ui_getZoneHas(char *buf, uint8_t max_len, uint8_t index)
+{
+    const int slot = memch_nth(index);
+    sniprintf(buf, max_len, "%s",
+              slot >= 0 && memzone_bit(&memUi->zones.in, (uint16_t)slot)
+                  ? "Yes" : "-");
+    return 0;
+}
+
+/** A text being typed, in a box, as the M17 callsign */
+static void _ui_drawTypedName(ui_state_t *ui_state)
+{
+    const uint16_t w = CONFIG_SCREEN_WIDTH - layout.horizontal_pad * 2;
+    const uint16_t h =
+        (CONFIG_SCREEN_HEIGHT - (layout.top_h + layout.bottom_h)) / 2;
+    const point_t at = { (CONFIG_SCREEN_WIDTH - w) / 2,
+                         (CONFIG_SCREEN_HEIGHT - h) / 2 };
+    _ui_typeBox(at, w, h);
+    gfx_printLine(1, 1, layout.top_h, CONFIG_SCREEN_HEIGHT - layout.bottom_h,
+                  layout.horizontal_pad, layout.menu_font, TEXT_ALIGN_CENTER,
+                  color_white, ui_state->new_name);
+    _ui_drawTypingCursor(ui_state, layout.menu_font, ui_state->new_name);
+    static const color_t grey = { 150, 150, 150, 255 };
+    const point_t hint = { layout.horizontal_pad, (uint16_t)(at.y + h + 16) };
+    gfx_print(hint, FONT_SIZE_6PT, TEXT_ALIGN_CENTER, grey, "Arrows: delete");
+    _ui_drawFooter("Save", "Cancel");
+}
+
+void _ui_drawZones(ui_state_t *ui_state)
+{
+    gfx_clearScreen();
+    memUi = ui_state;
+    const uint8_t zone = ui_state->zones.zone;
+    const char *name = memzone_name(zone);
+
+    if (ui_state->zones.status != NULL
+        && ui_state->zones.page != ZP_NAME)
+        _ui_title(yellow_fab413, "%s", ui_state->zones.status);
+    else if (ui_state->zones.page == ZP_NAME)
+        _ui_title(color_white, ui_state->zones.fresh ? "Name the zone"
+                                                     : "Rename zone");
+    else if (ui_state->zones.page == ZP_LIST)
+        _ui_title(color_white, "Zones");
+    else if (ui_state->zones.page == ZP_OF_SLOT)
+        _ui_title(color_white, "Zones of #%u", ui_state->mem_slot + 1);
+    else
+        _ui_title(color_white, "%s", name != NULL ? name : "Zone");
+
+    switch (ui_state->zones.page) {
+        case ZP_ACTIONS:
+            _ui_drawMenuList(ui_state->zones.action, _ui_getZoneAction);
+            break;
+        case ZP_CHANNELS:
+            _ui_drawMenuListValue(ui_state, ui_state->zones.channel,
+                                  _ui_getZoneChannel, _ui_getZoneHas);
+            _ui_drawFooter("Yes / no", "Save");
+            break;
+        case ZP_OF_SLOT:
+            _ui_drawMenuListValue(ui_state, zone, _ui_getZoneName,
+                                  _ui_getZoneOfSlot);
+            break;
+        case ZP_NAME:
+            _ui_drawTypedName(ui_state);
+            break;
+        default:
+            _ui_drawMenuListValue(ui_state, zone, _ui_getZoneName,
+                                  _ui_getZoneSize);
+            break;
+    }
+}
+#endif
 
 
 void _ui_drawSettingsMemory(ui_state_t *ui_state)
@@ -3986,7 +4143,11 @@ int _ui_getBankName(char *buf, uint8_t max_len, uint8_t index)
     if(index == 0)
     {
 #ifdef CONFIG_CHLIST
+#ifdef CONFIG_MEMZONE
+        strncpy(buf, "All channels", max_len);
+#else
         strncpy(buf, "No zone", max_len);
+#endif
 #else
         strncpy(buf, currentLanguage->allChannels, max_len);
 #endif
@@ -4973,7 +5134,58 @@ void _ui_drawSettingsGPS(ui_state_t* ui_state)
 }
 #endif
 
-#ifdef CONFIG_RTC
+#if defined(CONFIG_RTC) && defined(CONFIG_UI_TALL)
+void _ui_drawSettingsTimeDate()
+{
+    char t[16];
+
+    gfx_clearScreen();
+    tall_title(color_white, currentLanguage->timeAndDate);
+    tall_footer("Set", "Back");
+    if (last_state.time.year == 0) {
+        gfxFull_text(TALL_LEFT, 80, FULL_18PT, TEXT_ALIGN_LEFT, tallMuted,
+                     "Not known");
+    } else {
+        const datetime_t local = utcToLocalTime(
+            last_state.time, last_state.settings.utc_timezone);
+        snprintf(t, sizeof(t), "%02d:%02d:%02d", local.hour, local.minute,
+                 local.second);
+        gfxFull_text(TALL_LEFT, 84, FULL_24PT, TEXT_ALIGN_LEFT, color_white, t);
+        snprintf(t, sizeof(t), "%02d/%02d/20%02d", local.date, local.month,
+                 local.year);
+        gfxFull_text(TALL_LEFT, 114, FULL_12PT, TEXT_ALIGN_LEFT, color_white,
+                     t);
+    }
+    tall_wrap(144, FULL_8PT, 18, tallMuted,
+              "This radio has no clock of its own. It asks the GPS each time "
+              "it is switched on, or press OK to type it in. Your time zone "
+              "is in Settings, GPS.");
+}
+
+void _ui_drawSettingsTimeDateSet(ui_state_t *ui_state)
+{
+    /* The digits typed so far in the date, day first, and the time */
+    static char typed[] = "__/__/20__  __:__";
+    static const uint8_t places[] = { 0, 1, 3, 4, 8, 9, 12, 13, 15, 16 };
+    const uint8_t n = ui_state->input_position;
+
+    for (uint8_t i = n; i < sizeof(places); i++)
+        typed[places[i]] = '_';
+    if (n > 0 && n <= sizeof(places))
+        typed[places[n - 1]] = (char)('0' + ui_state->input_number);
+
+    gfx_clearScreen();
+    tall_title(color_white, currentLanguage->timeAndDate);
+    tall_footer(n >= sizeof(places) ? "Save" : NULL, "Back");
+    char part[12];
+    snprintf(part, sizeof(part), "%.10s", typed);
+    gfxFull_text(TALL_LEFT, 80, FULL_18PT, TEXT_ALIGN_LEFT, color_white, part);
+    gfxFull_text(TALL_LEFT, 122, FULL_18PT, TEXT_ALIGN_LEFT, color_white,
+                 typed + 12);
+    tall_wrap(152, FULL_8PT, 18, tallMuted,
+              "Day, month and year, then the hour and minute.");
+}
+#elif defined(CONFIG_RTC)
 void _ui_drawSettingsTimeDate()
 {
     gfx_clearScreen();
@@ -6970,7 +7182,9 @@ static uint8_t _ui_keyMap(struct keyMapLine *l)
         KM(KEYMAP_RED_LONG, p2Names[settings_redLong(&last_state.settings)]);
 #endif
 
-#ifdef CONFIG_CHLIST
+#ifdef CONFIG_MEMZONE
+    KM("Left/Right", "Zone");
+#elif defined(CONFIG_CHLIST)
     if (chlist_zoneCount() > 0)
         KM("Long Up/Down", "Zone");
 #endif

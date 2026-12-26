@@ -217,7 +217,9 @@ void tetraStatus_setMeasured(const struct tetraStatusMeasured *m, unsigned n);
 void tetraStatus_endCall(void);
 
 /** Messages (SDS) kept, newest first */
+#ifndef TETRA_MESSAGES_KEPT
 #define TETRA_MESSAGES_KEPT 20
+#endif
 
 struct tetraMessage {
     uint32_t src;    /**< Sender SSI */

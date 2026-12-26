@@ -59,6 +59,42 @@ static uint16_t toneConfig(uint8_t index, bool dcs, bool inverted)
     return ctcss_tone[index % CTCSS_FREQ_NUM];
 }
 
+#ifdef CONFIG_SIDES
+/** Dual-Watch: B or C tuned, with all of its own settings, and what the
+ * second receiver is on. Locked by the caller. */
+static void sidesConfig(rtxStatus_t *cfg)
+{
+    cfg->second.hz = 0;
+    if (state.channel.mode != OPMODE_FM || state.weather)
+        return;
+    const channel_t *ch =
+        (state.sideTuned != 0) ? &ui_sides.ch[state.sideTuned - 1] : NULL;
+    if (ch != NULL && state.watchHz == ch->rx_frequency) {
+        cfg->bandwidth = ch->bandwidth;
+        cfg->am = ch->am;
+        cfg->txPower = ch->power;
+        cfg->txFrequency = ch->tx_frequency;
+        cfg->rxToneEn = ch->fm.rxToneEn && !ch->am;
+        cfg->rxTone = toneConfig(ch->fm.rxTone, ch->rxDcs, ch->rxDcsInv);
+        cfg->txToneEn = ch->fm.txToneEn && !ch->am;
+        cfg->txTone = toneConfig(ch->fm.txTone, ch->txDcs, ch->txDcsInv);
+        cfg->txDisable = ch->rx_only || ch->am || state.txDisable
+                      || state.txTimedOut || state.settings.txOff
+                      || !state.watchTxOk || !txBand_rated(ch->tx_frequency);
+    }
+    if (state.sideSecond == SIDE_NONE)
+        return;
+    ch = (state.sideSecond != 0) ? &ui_sides.ch[state.sideSecond - 1]
+                                 : &state.channel;
+    cfg->second.hz = ch->rx_frequency;
+    cfg->second.bandwidth = ch->bandwidth;
+    cfg->second.am = ch->am;
+    cfg->second.sqlLevel = state.secondSql;
+    cfg->second.rxToneEn = ch->fm.rxToneEn && !ch->am;
+    cfg->second.rxTone = toneConfig(ch->fm.rxTone, ch->rxDcs, ch->rxDcsInv);
+}
+#endif
+
 void *ui_threadFunc(void *arg)
 {
     (void) arg;
@@ -161,6 +197,9 @@ void *ui_threadFunc(void *arg)
                 if (!state.watchTxOk || !txBand_rated(state.watchHz))
                     rtx_cfg.txDisable = true;
             }
+#ifdef CONFIG_SIDES
+            sidesConfig(&rtx_cfg);
+#endif
 #ifdef CONFIG_WEATHER
             if (state.weather) {
                 rtx_cfg.opMode = OPMODE_FM;

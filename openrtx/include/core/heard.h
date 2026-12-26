@@ -22,7 +22,8 @@ extern "C" {
  */
 
 /** Entries kept */
-#define HEARD_MAX 8
+#define HEARD_MAX 6 /**< As many as fit on the main screen */
+#define HEARD_RECEIVERS 2 /**< That can hear something at the same time */
 
 struct heardEntry {
     uint32_t hz;
@@ -34,12 +35,13 @@ struct heardEntry {
 /**
  * Tell what is received. To be called often.
  *
+ * @param receiver: from 0.
  * @param open: the squelch is open.
  * @param hz: the frequency tuned.
  * @param name: the channel's name, or an empty string.
  */
-void heard_update(bool open, uint32_t hz, const char *name, rssi_t rssi,
-                  long long now);
+void heard_update(unsigned receiver, bool open, uint32_t hz, const char *name,
+                  rssi_t rssi, long long now);
 
 /** @return an entry, 0 the newest; NULL past the last */
 const struct heardEntry *heard_get(unsigned n);

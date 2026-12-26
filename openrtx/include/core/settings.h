@@ -199,8 +199,11 @@ typedef struct
              _unusedBars   : 1,   // Was the signal bars' switch (removed)
              scanAllModes  : 1,   // Memory scan: FM, M17, DMR and NXDN
                                   // channels, not just the mode in use
+             keyGuideOff   : 1,   // Tall screens: no guide to the keys on
+                                  // the main screens, the footer instead
+             keyGuideOne   : 1,   // It has one row, not two
              bluetooth     : 1,   // The Bluetooth module on (RT-950 Pro)
-             _topReserved  : 3;
+             _topReserved  : 1;
     /* NXDN, zero as before they were added */
     uint8_t  nxdnRan;             // NXDN RAN shown: 0 any, else RAN + 1
     uint8_t  nxdnNoFollow  : 1,   // Trunked: stay on the control channel
@@ -300,6 +303,12 @@ typedef struct
                                   // 0 none (dwEnabled 2)
     uint8_t  tetraRxFilter;       // The correction of the receiver's highs
                                   // that decoded last (TetraRestore.h) + 1
+#ifdef CONFIG_SIDES
+    uint16_t sideChannel[2];      // Dual-Watch's B and C on a memory channel,
+                                  // its place in the list + 1. 0: on their
+                                  // frequency, dwFreq and twFreq
+    uint8_t  sideZone[2];         // The zone each is in + 1, 0 for all
+#endif
 }
 __attribute__((packed)) settings_t;
 
@@ -323,7 +332,8 @@ static inline bool settings_keyActExists(uint8_t act)
 #ifndef CONFIG_TORCH
         case P2_TORCH:
 #endif
-#if !defined(CONFIG_CHLIST) || defined(CONFIG_MEMCH_MENU)
+#if !defined(CONFIG_CHLIST) \
+    || (defined(CONFIG_MEMCH_MENU) && !defined(CONFIG_MEMZONE))
         case P2_ZONES: /* Without the channel list's editor, none */
 #endif
 #ifndef CONFIG_TETRA
@@ -485,7 +495,11 @@ static const settings_t default_settings =
     false,                        // Check M17 CAN on RX
     "",                           // Empty M17 destination
     false,                        // Display battery icon
+#ifdef CONFIG_GPS_CLOCK
+    true,                         // Update RTC with GPS
+#else
     false,                        // Update RTC with GPS
+#endif
     "OpenRTX",                    // Default M17 meta text
     0,                            // No TETRA frequency correction learned
 #ifdef CONFIG_TETRA

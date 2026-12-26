@@ -18,6 +18,9 @@
  * "bd" the rate of the port and "sc" the CRC of the screen's list, once all
  * of it was sent. "txa" is missing: a computer doesn't make it transmit.
  *
+ * Status in FM has "hf" while something else than the channel is heard: B or
+ * C of Dual-Watch, on either receiver, or a weather or APRS frequency.
+ *
  * The screen goes in packets of its own type, PCLINK_PATCH: a piece of the
  * display list that has changed (core/graphics.h; the items for a scaled
  * screen are drawn by core/graphics_scaled.c).
@@ -748,6 +751,14 @@ static uint32_t __attribute__((noinline)) roamedHz(uint8_t mode)
     return 0;
 }
 
+/** What FM is heard on now, 0 for nothing: the channel, B or C, or weather */
+static uint32_t __attribute__((noinline)) heardHz(void)
+{
+    if (rtx_rxSquelchOpen())
+        return state.watchHz != 0 ? state.watchHz : state.channel.rx_frequency;
+    return rtx_secondOpen(NULL) ? rtx_getCurrentStatus().second.hz : 0;
+}
+
 static void fmFields(void)
 {
     const channel_t *ch = &state.channel;
@@ -770,7 +781,10 @@ static void fmFields(void)
         field("wf", "%lu", (unsigned long)state.watchHz);
     if (state.dwSide != 0)
         field("dwb", "%u", state.watchHz != 0 ? 2u : 1u);
-    field("rx", "%d", rtx_rxSquelchOpen());
+    const uint32_t heard = heardHz();
+    field("rx", "%d", heard != 0);
+    if (heard != 0 && heard != ch->rx_frequency)
+        field("hf", "%lu", (unsigned long)heard);
 }
 
 static const char modeLetters[] = "?FDMTNPSYR"; /* By OPMODE_ value */
