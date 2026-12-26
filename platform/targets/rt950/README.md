@@ -39,6 +39,8 @@ settings code, with drivers for this radio beside those of the C62.
   power and squelch; in DMR and TETRA the colour code, timeslot or load
 - A guide to the keys at the bottom of the main screen, which follows Custom
   Keys. A key's name is amber if it is to be held.
+  Settings > Display turns it off, or makes it one row, for more of what was
+  heard last.
 - Broadcast radio through the SI4732: FM, AM and short wave, with presets and
   seek
 - Single sideband, 0.5 to 30 MHz, as the bands LSB and USB in Menu > Broadcast,

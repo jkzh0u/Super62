@@ -314,6 +314,10 @@ const char *display_items[] =
     "Dim level",
     "Battery",
     "Keypad light",
+#ifdef CONFIG_UI_TALL
+    "Key guide",
+    "Guide rows",
+#endif
 };
 
 #ifdef CONFIG_GPS
@@ -12506,6 +12510,14 @@ void ui_updateFSM(bool *sync_rtx)
                             display_setBacklightLevel(
                                 state.settings.brightness);
                             break;
+#ifdef CONFIG_UI_TALL
+                        case D_KEY_GUIDE:
+                            state.settings.keyGuideOff ^= 1;
+                            break;
+                        case D_GUIDE_ROWS:
+                            state.settings.keyGuideOne ^= 1;
+                            break;
+#endif
                         default:
                             state.ui_screen = SETTINGS_DISPLAY;
                     }
@@ -12549,6 +12561,14 @@ void ui_updateFSM(bool *sync_rtx)
                             display_setBacklightLevel(
                                 state.settings.brightness);
                             break;
+#ifdef CONFIG_UI_TALL
+                        case D_KEY_GUIDE:
+                            state.settings.keyGuideOff ^= 1;
+                            break;
+                        case D_GUIDE_ROWS:
+                            state.settings.keyGuideOne ^= 1;
+                            break;
+#endif
                         default:
                             state.ui_screen = SETTINGS_DISPLAY;
                     }

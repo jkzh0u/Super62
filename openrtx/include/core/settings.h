@@ -199,7 +199,10 @@ typedef struct
              _unusedBars   : 1,   // Was the signal bars' switch (removed)
              scanAllModes  : 1,   // Memory scan: FM, M17, DMR and NXDN
                                   // channels, not just the mode in use
-             _topReserved  : 4;
+             keyGuideOff   : 1,   // Tall screens: no guide to the keys on
+                                  // the main screens, the footer instead
+             keyGuideOne   : 1,   // It has one row, not two
+             _topReserved  : 2;
     /* NXDN, zero as before they were added */
     uint8_t  nxdnRan;             // NXDN RAN shown: 0 any, else RAN + 1
     uint8_t  nxdnNoFollow  : 1,   // Trunked: stay on the control channel

@@ -294,6 +294,8 @@ static const struct {
     { "Display", "Dim timer", "Dimmed after this long", "without a key" },
     { "Display", "Dim level", "How bright when dimmed", "" },
     { "Display", "Battery", "How the status bar", "shows it" },
+    { "Display", "Key guide", "What the keys do, on", "the main screens" },
+    { "Display", "Guide rows", "One leaves more room", "for the last calls" },
     { "Display", "Keypad light", "When the keys light up", "" },
     { "Sound", "Key beep", "A short beep when a key", "is pressed" },
     { "Sound", "Voice", "Speaks the menus", "" },
@@ -750,11 +752,27 @@ static void arrows(int middleX, int baseline, color_t colour)
     }
 }
 
-void tall_guide(int y, int rowH, const struct tallKey *k, unsigned count,
-                bool dim)
+int tall_guideRows(void)
+{
+    const settings_t *s = &last_state.settings;
+    return s->keyGuideOff ? 0 : s->keyGuideOne ? 1 : 2;
+}
+
+int tall_guideTop(int rows)
+{
+    return rows == 0 ? TALL_FOOT_Y : TALL_H - 2 - rows * TALL_GUIDE_H;
+}
+
+bool tall_lastFits(int y)
+{
+    return y + 4 <= tall_guideTop(tall_guideRows());
+}
+
+void tall_guide(const struct tallKey *k, int rows, bool dim)
 {
     const int wide = (TALL_W - 4) / TALL_GUIDE_COLS;
-    const int rows = (int)(count + TALL_GUIDE_COLS - 1) / TALL_GUIDE_COLS;
+    const int rowH = TALL_GUIDE_H, y = tall_guideTop(rows);
+    const int count = rows * TALL_GUIDE_COLS;
 
     tall_block(y, rows * rowH, false);
     for (int i = 1; i < TALL_GUIDE_COLS; i++)
@@ -762,31 +780,33 @@ void tall_guide(int y, int rowH, const struct tallKey *k, unsigned count,
     for (int i = 1; i < rows; i++)
         gfxFull_rect(2, y + i * rowH, TALL_W - 4, 1, tallRule);
 
-    for (unsigned i = 0; i < count; i++) {
-        const int x = 2 + (int)(i % TALL_GUIDE_COLS) * wide + wide / 2;
-        const int top = y + (int)(i / TALL_GUIDE_COLS) * rowH;
+    for (int i = 0; i < count; i++) {
+        const int x = 2 + i % TALL_GUIDE_COLS * wide + wide / 2;
+        const int top = y + i / TALL_GUIDE_COLS * rowH;
         const bool off = dim || k[i].label == NULL;
         const color_t c = off ? tallOff : k[i].colour;
         if (k[i].key != NULL)
-            gfxFull_text(x, top + 17, FULL_7PT, TEXT_ALIGN_CENTER, c,
+            gfxFull_text(x, top + 16, FULL_7PT, TEXT_ALIGN_CENTER, c,
                          k[i].key);
         else
-            arrows(x, top + 17, c);
+            arrows(x, top + 16, c);
         if (k[i].label == NULL)
             continue;
-        gfxFull_text(x, top + 36, FULL_7PT, TEXT_ALIGN_CENTER,
+        gfxFull_text(x, top + 32, FULL_7PT, TEXT_ALIGN_CENTER,
                      off ? tallOff : color_white, k[i].label);
     }
 }
 
 void tall_heard(int y)
 {
-    tall_section(y + 18, tallMuted, "Last heard");
-    y += 38;
+    if (!tall_lastFits(y + TALL_LAST_FIRST))
+        return;
+    tall_section(y + TALL_LAST_TITLE, tallMuted, "Last heard");
+    y += TALL_LAST_FIRST;
     if (heard_get(0) == NULL)
         gfxFull_text(TALL_LEFT, y, FULL_8PT, TEXT_ALIGN_LEFT, tallOff,
                      "Nothing yet");
-    for (unsigned i = 0; y < TALL_GUIDE_Y - 3; i++, y += 20) {
+    for (unsigned i = 0; tall_lastFits(y); i++, y += TALL_LAST_H) {
         const struct heardEntry *e = heard_get(i);
         if (e == NULL)
             break;

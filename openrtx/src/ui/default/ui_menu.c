@@ -528,6 +528,16 @@ int _ui_getDisplayValueName(char *buf, uint8_t max_len, uint8_t index)
                       lights[last_state.settings.keypadLight % 3]);
             return 0;
         }
+#ifdef CONFIG_UI_TALL
+        case D_KEY_GUIDE:
+            sniprintf(buf, max_len, "%s",
+                      last_state.settings.keyGuideOff ? "Off" : "On");
+            return 0;
+        case D_GUIDE_ROWS:
+            sniprintf(buf, max_len, "%u",
+                      last_state.settings.keyGuideOne ? 1 : 2);
+            return 0;
+#endif
     }
     sniprintf(buf, max_len, "%d", value);
     return 0;

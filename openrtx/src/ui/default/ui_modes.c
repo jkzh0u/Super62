@@ -1457,10 +1457,12 @@ static void _ui_drawFmTall(const ui_state_t *ui_state, bool memory, bool tx,
         picked.fm.rxToneEn = 0;
         picked.fm.txToneEn = 0;
     }
-    const uint8_t lines = (sides == 2) ? 2 : 1;
+    const int lines = (sides == 2 || tall_guideRows() == 0) ? 2 : 1;
     const int y = 133 + (sides - 1) * 56;
     _ui_tallFmDetails(y, &picked, 3 * lines);
-    _ui_frameGuide(y + TALL_DETAILS_H(lines) + 3, lines);
+    if (sides > 2)
+        _ui_frameGuideOne();
+    tall_heard(y + TALL_DETAILS_H(lines) + 5);
 }
 #endif
 
@@ -3123,19 +3125,21 @@ struct tallCall {
     bool encrypted;
     long long last;
 };
-#define TALL_CALLS 1 /**< As many as fit above the keys' guide */
+#define TALL_CALLS 5 /**< As many as fit with the keys' guide off */
 
 /** The calls heard last, from a row down to the guide */
 static void _ui_tallCalls(int y, struct tallCall *calls, unsigned n)
 {
     const long long now = getTick();
 
-    tall_section(y + 18, mdMuted, "Last calls");
-    y += 38;
+    if (!tall_lastFits(y + TALL_LAST_FIRST))
+        return;
+    tall_section(y + TALL_LAST_TITLE, mdMuted, "Last calls");
+    y += TALL_LAST_FIRST;
     if (n == 0)
         gfxFull_text(TALL_LEFT, y, FULL_8PT, TEXT_ALIGN_LEFT, tallOff,
                      "Nothing yet");
-    for (unsigned i = 0; i < n && y < TALL_GUIDE_Y - 3; i++, y += 20) {
+    for (unsigned i = 0; i < n && tall_lastFits(y); i++, y += TALL_LAST_H) {
         struct tallCall *c = &calls[i];
         char t[16];
         tall_fit(c->dst, FULL_8PT, 104);
@@ -3151,15 +3155,16 @@ static void _ui_tallCalls(int y, struct tallCall *calls, unsigned n)
     }
 }
 
-/** Below a call's card: the signal and its frequency */
+/** Below a call's card: the signal, its frequency, more calls if they fit */
 static void _ui_tallMore(uint32_t hz, float rssi, const char *signal,
-                         bool active)
+                         bool active, struct tallCall *calls, unsigned n)
 {
     char t[24];
     tall_meter(140, rssi, 0, active ? mdVoice : mdMuted, true);
     _ui_mdFreq(t, sizeof(t), hz);
     gfxFull_text(TALL_RIGHT, 203, FULL_8PT, TEXT_ALIGN_RIGHT, mdMuted, t);
     gfxFull_text(TALL_LEFT, 203, FULL_8PT, TEXT_ALIGN_LEFT, mdMuted, signal);
+    _ui_tallCalls(212, calls, n);
 }
 
 /** The channel or frequency with no call on, and its signal */
@@ -3671,11 +3676,12 @@ static const char *_ui_dmrTier(const struct dmrStatus *ds)
                                      : "Tier II  repeater";
 }
 
-/** Below a call's card: the signal and its frequency */
+/** Below a call's card: the signal, its frequency, more calls if they fit */
 static void _ui_dmrTallMore(const struct dmrStatus *ds, bool active)
 {
+    struct tallCall calls[TALL_CALLS];
     _ui_tallMore(_ui_tunedHz(ds->tunedHz), _ui_dmrRssi(), _ui_dmrTier(ds),
-                 active);
+                 active, calls, _ui_dmrTallCalls(ds, calls));
 }
 
 /** The main screen with no call on a tall screen (ui/ui_tall.h) */
@@ -4287,9 +4293,11 @@ void _ui_drawNxdnMain(ui_state_t *ui_state, bool memory)
                             now - sc->start);
             _ui_drawCallCard(&card);
 #ifdef CONFIG_UI_TALL
+            struct tallCall calls[TALL_CALLS];
             _ui_tallMore(_ui_tunedHz(ns.tunedHz), last_state.rssi,
                          ns.control || ns.followHz != 0 ? "NXDN  trunked" : "NXDN",
-                         sc->active);
+                         sc->active,
+                         calls, _ui_nxdnTallCalls(&ns, calls));
 #else
             _ui_drawNxdnMeter(&ns);
 #endif
@@ -4690,11 +4698,13 @@ void _ui_drawP25Main(ui_state_t *ui_state, bool memory)
                             now - sc->start);
             _ui_drawCallCard(&card);
 #ifdef CONFIG_UI_TALL
+            struct tallCall calls[TALL_CALLS];
             _ui_tallMore(_ui_tunedHz(ps.tunedHz), last_state.rssi,
                          ps.followTdma     ? "Phase 2  trunked"
                          : ps.followHz != 0 ? "Phase 1  trunked"
                                             : "Phase 1",
-                         sc->active);
+                         sc->active,
+                         calls, _ui_p25TallCalls(&ps, calls));
 #else
             _ui_drawP25Meter(&ps);
 #endif
@@ -5087,8 +5097,10 @@ void _ui_drawDpmrMain(ui_state_t *ui_state, bool memory)
         }
 #endif
 #ifdef CONFIG_UI_TALL
+        struct tallCall calls[TALL_CALLS];
         _ui_tallMore(_ui_tunedHz(ds.tunedHz), last_state.rssi, "dPMR",
-                     sc->active);
+                     sc->active,
+                     calls, _ui_dpmrTallCalls(&ds, calls));
 #else
         _ui_drawDpmrMeter(&ds);
 #endif
@@ -5481,7 +5493,9 @@ void _ui_drawDvMain(ui_state_t *ui_state, bool memory)
         (void)state;
 #endif
 #ifdef CONFIG_UI_TALL
-        _ui_tallMore(_ui_tunedHz(dv.tunedHz), last_state.rssi, name, c->active);
+        struct tallCall calls[TALL_CALLS];
+        _ui_tallMore(_ui_tunedHz(dv.tunedHz), last_state.rssi, name, c->active,
+                     calls, _ui_dvTallCalls(&dv, calls));
 #else
         _ui_mdMeter("SIG", slevel, 11, mdVoice, 0, "DEC", dv.locked ? 255 : 0,
                     255, dv.locked ? mdVoice : mdMuted);

@@ -1345,13 +1345,15 @@ static void _ui_tallCalls(int y, const struct tetraStatus *ts)
     long long now = getTick();
     const color_t muted = _ui_tetraColor(tetraMuted);
 
-    tall_section(y + 18, muted, "Last calls");
-    y += 38;
+    if (!tall_lastFits(y + TALL_LAST_FIRST))
+        return;
+    tall_section(y + TALL_LAST_TITLE, muted, "Last calls");
+    y += TALL_LAST_FIRST;
     if (ts->recent.count == 0)
         gfxFull_text(TALL_LEFT, y, FULL_8PT, TEXT_ALIGN_LEFT, muted,
                      "Nothing yet");
-    for (unsigned i = 0; i < ts->recent.count && y < TALL_GUIDE_Y - 3;
-         i++, y += 20) {
+    for (unsigned i = 0; i < ts->recent.count && tall_lastFits(y);
+         i++, y += TALL_LAST_H) {
         const struct tetraCallEntry *e = &ts->recent.entry[i];
         const uint32_t ssi = (e->dst != 0) ? e->dst : e->src;
         char t[24];
@@ -1374,7 +1376,7 @@ static void _ui_tallCalls(int y, const struct tetraStatus *ts)
     }
 }
 
-/** Below a call's card: the signal and its frequency */
+/** Below a call's card: the signal, its frequency, more calls if they fit */
 static void _ui_tallCallMore(const struct tetraStatus *ts)
 {
     char t[24];
@@ -1396,6 +1398,7 @@ static void _ui_tallCallMore(const struct tetraStatus *ts)
     if (ts->followHz != 0)
         gfxFull_text(TALL_RIGHT, 203, FULL_8PT, TEXT_ALIGN_RIGHT,
                      _ui_tetraColor(tetraMuted), "followed");
+    _ui_tallCalls(212, ts);
 }
 
 /** The main screen with no call on a tall screen (ui/ui_tall.h) */
@@ -3419,8 +3422,8 @@ static struct {
     const char *red;
     char centre[16];
     int mic; /* -1: none */
-    uint16_t guideY;    /* The guide to the keys, instead of the footer */
-    uint8_t guideRows;  /* 0: none */
+    bool guide;    /* A main screen: the guide to the keys if it is on */
+    bool guideOne; /* With room for one row */
 } frame = { .mic = -1 };
 
 /* The main screen drawn is the memory one (red goes back to VFO) */
@@ -3529,10 +3532,9 @@ void _ui_frameCentre(const char *text)
     snprintf(frame.centre, sizeof(frame.centre), "%s", text);
 }
 
-void _ui_frameGuide(uint16_t y, uint8_t rows)
+void _ui_frameGuideOne(void)
 {
-    frame.guideY = y;
-    frame.guideRows = rows;
+    frame.guideOne = true;
 }
 
 void _ui_frameMic(unsigned level)
@@ -4056,9 +4058,7 @@ static void _ui_drawGuide(const ui_state_t *ui_state, const char *green,
     /* A key's press stops a scan, whatever else it does */
     for (unsigned i = 3; scan && i < 2 * TALL_GUIDE_COLS; i++)
         k[i].label = NULL;
-    tall_guide(frame.guideY,
-               (TALL_H - 2 - frame.guideY) / frame.guideRows, k,
-               frame.guideRows * TALL_GUIDE_COLS, dim);
+    tall_guide(k, frame.guideOne ? 1 : tall_guideRows(), dim);
 }
 #endif
 
@@ -4107,7 +4107,7 @@ void _ui_frameDraw(ui_state_t *ui_state)
         red = frame.red;
     }
 #ifdef CONFIG_UI_TALL
-    if (frame.guideRows != 0 && !frame.keysSet) {
+    if (frame.guide && !frame.keysSet && tall_guideRows() != 0) {
         _ui_drawGuide(ui_state, green, red,
                       rtx.opStatus == TX || ui_state->input_locked);
         memset(&frame, 0, sizeof(frame));
@@ -5144,8 +5144,7 @@ static void _ui_mainFrame(ui_state_t *ui_state, bool memory)
 #ifdef CONFIG_UI_STATUS_BAR
     frameMemory = memory;
 #ifdef CONFIG_UI_TALL
-    if (frame.guideRows == 0)
-        _ui_frameGuide(TALL_GUIDE_Y, 2);
+    frame.guide = true;
 #endif
     _ui_frameDraw(ui_state);
 #else

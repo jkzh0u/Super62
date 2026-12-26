@@ -200,15 +200,31 @@ struct tallKey {
     color_t colour;    /**< Of the name: amber for one to hold */
 };
 #define TALL_GUIDE_COLS 4
-#define TALL_GUIDE_Y 226 /**< Where the guide's two rows start */
+#define TALL_GUIDE_H 41 /**< Height of its rows */
+
+/** @return the guide's rows as set, 0 if it is off */
+int tall_guideRows(void);
+
+/** @return where the guide of that many rows starts, the footer for 0 */
+int tall_guideTop(int rows);
 
 /**
  * The guide to the keys at the bottom of a main screen, in rows of four.
  *
  * @param dim: none of them works now.
  */
-void tall_guide(int y, int rowH, const struct tallKey *k, unsigned count,
-                bool dim);
+void tall_guide(const struct tallKey *k, int rows, bool dim);
+
+/*
+ * What was heard last, below a main screen's blocks: the title, then rows as
+ * far down as the guide leaves room.
+ */
+#define TALL_LAST_TITLE 16 /**< To the title's baseline */
+#define TALL_LAST_FIRST 34 /**< To the first row's */
+#define TALL_LAST_H 18     /**< From row to row */
+
+/** @return if a row fits above the guide, from its baseline */
+bool tall_lastFits(int y);
 
 /** The stations heard last, from a row down to the guide */
 void tall_heard(int y);
