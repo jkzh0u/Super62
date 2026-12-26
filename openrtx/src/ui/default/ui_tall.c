@@ -332,6 +332,7 @@ static const struct {
     { "Sound", "Voice squelch", "The speaker stays off in", "FM until someone talks" },
     { "Transmit", "VOX", "Sends when you talk, in", "FM. 10 is most sensitive" },
     { "Transmit", "VOX delay", "Keeps sending this long", "after you stop talking" },
+    { "Transmit", "Busy lockout", "No sending while someone", "else is on the channel" },
     { "Transmit", "TX timeout", "Stops a PTT held too", "long" },
     { "Transmit", "Offset", "Between a repeater's two", "frequencies" },
     { "Transmit", "Direction", "Transmit above or below", "" },
