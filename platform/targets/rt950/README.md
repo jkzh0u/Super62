@@ -93,6 +93,8 @@ within 25 kHz of 406.0 to 406.1 MHz, the distress beacons.
 - Order: receiver off, antenna relay, transmit path, chip, then the amplifier's
   drive in four steps. It ends the other way round, the drive first.
 - PTT held while switching on does nothing until it is let go.
+- The socket's PTT counts only with a speaker microphone in it, half a second
+  after it was let go: the programming cable, in the same socket, could hold it.
 - It stops by itself after 3 minutes (Settings > Transmit > TX timeout), when it
   has sent for long on High ("Cooling down"), and when the battery is below 6.2
   or above 9 V.

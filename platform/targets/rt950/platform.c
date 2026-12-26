@@ -34,6 +34,8 @@ static const struct gpioPin ledGreen = { &GpioC, 14 };
 static const struct gpioPin pttA = { &GpioE, 3 };
 static const struct gpioPin pttB = { &GpioE, 2 };
 static const struct gpioPin pttPlug = { &GpioE, 6 };
+/* Low: a speaker microphone is plugged in, it grounds this */
+static const struct gpioPin micPlugged = { &GpioC, 15 };
 static const struct gpioPin knobA = { &GpioB, 4 };
 static const struct gpioPin knobB = { &GpioB, 5 };
 
@@ -94,6 +96,7 @@ void platform_init()
     gpioPin_setMode(&pttA, INPUT_PULL_UP);
     gpioPin_setMode(&pttB, INPUT_PULL_UP);
     gpioPin_setMode(&pttPlug, INPUT_PULL_UP);
+    gpioPin_setMode(&micPlugged, INPUT_PULL_UP);
     gpioPin_setMode(&knobA, INPUT_PULL_UP);
     gpioPin_setMode(&knobB, INPUT_PULL_UP);
 
@@ -162,12 +165,38 @@ bool platform_pwrButtonStatus()
 #define PTT_STEADY_MS 20
 static volatile bool pttPressed;
 
+/* The plug's PTT counts once a speaker microphone has been in for this long
+ * with its PTT let go: the programming cable uses the same socket, and could
+ * hold the line low, with nobody there */
+#define PLUG_FREE_MS 500
+static volatile bool plugPressed;
+
+static void plugTick(void)
+{
+    static uint16_t freeMs;
+    static uint8_t outMs;
+    const bool low = !gpioPin_read(&pttPlug);
+    if (gpioPin_read(&micPlugged)) {
+        /* A bounce is not a plug pulled out */
+        if (outMs < PTT_STEADY_MS)
+            outMs++;
+        else
+            freeMs = 0;
+    } else {
+        outMs = 0;
+        if (freeMs < PLUG_FREE_MS)
+            freeMs = low ? 0 : freeMs + 1;
+    }
+    plugPressed = low && freeMs >= PLUG_FREE_MS;
+}
+
 static void pttTick(void)
 {
     static uint8_t steady;
     static bool seenFree;
+    plugTick();
     const bool now = !gpioPin_read(&pttA) || !gpioPin_read(&pttB)
-                  || !gpioPin_read(&pttPlug);
+                  || plugPressed;
     if (now == (pttPressed || !seenFree)) {
         steady = 0;
         return;
@@ -187,7 +216,7 @@ bool platform_getPttStatus()
 
 bool platform_plugPtt(void)
 {
-    return !gpioPin_read(&pttPlug);
+    return plugPressed;
 }
 
 uint8_t platform_getMicLevel()
