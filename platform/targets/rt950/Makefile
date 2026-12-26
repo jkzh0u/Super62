@@ -39,7 +39,7 @@ SRC := $(addprefix openrtx/src/core/, \
 SRC += openrtx/src/rtx/OpMode_DMR.cpp \
   $(addprefix openrtx/src/protocols/DMR/, \
     DmrAlias.c DmrCrypt.c DmrDemod.c DmrFec.c DmrLink.c DmrSpeech.c \
-    DmrStatus.c DmrVoice.c) \
+    DmrStatus.c DmrTrunk.c DmrVoice.c) \
   $(addprefix openrtx/src/core/, aes.c keyring.c)
 
 # The modes that need the extra memory (extra_ram_rt950.c), and speech.
@@ -110,8 +110,8 @@ TETRA_INCS := -isystem $(TETRA_DIR)/config -isystem $(TETRA_DIR)/libtetra/includ
 endif
 
 CPU := -mcpu=cortex-m4 -mthumb -mfpu=fpv4-sp-d16 -mfloat-abi=hard
-# Short lists, for the RAM: 4 keys, 4 frequencies found, 16 tried first. newlib's own thread types give way to those of our pthread.h
-DEFS := -D_SYS__PTHREADTYPES_H_ -DPLATFORM_RT950 -DFONT_UBUNTU_REGULAR -DCONFIG_CHLIST -DKEYRING_MAX_ENTRIES=4 -DSCAN_FOUND_MAX=4 -DFCSWEEP_LIST_MAX=16 -DMBE_STATIC -DGIT_VERSION='"$(VERSION)"' $(TETRA_DEFS)
+# Short lists, for the RAM: 4 keys, 4 frequencies found, 16 tried first, 16 trunked channels. newlib's own thread types give way to those of our pthread.h
+DEFS := -D_SYS__PTHREADTYPES_H_ -DPLATFORM_RT950 -DFONT_UBUNTU_REGULAR -DCONFIG_CHLIST -DKEYRING_MAX_ENTRIES=4 -DSCAN_FOUND_MAX=4 -DFCSWEEP_LIST_MAX=16 -DDMR_TRUNK_LISTED=16 -DDMR_TRUNK_LEARNT=16 -DMBE_STATIC -DGIT_VERSION='"$(VERSION)"' $(TETRA_DEFS)
 INCS := $(addprefix -I$(ROOT)/, platform/targets/rt950 platform/mcu/AT32F403A \
     openrtx/include platform lib/mbelib-neo/include lib/QRCode/include lib/minmea/include) $(TETRA_INCS) $(C2_INCS)
 FLAGS := $(CPU) -Os -g -ffunction-sections -fdata-sections -fno-common \

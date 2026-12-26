@@ -1999,6 +1999,51 @@ encrypted, and decrypts calls received on it, with Enhanced Privacy (key
 ID 1). The radio transmits on any frequency you tune: staying within
 your licence is up to you.
 
+### Tier III trunking (receive only, untested on air)
+
+The radio receives all three DMR tiers: Tier I (direct), Tier II
+(conventional repeaters) and, on a Tier III trunked system, it follows the
+clear voice calls. **The following is new and has only been tested with
+hand-built messages, never on a real system.**
+
+On a control channel (the screen says Trunked / Tier III), a group,
+broadcast or private voice grant tunes the radio to the granted frequency
+and timeslot. It goes back to the control channel when the system clears
+the call (P_CLEAR), 3 s after the last voice, after 3 s with nothing there,
+when the channel goes to another call, or on the red key (which also stops
+that talkgroup being followed while its call goes on). A talkgroup held
+limits following to it. The timeslot and colour code filters do not apply
+to a followed call: the system chooses both. An encrypted call is left,
+unless the control channel's list entry has a key that decrypts it
+(Enhanced Privacy RC4, or Basic Privacy).
+
+**The radio never transmits on a trunked system**: not on a channel marked
+`CC` or `TRUNK`, not on a control channel it has heard, nor on a frequency
+the system granted.
+
+A grant names its channel by a **logical channel number** (LCN). Some
+systems send the frequency with it, or announce it, and then there is
+nothing to set up. Most send the number alone, so list the system's
+channels with their numbers (from whoever runs it, or a public database;
+the receive log names each number it has no frequency for):
+
+```c
+DMR_CHANNEL("Site 1 CC", 451000000, "", CC)
+DMR_CHANNEL("Site 1 ch 5", 451012500, "", LCN(5), TRUNK)
+DMR_CHANNEL("Site 1 ch 6", 451025000, "", LCN(6), TRUNK)
+```
+
+Give the `CC` line an `LCN` too if calls can be granted to its other
+timeslot. With several sites, put each site's `CC` lines first and its
+`TRUNK` lines after them: numbers are looked up in the control channel's
+own site. The radio does not roam between sites or search for the control
+channel: pick the channel yourself. Scan passes over `CC` and `TRUNK`
+channels.
+
+Not followed: MOTOTRBO Capacity Plus and Connect Plus and Hytera XPT (they
+are not Tier III), data calls, duplex calls, and systems that protect their
+control channel (restricted access) or encrypt its blocks.
+
 ### Zones
 
 `ZONE("Name")` puts the channels after it in a zone, up to the next

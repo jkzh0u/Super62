@@ -117,6 +117,8 @@ struct dmrEvent {
             uint8_t csbko; /**< CSBK opcode, for DMR_DT_CSBK */
             uint8_t fid;   /**< Its feature set ID: 0 standard */
             bool crcOk;    /**< CSBK CRC passed */
+            /** A CSBK's or MBC block's 12 bytes after FEC, else NULL */
+            const uint8_t *info;
         } data;
         struct {
             uint8_t slot;

@@ -169,6 +169,19 @@ TEST_CASE("FM's gain: none at 0, louder up to half of full scale",
     CHECK(micAgc_fm(-500, 64) == -125);
 }
 
+TEST_CASE("FM's gain: 3 dB a step where nothing limits", "[mic][fm]")
+{
+    /* Up to 6 % of full scale: speech at arm's length is 1-2 % */
+    for (int16_t x : { 327, 655, 2000 }) {
+        for (int s = -4; s <= 4; s++) {
+            INFO("sample " << x << ", step " << s);
+            int32_t gain = (int32_t)(micAgc_trim((int8_t)s) * 256.0f);
+            float db = 20.0f * std::log10((float)micAgc_fm(x, gain) / x);
+            CHECK(std::fabs(db - 3.0f * (float)s) < 0.25f);
+        }
+    }
+}
+
 TEST_CASE("A setting out of range is the usual level", "[mic]")
 {
     CHECK(micAgc_trim(0) == 1.0f);
