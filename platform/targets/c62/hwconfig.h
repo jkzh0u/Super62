@@ -70,6 +70,10 @@ extern "C" {
 /* MOTOTRBO startup notes in the speaker at power on (core/startup_sound.h) */
 #define CONFIG_STARTUP_SOUND
 
+/* The start screen is the animated transit map (ui/boot_splash.h); without
+ * it, the badge of ui_main.c or a local splash_image.h */
+#define CONFIG_BOOT_SPLASH_MAP
+
 /* FM VOX: transmit while talking, from the microphone level */
 #define CONFIG_VOX
 /* Two settings bytes left by the AI noise reduction, removed (settings.h) */

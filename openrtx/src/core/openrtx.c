@@ -68,7 +68,12 @@ void openrtx_init()
     display_setBacklightLevel(state.settings.brightness);
 
     #ifdef CONFIG_STARTUP_SOUND
+    #ifdef CONFIG_BOOT_SPLASH_MAP
+    /* The splash's flaps move while it plays */
+    startupSound_playUntil(state.settings.bootSound, 0, ui_splashStep);
+    #else
     startupSound_play(state.settings.bootSound, 0);
+    #endif
     #endif
 }
 

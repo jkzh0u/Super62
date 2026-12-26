@@ -79,9 +79,12 @@ void display_renderRows(uint8_t startRow, uint8_t endRow, void *fb)
     size_t offset = startRow * rowSize;
     uint8_t *srcPtr = frameBuffer + offset;
 
-    // Copy data to shadow buffer with format conversion if needed
-    // This example assumes input buffer is already in RGB565 format
-    memcpy(shadowBuffer, srcPtr, rowSize * rowCount);
+    // Byte order swapped, as in display_render()
+    const uint16_t *src16 = (const uint16_t *)srcPtr;
+    uint16_t *dst16 = (uint16_t *)shadowBuffer;
+    for (size_t i = 0; i < (size_t)CONFIG_SCREEN_WIDTH * rowCount; i++) {
+        dst16[i] = __builtin_bswap16(src16[i]);
+    }
 
     // Write to display
     display_write(displayDev, 0, startRow, &bufDesc, shadowBuffer);
