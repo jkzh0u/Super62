@@ -50,6 +50,9 @@ extern "C" {
  */
 void gfxScaled_render(const uint8_t *list, size_t len);
 
+/** The same for the bands with the panel's rows from top up to end only */
+void gfxScaled_renderRows(const uint8_t *list, size_t len, int top, int end);
+
 /** Send every band at the next render, as after the panel was reset */
 void gfxScaled_invalidate(void);
 
@@ -127,6 +130,9 @@ int gfxFull_capHeight(enum fullFont font);
  * gfxFull_fill() and gfxFull_pixels() only.
  */
 void gfxFull_paint(int y, int h, void (*paint)(void));
+
+/** From such a function: the first row of the band being drawn */
+int gfxFull_bandTop(void);
 
 /** From such a function: a filled rectangle */
 void gfxFull_fill(int x, int y, int w, int h, color_t colour);

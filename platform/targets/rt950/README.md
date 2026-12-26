@@ -96,6 +96,9 @@ settings code, with drivers for this radio beside those of the C62.
   are read out, over a call too. The words are `scripts/rt950/prompts.txt`,
   spoken by Flite and coded for TETRA's speech decoder by `mkprompts.py`; a word
   that isn't in it is spelled. Not in a build without TETRA.
+- The start screen is the transit map of the Super62 beta, drawn for this screen
+  by `scripts/rt950/boot_splash.py`. Settings > General > Boot message is a
+  station on it.
 - Settings, and the frequency in use, kept when switched off
 
 Not there yet:
