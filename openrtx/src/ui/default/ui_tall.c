@@ -239,7 +239,6 @@ void tall_title(color_t colour, const char *text)
 static const struct {
     const char *menu, *after, *name;
 } later[] = {
-    { "Menu", "Contacts", "TETRA finder" },
     { "Menu", "Contacts", "Messages" },
     { "Menu", "Contacts", "Activity" },
     { "Settings", "FM", "TETRA" },
@@ -248,10 +247,6 @@ static const struct {
     { "Settings", "FM", "dPMR" },
     { "General", "Callsign", "D-STAR rptr" },
     { "General", "Callsign", "D-STAR to" },
-    { "Sound", NULL, "Speaker boost" },
-    { "Sound", NULL, "Startup sound" },
-    { "Sound", "Key beep", "Scrambler" },
-    { "Sound", "Key beep", "Voice squelch" },
     { "Transmit", "Roger beep", "VOX" },
     { "Transmit", "Roger beep", "VOX delay" },
     { "FM", "# in TX", "Save calls" },
@@ -273,11 +268,22 @@ static const struct {
     { "Menu", "Broadcast", "FM, AM and short wave", "stations" },
     { "Menu", "Weather", "Weather radio in the US", "and Canada, with alerts" },
     { "Menu", "APRS", "Stations nearby: where", "they are, what they say" },
-    { "Menu", "TETRA finder", "Looks for TETRA cells", "near you" },
+    { "Menu", "Tools", "Fast copy, scan, spectrum", "and tests" },
+    { "Tools", "FM fast copy", "Copies the frequency and", "tone of a radio near you" },
+    { "Tools", "DMR fast copy", "Its frequency, colour", "code and talkgroup" },
+    { "Tools", "NXDN fast copy", "Its frequency, RAN and", "talkgroup" },
+    { "Tools", "P25 fast copy", "Its frequency, NAC and", "talkgroup" },
+    { "Tools", "D-STAR fast copy", "Its frequency, and who", "is calling" },
+    { "Tools", "YSF fast copy", "Its frequency, and who", "is calling" },
+    { "Tools", "dPMR fast copy", "Its frequency, channel", "code and who it calls" },
+    { "Tools", "FM tone scan", "Finds the tone of what", "is received" },
+    { "Tools", "Scan", "A range, everything or", "your channels" },
+    { "Tools", "Spectrum", "Signals around where", "you are tuned" },
+    { "Tools", "TETRA finder", "Looks for TETRA cells", "near you" },
+    { "Tools", "TETRA test", "Signal, cell and", "neighbours in figures" },
+    { "Tools", "Self test", "Checks the radio's chips", "and keys" },
     { "Menu", "Messages", "TETRA texts and status", "messages heard" },
     { "Menu", "Activity", "TETRA talkgroups, the", "busiest first" },
-    { "Menu", "Self test", "Checks the radio's chips", "and keys" },
-    { "Menu", "TETRA test", "Signal, cell and", "neighbours in figures" },
     { "Menu", "Info", "Version, battery and", "signal" },
     { "Menu", "About", "Who made this", "" },
     { "Settings", "General", "Callsign, step and", "start screen" },
@@ -321,8 +327,13 @@ static const struct {
     { "Transmit", "Mic gain", "How loud others hear you", "" },
     { "Transmit", "Talk permit", "A beep before you talk", "" },
     { "Transmit", "Roger beep", "A beep when you let go", "" },
+    { "Sound", "Speaker boost", "Louder speech in the", "digital modes, not in FM" },
+    { "Sound", "Boot sound", "Played when the radio", "is switched on" },
+    { "Sound", "Scrambler", "Inverts your voice in FM.", "Same code on both radios" },
+    { "Sound", "Voice squelch", "The speaker stays off in", "FM until someone talks" },
     { "Transmit", "VOX", "Sends when you talk, in", "FM. 10 is most sensitive" },
     { "Transmit", "VOX delay", "Keeps sending this long", "after you stop talking" },
+    { "Transmit", "Busy lockout", "No sending while someone", "else is on the channel" },
     { "Transmit", "TX timeout", "Stops a PTT held too", "long" },
     { "Transmit", "Offset", "Between a repeater's two", "frequencies" },
     { "Transmit", "Direction", "Transmit above or below", "" },
@@ -348,7 +359,6 @@ static const struct {
 
 #define ROW_Y 36
 #define ROW_H 24
-#define NOTE_Y 254
 
 static uint64_t missing; /* The rows of later[] to show in this menu */
 
@@ -410,7 +420,7 @@ static void listRow(int y, bool selected, bool edit, bool off, char *name,
     }
     tall_fit(name, FULL_9PT, TALL_W - 16 - (vw > 0 ? vw + 8 : 0));
     gfxFull_text(TALL_LEFT, base, FULL_9PT, TEXT_ALIGN_LEFT, c, name);
-    gfxFull_text(TALL_RIGHT, base, vf, TEXT_ALIGN_RIGHT, c, value);
+    tall_text(TALL_RIGHT, base, vf, TEXT_ALIGN_RIGHT, c, value);
 }
 
 void tall_list(uint8_t selected, tallEntry getName, tallEntry getValue,
@@ -434,6 +444,10 @@ void tall_list(uint8_t selected, tallEntry getName, tallEntry getValue,
     }
     unsigned first = _ui_listFirst((uint16_t)at, (uint16_t)rows,
                                    (uint16_t)total);
+    /* Not counted: no rows left empty after a longer list's window */
+    while (!full && first > 0
+           && getName(name, sizeof(name), (uint8_t)(first + rows - 1)) == -1)
+        first--;
     /* Rows that can't be chosen show too when the list starts or ends */
     unsigned row = 0;
     if (full) {
@@ -483,13 +497,13 @@ void tall_list(uint8_t selected, tallEntry getName, tallEntry getValue,
 
     if (!noted)
         return;
-    tall_rule(NOTE_Y);
+    tall_rule(TALL_NOTE_Y);
     for (size_t i = 0; i < NOTES; i++) {
         if (strcmp(notes[i].menu, title) == 0
             && strcmp(notes[i].name, chosen) == 0) {
-            gfxFull_text(TALL_LEFT, NOTE_Y + 18, FULL_8PT, TEXT_ALIGN_LEFT,
+            gfxFull_text(TALL_LEFT, TALL_NOTE_Y + 18, FULL_8PT, TEXT_ALIGN_LEFT,
                          tallMuted, notes[i].line1);
-            gfxFull_text(TALL_LEFT, NOTE_Y + 36, FULL_8PT, TEXT_ALIGN_LEFT,
+            gfxFull_text(TALL_LEFT, TALL_NOTE_Y + 36, FULL_8PT, TEXT_ALIGN_LEFT,
                          tallMuted, notes[i].line2);
             break;
         }

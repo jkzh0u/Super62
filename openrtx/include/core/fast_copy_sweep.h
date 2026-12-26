@@ -31,14 +31,14 @@ extern "C" {
  * reads is inside a burst. The strongest reading of a step is its strength.
  * The group size follows the time a read takes, measured on each group.
  *
- * Coarse steps are FCSWEEP_STEP_HZ apart: a radio next to this one is still
- * heard well above the noise a channel or two off with the wide filter.
- * Should one pass find nothing, the next reads the frequencies half way
- * between, so two passes cover the band as densely as half the step.
+ * Coarse steps are FCSWEEP_STEP_HZ apart, each between two 12.5 kHz channels:
+ * one pass hears every channel (fcSweep_passStart()). Steps twice as far
+ * apart, the ones between on the next pass, took as long to hear them all,
+ * and a radio keyed at the wrong moment waited two passes.
  */
 
 /** Coarse step, with the receiver's 25 kHz filter, Hz */
-#define FCSWEEP_STEP_HZ 50000u
+#define FCSWEEP_STEP_HZ 25000u
 /** Most steps in a group */
 #define FCSWEEP_GROUP 16
 /** Steps in a group before the time of a read is known */
@@ -56,39 +56,119 @@ extern "C" {
 /** A closer look finding a signal this strong ends the search at once: a
  * radio right next to this one, not a base station further off, dBm */
 #define FCSWEEP_STRONG_RSSI (-55)
-/** A coarse step this far above the noise of its group gets a closer look,
- * dB */
-#define FCSWEEP_HIT_DB 20
-/** ... and at least this strong, dBm */
-#define FCSWEEP_HIT_MIN_RSSI (-100)
+/*
+ * What the C62 reads (log of 2026-12-24, a radio keyed next to it): 1.5 ms
+ * after a retune, -98 to -106 dBm on its channel through the wide filter and
+ * -139 through the narrow one, as with nothing there; staying on it, 0 to
+ * +11 dBm. The signal strength comes up slowly. So a coarse step only says
+ * that something is there; how strong it is takes staying on it for a burst
+ * and a gap: a group of one step (FCSWEEP_VERIFY, FCSWEEP_FINE).
+ */
+/** A coarse step this far above the noise of its group is stayed on, dB */
+#define FCSWEEP_HIT_DB 14
+/** ... and at least this strong, as read right after the retune, dBm */
+#define FCSWEEP_HIT_MIN_RSSI (-114)
 /** Closer looks a pass, at most (base stations, other radios) */
-#define FCSWEEP_PROBES 8
-/** Fine step, with the 12.5 kHz filter, Hz */
-#define FCSWEEP_FINE_STEP_HZ 2500u
-/** The fine sweep goes this far either side of the step it looks at: past
- * half the coarse step, Hz */
-#define FCSWEEP_FINE_SPAN_HZ 30000u
+#define FCSWEEP_PROBES 32
+/** Fine step, with the 12.5 kHz filter, each stayed on, Hz */
+#define FCSWEEP_FINE_STEP_HZ 6250u
+/** The fine sweep goes this far either side of the step it looks at, Hz */
+#define FCSWEEP_FINE_SPAN_HZ 25000u
 /** Fine steps */
 #define FCSWEEP_FINE_N ((2 * FCSWEEP_FINE_SPAN_HZ) / FCSWEEP_FINE_STEP_HZ + 1)
 /** Fine steps this close to the strongest count as the channel, dB */
 #define FCSWEEP_FINE_DB 3
+/** All the fine steps within this of the strongest, dB: wider than a radio's
+ * signal, television for one, and not taken ... */
+#define FCSWEEP_FLAT_DB 8
+/** ... unless it is this strong, dBm: a radio so close that the receiver may
+ * hear it on all of them */
+#define FCSWEEP_FLAT_MAX (-50)
+/** Passes before a step that had no radio is looked at again */
+#define FCSWEEP_REFUSE_PASSES 4
+/** ... unless something this much stronger is read there: the radio keyed
+ * since, dB */
+#define FCSWEEP_REFUSE_DB 6
+/** The frequency counter's reading this far outside the range searched is
+ * still in it, Hz */
+#define FCSWEEP_SLACK_HZ 5000u
 /** The strongest fine step at an edge: the fine sweep moves there, at most
  * this many times */
 #define FCSWEEP_CLIMBS 3
 /** Known frequencies (the channel list's, the last one found) read before
  * the band */
+#ifndef FCSWEEP_LIST_MAX /* Fewer on a radio short of RAM */
 #define FCSWEEP_LIST_MAX 128
-/** One of them is taken only this strong: a radio right next to this one,
- * not a base station further off on a channel of the list, dBm */
-#define FCSWEEP_LIST_MIN_RSSI (-55)
+#endif
+/** The first of them are read again after this many groups of the band (half
+ * a second): the other radio may be keyed at any time */
+#define FCSWEEP_HOT_EVERY 8
 /** The noise floor before a group has measured it, dBm */
-#define FCSWEEP_FLOOR_START (-120)
+#define FCSWEEP_FLOOR_START (-130)
+
+/** Frequencies left out of a search of all of them: broadcast FM, whose
+ * stations are strong enough to be taken for the radio */
+#define FCSWEEP_BCAST_LO 87500000u
+#define FCSWEEP_BCAST_HI 108000000u
+
+/** What a coarse step takes with nothing found, us: a group is read for
+ * FCSWEEP_GROUP_MS and holds as many steps as fit in FCSWEEP_ROUND_US, about
+ * 2 ms each on the C62 (radio_fastCopySweepRssi()) */
+#define FCSWEEP_COST_US (FCSWEEP_GROUP_MS * 1000u / (FCSWEEP_ROUND_US / 2000u))
+
+/** About what searching this width once takes, ms */
+static inline uint32_t fcSweep_passMs(uint32_t width)
+{
+    return (width / FCSWEEP_STEP_HZ + 1u) * FCSWEEP_COST_US / 1000u;
+}
+
+/** A piece of a search of all frequencies */
+struct fcSpan {
+    uint32_t lo, hi; /**< Hz */
+};
+/** Pieces there are at most */
+#define FCSWEEP_SPANS 6
+
+/**
+ * A search of all frequencies, in the order they are worth looking in: the
+ * piece start is in, the radio's own bands, then the rest. One at a time, as
+ * fcSweep_init() goes outwards from where it starts.
+ *
+ * @param lo, hi: all of it, Hz.
+ * @param bands: the radio's own bands, Hz.
+ * @return the number of pieces.
+ */
+static inline uint8_t fcSpans_all(struct fcSpan out[FCSWEEP_SPANS],
+                                  uint32_t start, uint32_t lo, uint32_t hi,
+                                  const struct fcSpan bands[2])
+{
+    const struct fcSpan all[FCSWEEP_SPANS] = {
+        bands[0],
+        bands[1],
+        { bands[0].hi, bands[1].lo },
+        { bands[1].hi, hi },
+        { FCSWEEP_BCAST_HI, bands[0].lo },
+        { lo, FCSWEEP_BCAST_LO },
+    };
+    uint8_t n = 0;
+    int first = -1;
+    for (int k = 0; k < FCSWEEP_SPANS && first < 0; k++)
+        if (start >= all[k].lo && start <= all[k].hi)
+            first = k;
+    if (first >= 0)
+        out[n++] = all[first];
+    for (int k = 0; k < FCSWEEP_SPANS; k++)
+        if (k != first && all[k].lo < all[k].hi)
+            out[n++] = all[k];
+    return n;
+}
 
 enum fcSweepPhase {
     FCSWEEP_COARSE,
     FCSWEEP_FINE,
     FCSWEEP_DONE,
     FCSWEEP_LIST, /**< The known frequencies first */
+    FCSWEEP_VERIFY, /**< Staying on a step to read how strong it is */
 };
 
 /** What a fine sweep looks at, and what follows it */
@@ -101,6 +181,9 @@ struct fcSweep {
     enum fcSweepPhase phase;
     uint32_t start;  /**< Where the coarse sweep starts, Hz */
     uint32_t lo, hi; /**< The band, Hz */
+    /** All that is searched, of which lo to hi may be a piece: a known
+     * frequency can be anywhere in it, Hz */
+    uint32_t wholeLo, wholeHi;
     uint32_t i;      /**< Next coarse step number (0, +1, -1, +2, ...) */
     bool bandDone;   /**< The coarse steps have left the band both ways */
 
@@ -129,6 +212,14 @@ struct fcSweep {
 
     /* Closer looks of this pass that were not strong enough */
     uint8_t nProbed;
+    /** Coarse steps where a look found no radio (television, one outside the
+     * range): not looked at again for FCSWEEP_REFUSE_PASSES */
+    uint32_t refused[FCSWEEP_PROBES];
+    uint8_t nRefused;
+    rssi_t refusedRssi[FCSWEEP_PROBES]; /**< What was read there, dBm */
+    uint8_t refusedAt; /**< The next one to write over */
+    rssi_t lookRssi; /**< The coarse reading the look is for, dBm */
+    uint32_t lookHz; /**< The step the closer look is for, Hz */
     uint32_t probed[FCSWEEP_PROBES]; /**< Their centres, Hz */
     rssi_t candRssi;                 /**< The strongest of them, dBm */
     uint32_t candHz;
@@ -138,6 +229,8 @@ struct fcSweep {
     uint32_t list[FCSWEEP_LIST_MAX]; /**< Known frequencies, FCSWEEP_LIST */
     uint16_t nList;
     uint16_t listNext;               /**< Next one to put in a group */
+    uint8_t sinceHot; /**< Groups of the band since the list was read */
+    bool hot;         /**< FCSWEEP_LIST: only its first ones, in between */
 };
 
 /**
@@ -148,13 +241,20 @@ static inline int32_t fcSweep_offset(uint32_t i)
     return (i & 1u) ? (int32_t)((i + 1u) / 2u) : -(int32_t)(i / 2u);
 }
 
-/** Where this pass's steps are centred: odd passes half a step up */
+/**
+ * Where this pass's steps are centred. Between two 12.5 kHz channels, so that
+ * either is well within the filter: centred on where the radio was tuned,
+ * another could be half way between two steps on every pass. One pass in
+ * four is half a step over, for a weaker radio on a channel between those
+ * (6.25 kHz off).
+ */
 static inline uint32_t fcSweep_passStart(const struct fcSweep *s)
 {
-    uint32_t c = s->start;
-    if ((s->passes & 1u) && (c + FCSWEEP_STEP_HZ / 2u <= s->hi))
-        c += FCSWEEP_STEP_HZ / 2u;
-    return c;
+    uint32_t over = ((s->passes & 3u) == 3u) ? FCSWEEP_STEP_HZ / 2u : 0;
+    uint32_t c = s->start / 12500u * 12500u + 6250u;
+    if (c < s->lo || c > s->hi)
+        c = s->start;
+    return (c + over <= s->hi) ? c + over : c;
 }
 
 /**
@@ -185,7 +285,7 @@ static inline bool fcSweep_nextCoarse(struct fcSweep *s, uint32_t *hz)
  */
 static inline uint8_t fcSweep_percent(const struct fcSweep *s)
 {
-    if (s->phase == FCSWEEP_LIST)
+    if (s->phase == FCSWEEP_LIST && !s->hot)
         return 0;
     if (s->phase == FCSWEEP_DONE || s->bandDone)
         return 100;
@@ -201,11 +301,28 @@ static inline uint8_t fcSweep_percent(const struct fcSweep *s)
     return (uint8_t)((p > 100u) ? 100u : p);
 }
 
+/** The first fine step within the range searched: they go past both ends */
+static inline int fcSweep_fineFirst(const struct fcSweep *s)
+{
+    if (s->fineLo >= s->wholeLo)
+        return 0;
+    return (int)((s->wholeLo - s->fineLo + FCSWEEP_FINE_STEP_HZ / 2u)
+                 / FCSWEEP_FINE_STEP_HZ);
+}
+
+/** The last one */
+static inline int fcSweep_fineLast(const struct fcSweep *s)
+{
+    int n = (int)((s->wholeHi - s->fineLo + FCSWEEP_FINE_STEP_HZ / 2u)
+                  / FCSWEEP_FINE_STEP_HZ);
+    return (n < (int)FCSWEEP_FINE_N - 1) ? n : (int)FCSWEEP_FINE_N - 1;
+}
+
 /** The strongest fine step's index */
 static inline int fcSweep_finePeakIndex(const struct fcSweep *s)
 {
-    int k = 0;
-    for (int j = 1; j < (int)FCSWEEP_FINE_N; j++)
+    int k = fcSweep_fineFirst(s);
+    for (int j = k + 1; j <= fcSweep_fineLast(s); j++)
         if (s->fine[j] > s->fine[k])
             k = j;
     return k;
@@ -215,7 +332,7 @@ static inline int fcSweep_finePeakIndex(const struct fcSweep *s)
  * The fine steps' centre: the middle of those within FCSWEEP_FINE_DB of the
  * strongest, next to it (a second signal further off is not averaged in).
  */
-static inline uint32_t fcSweep_fineCentre(const struct fcSweep *s)
+static inline uint32_t fcSweep_fineCentre(const struct fcSweep *s, bool *cut)
 {
     int k = fcSweep_finePeakIndex(s);
     rssi_t m = s->fine[k];
@@ -225,6 +342,8 @@ static inline uint32_t fcSweep_fineCentre(const struct fcSweep *s)
     while (b < (int)FCSWEEP_FINE_N - 1
            && s->fine[b + 1] >= m - FCSWEEP_FINE_DB)
         b++;
+    /* It goes on past one end of the steps: this is not its middle */
+    *cut = (a == 0) != (b == (int)FCSWEEP_FINE_N - 1);
     return s->fineLo + (uint32_t)(a + b) * FCSWEEP_FINE_STEP_HZ / 2u;
 }
 
@@ -254,13 +373,10 @@ static inline void fcSweep_listGroup(struct fcSweep *s, long long now)
 
 static inline void fcSweep_fineGroup(struct fcSweep *s, long long now)
 {
-    uint8_t g = fcSweep_groupSize(s);
     s->wide = false;
-    s->n = 0;
-    while (s->n < g && s->fineNext < FCSWEEP_FINE_N) {
-        s->hz[s->n++] = s->fineLo + s->fineNext * FCSWEEP_FINE_STEP_HZ;
-        s->fineNext++;
-    }
+    s->hz[0] = s->fineLo + s->fineNext * FCSWEEP_FINE_STEP_HZ;
+    s->fineNext++;
+    s->n = 1;
     fcSweep_newGroup(s, now);
 }
 
@@ -274,19 +390,35 @@ static inline void fcSweep_startFineAt(struct fcSweep *s, uint32_t hz,
                                        enum fcSweepFineFrom from,
                                        long long now)
 {
+    /* On the channels' raster */
+    hz = (hz + FCSWEEP_FINE_STEP_HZ / 2u) / FCSWEEP_FINE_STEP_HZ
+       * FCSWEEP_FINE_STEP_HZ;
     s->phase = FCSWEEP_FINE;
     s->fineFrom = from;
     s->climbs = 0;
-    s->fineLo = (hz > s->lo + FCSWEEP_FINE_SPAN_HZ) ?
-                    hz - FCSWEEP_FINE_SPAN_HZ :
-                    s->lo;
+    s->fineLo = hz - FCSWEEP_FINE_SPAN_HZ;
     s->fineNext = 0;
     fcSweep_fineGroup(s, now);
+}
+
+/** Stay on a step where something was heard */
+static inline void fcSweep_startVerify(struct fcSweep *s, uint32_t hz,
+                                       rssi_t rssi, long long now)
+{
+    s->phase = FCSWEEP_VERIFY;
+    s->lookHz = hz;
+    s->lookRssi = rssi;
+    s->hz[0] = hz;
+    s->n = 1;
+    s->wide = true;
+    fcSweep_newGroup(s, now);
 }
 
 /** The fine sweep around the strongest coarse step, then taken */
 static inline void fcSweep_startFine(struct fcSweep *s, long long now)
 {
+    s->lookHz = s->bestHz;
+    s->lookRssi = FCSWEEP_HIT_MIN_RSSI;
     fcSweep_startFineAt(s, s->bestHz, FCSWEEP_FROM_FINAL, now);
 }
 
@@ -300,13 +432,10 @@ static inline void fcSweep_endPass(struct fcSweep *s, long long now)
         s->found = s->candHz;
         return;
     }
-    if (s->best >= FCSWEEP_MIN_RSSI) {
-        /* Strong, never looked at (a high noise floor): look, and take it */
-        fcSweep_startFine(s, now);
-        return;
-    }
     /* Nothing on the whole band: again, half a step over */
     s->passes++;
+    if (s->passes % FCSWEEP_REFUSE_PASSES == 0)
+        s->nRefused = 0;
     s->i = 0;
     s->bandDone = false;
     s->best = -200;
@@ -321,6 +450,14 @@ static inline void fcSweep_endPass(struct fcSweep *s, long long now)
 static inline void fcSweep_coarseGroup(struct fcSweep *s, long long now)
 {
     uint8_t g = fcSweep_groupSize(s);
+    if (s->nList > 0 && ++s->sinceHot > FCSWEEP_HOT_EVERY) {
+        s->sinceHot = 0;
+        s->phase = FCSWEEP_LIST;
+        s->hot = true;
+        s->listNext = 0;
+        fcSweep_listGroup(s, now);
+        return;
+    }
     s->phase = FCSWEEP_COARSE;
     s->wide = true;
     s->n = 0;
@@ -351,8 +488,8 @@ static inline void fcSweep_init(struct fcSweep *s, uint32_t start, uint32_t lo,
         start = hi;
     s->phase = FCSWEEP_COARSE;
     s->start = start;
-    s->lo = lo;
-    s->hi = hi;
+    s->lo = s->wholeLo = lo;
+    s->hi = s->wholeHi = hi;
     s->i = 0;
     s->bandDone = false;
     s->groupN = FCSWEEP_GROUP_START;
@@ -363,11 +500,46 @@ static inline void fcSweep_init(struct fcSweep *s, uint32_t start, uint32_t lo,
     s->steps = 0;
     s->finePeak = -200;
     s->nProbed = 0;
+    s->nRefused = 0;
+    s->refusedAt = 0;
+    s->lookRssi = -200;
+    s->lookHz = start;
     s->candRssi = -200;
     s->candHz = 0;
     s->found = 0;
     s->nList = 0;
     s->listNext = 0;
+    s->sinceHot = 0;
+    s->hot = false;
+    fcSweep_coarseGroup(s, now);
+}
+
+/**
+ * On to another piece, after fcSweep_init(): as it, but the known
+ * frequencies stay. Later passes: odd ones half a step over.
+ */
+static inline void fcSweep_initPass(struct fcSweep *s, uint32_t start,
+                                    uint32_t lo, uint32_t hi, uint16_t passes,
+                                    long long now)
+{
+    uint32_t wholeLo = (s->wholeLo < lo) ? s->wholeLo : lo;
+    uint32_t wholeHi = (s->wholeHi > hi) ? s->wholeHi : hi;
+    uint16_t nList = s->nList;
+    uint8_t sinceHot = s->sinceHot;
+    uint8_t nRefused = s->nRefused, refusedAt = s->refusedAt;
+    fcSweep_init(s, start, lo, hi, now);
+    s->wholeLo = wholeLo;
+    s->wholeHi = wholeHi;
+    s->nList = nList;
+    s->listNext = nList;
+    s->sinceHot = sinceHot;
+    s->nRefused = nRefused;
+    s->refusedAt = refusedAt;
+    if (passes == 0)
+        return;
+    s->passes = passes;
+    s->i = 0;
+    s->bandDone = false;
     fcSweep_coarseGroup(s, now);
 }
 
@@ -392,7 +564,11 @@ static inline void fcSweep_startList(struct fcSweep *s, long long now)
 {
     if (s->nList == 0)
         return;
+    /* The band from its first step again, after them */
+    s->i = 0;
+    s->bandDone = false;
     s->phase = FCSWEEP_LIST;
+    s->hot = false;
     s->listNext = 0;
     fcSweep_listGroup(s, now);
 }
@@ -436,17 +612,57 @@ static inline rssi_t fcSweep_groupMedian(const struct fcSweep *s)
     return v[n / 2];
 }
 
-/** Whether hz is close to a look already made this pass */
-static inline bool fcSweep_probedNear(const struct fcSweep *s, uint32_t hz)
+/** Whether a look at this coarse step found no radio */
+static inline bool fcSweep_refusedAt(const struct fcSweep *s, uint32_t hz,
+                                     rssi_t rssi)
 {
-    for (uint8_t j = 0; j < s->nProbed; j++) {
-        uint32_t p = s->probed[j];
-        uint32_t d = (hz > p) ? hz - p : p - hz;
-        if (d <= FCSWEEP_FINE_SPAN_HZ + FCSWEEP_STEP_HZ / 2u)
+    for (uint8_t j = 0; j < s->nRefused; j++)
+        if (s->refused[j] == hz
+            && rssi <= s->refusedRssi[j] + FCSWEEP_REFUSE_DB)
             return true;
-    }
     return false;
 }
+
+/** No radio at the step looked at */
+static inline void fcSweep_refuse(struct fcSweep *s)
+{
+    uint8_t j = 0;
+    while (j < s->nRefused && s->refused[j] != s->lookHz)
+        j++;
+    if (j == s->nRefused) {
+        if (s->nRefused < FCSWEEP_PROBES) {
+            s->nRefused++;
+        } else {
+            j = s->refusedAt;
+            s->refusedAt = (uint8_t)((j + 1u) % FCSWEEP_PROBES);
+        }
+    }
+    s->refused[j] = s->lookHz;
+    s->refusedRssi[j] = s->lookRssi;
+}
+
+/** As strong on all the fine steps: nothing a radio sends */
+static inline bool fcSweep_flat(const struct fcSweep *s, rssi_t top)
+{
+    if (top >= FCSWEEP_FLAT_MAX)
+        return false;
+    for (int j = 0; j < (int)FCSWEEP_FINE_N; j++)
+        if (s->fine[j] < top - FCSWEEP_FLAT_DB)
+            return false;
+    return true;
+}
+
+/** The strongest step, k, is at an end of the range, and it gets stronger
+ * past it: a transmitter outside */
+static inline bool fcSweep_outside(const struct fcSweep *s, int k)
+{
+    rssi_t more = s->fine[k] + FCSWEEP_FINE_DB;
+    return (k == fcSweep_fineLast(s) && k + 1 < (int)FCSWEEP_FINE_N
+            && s->fine[k + 1] > more)
+        || (k == fcSweep_fineFirst(s) && k > 0 && s->fine[k - 1] > more);
+}
+
+static inline void fcSweep_goOn(struct fcSweep *s, long long now);
 
 /** A fine sweep is complete: move, take it, or go back to the coarse one */
 static inline bool fcSweep_endFine(struct fcSweep *s, long long now)
@@ -457,18 +673,40 @@ static inline bool fcSweep_endFine(struct fcSweep *s, long long now)
     /* The strongest at an edge, clearly above the middle: the signal's
      * middle is further that way (a flat top, a receiver overloaded, is
      * not followed) */
-    bool low = (k <= 1) && (s->fineLo > s->lo);
+    bool low = (k <= 1) && (s->fineLo > s->wholeLo);
     bool high = (k >= (int)FCSWEEP_FINE_N - 2);
     bool above = m > s->fine[FCSWEEP_FINE_N / 2] + FCSWEEP_FINE_DB;
     if ((low || high) && above && s->climbs < FCSWEEP_CLIMBS
-        && m >= FCSWEEP_HIT_MIN_RSSI) {
+        && m >= FCSWEEP_MIN_RSSI) {
         uint8_t climbs = (uint8_t)(s->climbs + 1);
         uint32_t at = s->fineLo + (uint32_t)k * FCSWEEP_FINE_STEP_HZ;
         fcSweep_startFineAt(s, at, s->fineFrom, now);
         s->climbs = climbs;
         return false;
     }
-    uint32_t centre = fcSweep_fineCentre(s);
+    bool cut;
+    uint32_t centre = fcSweep_fineCentre(s, &cut);
+    if (cut && s->climbs < FCSWEEP_CLIMBS && m >= FCSWEEP_MIN_RSSI
+        && centre >= s->wholeLo && centre <= s->wholeHi) {
+        uint8_t climbs = (uint8_t)(s->climbs + 1);
+        fcSweep_startFineAt(s, centre, s->fineFrom, now);
+        s->climbs = climbs;
+        return false;
+    }
+    /* Still stronger that way after all the moves: a radio close by, heard
+     * this far off its frequency. Not here: the coarse sweep gets to it */
+    bool slope = (low || high) && above;
+    if (slope || fcSweep_flat(s, m) || fcSweep_outside(s, k)) {
+        if (s->nProbed < FCSWEEP_PROBES)
+            s->probed[s->nProbed++] = centre;
+        fcSweep_refuse(s);
+        if (s->fineFrom == FCSWEEP_FROM_FINAL || s->bestHz == s->lookHz) {
+            s->best = -200;
+            s->bestHz = s->start;
+        }
+        fcSweep_goOn(s, now);
+        return s->phase == FCSWEEP_DONE;
+    }
     if (s->fineFrom == FCSWEEP_FROM_FINAL || m >= FCSWEEP_STRONG_RSSI) {
         s->phase = FCSWEEP_DONE;
         s->found = centre;
@@ -476,17 +714,47 @@ static inline bool fcSweep_endFine(struct fcSweep *s, long long now)
     }
     /* Not strong enough to be the radio next to this one: kept in case
      * nothing better turns up, and the coarse sweep goes on */
+    fcSweep_refuse(s);
     if (m > s->candRssi) {
         s->candRssi = m;
         s->candHz = centre;
     }
     if (s->nProbed < FCSWEEP_PROBES)
         s->probed[s->nProbed++] = centre;
+    fcSweep_goOn(s, now);
+    return s->phase == FCSWEEP_DONE;
+}
+
+/** The strongest step of the group with something on it, -1 for none. The
+ * ones found to be no radio are passed over */
+static inline int fcSweep_groupTop(const struct fcSweep *s)
+{
+    int top = -1;
+    for (int k = 0; k < s->n; k++)
+        if (s->max[k] >= FCSWEEP_HIT_MIN_RSSI
+            && s->max[k] >= s->floor + FCSWEEP_HIT_DB
+            && !fcSweep_refusedAt(s, s->hz[k], s->max[k])
+            && (top < 0 || s->max[k] > s->max[top]))
+            top = k;
+    return top;
+}
+
+/** After a look, or a group with nothing: the rest of the list, the band */
+static inline void fcSweep_goOn(struct fcSweep *s, long long now)
+{
+    if (!s->hot && s->listNext < s->nList) {
+        s->phase = FCSWEEP_LIST;
+        fcSweep_listGroup(s, now);
+        return;
+    }
+    if (s->hot) {
+        s->hot = false;
+        s->listNext = s->nList;
+    }
     if (s->bandDone)
         fcSweep_endPass(s, now);
     else
         fcSweep_coarseGroup(s, now);
-    return s->phase == FCSWEEP_DONE;
 }
 
 /**
@@ -504,7 +772,7 @@ static inline bool fcSweep_endCall(struct fcSweep *s, long long now)
 
     /* The size of the next groups, from the time a read took: a round
      * within FCSWEEP_ROUND_US */
-    if (s->reads > 0 && now > s->since) {
+    if (s->reads > 0 && s->n >= 4 && now > s->since) {
         uint32_t us = (uint32_t)((now - s->since) * 1000) / s->reads;
         uint32_t g = (us > 0) ? FCSWEEP_ROUND_US / us : FCSWEEP_GROUP;
         if (g < 4)
@@ -514,25 +782,29 @@ static inline bool fcSweep_endCall(struct fcSweep *s, long long now)
         s->groupN = (uint8_t)g;
     }
 
+    if (s->phase == FCSWEEP_VERIFY) {
+        rssi_t m = s->max[0];
+        if (m > s->best) {
+            s->best = m;
+            s->bestHz = s->hz[0];
+        }
+        if (m >= FCSWEEP_MIN_RSSI) {
+            fcSweep_startFineAt(s, s->hz[0], FCSWEEP_FROM_COARSE, now);
+            return false;
+        }
+        /* A station further off: not again for a while */
+        fcSweep_refuse(s);
+        fcSweep_goOn(s, now);
+        return s->phase == FCSWEEP_DONE;
+    }
+
     if (s->phase == FCSWEEP_LIST) {
-        for (int k = 0; k < s->n; k++) {
-            if (s->max[k] > s->best) {
-                s->best = s->max[k];
-                s->bestHz = s->hz[k];
-            }
-        }
-        if (s->listNext < s->nList) {
-            fcSweep_listGroup(s, now);
+        int top = fcSweep_groupTop(s);
+        if (top >= 0) {
+            fcSweep_startVerify(s, s->hz[top], s->max[top], now);
             return false;
         }
-        if (s->best >= FCSWEEP_LIST_MIN_RSSI) {
-            fcSweep_startFine(s, now);
-            return false;
-        }
-        /* Not on a known frequency: the band */
-        s->best = -200;
-        s->bestHz = s->start;
-        fcSweep_coarseGroup(s, now);
+        fcSweep_goOn(s, now);
         return s->phase == FCSWEEP_DONE;
     }
 
@@ -546,29 +818,16 @@ static inline bool fcSweep_endCall(struct fcSweep *s, long long now)
         return fcSweep_endFine(s, now);
     }
 
-    /* Coarse: the strongest step, and the group's noise */
-    int top = -1;
-    for (int k = 0; k < s->n; k++) {
-        if (s->max[k] > s->best) {
-            s->best = s->max[k];
-            s->bestHz = s->hz[k];
-        }
-        if (top < 0 || s->max[k] > s->max[top])
-            top = k;
-    }
+    /* Coarse: the strongest step, against the group's noise */
     s->steps += s->n;
     if (s->n >= 4)
         s->floor = fcSweep_groupMedian(s);
-    if (top >= 0 && s->max[top] >= FCSWEEP_HIT_MIN_RSSI
-        && s->max[top] >= s->floor + FCSWEEP_HIT_DB
-        && !fcSweep_probedNear(s, s->hz[top])) {
-        fcSweep_startFineAt(s, s->hz[top], FCSWEEP_FROM_COARSE, now);
+    int top = fcSweep_groupTop(s);
+    if (top >= 0) {
+        fcSweep_startVerify(s, s->hz[top], s->max[top], now);
         return false;
     }
-    if (s->bandDone)
-        fcSweep_endPass(s, now);
-    else
-        fcSweep_coarseGroup(s, now);
+    fcSweep_goOn(s, now);
     return s->phase == FCSWEEP_DONE;
 }
 

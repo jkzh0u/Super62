@@ -31,6 +31,16 @@
  *   9 %  2.71 W    14 %  3.75 W    26 %  5.06 W
  *
  * and UHF as wanted (1.0, 2.8 and 5.3 to 5.6 W at 435 and 440 MHz).
+ *
+ * With these tables (release 0.9.0), 1 / 2.5 / 5 W read:
+ *
+ *   145 MHz  1.67  2.46  5.02 W    435 MHz  1.06  2.53  5.25 W
+ *   146 MHz  1.82  2.58  4.90 W    440 MHz  0.98  2.51  4.96 W
+ *
+ * VHF does not go below about 1.7 W: a duty of 0, 2 or 4 % gave 1.72, 1.71
+ * and 1.77 W at 145 MHz, and at 2 % on 146 MHz the BK4819's PA bias (REG_36
+ * <15:8>) at 1/4, 2/4 and 3/4 gave 1.84 W each. So the VHF 1 W point is not
+ * reached by the duty here or by that bias.
  */
 struct paPoint {
     uint16_t mW;
@@ -40,7 +50,7 @@ struct paPoint {
 #define PA_CURVE_POINTS 3
 
 static const struct paPoint PA_CURVE_VHF[PA_CURVE_POINTS] = {
-    { 1000, 20 }, /* A guess: 6 % makes 2.2 W, nothing measured below */
+    { 1000, 20 }, /* Reads 1.7 to 1.8 W, the floor (above) */
     { 2500, 78 },
     { 5000, 255 },
 };

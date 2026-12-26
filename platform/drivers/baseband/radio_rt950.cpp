@@ -180,10 +180,18 @@ static void tune(const struct BK4819 *dev, uint32_t hz)
 static void setDemodulator(const struct BK4819 *dev, bool am)
 {
     uint16_t value = BK4819_readReg(dev, 0x31);
-    BK4819_writeReg(dev, REG(0x31), (value & ~1u) | (am ? 1 : 0));
+    BK4819_writeReg(dev, REG(0x31), (value & ~3u) | (am ? 1 : 0));
     BK4819_writeReg(dev, REG(0x42), am ? 0x6f5c : 0x6b5a);
     BK4819_writeReg(dev, REG(0x2a), am ? 0x7434 : 0x7400);
     BK4819_writeReg(dev, REG(0x2b), am ? 0x0500 : 0x0000);
+}
+
+static uint8_t scrambler; /* Its code, 0 off */
+
+/** The voice scrambler as it is set; setDemodulator() leaves it off */
+static void scramble(const struct BK4819 *dev)
+{
+    bk4819_set_scrambler(dev, scrambler);
 }
 
 static void setBandwidth(const struct BK4819 *dev, bool wide)
@@ -267,6 +275,8 @@ static void secondStart()
     second = { chipFor(want.hz), want.hz, tone, want.am, wide, false,
                getTick() };
     setDemodulator(second.chip, want.am);
+    if (!want.am)
+        scramble(second.chip);
     setBandwidth(second.chip, wide);
     if (tone != 0)
         setRxTone(second.chip, want.rxTone);
@@ -369,6 +379,8 @@ void radio_enableRx()
     nowRaw = opmode != OPMODE_FM && opmode != OPMODE_NONE;
     nowAm = config->am && !nowRaw;
     setDemodulator(chip, nowAm);
+    if (!nowAm && !nowRaw)
+        scramble(chip);
     if (nowRaw) {
         BK4819_writeReg(chip, REG(0x2b), RAW_REG2B);
         if (opmode == OPMODE_TETRA)
@@ -572,6 +584,7 @@ static bool keyChip(const struct txCal &cal)
     BK4819_writeReg(chip, REG(0x2b), 0); /* All of the audio filters */
     setMicrophone(chip);
     setDeviation(DEVIATION);
+    scramble(chip);
     BK4819_writeReg(chip, REG(0x50), 0x3b18);
 
     /* Bit 15 going up calibrates the synthesizer */
@@ -693,6 +706,11 @@ static void sendTail()
 /** The microphone, or the tone generators in its place */
 static void sendTones(bool on)
 {
+    /* The scrambler and the first generator share a frequency */
+    if (on)
+        bk4819_set_scrambler(chip, 0);
+    else
+        scramble(chip);
     setDeviation(on ? DEVIATION_TONES : DEVIATION);
     BK4819_writeReg(chip, REG(0x30), on ? POWER_TX_TONES : POWER_TX_MIC);
     BK4819_writeReg(chip, REG(0x47), 0x6142);
@@ -737,6 +755,19 @@ void radio_setTxDtmf(uint16_t low, uint16_t high)
     BK4819_writeReg(chip, REG(0x70), high ? 0xc5c5 : 0x9700);
 }
 #endif
+
+void radio_setScrambler(uint8_t code)
+{
+    if (code == scrambler)
+        return;
+    scrambler = code;
+    if (opmode != OPMODE_FM || radioStatus == OFF)
+        return;
+    if (!config->am || radioStatus == TX)
+        scramble(chip);
+    if (second.chip != nullptr && !second.am)
+        scramble(second.chip);
+}
 
 uint8_t rt950_micLevel(void)
 {

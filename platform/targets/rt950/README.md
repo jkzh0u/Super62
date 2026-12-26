@@ -22,7 +22,13 @@ settings code, with drivers for this radio beside those of the C62.
   screen, not while scanning, nor for 1.5 seconds after the speaker was on, nor
   with anything plugged in at the side, which may be the programming cable
 - The shortcuts grid (hold the upper side key), the spectrum, scan, tone scan
-  and fast copy
+  and fast copy, in every mode but TETRA; * there saves what it found as a channel
+- Menu > Tools has them in one place, with the TETRA finder and the tests. Before a
+  scan or a fast copy: from where to where, or everything (18 to 600 MHz). The last
+  4 frequencies a scan stopped on are in Scan > Found
+- Settings > Transmit > Busy lockout: no transmitting while the channel is busy
+- The voice scrambler (the radio chips' own frequency inversion), and a voice
+  squelch: the speaker stays off until the received audio sounds like speech
 - Programming: up to 200 channels saved on the radio, and memory mode and scan
   with them
 - TETRA receive: calls in clear speech, who is calling, messages, talkgroup
@@ -77,13 +83,15 @@ settings code, with drivers for this radio beside those of the C62.
 
 Not there yet:
 
-- Transmitting in digital modes and APRS, the voice scrambler. Settings and
+- Transmitting in digital modes and APRS. Settings and
   menus this radio doesn't have yet are greyed out and marked "later".
 - TETRA's direct mode, saved calls and
   automatic frequency correction
 
 Only a radio can show whether these work:
 
+- **The scrambler and the voice squelch**: whether other radios' scramblers match,
+  and whether real speech opens the squelch in time
 - **VOX**: whether its levels fit the microphone
 - **Transmit**: power, deviation, the microphone's level, the tones, harmonics
   and heat

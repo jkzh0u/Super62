@@ -87,6 +87,9 @@ void tall_title(color_t colour, const char *text);
 
 typedef int (*tallEntry)(char *buf, uint8_t max_len, uint8_t index);
 
+/** The line below a list, and what the row chosen does under it */
+#define TALL_NOTE_Y 254
+
 /**
  * A menu's rows below its title, with those this radio does not have yet
  * greyed out in their places, and a note on the selected one.

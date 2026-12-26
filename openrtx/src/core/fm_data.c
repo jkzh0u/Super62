@@ -18,6 +18,9 @@
 #include "core/replay.h"
 #include "rtx/rtx.h"
 #endif
+#ifdef CONFIG_FM_VSC_TAP
+#include "core/vsc.h"
+#endif
 
 #define IN_RATE (AFSK_RATE * AFSK_DOWN)
 #define HALF_SAMPLES (IN_RATE * 30 / 1000)
@@ -193,6 +196,44 @@ static void receive(const stream_sample_t *in, size_t n)
     }
 }
 
+#ifdef CONFIG_FM_VSC_TAP
+static struct vsc speech FM_RAM;
+static bool judging, spoken;
+
+static void judge(const stream_sample_t *in, size_t n)
+{
+    const size_t down = IN_RATE / VSC_RATE;
+    for (; n >= down; n -= down, in += down) {
+        int32_t sum = 0;
+        for (size_t k = 0; k < down; k++)
+            sum += in[k];
+        const int16_t mean = (int16_t)(sum / (int32_t)down);
+        spoken = vsc_feed(&speech, &mean, 1);
+    }
+}
+
+bool fmData_speech(bool on)
+{
+    if (!on) {
+        judging = false;
+        return true;
+    }
+    if (!judging) {
+        vsc_init(&speech);
+        judging = true;
+        spoken = false;
+    }
+    return spoken;
+}
+
+bool fmData_waitsForSpeech(void)
+{
+    return judging && !spoken;
+}
+#else
+#define judging false
+#endif
+
 #ifdef CONFIG_REPLAY_COMPACT
 /** To 8 kHz, without the ADC's resting level */
 static void keep(const stream_sample_t *in, size_t n)
@@ -258,7 +299,8 @@ bool fmData_run(bool off)
     const bool rec = record && !off;
     if (kind != running)
         halt();
-    if ((kind == FM_DATA_NONE && !rec) || (stream < 0 && !start(kind))) {
+    const bool judged = judging && !off;
+    if ((kind == FM_DATA_NONE && !rec && !judged) || (stream < 0 && !start(kind))) {
         halt();
         return false;
     }
@@ -267,6 +309,10 @@ bool fmData_run(bool off)
         return false;
     if (kind != FM_DATA_NONE)
         receive(block.data, block.len);
+#ifdef CONFIG_FM_VSC_TAP
+    if (judged)
+        judge(block.data, block.len);
+#endif
 #ifdef CONFIG_REPLAY_COMPACT
     /* Not the half that was coming in as the squelch opened */
     if (rec && recording)

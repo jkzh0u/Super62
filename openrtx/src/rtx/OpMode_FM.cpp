@@ -12,6 +12,7 @@
 #include "core/roger_beep.h"
 #include "core/fast_copy.h"
 #include "core/spectrum.h"
+#include "core/scan_look.h"
 #include "core/vox.h"
 #include "core/ui.h"
 #include "core/bcast.h"
@@ -198,6 +199,20 @@ static bool voxUpdate(const rtxStatus_t *status, bool sqlOpen)
 }
 #endif
 
+/* The squelch the busy lockout goes by when it is open (level 0, also while
+ * Monitor is held): level 4, the default, as for the tone scan */
+#define LOCKOUT_SQL 4
+/* After tuning, until the signal strength is believed: two readings */
+#define LOCKOUT_SETTLE_MS 60
+
+/** For the busy lockout: a carrier over the squelch, tones not looked at */
+static bool carrierBusy(const rtxStatus_t *status)
+{
+    uint8_t level = (status->sqlLevel != 0) ? status->sqlLevel : LOCKOUT_SQL;
+    return (status->opStatus == RX)
+        && (rtx_getRssi() > -127 + (level * 66) / 15 + 1);
+}
+
 void OpMode_FM::disable()
 {
     // Clean shutdown.
@@ -223,7 +238,9 @@ void OpMode_FM::disable()
     #ifdef CONFIG_BCAST_FM
     bcast_halt();
     #endif
-    #ifdef CONFIG_FM_VSC
+    #if defined(CONFIG_FM_VSC_TAP)
+    fmData_speech(false);
+    #elif defined(CONFIG_FM_VSC)
     audio_setVsc(false);
     #endif
     #ifdef CONFIG_FM_SCRAMBLER
@@ -259,10 +276,9 @@ static void playTalkPermit(uint8_t style)
 
 void OpMode_FM::update(rtxStatus_t *const status, const bool newCfg)
 {
-    (void) newCfg;
-
-    #if defined(CONFIG_FAST_COPY) || defined(CONFIG_SPECTRUM)
-    // Fast copy or the spectrum view has the radio: no reception, no
+    #if defined(CONFIG_FAST_COPY) || defined(CONFIG_SPECTRUM) \
+        || defined(CONFIG_SCAN_LOOK)
+    // Fast copy, the spectrum view or the scan has the radio: no reception, no
     // transmission
     static bool borrowed;
     bool borrow = false;
@@ -272,6 +288,12 @@ void OpMode_FM::update(rtxStatus_t *const status, const bool newCfg)
     #ifdef CONFIG_SPECTRUM
     if(!borrow)
         borrow = spectrum_run();
+    #endif
+    bool look = false;
+    static bool looked; // Borrowed last by the scan
+    #ifdef CONFIG_SCAN_LOOK
+    if(!borrow && (status->opStatus != TX))
+        borrow = look = scanLook_run();
     #endif
     if(borrow)
     {
@@ -283,6 +305,13 @@ void OpMode_FM::update(rtxStatus_t *const status, const bool newCfg)
             audioPath_release(rxAudioPath);
             audioOpen = false;
             afOn = false;
+            #ifdef CONFIG_REPLAY
+            #ifdef CONFIG_REPLAY_COMPACT
+            fmData_record(false);
+            #else
+            audio_setRxRecord(false);
+            #endif
+            #endif
         }
         sqlOpen = false;
         if(!borrowed)
@@ -292,7 +321,9 @@ void OpMode_FM::update(rtxStatus_t *const status, const bool newCfg)
             platform_ledOff(RED);
         }
         borrowed = true;
-        sleepFor(0u, 10u);
+        looked = look;
+        if(!look) // It has slept
+            sleepFor(0u, 10u);
         return;
     }
     if(borrowed)
@@ -302,6 +333,17 @@ void OpMode_FM::update(rtxStatus_t *const status, const bool newCfg)
         radio_disableRtx();
         status->opStatus = OFF;
         enterRx = true;
+        if(looked)
+        {
+            // The RSSI is read before anything goes by it (the squelch, the
+            // busy lockout)
+            rfSqlOpen = false;
+            radio_enableRx();
+            status->opStatus = RX;
+            enterRx = false;
+            sleepFor(0u, 30u);
+            return;
+        }
     }
     #endif
 
@@ -314,7 +356,7 @@ void OpMode_FM::update(rtxStatus_t *const status, const bool newCfg)
     // The voice scrambler's code, for receiving and transmitting
     radio_setScrambler(state.settings.fmScrambler);
     #endif
-    #ifdef CONFIG_FM_VSC
+    #if defined(CONFIG_FM_VSC) && !defined(CONFIG_FM_VSC_TAP)
     // Voice squelch: the audio of an open squelch is heard only while it
     // sounds like speech. Off (or not receiving FM): all of it as before
     audio_setVsc((state.settings.fmVsc != 0) && (status->opStatus == RX)
@@ -323,6 +365,7 @@ void OpMode_FM::update(rtxStatus_t *const status, const bool newCfg)
 
     // RX logic
     bool chanOpen = false;
+    bool retuned = (status->opStatus != RX);
     if(status->opStatus == RX)
     {
         // RF squelch mechanism
@@ -362,6 +405,17 @@ void OpMode_FM::update(rtxStatus_t *const status, const bool newCfg)
              && (status->opStatus == RX);
     #endif
 
+    #ifdef CONFIG_FM_VSC_TAP
+    // Voice squelch: the speaker stays off until speech is heard. Not with
+    // the second receiver, whose audio is in the same place
+    bool judged = (state.settings.fmVsc != 0) && chanOpen
+                  && (status->opStatus == RX) && (status->am == 0);
+    #ifdef CONFIG_SIDES
+    judged = judged && !secondOpen;
+    #endif
+    const bool noSpeech = !fmData_speech(judged);
+    #endif
+
     // Audio control
     if(status->opStatus == RX)
     {
@@ -369,6 +423,9 @@ void OpMode_FM::update(rtxStatus_t *const status, const bool newCfg)
         #ifdef CONFIG_FM_DATA
         // Alerts and packets are received without the speaker too
         silent = fmData_silent();
+        #endif
+        #ifdef CONFIG_FM_VSC_TAP
+        silent = silent || noSpeech;
         #endif
         bool want = (heard && !silent) || bcastPlay;
         if(!audioOpen && want)
@@ -416,7 +473,7 @@ void OpMode_FM::update(rtxStatus_t *const status, const bool newCfg)
     struct replayStatus replay;
     replay_get(&replay);
     fmData_record(sqlOpen && (status->opStatus == RX) && !replay.playing
-                  && replay_possible());
+                  && !fmData_waitsForSpeech() && replay_possible());
     #else
     audio_setRxRecord(sqlOpen && (status->opStatus == RX));
     #endif
@@ -447,6 +504,18 @@ void OpMode_FM::update(rtxStatus_t *const status, const bool newCfg)
     // must not leave FM transmitting
     bool txBlocked = (status->txDisable != 0)
                      || rtx_txBlocked(status->opStatus == TX);
+    // Busy lockout: a carrier over the squelch, whatever its tone. Just
+    // tuned here (a scan or Dual-Watch ended by PTT), the signal strength is
+    // the last frequency's: wait for this one's
+    static long long tunedAt;
+    if(newCfg || retuned)
+        tunedAt = getTick();
+    if(state.settings.busyLockout && (status->opStatus == RX)
+       && (getTick() - tunedAt < LOCKOUT_SETTLE_MS))
+        keyed = false;
+    else if(rtx_busyLockout(keyed && !txBlocked, status->opStatus == TX,
+                       carrierBusy(status)))
+        txBlocked = true;
     #ifdef CONFIG_VOX
     // Stopped by the TX timeout: not again until it is quiet
     if(txBlocked && voxKeyed)

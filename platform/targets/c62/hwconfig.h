@@ -51,6 +51,9 @@ extern "C" {
 #define CONFIG_SPECTRUM
 /* FM scan of the memory channels or the VFO (long 0) */
 #define CONFIG_SCAN
+/* ... which looks at the signal strength of many channels a second first
+ * (core/scan_look.h) */
+#define CONFIG_SCAN_LOOK
 /*
  * The volume knob sets the level in hardware: its position cannot be read
  * (platform_getVolumeLevel() is 0), so no volume bar on the main screens
@@ -157,8 +160,13 @@ extern "C" {
 /* TETRA direct mode: radians per unit of audio integrated over a symbol */
 #define CONFIG_TETRA_BURST_GAIN 1.9e-5f
 
-/* Microphone audio input, set for C62_ADC_MIC_GAIN_D below */
+/*
+ * Microphone audio input, set for C62_ADC_MIC_GAIN_D below: M17's gain while
+ * nobody speaks (audio_codec.c)
+ */
 #define CONFIG_MIC_GAIN 13
+/* Settings > Transmit > Mic gain acts on FM too (audio_setFmMicGain()) */
+#define CONFIG_FM_MIC_GAIN
 /*
  * M17's microphone (audio_codec.c) taken at the codec's 48 kHz and averaged
  * down to 8 kHz by a low-pass FIR: asked for 8 kHz, the audio driver keeps

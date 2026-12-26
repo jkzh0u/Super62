@@ -22,6 +22,10 @@
 #ifdef CONFIG_P25_RX
 #include "protocols/P25/P25Status.h"
 #endif
+#ifdef CONFIG_FAST_COPY_ALL
+#include "protocols/DPMR/DpmrStatus.h"
+#include "protocols/DV/DvStatus.h"
+#endif
 
 #ifdef __cplusplus
 extern "C" {
@@ -45,7 +49,55 @@ struct fastCopyIds {
     uint32_t dst;   /**< Talkgroup or unit called */
     bool srcKnown;  /**< src is known */
     uint32_t src;   /**< The talking radio */
+#ifdef CONFIG_FAST_COPY_ALL
+    /* D-STAR, YSF and dPMR name radios in text; empty if not known */
+    bool locked;    /**< The mode is received here */
+    char from[14];  /**< Who talks */
+    char to[11];    /**< Who is called */
+    char via[9];    /**< D-STAR: the repeater */
+#endif
 };
+
+#ifdef CONFIG_FAST_COPY_ALL
+/** As fastCopyIds_dmr(), of a D-STAR or YSF status: neither has a code */
+static inline void fastCopyIds_dv(const struct dvStatus *s, uint32_t hz,
+                                  struct fastCopyIds *out)
+{
+    memset(out, 0, sizeof(*out));
+    if (s->tunedHz != hz)
+        return;
+    out->locked = s->locked || s->call.active;
+    memcpy(out->from, s->call.src, sizeof(out->from) - 1);
+    memcpy(out->to, s->call.dst, sizeof(out->to) - 1);
+    memcpy(out->via, s->call.rpt1, sizeof(out->via) - 1);
+}
+
+/** As fastCopyIds_dmr(), of a dPMR status (code: the channel code) */
+static inline void fastCopyIds_dpmr(const struct dpmrStatus *s, uint32_t hz,
+                                    struct fastCopyIds *out)
+{
+    memset(out, 0, sizeof(*out));
+    if (s->tunedHz != hz)
+        return;
+    out->locked = s->locked;
+    const struct dpmrStatusCall *c = s->current.active ? &s->current :
+                                     s->nRecent > 0    ? &s->recent[0] :
+                                                         NULL;
+    if (c == NULL)
+        return;
+    out->codeKnown = c->call.codeKnown;
+    out->code = c->call.code;
+    out->dstKnown = c->call.calledKnown;
+    out->dst = c->call.called;
+    out->group = c->call.calledKnown && dpmr_idIsGroup(c->call.called);
+    out->srcKnown = c->call.ownKnown;
+    out->src = c->call.own;
+    if (out->dstKnown)
+        dpmr_idText(out->dst, out->to);
+    if (out->srcKnown)
+        dpmr_idText(out->src, out->from);
+}
+#endif
 
 #ifdef CONFIG_DMR_RX
 /**
@@ -141,7 +193,8 @@ static inline void fastCopyIds_p25(const struct p25Status *s, uint32_t hz,
  * Keep what was read, on green: DMR's colour code as the one shown and the
  * one sent, and a talkgroup as the one called; NXDN's RAN and talkgroup
  * the same way. P25 has nothing to set: its NAC and talkgroup are shown
- * only. A unit called is not a talkgroup, so it is not kept.
+ * only. dPMR's channel code and talkgroup as NXDN's. A unit called is not a
+ * talkgroup, so it is not kept.
  *
  * @param s: the settings to change.
  * @param mode: OPMODE_DMR, _NXDN or _P25.
@@ -186,6 +239,19 @@ static inline bool fastCopyIds_keep(settings_t *s, uint8_t mode,
         if (ids->dstKnown && ids->group && ids->dst != 0
             && ids->dst <= 0xFFFF) {
             s->p25TxTg = (uint16_t)ids->dst;
+            changed = true;
+        }
+    }
+#endif
+#ifdef CONFIG_FAST_COPY_ALL
+    if (mode == OPMODE_DPMR) {
+        if (ids->codeKnown && ids->code < 64) {
+            s->dpmrCode = (uint8_t)(ids->code + 1);
+            s->dpmrTxCode = (uint8_t)(ids->code + 1);
+            changed = true;
+        }
+        if (ids->dstKnown && ids->group && ids->dst != 0) {
+            s->dpmrTxTo = ids->dst;
             changed = true;
         }
     }

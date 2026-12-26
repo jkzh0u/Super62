@@ -83,6 +83,17 @@ int16_t *fmData_buffer(void);
 /** Keep what is heard to play it again (core/replay.h), from now on or not */
 void fmData_record(bool on);
 
+/**
+ * The voice squelch (CONFIG_FM_VSC_TAP): what is received is judged from now
+ * on (core/vsc.h), or not.
+ *
+ * @return true if it may be heard: speech, or not judged.
+ */
+bool fmData_speech(bool on);
+
+/** @return true if a signal is received whose speech has not come yet */
+bool fmData_waitsForSpeech(void);
+
 /** Another mode takes over the memory */
 void fmData_stop(void);
 

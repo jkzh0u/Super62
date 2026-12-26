@@ -50,6 +50,8 @@ extern "C" {
  *   built-in one).
  */
 #define MEMCH_NXDN96 0x80
+/** FM, stored only, in rx beside the tone: AM. Older firmware reads FM */
+#define MEMCH_FM_AM 0x80
 /** Stored only, in tx: an NXDN96 channel that transmits */
 #define MEMCH_NXDN96_TX 0x80
 

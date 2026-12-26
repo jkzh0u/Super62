@@ -108,6 +108,14 @@ int cps_readChannel(channel_t *channel, uint16_t pos)
         return -1;
 
     memset(channel, 0, sizeof(*channel));
+    if (c.mode == OPMODE_NONE || c.mode > OPMODE_DPMR) {
+        /*
+         * A mode of another firmware's list. Not -1, which ends the list:
+         * a channel without a frequency, which is never selected
+         */
+        strncpy(channel->name, c.name, sizeof(channel->name) - 1);
+        return 0;
+    }
     channel->mode = c.mode;
     channel->bandwidth = c.bandwidth & 1;
     channel->rx_only = chlist_rxOnly(c.mode, c.flags) ? 1 : 0;

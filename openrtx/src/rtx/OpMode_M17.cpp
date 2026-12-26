@@ -117,6 +117,17 @@ static bool m17Keyed(const rtxStatus_t *status, bool busy, bool transmitting)
 #endif
         return false;
     }
+    // Busy lockout: decided as it is keyed, held until let go
+    if (rtx_busyLockout((ptt || voice) && !status->txDisable, transmitting,
+                        busy)) {
+#ifdef CONFIG_VOX
+        if (vox.keyed) {
+            vox.keyed = false;
+            vox.waitQuiet = true;
+        }
+#endif
+        return false;
+    }
     if (!transmitting && (ptt || voice))
         txByPtt = ptt;
     return ptt || voice;

@@ -46,14 +46,23 @@
 #define CONFIG_TX_GUARD
 /* Transmit > Talk permit and Roger beep; DTMF and 1750 Hz with the keypad */
 #define CONFIG_ROGER_BEEP
+#define CONFIG_STARTUP_SOUND
+/* Of decoded speech: FM goes from the chip to the amplifier directly */
+#define CONFIG_SPK_BOOST
 #define CONFIG_DTMF
 
 /* FM */
 #define CONFIG_DCS
+#define CONFIG_FM_SCRAMBLER
+/* Voice squelch: the received audio is judged in core/fm_data.c */
+#define CONFIG_FM_VSC
+#define CONFIG_FM_VSC_TAP
 #define CONFIG_SCAN
 #define CONFIG_TRIPLE_WATCH
 #define CONFIG_SPECTRUM
 #define CONFIG_FAST_COPY
+/* In D-STAR, YSF and dPMR too, and * saves what it found as a channel */
+#define CONFIG_FAST_COPY_ALL
 
 /* The SI4732: broadcast FM, AM and short wave */
 #define CONFIG_BCAST_FM

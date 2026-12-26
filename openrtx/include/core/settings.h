@@ -199,11 +199,13 @@ typedef struct
              _unusedBars   : 1,   // Was the signal bars' switch (removed)
              scanAllModes  : 1,   // Memory scan: FM, M17, DMR and NXDN
                                   // channels, not just the mode in use
+             busyLockout   : 1,   // PTT refused while the channel is busy
+                                  // (core/busy_lockout.h); was reserved
              keyGuideOff   : 1,   // Tall screens: no guide to the keys on
                                   // the main screens, the footer instead
              keyGuideOne   : 1,   // It has one row, not two
-             bluetooth     : 1,   // The Bluetooth module on (RT-950 Pro)
-             _topReserved  : 1;
+             bluetooth     : 1;   // The Bluetooth module on (RT-950 Pro);
+                                  // was reserved
     /* NXDN, zero as before they were added */
     uint8_t  nxdnRan;             // NXDN RAN shown: 0 any, else RAN + 1
     uint8_t  nxdnNoFollow  : 1,   // Trunked: stay on the control channel
@@ -294,7 +296,7 @@ typedef struct
     uint32_t dpmrTxTo;            // ID called, 24 bits; 0: talkgroup 000000*
     uint32_t dpmrTxId;            // This radio's ID, 24 bits; 0: 0000001
     /* Zero (as before) when added */
-    int8_t   micGain;             // Digital modes' microphone, steps of 3 dB
+    int8_t   micGain;             // Microphone, every mode, steps of 3 dB
                                   // up or down (MIC_GAIN_MAX)
     char     dstarRpt[8];         // D-STAR repeater and its module letter
                                   // ("VE3YYZ B"), no zero if 8; empty direct
@@ -562,7 +564,10 @@ static const settings_t default_settings =
     0,                            // Battery icon and percentage
     0,                            // not used
     0,                            // Memory scan: the mode in use
-    0,                            // not used
+    0,                            // No busy lockout
+    0,                            // Key guide shown
+    0,                            // With two rows
+    0,                            // Bluetooth off
     0,                            // NXDN any RAN
     0,                            // NXDN trunked calls followed
     0,                            // NXDN encrypted calls shown

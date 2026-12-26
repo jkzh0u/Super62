@@ -32,6 +32,8 @@
 #define F_TX_DCS 0x0010
 #define F_RX_DCS_INV 0x0020
 #define F_TX_DCS_INV 0x0040
+#define F_AM_KNOWN 0x0080 /* F_AM says; edits stored before it leave it */
+#define F_AM 0x0100
 
 struct edit {
     uint16_t index; /* Place in the list */
@@ -80,7 +82,7 @@ static struct edit *find(uint16_t index, uint32_t rxHz)
 /** Whether two channels differ in what an edit keeps */
 static bool differs(const channel_t *a, const channel_t *b)
 {
-    return a->bandwidth != b->bandwidth || a->power != b->power
+    return a->bandwidth != b->bandwidth || a->am != b->am || a->power != b->power
         || a->fm.rxToneEn != b->fm.rxToneEn || a->fm.rxTone != b->fm.rxTone
         || a->fm.txToneEn != b->fm.txToneEn || a->fm.txTone != b->fm.txTone
         || a->rxDcs != b->rxDcs || a->txDcs != b->txDcs
@@ -105,6 +107,8 @@ void chedits_apply(uint16_t index, channel_t *ch)
     const struct edit *e = find(index, ch->rx_frequency);
     if (e != NULL) {
         ch->bandwidth = e->bandwidth;
+        if ((e->flags & F_AM_KNOWN) && ch->mode == OPMODE_FM)
+            ch->am = (e->flags & F_AM) ? 1 : 0;
         ch->power = e->power;
         ch->fm.rxToneEn = (e->flags & F_RX_TONE) ? 1 : 0;
         ch->fm.rxTone = e->rxTone;
@@ -154,7 +158,8 @@ void chedits_note(uint16_t index, const channel_t *base, const channel_t *ch)
     e->flags = F_USED | (ch->fm.rxToneEn ? F_RX_TONE : 0)
              | (ch->fm.txToneEn ? F_TX_TONE : 0) | (ch->rxDcs ? F_RX_DCS : 0)
              | (ch->txDcs ? F_TX_DCS : 0) | (ch->rxDcsInv ? F_RX_DCS_INV : 0)
-             | (ch->txDcsInv ? F_TX_DCS_INV : 0);
+             | (ch->txDcsInv ? F_TX_DCS_INV : 0) | F_AM_KNOWN
+             | (ch->am ? F_AM : 0);
     dirty = true;
     changedAt = getTick();
     pthread_mutex_unlock(&mutex);
@@ -168,7 +173,10 @@ bool chedits_peek(uint16_t index, uint32_t rxHz, uint8_t *bandwidth,
     pthread_mutex_lock(&mutex);
     const struct edit *e = find(index, rxHz);
     if (e != NULL) {
-        *bandwidth = e->bandwidth & 1;
+        uint8_t am = *bandwidth & 2;
+        if (e->flags & F_AM_KNOWN)
+            am = (e->flags & F_AM) ? 2 : 0;
+        *bandwidth = (uint8_t)((e->bandwidth & 1) | am);
         *rxTone = (uint8_t)((e->flags & F_RX_TONE ? 0x80 : 0) | e->rxTone);
         *txTone = (uint8_t)((e->flags & F_TX_TONE ? 0x80 : 0) | e->txTone);
         *toneFlags = (uint8_t)((e->flags & F_RX_DCS ? 0x01 : 0)
