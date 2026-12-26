@@ -3684,6 +3684,13 @@ void _ui_drawReplay(void)
     point_t origin = { 0, 0 };
     gfx_drawRect(origin, CONFIG_SCREEN_WIDTH, h, yellow_fab413, true);
     point_t pos = { 0, (uint16_t)(layout.top_pos.y) };
+#ifdef CONFIG_REPLAY_SAVED
+    if (r.index >= REPLAY_SAVED(0)) {
+        gfx_print(pos, layout.top_font, TEXT_ALIGN_CENTER, color_black,
+                  "Saved call  %us/%us", r.played, r.length);
+        return;
+    }
+#endif
     gfx_print(pos, layout.top_font, TEXT_ALIGN_CENTER, color_black,
               "Replay %u/%u  %us/%us", r.index, r.count, r.played, r.length);
 #endif
@@ -6342,47 +6349,93 @@ void _ui_drawReplayList(ui_state_t *ui_state)
     struct replayStatus r;
 
     replay_get(&r);
-    if (ui_state->menu_selected >= r.count)
-        ui_state->menu_selected = (r.count > 0) ? r.count - 1 : 0;
+#ifdef CONFIG_REPLAY_SAVED
+    const uint8_t total = r.count + replay_savedCount();
+#else
+    const uint8_t total = r.count;
+#endif
+    if (ui_state->menu_selected >= total)
+        ui_state->menu_selected = (total > 0) ? total - 1 : 0;
     const uint8_t on = ui_state->menu_selected;
+    /* Below what was just heard, the saved ones */
+    const uint8_t playing = !r.playing            ? UINT8_MAX
+                          : r.index <= r.count    ? r.index - 1
+                                                  : r.count + (r.index & 0x7F);
 
     gfx_clearScreen();
     _ui_frameMode("Replay");
-    _ui_frameKeys(r.count == 0                       ? NULL
-                  : (r.playing && r.index == on + 1) ? "Stop"
-                                                     : "Play",
+#ifdef CONFIG_REPLAY_SAVED
+    if (total > 0)
+        _ui_frameCentre(on < r.count ? "* Save" : "Hold * Delete");
+#endif
+    _ui_frameKeys(total == 0      ? NULL
+                  : playing == on ? "Stop"
+                                  : "Play",
                   r.playing ? "Stop" : "Back");
-    if (!replay_possible())
+    if (!replay_possible() && total == 0)
         tall_wrap(60, FULL_9PT, 20, mdMuted,
                   "Calls are kept in the extra memory. Turn it on in "
                   "Settings > Extra memory.");
-    else if (r.count == 0)
+    else if (total == 0)
         tall_wrap(60, FULL_9PT, 20, mdMuted,
                   "What you hear is kept here to play again, until you "
                   "change mode.");
 
     int y = TALL_BAR_H + 6;
-    for (unsigned i = _ui_listFirst(on, TALL_ROWS(y), r.count);
-         i < r.count && y + TALL_ROW_H <= TALL_FOOT_Y; i++, y += TALL_ROW_H) {
-        const bool plays = r.playing && r.index == i + 1;
+    for (unsigned i = _ui_listFirst(on, TALL_ROWS(y), total);
+         i < total && y + TALL_ROW_H <= TALL_FOOT_Y; i++, y += TALL_ROW_H) {
+        const bool plays = playing == i;
         struct replayInfo info;
         char who[32], sub[72], t[16];
+#ifdef CONFIG_REPLAY_SAVED
+        struct replaySaved saved = { .playable = true };
+        if (i >= r.count) {
+            if (!replay_savedInfo((uint8_t)(i - r.count), &saved))
+                break;
+            info.tag = saved.tag;
+            info.seconds = saved.seconds;
+            info.whole = true;
+        } else
+#endif
         if (!replay_info((uint8_t)(i + 1), &info))
             break;
         _ui_replayTexts(&info, who, sizeof(who), sub, sizeof(sub));
         if (plays)
             snprintf(t, sizeof(t), "%u / %u s", r.played, r.length);
+#ifdef CONFIG_REPLAY_SAVED
+        else if (i >= r.count && saved.when.month == 0)
+            snprintf(t, sizeof(t), "saved");
+        else if (i >= r.count) {
+            const datetime_t w = utcToLocalTime(
+                saved.when, last_state.settings.utc_timezone);
+            snprintf(t, sizeof(t), "%d/%d %02d:%02d", w.month, w.date, w.hour,
+                     w.minute);
+        }
+#endif
         else
             _ui_mdAge(t, sizeof(t), now - info.start);
         tall_fit(who, FULL_10PT, 140);
         tall_fit(sub, FULL_8PT, TALL_RIGHT - TALL_LEFT - 8);
         const struct tallRow row = {
-            .left = who, .leftColour = color_white,
+            .left = who,
+#ifdef CONFIG_REPLAY_SAVED
+            .leftColour = saved.playable ? color_white : mdMuted,
+#else
+            .leftColour = color_white,
+#endif
             .right = t, .rightColour = plays ? mdTalk : mdMuted,
             .sub = sub, .subColour = mdMuted,
         };
         tall_row(y, i == on, &row);
     }
+#ifdef CONFIG_REPLAY_SAVED
+    if (keyNoteText != NULL && now < keyNoteUntil) {
+        const point_t at = { 0, TALL_FOOT_Y - 26 };
+        gfx_drawRect(at, CONFIG_SCREEN_WIDTH, 26, tallBlock, true);
+        gfxFull_text(TALL_LEFT, TALL_FOOT_Y - 8, FULL_9PT, TEXT_ALIGN_LEFT,
+                     yellow_fab413, keyNoteText);
+    }
+#endif
     _ui_frameDraw(ui_state);
 }
 #endif

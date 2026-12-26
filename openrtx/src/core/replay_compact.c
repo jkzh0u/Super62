@@ -11,6 +11,7 @@
 #include <string.h>
 #include "core/audio_path.h"
 #include "core/audio_stream.h"
+#include "core/crc.h"
 #include "interfaces/delays.h"
 #include "rtx/rtx.h"
 #include "kernel.h"
@@ -292,6 +293,219 @@ void replay_setTag(const struct replayTag *tag)
     pthread_mutex_unlock(&mutex);
 }
 
+#ifdef CONFIG_REPLAY_SAVED
+/* ---- Saved calls ---- */
+
+/*
+ * A call is in one sector or more, wherever there was room. Each starts with
+ * a header, then as many whole units as fit. The first sector's is written
+ * last: without it the others count as free, so a call is there whole or not.
+ */
+#define SAVED_MAGIC 0x31435352u /* "RSC1" */
+#define SAVED_HEAD 128u
+#define SECTOR_UNITS(bytes) ((REPLAY_STORE_SECTOR - SAVED_HEAD) / (bytes))
+
+struct savedHead {
+    uint32_t magic;
+    uint32_t seq;     /* The call's: the newest has the highest */
+    uint32_t units;   /* In all */
+    uint8_t part;     /* Of the call, from 0 */
+    uint8_t unitBytes;
+    uint8_t unitMs;
+    uint8_t mode;
+    uint8_t sectors[REPLAY_STORE_SECTORS]; /* Where the parts are */
+    datetime_t when;
+    struct replayTag tag;
+    uint16_t crc; /* Of all before it: the last */
+};
+_Static_assert(sizeof(struct savedHead) <= SAVED_HEAD, "header too long");
+
+static bool headRead(unsigned sector, struct savedHead *h)
+{
+    return replayStore_read(sector * REPLAY_STORE_SECTOR, h, sizeof(*h))
+        && h->magic == SAVED_MAGIC
+        && h->crc == crc_ccitt(h, offsetof(struct savedHead, crc))
+        && h->unitBytes >= 8 && h->unitBytes <= sizeof(struct adpcmBlock)
+        && h->unitMs != 0
+        && h->units <= SECTOR_UNITS(h->unitBytes) * REPLAY_STORE_SECTORS;
+}
+
+static unsigned savedParts(const struct savedHead *h)
+{
+    const unsigned each = SECTOR_UNITS(h->unitBytes);
+    return (h->units + each - 1) / each;
+}
+
+/** Saved call n, 0 the newest: its first header */
+static bool savedFind(uint8_t n, struct savedHead *h)
+{
+    uint32_t below = UINT32_MAX;
+    for (;;) {
+        uint32_t best = 0;
+        unsigned at = 0;
+        for (unsigned i = 0; i < REPLAY_STORE_SECTORS; i++) {
+            if (headRead(i, h) && h->part == 0 && h->seq < below
+                && h->seq > best) {
+                best = h->seq;
+                at = i;
+            }
+        }
+        if (best == 0)
+            return false;
+        if (n-- == 0)
+            return headRead(at, h);
+        below = best;
+    }
+}
+
+/** @return a bit for each sector in use; the highest number given so far */
+static uint32_t savedUse(uint32_t *seq)
+{
+    struct savedHead h;
+    uint32_t used = 0;
+    *seq = 0;
+    for (unsigned i = 0; i < REPLAY_STORE_SECTORS; i++) {
+        if (!headRead(i, &h))
+            continue;
+        if (h.seq > *seq)
+            *seq = h.seq;
+        if (h.part != 0)
+            continue;
+        for (unsigned k = 0; k < savedParts(&h); k++)
+            if (h.sectors[k] < REPLAY_STORE_SECTORS)
+                used |= 1u << h.sectors[k];
+    }
+    return used;
+}
+
+static bool savedPlayable(const struct savedHead *h)
+{
+    return ring != NULL && isCoded(h->mode) == isCoded(ringMode);
+}
+
+/** One unit of a kept call, unless it was written over meanwhile */
+static bool keptUnit(uint32_t n, uint8_t mode, uint8_t *to)
+{
+    pthread_mutex_lock(&mutex);
+    const bool ok = ring != NULL && ringMode == mode && written - n <= units
+                 && n < written;
+    if (ok)
+        memcpy(to, unitAt(n), unitBytes);
+    pthread_mutex_unlock(&mutex);
+    return ok;
+}
+
+enum replaySave replay_save(uint8_t index, const datetime_t *when)
+{
+    struct savedHead h;
+    uint32_t from, to;
+
+    memset(&h, 0, sizeof(h));
+    pthread_mutex_lock(&mutex);
+    const bool ok = span(index, &from, &to);
+    if (ok) {
+        h.tag = calls[(last - index) % REPLAY_TRANSMISSIONS].tag;
+        h.units = to - from;
+        h.unitBytes = unitBytes;
+        h.unitMs = unitMs;
+        h.mode = ringMode;
+    }
+    pthread_mutex_unlock(&mutex);
+    if (!ok)
+        return REPLAY_SAVE_FAILED;
+
+    const uint32_t used = savedUse(&h.seq);
+    const unsigned each = SECTOR_UNITS(h.unitBytes);
+    unsigned room = 0;
+    for (unsigned i = 0; i < REPLAY_STORE_SECTORS; i++)
+        if (!(used & (1u << i)))
+            h.sectors[room++] = (uint8_t)i;
+    if (room == 0)
+        return REPLAY_SAVE_FULL;
+    const bool cut = savedParts(&h) > room;
+    if (cut)
+        h.units = room * each;
+    h.magic = SAVED_MAGIC;
+    h.seq++;
+    h.when = *when;
+
+    for (unsigned part = savedParts(&h); part-- > 0;) {
+        const uint32_t base = h.sectors[part] * REPLAY_STORE_SECTOR;
+        uint8_t unit[sizeof(struct adpcmBlock)];
+        if (!replayStore_erase(h.sectors[part]))
+            return REPLAY_SAVE_FAILED;
+        for (unsigned i = 0; i < each && part * each + i < h.units; i++) {
+            if (!keptUnit(from + part * each + i, h.mode, unit)
+                || !replayStore_write(base + SAVED_HEAD + i * h.unitBytes,
+                                      unit, h.unitBytes))
+                return REPLAY_SAVE_FAILED;
+        }
+        h.part = (uint8_t)part;
+        h.crc = crc_ccitt(&h, offsetof(struct savedHead, crc));
+        if (!replayStore_write(base, &h, sizeof(h)))
+            return REPLAY_SAVE_FAILED;
+    }
+    return cut ? REPLAY_SAVE_CUT : REPLAY_SAVE_DONE;
+}
+
+uint8_t replay_savedCount(void)
+{
+    struct savedHead h;
+    uint8_t n = 0;
+    for (unsigned i = 0; i < REPLAY_STORE_SECTORS; i++)
+        n += headRead(i, &h) && h.part == 0;
+    return n;
+}
+
+bool replay_savedInfo(uint8_t n, struct replaySaved *out)
+{
+    struct savedHead h;
+    if (!savedFind(n, &h))
+        return false;
+    out->tag = h.tag;
+    out->tag.mode = h.mode;
+    out->when = h.when;
+    out->seconds = (uint16_t)((h.units * h.unitMs + 999) / 1000);
+    out->playable = savedPlayable(&h);
+    return true;
+}
+
+bool replay_savedDelete(uint8_t n)
+{
+    struct savedHead h;
+    return savedFind(n, &h) && replayStore_erase(h.sectors[0]);
+}
+
+/* The one playing: its place, not its number, which another saved or deleted
+ * would change */
+static struct {
+    uint32_t units;
+    uint8_t unitBytes, unitMs;
+    uint8_t sectors[REPLAY_STORE_SECTORS];
+} savedPlay PLAYER;
+static bool playSaved;
+
+static bool savedBegin(uint8_t n)
+{
+    struct savedHead h;
+    if (!savedFind(n, &h) || !savedPlayable(&h))
+        return false;
+    savedPlay.units = h.units;
+    savedPlay.unitBytes = h.unitBytes;
+    savedPlay.unitMs = h.unitMs;
+    memcpy(savedPlay.sectors, h.sectors, sizeof(h.sectors));
+    return true;
+}
+
+static bool savedUnit(uint32_t n, void *to)
+{
+    const unsigned each = SECTOR_UNITS(savedPlay.unitBytes);
+    return replayStore_read(savedPlay.sectors[n / each] * REPLAY_STORE_SECTOR
+                                + SAVED_HEAD + n % each * savedPlay.unitBytes,
+                            to, savedPlay.unitBytes);
+}
+#endif
+
 /* ---- Playing: on the player's thread, or DmrSpeech.c's ---- */
 
 bool replay_asked(void)
@@ -304,11 +518,24 @@ bool replay_begin(void)
     pthread_mutex_lock(&mutex);
     playSeq = wantSeq;
     const uint8_t index = wantIndex;
-    const bool ok = span(index, &playPos, &playEnd);
+    uint8_t ms = unitMs;
+    bool ok;
+#ifdef CONFIG_REPLAY_SAVED
+    playSaved = index >= REPLAY_SAVED(0);
+    if (playSaved) {
+        ok = ring != NULL && savedBegin(index - REPLAY_SAVED(0));
+        if (ok) {
+            playPos = 0;
+            playEnd = savedPlay.units;
+            ms = savedPlay.unitMs;
+        }
+    } else
+#endif
+        ok = span(index, &playPos, &playEnd);
     if (ok) {
         playFrom = playPos;
         status.index = index;
-        status.length = (uint16_t)((playEnd - playPos) * unitMs / 1000);
+        status.length = (uint16_t)((playEnd - playPos) * ms / 1000);
         status.played = 0;
         status.playing = true;
     } else {
@@ -322,6 +549,17 @@ bool replay_begin(void)
 static bool nextUnit(void *to)
 {
     pthread_mutex_lock(&mutex);
+#ifdef CONFIG_REPLAY_SAVED
+    if (playSaved) {
+        const bool more = ring != NULL && wantSeq == playSeq && wantIndex != 0
+                       && playPos < playEnd && savedUnit(playPos, to);
+        if (more)
+            status.played =
+                (uint16_t)(++playPos * savedPlay.unitMs / 1000);
+        pthread_mutex_unlock(&mutex);
+        return more;
+    }
+#endif
     const bool ok = ring != NULL && wantSeq == playSeq && wantIndex != 0
                  && playPos < playEnd && written - playPos <= units;
     if (ok) {
@@ -407,7 +645,11 @@ static void *playerMain(void *arg)
 static void ask(uint8_t index)
 {
     pthread_mutex_lock(&mutex);
-    if (ring == NULL || index == 0 || index > kept()) {
+    bool there = index != 0 && index <= kept();
+#ifdef CONFIG_REPLAY_SAVED
+    there = there || index >= REPLAY_SAVED(0);
+#endif
+    if (ring == NULL || !there) {
         pthread_mutex_unlock(&mutex);
         return;
     }
@@ -435,7 +677,7 @@ void replay_play(void)
 {
     /* Playing: the one before; else the last */
     uint8_t index = 1;
-    if (status.playing)
+    if (status.playing && status.index <= status.count)
         index = (status.index < status.count) ? status.index + 1
                                               : status.index;
     ask(index);

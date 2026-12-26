@@ -18,6 +18,7 @@
 #include "core/crc.h"
 #include "core/memch.h"
 #include "core/nvmem_access.h"
+#include "core/replay.h"
 #include "core/nvmem_device.h"
 #include "core/utils.h"
 #include "drivers/NVM/eeep.h"
@@ -120,6 +121,37 @@ BUILD_ASSERT(MEMZONE_BANK0 >= NXDN_BANK0 + 2 * NXDN_BANK_SIZE
              "zones outside their place in the store");
 
 #include "drivers/NVM/memzone_flash.h"
+#endif
+
+#ifdef CONFIG_REPLAY_SAVED
+/* The rest of the store: the calls saved (core/replay.h) */
+#define REPLAY_STORE (RT950_STORE + 0xC000)
+#define REPLAY_STORE_SIZE (REPLAY_STORE_SECTORS * REPLAY_STORE_SECTOR)
+
+BUILD_ASSERT(REPLAY_STORE >= MEMZONE_BANK0 + 2 * MEMZONE_BANK_SIZE
+                 && REPLAY_STORE + REPLAY_STORE_SIZE <= RT950_STORE_END,
+             "saved calls outside their place in the store");
+
+bool replayStore_read(uint32_t at, void *data, size_t len)
+{
+    return at + len <= REPLAY_STORE_SIZE
+        && rt950Flash_ops.read(&eflash, REPLAY_STORE + at, data, len) == 0;
+}
+
+bool replayStore_write(uint32_t at, const void *data, size_t len)
+{
+    return at + len <= REPLAY_STORE_SIZE
+        && rt950Flash_ops.write(&eflash, REPLAY_STORE + at, data, len) == 0;
+}
+
+bool replayStore_erase(unsigned sector)
+{
+    return sector < REPLAY_STORE_SECTORS
+        && rt950Flash_ops.erase(&eflash,
+                                REPLAY_STORE + sector * REPLAY_STORE_SECTOR,
+                                REPLAY_STORE_SECTOR)
+               == 0;
+}
 #endif
 
 /* CRCs of what is stored, to skip writes of unchanged data */

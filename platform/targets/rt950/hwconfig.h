@@ -117,6 +117,7 @@
 /* The calls heard played again, with the extra memory */
 #define CONFIG_REPLAY
 #define CONFIG_REPLAY_COMPACT
+#define CONFIG_REPLAY_SAVED
 #define CONFIG_REPLAY_SECTION ".bss.extra"
 #define CONFIG_REPLAY_PLAYER_SECTION ".bss.extra.player"
 /* The board takes the lows off what is received */
