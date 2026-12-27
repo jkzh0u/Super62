@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: Copyright 2020-2026 OpenRTX Contributors
+#
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Fetch the RT-950 Pro's TETRA recording over the programming cable.
 
