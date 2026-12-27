@@ -16,6 +16,8 @@ CROSS ?= arm-none-eabi-
 VERSION ?= $(shell git -C $(ROOT) describe --always --dirty 2>/dev/null || echo unknown)
 
 TETRA ?= 1
+# Spoken menus, 210 KB of flash: left out unless asked for
+VOICE ?= 0
 
 SRC := $(addprefix openrtx/src/core/, \
     audio_path.cpp audio_stream.c battery.c bcast.c chlist.c cps.c crc.c datetime.c dtmf.c \
@@ -94,9 +96,11 @@ TETRA_LIB := $(addprefix libtetra/src/, \
     util/bits.c) \
   $(addprefix openacelp/src/, oa_bits.c oa_dec.c oa_dsp.c oa_tables_tetra.c)
 # Here, not in hwconfig.h: the demodulator is built without that
-# (CONFIG_VP_SPEEX: the voice prompts are played by the thread that plays its speech)
-TETRA_DEFS := -DCONFIG_TETRA -DCONFIG_VP_SPEEX -DTETRA_DEMOD_CTX_SIZE=64
-# Speex's narrowband decoder, for them
+TETRA_DEFS := -DCONFIG_TETRA -DTETRA_DEMOD_CTX_SIZE=64
+# The voice prompts, played by the thread that plays TETRA's speech, and
+# Speex's narrowband decoder for them
+ifeq ($(VOICE),1)
+TETRA_DEFS += -DCONFIG_VP_SPEEX
 SPEEX := lib/speex
 SPEEX_SRC := $(addprefix $(SPEEX)/, bits.c cb_search.c exc_5_256_table.c \
     exc_5_64_table.c exc_8_128_table.c exc_10_16_table.c exc_10_32_table.c \
@@ -104,13 +108,14 @@ SPEEX_SRC := $(addprefix $(SPEEX)/, bits.c cb_search.c exc_5_256_table.c \
     lsp_tables_nb.c ltp.c modes.c nb_celp.c quant_lsp.c speex.c \
     speex_callbacks.c vq.c window.c)
 SRC += $(SPEEX_SRC)
+endif
 TETRA_INCS := -isystem $(ROOT)/$(SPEEX) -isystem $(TETRA_DIR)/config -isystem $(TETRA_DIR)/libtetra/include \
     -isystem $(TETRA_DIR)/openacelp/include
 endif
 
 CPU := -mcpu=cortex-m4 -mthumb -mfpu=fpv4-sp-d16 -mfloat-abi=hard
 # Short lists, for the RAM: 4 keys, 4 frequencies found, 14 channels looked at in one go, 8 signals passed over, 16 tried first, 16 trunked channels. newlib's own thread types give way to those of our pthread.h
-DEFS := -D_SYS__PTHREADTYPES_H_ -DPLATFORM_RT950 -DFONT_UBUNTU_REGULAR -DCONFIG_CHLIST -DKEYRING_MAX_ENTRIES=4 -DSCAN_FOUND_MAX=4 -DSCAN_LOOK_MAX=14 -DSCAN_SWEEP_SKIPS=8 -DFCSWEEP_LIST_MAX=16 -DDMR_TRUNK_LISTED=16 -DDMR_TRUNK_LEARNT=16 -DMBE_STATIC -DGIT_VERSION='"$(VERSION)"' $(TETRA_DEFS)
+DEFS := -D_SYS__PTHREADTYPES_H_ -DPLATFORM_RT950 -DFONT_UBUNTU_REGULAR -DCONFIG_CHLIST -DKEYRING_MAX_ENTRIES=4 -DSCAN_FOUND_MAX=4 -DSCAN_LOOK_MAX=14 -DSCAN_SWEEP_SKIPS=8 -DFCSWEEP_LIST_MAX=16 -DDMR_TRUNK_LISTED=16 -DDMR_TRUNK_LEARNT=16 -DMBE_STATIC -DGIT_VERSION='"$(VERSION)"' $(TETRA_DEFS) $(if $(filter 1,$(VOICE)),,-DCONFIG_NO_VOICE)
 INCS := $(addprefix -I$(ROOT)/, platform/targets/rt950 platform/mcu/AT32F403A \
     openrtx/include platform lib/mbelib-neo/include lib/QRCode/include lib/minmea/include) $(TETRA_INCS)
 FLAGS := $(CPU) -Os -g -ffunction-sections -fdata-sections -fno-common \
@@ -170,7 +175,9 @@ $(OUT)/%.S.o: $(ROOT)/%.S $(OUT)/flags
 	@mkdir -p $(@D)
 	$(CROSS)gcc $(FLAGS) -c $< -o $@
 
+ifeq ($(VOICE),1)
 $(OUT)/openrtx/src/core/voicePromptData.S.o: $(ROOT)/voiceprompts_speex.vpc
+endif
 
 # Everything again when the version or an option changes
 $(OUT)/flags: FORCE

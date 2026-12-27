@@ -136,10 +136,11 @@ settings code, with drivers for this radio beside those of the C62.
   ([below](#satellites))
 - The self test: the radio's chips, live readings, keys and registers
 - The stations heard last, on the main screen (until it is switched off)
-- Spoken menus (Settings > Sound > Voice, 1 to 3): menus, modes and frequencies
-  are read out, over a call too. The words are `scripts/rt950/prompts.txt`,
-  spoken by Kokoro and coded with Speex by `mkprompts.py`; a word that isn't in
-  it is spelled. Not in a build without TETRA.
+- Spoken menus, only in a build with `VOICE=1` (210 KB of flash): Settings >
+  Sound > Voice, 1 to 3. Menus, modes and frequencies are read out, over a call
+  too. The words are `scripts/rt950/prompts.txt`, spoken by Kokoro and coded
+  with Speex by `mkprompts.py`; a word that isn't in it is spelled. Not in a
+  build without TETRA.
 - The start screen is the transit map of the Super62 beta, drawn for this screen
   by `scripts/rt950/boot_splash.py`. Settings > General > Boot message is a
   station on it.
@@ -259,7 +260,8 @@ listens to it and MENU tunes to it.
 Needs `arm-none-eabi-gcc` with newlib, and python3. The result is
 `build_rt950/super950.BTF`, for the radio's own update mode, and
 `super950.bin`, the same image without the update file's header (it starts at
-0x08003000). `TETRA=0` leaves TETRA out.
+0x08003000). `TETRA=0` leaves TETRA out, and `VOICE=1` puts the spoken menus
+in.
 
     scripts/c62/ui_render.sh -r screens
 

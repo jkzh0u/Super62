@@ -444,8 +444,14 @@ void vp_init()
     if (vpFile == NULL)
         return;
 #else
-    if (&_vpdata_start == &_vpdata_end)
+    if (&_vpdata_start == &_vpdata_end) {
+#ifdef CONFIG_NO_VOICE
+        /* Beeps are all there is */
+        if (state.settings.vpLevel > vpBeep)
+            state.settings.vpLevel = vpBeep;
+#endif
         return;
+    }
 #endif
 
     // Read header
