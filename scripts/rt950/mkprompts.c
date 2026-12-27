@@ -5,39 +5,55 @@
  */
 
 /*
- * Codes speech for the TETRA speech decoder (OpenACELP), for mkprompts.py,
- * which builds and runs this: 16 bit samples at 8 kHz come in, frames of 18
- * bytes for 30 ms go out. The encoder starts afresh, so that a word can follow
- * any other. With a file name, what the decoder makes of it goes there.
+ * Codes a word for the voice prompts, for mkprompts.py, which builds and runs
+ * this: 16 bit samples at 8 kHz come in, Speex narrowband frames of 20 ms with
+ * a variable bit rate go out, one after the other to a whole byte. Each word is
+ * coded afresh, so that it can follow any other.
+ *
+ * mkprompts QUALITY [FILE]: what the decoder makes of it goes to the file.
  */
 
 #include <stdint.h>
 #include <stdio.h>
-#include <string.h>
-#include "openacelp.h"
+#include <stdlib.h>
+#include <speex/speex.h>
+
+#define FRAME 160
+
+extern const SpeexMode speex_nb_mode;
 
 int main(int argc, char **argv)
 {
-    static oa_enc_t enc;
-    static oa_dec_t dec;
-    int16_t pcm[OA_FRAME_SAMPLES];
-    uint8_t bits[OA_FRAME_BITS], frame[OA_FRAME_BYTES];
-    FILE *check = argc > 1 ? fopen(argv[1], "wb") : NULL;
-    size_t n;
+    static int16_t pcm[FRAME * 1000];
+    static char bytes[1 << 16];
+    float quality = argc > 1 ? (float)atof(argv[1]) : 3.0f;
+    spx_int32_t on = 1, effort = 10, ahead = 0, rate = 8000;
+    SpeexBits bits;
 
-    oa_enc_init(&enc, &oa_tables_tetra);
-    oa_dec_init(&dec, &oa_tables_tetra);
-    while ((n = fread(pcm, 2, OA_FRAME_SAMPLES, stdin)) > 0) {
-        memset(pcm + n, 0, (OA_FRAME_SAMPLES - n) * 2);
-        oa_enc_frame(&enc, pcm, bits);
-        oa_bits_to_bytes(bits, frame);
-        fwrite(frame, 1, sizeof(frame), stdout);
-        if (check != NULL) {
-            oa_dec_frame(&dec, bits, 0, pcm);
-            fwrite(pcm, 2, OA_FRAME_SAMPLES, check);
-        }
+    void *enc = speex_encoder_init(&speex_nb_mode);
+    speex_encoder_ctl(enc, SPEEX_SET_SAMPLING_RATE, &rate);
+    speex_encoder_ctl(enc, SPEEX_SET_VBR, &on);
+    speex_encoder_ctl(enc, SPEEX_SET_VBR_QUALITY, &quality);
+    speex_encoder_ctl(enc, SPEEX_SET_COMPLEXITY, &effort);
+    speex_encoder_ctl(enc, SPEEX_GET_LOOKAHEAD, &ahead);
+    speex_bits_init(&bits);
+
+    size_t n = fread(pcm, 2, FRAME * 990, stdin);
+    size_t frames = (n + (size_t)ahead + FRAME - 1) / FRAME;
+    for (size_t i = 0; i < frames; i++)
+        speex_encode_int(enc, &pcm[i * FRAME], &bits);
+    speex_bits_insert_terminator(&bits);
+    int size = speex_bits_write(&bits, bytes, sizeof(bytes));
+    fwrite(bytes, 1, (size_t)size, stdout);
+
+    if (argc > 2) {
+        FILE *f = fopen(argv[2], "wb");
+        void *dec = speex_decoder_init(&speex_nb_mode);
+        int16_t out[FRAME];
+        speex_bits_read_from(&bits, bytes, size);
+        while (speex_decode_int(dec, &bits, out) == 0)
+            fwrite(out, 2, FRAME, f);
+        fclose(f);
     }
-    if (check != NULL)
-        fclose(check);
     return 0;
 }

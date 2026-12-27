@@ -5,7 +5,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-/* Written by scripts/rt950/mkprompts.py: the words that voiceprompts_acelp.vpc
+/* Written by scripts/rt950/mkprompts.py: the words that voiceprompts_speex.vpc
  * has, sorted, and their places in it. Included by voicePromptUtils.c only. */
 
 { "about", 154 },

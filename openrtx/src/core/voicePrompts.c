@@ -19,21 +19,21 @@
 #include <stdlib.h>
 #include <string.h>
 #include "core/beeps.h"
-#ifdef CONFIG_VP_ACELP
-#include <openacelp.h>
+#ifdef CONFIG_VP_SPEEX
+#include <speex/speex.h>
 #include "protocols/TETRA/TetraSpeech.h"
 #endif
 #include <errno.h>
 
 static const uint32_t VOICE_PROMPTS_DATA_MAGIC = 0x5056;   //'VP'
-#ifdef CONFIG_VP_ACELP
-// Coded for TETRA's speech decoder: see scripts/rt950/mkprompts.c
-static const uint32_t VOICE_PROMPTS_DATA_VERSION = 0x2000;
+#ifdef CONFIG_VP_SPEEX
+// Coded with Speex: see scripts/rt950/mkprompts.c
+static const uint32_t VOICE_PROMPTS_DATA_VERSION = 0x3000;
 #else
 static const uint32_t VOICE_PROMPTS_DATA_VERSION = 0x1000; // v1000 OpenRTX
 #endif
 
-#ifdef CONFIG_VP_ACELP
+#ifdef CONFIG_VP_SPEEX
 #define VOICE_PROMPTS_TOC_SIZE 600
 #else
 #define VOICE_PROMPTS_TOC_SIZE 350
@@ -162,28 +162,74 @@ static void loadVpToC()
 #endif
 }
 
-#ifdef CONFIG_VP_ACELP
-bool vp_nextFrame(uint8_t *bits)
+bool vp_hasPrompt(unsigned prompt)
 {
-    const uint8_t *frames = vpData + sizeof(vpHeader_t)
-                          + VOICE_PROMPTS_TOC_SIZE * sizeof(uint32_t);
+#ifdef CONFIG_VP_SPEEX
+    return prompt + 1 < VOICE_PROMPTS_TOC_SIZE
+        && promptStart(prompt + 1) > promptStart(prompt);
+#else
+    (void)prompt;
+    return true;
+#endif
+}
 
-    while (voicePromptActive
-           && vpCurrentSequence.pos < vpCurrentSequence.length) {
-        const unsigned prompt = vpCurrentSequence.buffer[vpCurrentSequence.pos];
-        if (prompt + 1 < VOICE_PROMPTS_TOC_SIZE) {
-            const uint32_t frame = promptStart(prompt)
-                                 + vpCurrentSequence.c2DataIndex;
-            const uint8_t *at = frames + frame * OA_FRAME_BYTES;
-            if (frame < promptStart(prompt + 1)
-                && at + OA_FRAME_BYTES <= &_vpdata_end) {
-                oa_bytes_to_bits(at, bits);
-                vpCurrentSequence.c2DataIndex++;
-                return true;
-            }
+#ifdef CONFIG_VP_SPEEX
+extern const SpeexMode speex_nb_mode;
+
+static struct {
+    void *memory; // Of the decoder, VP_DECODER_SIZE bytes
+    void *state;  // NULL between two words
+    SpeexBits bits;
+    uint8_t pause; // Frames left of it
+} decoder;
+
+void *vp_speexMemory(int size)
+{
+    if (size > VP_DECODER_SIZE)
+        return NULL;
+    memset(decoder.memory, 0, (size_t)size);
+    return decoder.memory;
+}
+
+void vp_startFrames(void *memory)
+{
+    decoder.memory = memory;
+    decoder.state = NULL;
+    decoder.pause = 0;
+}
+
+bool vp_nextFrame(int16_t *samples)
+{
+    uint8_t *const data = vpData + sizeof(vpHeader_t)
+                        + VOICE_PROMPTS_TOC_SIZE * sizeof(uint32_t);
+
+    while (voicePromptActive) {
+        if (decoder.pause > 0) {
+            decoder.pause--;
+            memset(samples, 0, VP_FRAME_SAMPLES * sizeof(int16_t));
+            return true;
         }
-        vpCurrentSequence.pos++;
-        vpCurrentSequence.c2DataIndex = 0;
+        if (decoder.state != NULL) {
+            if (speex_decode_int(decoder.state, &decoder.bits, samples) == 0)
+                return true;
+            // The end of the word
+            decoder.state = NULL;
+            decoder.pause = 2;
+            vpCurrentSequence.pos++;
+            continue;
+        }
+        if (vpCurrentSequence.pos >= vpCurrentSequence.length)
+            return false;
+
+        const unsigned prompt = vpCurrentSequence.buffer[vpCurrentSequence.pos];
+        if (vp_hasPrompt(prompt)) {
+            const uint32_t start = promptStart(prompt);
+            const uint32_t size = promptStart(prompt + 1) - start;
+            speex_bits_set_bit_buffer(&decoder.bits, data + start, (int)size);
+            decoder.state = speex_decoder_init(&speex_nb_mode);
+        }
+        if (decoder.state == NULL)
+            vpCurrentSequence.pos++;
     }
     return false;
 }
@@ -253,7 +299,8 @@ static uint16_t userDictLookup(const char *ptr, int *advanceBy)
 
     for (uint32_t index = 0; userDictionary[index].userWord != 0; index++) {
         int len = strlen(userDictionary[index].userWord);
-        if (strncasecmp(userDictionary[index].userWord, ptr, len) == 0) {
+        if (strncasecmp(userDictionary[index].userWord, ptr, len) == 0
+            && vp_hasPrompt(userDictionary[index].vp)) {
             *advanceBy = len;
             return userDictionary[index].vp;
         }
@@ -439,7 +486,7 @@ void vp_terminate()
 void vp_stop()
 {
     voicePromptActive = false;
-#ifdef CONFIG_VP_ACELP
+#ifdef CONFIG_VP_SPEEX
     tetraSpeech_promptStop();
 #else
     codec_stop(vpAudioPath);
@@ -608,7 +655,7 @@ void vp_tick()
         vpStartTime = 0;
         voicePromptActive = true;
         enableSpkOutput();
-#ifdef CONFIG_VP_ACELP
+#ifdef CONFIG_VP_SPEEX
         tetraSpeech_prompt(vpAudioPath);
 #else
         codec_startDecode(vpAudioPath);
@@ -618,7 +665,7 @@ void vp_tick()
     if (voicePromptActive == false)
         return;
 
-#ifdef CONFIG_VP_ACELP
+#ifdef CONFIG_VP_SPEEX
     // The speech thread takes the frames, by vp_nextFrame()
     if (tetraSpeech_prompting())
         return;
@@ -666,7 +713,7 @@ void vp_tick()
         vpCurrentSequence.pos = 0;
         vpCurrentSequence.c2DataIndex = 0;
         vpCurrentSequence.c2DataLength = 0;
-#ifndef CONFIG_VP_ACELP
+#ifndef CONFIG_VP_SPEEX
         codec_stop(vpAudioPath);
 #endif
         disableSpkOutput();

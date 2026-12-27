@@ -91,9 +91,17 @@ TETRA_LIB := $(addprefix libtetra/src/, \
     util/bits.c) \
   $(addprefix openacelp/src/, oa_bits.c oa_dec.c oa_dsp.c oa_tables_tetra.c)
 # Here, not in hwconfig.h: the demodulator is built without that
-# (CONFIG_VP_ACELP: the voice prompts are for its speech decoder)
-TETRA_DEFS := -DCONFIG_TETRA -DCONFIG_VP_ACELP -DTETRA_DEMOD_CTX_SIZE=64
-TETRA_INCS := -isystem $(TETRA_DIR)/config -isystem $(TETRA_DIR)/libtetra/include \
+# (CONFIG_VP_SPEEX: the voice prompts are played by the thread that plays its speech)
+TETRA_DEFS := -DCONFIG_TETRA -DCONFIG_VP_SPEEX -DTETRA_DEMOD_CTX_SIZE=64
+# Speex's narrowband decoder, for them
+SPEEX := lib/speex
+SPEEX_SRC := $(addprefix $(SPEEX)/, bits.c cb_search.c exc_5_256_table.c \
+    exc_5_64_table.c exc_8_128_table.c exc_10_16_table.c exc_10_32_table.c \
+    exc_20_32_table.c filters.c gain_table.c gain_table_lbr.c lpc.c lsp.c \
+    lsp_tables_nb.c ltp.c modes.c nb_celp.c quant_lsp.c speex.c \
+    speex_callbacks.c vq.c window.c)
+SRC += $(SPEEX_SRC)
+TETRA_INCS := -isystem $(ROOT)/$(SPEEX) -isystem $(TETRA_DIR)/config -isystem $(TETRA_DIR)/libtetra/include \
     -isystem $(TETRA_DIR)/openacelp/include
 endif
 
@@ -120,6 +128,9 @@ $(addprefix $(OUT)/, $(addsuffix .o, $(MBE_FLOAT) $(MBE_DOUBLE))): \
     CFLAGS := $(CFLAGS) $(MBE_FLAGS)
 $(addprefix $(OUT)/, $(addsuffix .o, $(MBE_FLOAT))): \
     CFLAGS += -include $(ROOT)/$(MBE)/openrtx_float.h -fsingle-precision-constant
+
+$(addprefix $(OUT)/, $(addsuffix .o, $(SPEEX_SRC))): \
+    CFLAGS := $(CFLAGS) -O2 -w -DHAVE_CONFIG_H
 
 ifeq ($(TETRA),1)
 $(TETRA_DIR)/fetched: $(ROOT)/scripts/rt950/fetch_tetra.sh
@@ -148,7 +159,7 @@ $(OUT)/%.S.o: $(ROOT)/%.S $(OUT)/flags
 	@mkdir -p $(@D)
 	$(CROSS)gcc $(FLAGS) -c $< -o $@
 
-$(OUT)/openrtx/src/core/voicePromptData.S.o: $(ROOT)/voiceprompts_acelp.vpc
+$(OUT)/openrtx/src/core/voicePromptData.S.o: $(ROOT)/voiceprompts_speex.vpc
 
 # Everything again when the version or an option changes
 $(OUT)/flags: FORCE
