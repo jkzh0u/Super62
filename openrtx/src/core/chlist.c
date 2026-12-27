@@ -767,37 +767,96 @@ int chlist_find(const char *name, size_t nameSize, uint8_t mode)
     return -1;
 }
 
+/* A channel of a zone: its index, of the z-th zone of the image */
+static uint16_t zoneMember(size_t z, size_t i)
+{
+    uint16_t first = rd16(zoneImg + ZONE_HEADER_SIZE + z * ZONE_SIZE + 4);
+    return rd16(zoneImg + ZONE_HEADER_SIZE + (uint32_t)nZones * ZONE_SIZE
+                + 2u * (first + i));
+}
+
+static size_t zoneMembers(size_t z)
+{
+    return rd16(zoneImg + ZONE_HEADER_SIZE + z * ZONE_SIZE + 6);
+}
+
+#ifdef CONFIG_M17
+static bool zoneShows(size_t z, size_t i)
+{
+    (void)z;
+    (void)i;
+    return true;
+}
+#else
+/* Without M17 its channels are passed over in zones, and a zone of nothing
+ * else is not there */
+#define M17_MODE 3 /* OPMODE_M17 in rtx.h */
+
+static bool zoneShows(size_t z, size_t i)
+{
+    uint16_t c = zoneMember(z, i);
+    return c >= nChannels
+        || img[channelsAt + (uint32_t)c * CHANNEL_SIZE + 12] != M17_MODE;
+}
+#endif
+
+static size_t shownIn(size_t z)
+{
+    size_t n = 0;
+    for (size_t i = 0; i < zoneMembers(z); i++)
+        n += zoneShows(z, i) ? 1 : 0;
+    return n;
+}
+
+/* The image's zone that is shown as the z-th, -1 past the last */
+static int imageZone(size_t z)
+{
+    if (img == NULL || zoneImg == NULL)
+        return -1;
+    for (size_t i = 0; i < nZones; i++)
+        if (shownIn(i) != 0 && z-- == 0)
+            return (int)i;
+    return -1;
+}
+
 /* The list's zones */
 static size_t imageZones(void)
 {
-    return (img != NULL && zoneImg != NULL) ? nZones : 0;
+    size_t n = 0;
+    while (imageZone(n) >= 0)
+        n++;
+    return n;
 }
 
 static const char *imageZoneName(size_t z)
 {
-    if (z >= imageZones())
+    const int at = imageZone(z);
+    if (at < 0)
         return NULL;
     uint32_t namesAt = ZONE_HEADER_SIZE + (uint32_t)nZones * ZONE_SIZE
                      + 2u * nZoneIdx;
     return (const char *)zoneImg + namesAt
-           + rd32(zoneImg + ZONE_HEADER_SIZE + z * ZONE_SIZE);
+           + rd32(zoneImg + ZONE_HEADER_SIZE + (size_t)at * ZONE_SIZE);
 }
 
 static size_t imageZoneSize(size_t z)
 {
-    if (z >= imageZones())
-        return 0;
-    return rd16(zoneImg + ZONE_HEADER_SIZE + z * ZONE_SIZE + 6);
+    const int at = imageZone(z);
+    return (at < 0) ? 0 : shownIn((size_t)at);
 }
 
 static int imageZoneChannel(size_t z, size_t i)
 {
-    if (i >= imageZoneSize(z))
+    const int at = imageZone(z);
+    if (at < 0)
         return -1;
-    uint16_t first = rd16(zoneImg + ZONE_HEADER_SIZE + z * ZONE_SIZE + 4);
-    uint16_t c = rd16(zoneImg + ZONE_HEADER_SIZE + (uint32_t)nZones * ZONE_SIZE
-                      + 2u * (first + i));
-    return (c < nChannels) ? c : -1;
+    for (size_t k = 0; k < zoneMembers((size_t)at); k++) {
+        if (zoneShows((size_t)at, k) && i-- == 0) {
+            uint16_t c = zoneMember((size_t)at, k);
+            return (c < nChannels) ? c : -1;
+        }
+    }
+    return -1;
 }
 
 /* Before them the radio's own (core/memzone.h), of its saved channels, which

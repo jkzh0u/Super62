@@ -108,10 +108,14 @@ int cps_readChannel(channel_t *channel, uint16_t pos)
         return -1;
 
     memset(channel, 0, sizeof(*channel));
-    if (c.mode == OPMODE_NONE || c.mode > OPMODE_DPMR) {
+    bool none = c.mode == OPMODE_NONE || c.mode > OPMODE_DPMR;
+#ifndef CONFIG_M17
+    none = none || c.mode == OPMODE_M17;
+#endif
+    if (none) {
         /*
-         * A mode of another firmware's list. Not -1, which ends the list:
-         * a channel without a frequency, which is never selected
+         * A mode this firmware hasn't, of another's list. Not -1, which ends
+         * the list: a channel without a frequency, which is never selected
          */
         strncpy(channel->name, c.name, sizeof(channel->name) - 1);
         return 0;

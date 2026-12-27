@@ -155,9 +155,28 @@ from the firmware, so one firmware serves everyone:
     python3 scripts/chlist.py my_channels.h -o channels.bin
     python3 scripts/chlist.py --show channels.bin
 
-A .csv file of CHIRP's is taken too: its FM, NFM and AM channels with their
-shifts and tones. A column named Zone, which CHIRP does not have, puts each
-in that zone.
+Both radios' firmware reads the same lists and images. One without M17
+(Super950) passes its M17 channels over.
+
+A .csv file of CHIRP's is taken too, a row for each channel, with its
+Frequency, Duplex and Offset. Mode: FM, NFM, AM, NAM (with their tones), DMR,
+P25, NXDN, DV (D-STAR, RPT1CALL its repeater), DN (Yaesu System Fusion), and,
+which CHIRP does not have, NXDN96, dPMR, M17 and TETRA. Other columns, none of
+them CHIRP's, all optional:
+
+    Zone        the zone the channel is in
+    TX          yes or no, whether it transmits. Empty: FM, NFM, DMR and M17
+                do, as their entries in a text list; P25, NXDN, D-STAR, Yaesu
+                and dPMR do not. AM and TETRA never, nor a row with Duplex off
+    ColorCode   DMR's colour code, 0 to 15; dPMR's channel code, 0 to 63
+    TimeSlot    DMR: the timeslot sent on, 1 or 2
+    RxSlot      DMR: the timeslot heard, 1, 2 or Both
+    NAC         P25, hex: 293
+    Talkgroup   P25: the talkgroup sent to, with RadioID; dPMR: the ID called
+    RadioID     P25: the radio ID sent, with Talkgroup
+
+Talkgroup, RadioID and RPT1CALL count only on a row that transmits. The names
+of talkgroups and radio IDs, privacy keys and trunked systems need a text list.
 """
 
 import argparse
@@ -396,7 +415,8 @@ def number(arg, line, filters=None):
                  TF_SAVE=TF_SAVE, TF_ISSI=TF_ISSI)
     expr = re.sub(r"\b(\d+|0[xX][0-9a-fA-F]+)[uUlL]*\b", r"\1", expr)
     try:
-        tree = ast.parse(expr, mode="eval")
+        # Python would take what follows a # for a comment of its own
+        tree = ast.parse(expr.replace("#", "?"), mode="eval")
     except SyntaxError:
         raise ListError(f"line {line}: cannot read {arg}")
 
@@ -1376,9 +1396,93 @@ def show_zones(data, at, channel_names):
             f"{c + 1} {channel_names.get(c, '?')}" for c in chans))
 
 
+class Left(Exception):
+    """A CSV row that can't be taken, and why."""
+
+
+# Mode values of a CSV row. CHIRP's own: FM, NFM, AM, NAM, DMR, P25, NXDN,
+# DV (D-STAR) and DN (Yaesu System Fusion); the others it does not have
+CSV_MODES = ("FM", "NFM", "AM", "NAM", "DMR", "P25", "NXDN", "NXDN96", "DV",
+             "DN", "DPMR", "M17", "TETRA")
+# The modes that transmit unless told not to, as their text entries do
+CSV_SENDS = ("FM", "NFM", "DMR", "M17")
+
+
+def csv_number(r, column, low, high, base=10):
+    """An optional column's number, None if it is empty."""
+    v = r.get(column, "")
+    if not v:
+        return None
+    digits = "[0-9A-Fa-f]" if base == 16 else "[0-9]"
+    if base == 16:
+        v = re.sub(r"^0[xX]", "", v)
+    if not re.fullmatch(digits + "{1,9}", v) \
+            or not low <= int(v, base) <= high:
+        span = f"{low:03X} to {high:03X}" if base == 16 else f"{low} to {high}"
+        raise Left(f"{column} is {span}")
+    return int(v, base)
+
+
+def csv_digital(r, name, mode, rx, tx, send, notes):
+    """The text entry of a digital mode's CSV row."""
+    words = []
+    if mode == "DMR":
+        cc = csv_number(r, "ColorCode", 0, 15)
+        ts = csv_number(r, "TimeSlot", 1, 2)
+        rs = r.get("RxSlot", "").upper()
+        if rs not in ("", "1", "2", "BOTH"):
+            raise Left("RxSlot is 1, 2 or Both")
+        words += [f"CC({cc})"] if cc is not None else []
+        words += [f"TS({ts})"] if ts is not None else []
+        words += [f"RS({rs})"] if rs else []
+    elif mode == "P25":
+        nac = csv_number(r, "NAC", 0, 0xFFE, 16)
+        words += [f"NAC({nac})"] if nac is not None else []
+    elif mode == "NXDN96":
+        words.append("NXDN96")
+    elif mode == "DPMR":
+        cc = csv_number(r, "ColorCode", 0, 63)
+        words += [f"CC({cc})"] if cc is not None else []
+    if r.get("Talkgroup") and mode not in ("P25", "DPMR"):
+        notes.append(f"{name}: Talkgroup is only for P25 and dPMR")
+
+    if send:
+        words.append(f"TX({tx})" if tx != rx else "TX")
+        if mode == "P25":
+            tg = csv_number(r, "Talkgroup", 1, 65535)
+            ident = csv_number(r, "RadioID", 1, 0xFFFFFF)
+            if (tg is None) != (ident is None):
+                raise Left("P25 takes Talkgroup and RadioID together")
+            words += [str(tg), str(ident)] if tg is not None else []
+        elif mode == "DV" and r.get("RPT1CALL"):
+            rpt = r["RPT1CALL"].upper()
+            try:
+                dstar_word(rpt, 0)
+            except (ListError, ValueError):
+                raise Left("RPT1CALL is a callsign, a space and the module, "
+                           "A to H")
+            words.append(f'RPT("{rpt}")')
+        elif mode == "DPMR" and r.get("Talkgroup"):
+            try:
+                dpmr_id(r["Talkgroup"], 0)
+            except ListError:
+                raise Left("Talkgroup is not a dPMR ID")
+            words.append(f'TO("{r["Talkgroup"]}")')
+    elif mode in ("DMR", "M17"):
+        words.append("RX_ONLY")
+
+    tail = "".join(", " + w for w in words)
+    if mode == "TETRA":
+        return f'CPS_CHANNEL("{name}", {rx}, OPMODE_TETRA)'
+    if mode == "DMR":
+        return f'DMR_CHANNEL("{name}", {rx}, ""{tail})'
+    macro = {"NXDN96": "NXDN", "DV": "DSTAR", "DN": "YSF"}.get(mode, mode)
+    return f'{macro}_CHANNEL("{name}", {rx}{tail})'
+
+
 def csv_entries(text):
-    """The entries for a CSV file of CHIRP's, and what was left out of it:
-    [why, for each]."""
+    """The entries for a CSV file of CHIRP's, what was left out of it and
+    what was not taken of the rows that were: [why, for each]."""
     def tenths(v):
         return str(round(float(v or 88.5) * 10))
 
@@ -1386,7 +1490,7 @@ def csv_entries(text):
         code = f"{int(code or 23):03d}"
         return f"D{code}{'I' if polarity == 'R' else 'N'}"
 
-    out, zone, left = [], "", []
+    out, zone, left, notes = [], "", [], []
     rows = csv.DictReader(io.StringIO(text.lstrip("\ufeff")))
     if not {"Name", "Frequency"} <= set(rows.fieldnames or ()):
         raise ListError("not a CSV file of CHIRP's: no Name and Frequency")
@@ -1400,49 +1504,68 @@ def csv_entries(text):
         name = name.strip()[:16].strip() or r["Frequency"].rstrip("0")
         mode = r.get("Mode", "FM").upper() or "FM"
         try:
+            if mode not in CSV_MODES:
+                raise KeyError(mode)
             rx = round(float(r["Frequency"]) * 1e6)
             offset = round(float(r.get("Offset") or 0) * 1e6)
-            # What it sends, and what it opens to
-            send, hear = {
-                "": ("", ""), "Tone": ("Tone", ""), "TSQL": ("TSQL", "Tone"),
-                "DTCS": ("DTCS", "Same"),
-                "Cross": tuple((r.get("CrossMode") or "->").split("->")),
-            }[r.get("Tone", "")]
-            polarity = r.get("DtcsPolarity") or "NN"
-            tx_tone = {"": lambda: "0",
-                       "Tone": lambda: tenths(r.get("rToneFreq")),
-                       "TSQL": lambda: tenths(r.get("cToneFreq")),
-                       "DTCS": lambda: dcs(r.get("DtcsCode"), polarity[0]),
-                       }[send]()
-            rx_tone = {"": lambda: "0",
-                       "Tone": lambda: tenths(r.get("cToneFreq")),
-                       "DTCS": lambda: dcs(r.get("RxDtcsCode"), polarity[1]),
-                       "Same": lambda: dcs(r.get("DtcsCode"), polarity[1]),
-                       }[hear]()
             tx = {"": rx, "+": rx + offset, "-": rx - offset,
                   "split": offset, "off": 0}[r.get("Duplex", "")]
-            width = {"FM": "25000", "NFM": "12500", "AM": "AM",
-                     "NAM": "AM"}[mode]
-            for t in (tx_tone, rx_tone):
-                tone(t, 0)
             if not 1 <= rx < 1 << 32 or not 0 <= tx < 1 << 32:
                 raise ValueError
+            # Whether it transmits: TX yes or no, else as the mode's entry
+            word = r.get("TX", "").lower()
+            if word not in ("", "yes", "no"):
+                raise Left("TX is yes or no")
+            send = word == "yes" or (not word and mode in CSV_SENDS)
+            if word == "yes" and mode in ("AM", "NAM", "TETRA"):
+                raise Left(f"{mode} is receive only")
+            if word == "yes" and not tx:
+                raise Left("TX yes with Duplex off")
+            send = send and tx != 0
+            if mode in ("FM", "NFM", "AM", "NAM"):
+                # What it sends, and what it opens to
+                sends, hears = {
+                    "": ("", ""), "Tone": ("Tone", ""),
+                    "TSQL": ("TSQL", "Tone"), "DTCS": ("DTCS", "Same"),
+                    "Cross": tuple((r.get("CrossMode") or "->").split("->")),
+                }[r.get("Tone", "")]
+                polarity = r.get("DtcsPolarity") or "NN"
+                tx_tone = {"": lambda: "0",
+                           "Tone": lambda: tenths(r.get("rToneFreq")),
+                           "TSQL": lambda: tenths(r.get("cToneFreq")),
+                           "DTCS": lambda: dcs(r.get("DtcsCode"), polarity[0]),
+                           }[sends]()
+                rx_tone = {"": lambda: "0",
+                           "Tone": lambda: tenths(r.get("cToneFreq")),
+                           "DTCS": lambda: dcs(r.get("RxDtcsCode"),
+                                               polarity[1]),
+                           "Same": lambda: dcs(r.get("DtcsCode"), polarity[1]),
+                           }[hears]()
+                for t in (tx_tone, rx_tone):
+                    tone(t, 0)
+                width = {"FM": "25000", "NFM": "12500"}.get(mode, "AM")
+                if width == "AM":
+                    tx_tone, rx_tone = "0", "0"
+                entry = (f'FM_CHANNEL("{name}", {rx}, {tx if send else 0}, '
+                         f'{width}, {rx_tone}, {tx_tone})')
+            else:
+                entry = csv_digital(r, name, mode, rx, tx, send, notes)
+        except Left as e:
+            left.append(f"{name}: {e}")
+            continue
         except KeyError as e:
             left.append(f"{name}: {e.args[0]} is not taken")
             continue
-        except (ValueError, ListError):
+        except (ValueError, OverflowError, ListError):
             left.append(f"{name}: a number or tone in it is not taken")
             continue
-        if width == "AM":
-            tx, tx_tone, rx_tone = 0, "0", "0"
         into = "".join(c for c in r.get("Zone", "")
                        if " " <= c <= "~" and c not in '"\\')[:15].strip()
         if into != zone:
             zone = into
             out.append(f'ZONE("{zone}")' if zone else "ZONE()")
-        out.append(f'FM_CHANNEL("{name}", {rx}, {tx}, {width}, {rx_tone}, '
-                   f'{tx_tone})')
-    return "\n".join(out) + "\n", left
+        out.append(entry)
+    return "\n".join(out) + "\n", left, notes
 
 
 def load(path):
@@ -1452,11 +1575,13 @@ def load(path):
         data = f.read()
     if data[:4] == b"OCHL":
         return data
-    text = data.decode("utf-8", "replace")
+    text = data.decode("utf-8", "replace").lstrip("\ufeff")
     if path.lower().endswith(".csv"):
-        text, left = csv_entries(text)
+        text, left, notes = csv_entries(text)
         for why in left:
             print(f"left out: {why}", file=sys.stderr)
+        for what in notes:
+            print(f"not taken: {what}", file=sys.stderr)
     return build(parse(text))
 
 
