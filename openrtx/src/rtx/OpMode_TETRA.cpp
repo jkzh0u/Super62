@@ -243,6 +243,13 @@ static unsigned restartsSilent; // Watchdog restarts since the last CRC
 #define CLIP_LEVEL 32000
 static int32_t inPeak;
 static uint32_t inClipped, inSamples;
+#ifdef CONFIG_TETRA_RESTORE
+/* The same over each second, for the test screen */
+static int32_t secPeak, secSum;
+static uint32_t secClipped, secSamples;
+static uint8_t lastPeak, lastClip;
+static int8_t lastMean;
+#endif
 static bool cellMoved; // Cell tracking moved: restart the receiver
 /* A hunt tuned a carrier to try, or went back: the demodulator from
  * scratch too. It ran on the sweep's retunes, and once (2026-12-19) sat
@@ -1882,9 +1889,33 @@ void OpMode_TETRA::update(rtxStatus_t *const rtx, const bool newCfg)
                 lo = block.data[i];
             if (block.data[i] > hi)
                 hi = block.data[i];
-            if (block.data[i] >= CLIP_LEVEL || block.data[i] <= -CLIP_LEVEL)
+            if (block.data[i] >= CLIP_LEVEL || block.data[i] <= -CLIP_LEVEL) {
                 inClipped++;
+#ifdef CONFIG_TETRA_RESTORE
+                secClipped++;
+#endif
+            }
+#ifdef CONFIG_TETRA_RESTORE
+            secSum += block.data[i];
+#endif
         }
+#ifdef CONFIG_TETRA_RESTORE
+        secSamples += block.len;
+        secPeak = secPeak > hi ? secPeak : hi;
+        secPeak = secPeak > -(int32_t)lo ? secPeak : -(int32_t)lo;
+        if (secSamples >= TETRA_DEMOD_IN_RATE) {
+            lastPeak = (uint8_t)(secPeak * 100 / 32768);
+            lastClip = (uint8_t)((uint64_t)secClipped * 100 / secSamples);
+            lastMean = (int8_t)(secSum / (int32_t)secSamples * 100 / 32768);
+            /* 1% clipped with a signal there (noise alone is loud too):
+             * turn the radio down and start again */
+            if (lastClip >= 1 && radio_getRssi() > -100
+                && rt950_tetraQuieter())
+                demodRestart = true;
+            secPeak = secSum = 0;
+            secClipped = secSamples = 0;
+        }
+#endif
         inSamples += block.len;
         if (-(int32_t)lo > inPeak)
             inPeak = -(int32_t)lo;
@@ -2174,6 +2205,15 @@ void tetra_getDiag(struct tetraDiag *out)
 #endif
     out->updateMax = updateMax;
     out->eqSeed = eqSeed;
+#ifdef CONFIG_TETRA_RESTORE
+    out->inPeak = lastPeak;
+    out->inClip = lastClip;
+    out->inMean = lastMean;
+#else
+    out->inPeak = 0;
+    out->inClip = 0;
+    out->inMean = 0;
+#endif
     memcpy(out->eq, demod.eq, sizeof(out->eq));
 }
 

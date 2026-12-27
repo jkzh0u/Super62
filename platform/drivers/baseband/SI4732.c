@@ -187,6 +187,7 @@ bool SI4732_start(const struct SI4732 *dev, enum si4732Mode mode,
     gpioPin_setMode(&dev->scl, OUTPUT);
     data(dev, true);
     gpioPin_clear(&dev->reset);
+    gpioPin_setMode(&dev->reset, OUTPUT);
     sleepFor(0, 10);
     gpioPin_set(&dev->reset);
     sleepFor(0, 10);

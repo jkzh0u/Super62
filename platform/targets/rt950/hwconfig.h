@@ -221,6 +221,10 @@ bool platform_plugPtt(void);
 void rt950_amplifier(bool rx, bool beep);
 bool rt950_amplifierOn(void);
 
+/* TETRA's audio into the converter, turned down when it clips */
+bool rt950_tetraQuieter(void);
+uint8_t rt950_tetraGain(void);
+
 /* Where the application ends in the flash, and what is after the image */
 #define RT950_APP_END 0x080F0000u
 const void *rt950_appended(size_t *room);

@@ -481,6 +481,9 @@ struct tetraDiag {
     uint32_t updateMax;  /**< Longest processing of a 30 ms block, ms */
     bool eqSeed;         /**< Equalizer started from the measured taps */
     float eq[9];         /**< Equalizer taps */
+    uint8_t inPeak;      /**< Input's last second: peak, % of full scale */
+    uint8_t inClip;      /**< Its samples at full scale, % */
+    int8_t inMean;       /**< Its mean, % of full scale */
 };
 
 /**

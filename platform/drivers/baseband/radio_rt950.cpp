@@ -49,11 +49,12 @@
  * three radios by the Ferrite project, and a write needs about 1 us. Radtel's
  * firmware uses 5 us for both.
  */
-#define BUS_WRITE_US 2
+#define BUS_WRITE_US 3
 #define BUS_READ_US 3
 
-/* Which clock edge a read's first bit follows: found at start-up */
-static bool readAfterFall;
+/* Which clock edge a read's first bit follows: found at start-up. Unless the
+ * chips say otherwise, as a build that received on a radio read it */
+static bool readAfterFall = true;
 
 /** One bit of the line, after half a period with the clock low */
 static inline uint32_t busSample(void)
@@ -416,6 +417,36 @@ static inline uint32_t correction()
     return 0;
 }
 
+#ifdef CONFIG_TETRA_RESTORE
+/* The level of received audio (REG_48, gain 2): the usual one, and TETRA's,
+ * which goes down while its input clips */
+#define GAIN2_USUAL 43
+#define GAIN2_LEAST 19 /* 12 dB down */
+static uint8_t tetraGain = GAIN2_USUAL;
+
+static void setGain2(const struct BK4819 *dev, uint8_t gain)
+{
+    const uint16_t value = BK4819_readReg(dev, 0x48);
+    BK4819_writeReg(dev, REG(0x48), (value & ~0x03f0u) | (gain << 4));
+}
+
+/** 4 dB less audio into the converter. @return false at the least */
+extern "C" bool rt950_tetraQuieter(void)
+{
+    if (tetraGain < GAIN2_LEAST + 8)
+        return false;
+    tetraGain -= 8;
+    if (radioStatus == RX && opmode == OPMODE_TETRA)
+        setGain2(chip, tetraGain);
+    return true;
+}
+
+extern "C" uint8_t rt950_tetraGain(void)
+{
+    return tetraGain;
+}
+#endif
+
 static bool nowAm;  /* What the demodulator is set to */
 static bool nowRaw; /* For a digital mode: the discriminator as it is */
 static bool nowAf;  /* Its audio is wanted, whichever chip receives */
@@ -451,6 +482,9 @@ void radio_enableRx()
     nowRaw = opmode != OPMODE_FM && opmode != OPMODE_NONE;
     nowAm = config->am && !nowRaw;
     setDemodulator(chip, nowAm);
+#ifdef CONFIG_TETRA_RESTORE
+    setGain2(chip, opmode == OPMODE_TETRA ? tetraGain : GAIN2_USUAL);
+#endif
     if (!nowAm && !nowRaw)
         scramble(chip);
     if (nowRaw) {
@@ -1319,13 +1353,13 @@ void radio_fastCopyStop()
 /* Register 0 holds the chip's number: read it with each edge in turn */
 static void findReadEdge(void)
 {
-    for (int after = 0; after < 2; after++) {
+    for (int after = 1; after >= 0; after--) {
         readAfterFall = after != 0;
         if (BK4819_readReg(&rt950_vhf, 0x00) == 0x4829
             || BK4819_readReg(&rt950_uhf, 0x00) == 0x4829)
             return;
     }
-    readAfterFall = false;
+    readAfterFall = true;
 }
 
 extern "C" void rt950_radioInit(void)
