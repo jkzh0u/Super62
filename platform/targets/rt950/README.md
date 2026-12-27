@@ -38,7 +38,8 @@ settings code, with drivers for this radio beside those of the C62.
 - Programming: up to 200 channels saved on the radio, and memory mode and scan
   with them
 - TETRA receive: calls in clear speech, who is calling, messages, talkgroup
-  activity, the cell finder and the field test
+  activity, the cell finder and the field test. It tunes out what is left of the
+  carrier's offset, up to 4 kHz (TETRA > Settings > Freq. correct)
 - DMR receive: who is calling and which talkgroup, the timeslot,
   colour code and kind of station, the calls heard last, talkgroup hold, and
   fast copy. TETRA and DMR share their memory: one runs at a time.
@@ -105,7 +106,6 @@ Not there yet:
 
 - Transmitting in digital modes and APRS. Settings and
   menus this radio doesn't have yet are greyed out and marked "later".
-- TETRA's automatic frequency correction
 - Bluetooth
 
 Only a radio can show whether these work:
@@ -117,6 +117,8 @@ Only a radio can show whether these work:
   and heat
 - TETRA: whether the receiver chip's audio is clean enough to decode, and how
   the speech sounds. The chip's audio pin also feeds the speaker amplifier.
+- TETRA's frequency correction: how far off a radio is, and whether what the
+  receiver reads of it is as in simulation
 - DMR and the other digital modes: whether the receiver chip's audio decodes.
   The filter in front of them is chosen from simulation.
 - Whether the raw signal is heard under the decoded speech: both reach the same

@@ -344,6 +344,13 @@ bool radio_checkRxDigitalSquelch()
     return hearsTone(chip, config->rxToneEn ? config->rxTone : 0);
 }
 
+#ifdef CONFIG_TETRA_AFC
+/* TETRA's correction of the carrier's offset (radio_setRxOffset()), Hz */
+static int32_t rxOffset;
+#else
+#define rxOffset 0
+#endif
+
 static bool nowAm;  /* What the demodulator is set to */
 static bool nowRaw; /* For a digital mode: the discriminator as it is */
 static bool nowAf;  /* Its audio is wanted, whichever chip receives */
@@ -395,7 +402,7 @@ void radio_enableRx()
     }
     if (config->rxToneEn && !nowRaw)
         setRxTone(chip, config->rxTone);
-    tune(chip, config->rxFrequency);
+    tune(chip, config->rxFrequency + rxOffset);
     radioStatus = RX;
     if (!nowRaw)
         secondStart();
@@ -800,11 +807,21 @@ void radio_updateConfiguration()
     /* TETRA goes to another carrier and back within a timeslot */
     if (nowRaw && opmode == OPMODE_TETRA
         && chipFor(config->rxFrequency) == chip) {
-        tune(chip, config->rxFrequency);
+        tune(chip, config->rxFrequency + rxOffset);
         return;
     }
     radio_enableRx();
 }
+
+#ifdef CONFIG_TETRA_AFC
+/* The synthesizer's steps are 10 Hz. The audio goes on as on a retune */
+void radio_setRxOffset(int32_t hz)
+{
+    rxOffset = hz;
+    if (radioStatus == RX && opmode == OPMODE_TETRA)
+        tune(chip, config->rxFrequency + hz);
+}
+#endif
 
 rssi_t radio_getRssi()
 {

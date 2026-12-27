@@ -147,6 +147,8 @@
 #define CONFIG_TETRA_DMO_EXTRA __attribute__((section(".bss.extra")))
 /* The board and the chip take the lows and highs off what is received */
 #define CONFIG_TETRA_RESTORE
+/* Tunes out what is left of the carrier's offset */
+#define CONFIG_TETRA_AFC
 #endif
 
 /* Settings and channels saved on the radio */
