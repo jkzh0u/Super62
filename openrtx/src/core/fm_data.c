@@ -34,6 +34,9 @@
 /* From an alert, the speaker is on until its end, or this long */
 #define ALERT_PLAY_MS (5 * 60 * 1000)
 
+/* A call sign is shown this long after it was heard */
+#define CALL_SIGN_MS (60 * 1000)
+
 #ifdef CONFIG_MODE_SECTION
 #define FM_RAM CONFIG_MODE_SECTION("fm")
 #else
@@ -54,6 +57,9 @@ static union {
     } pager;
 #ifdef CONFIG_ACARS
     struct acars acars;
+#endif
+#ifdef CONFIG_MORSE_ID
+    struct morse morse; /* While no screen wants data */
 #endif
 } receiver FM_RAM;
 static union {
@@ -90,6 +96,17 @@ static bool record, recording;
 static volatile uint32_t news;
 static pathId path = -1;
 static streamId stream = -1;
+
+#ifdef CONFIG_MORSE_ID
+static bool morseOn;     /* Wanted by the mode */
+static bool morsing;     /* Fed */
+static uint32_t morseHz; /* What it is fed from */
+static struct {
+    char text[MORSE_ID_MAX];
+    uint32_t hz;
+    long long at;
+} callSign;
+#endif
 
 static struct sameAlert alert;
 static bool alerted, playing;
@@ -181,6 +198,63 @@ bool fmData_paging(void)
 {
     return paging && running == FM_DATA_PAGER;
 }
+
+#ifdef CONFIG_MORSE_ID
+bool fmData_callSign(uint32_t hz, char *id)
+{
+    /* Without the lock: it ends with a zero whatever is being written */
+    const bool there = callSign.text[0] != '\0' && callSign.hz == hz
+                    && getTick() - callSign.at < CALL_SIGN_MS;
+    if (there)
+        strcpy(id, callSign.text);
+    return there;
+}
+
+static void heardCallSign(const char *id)
+{
+    strcpy(callSign.text, id);
+    callSign.hz = morseHz;
+    callSign.at = getTick();
+    news++;
+}
+
+/** The audio ends, or goes to something else: read what there is */
+static void morseEnd(void)
+{
+    char id[MORSE_ID_MAX];
+    if (morsing && morse_flush(&receiver.morse, id))
+        heardCallSign(id);
+    morsing = false;
+}
+
+/** At MORSE_RATE, from the ADC's */
+static void morseReceive(const stream_sample_t *in, size_t n)
+{
+    const size_t down = IN_RATE / MORSE_RATE;
+    if (!morsing)
+        morse_init(&receiver.morse);
+    morsing = true;
+
+    char id[MORSE_ID_MAX];
+    for (; n >= down; n -= down, in += down) {
+        int32_t sum = 0;
+        for (size_t k = 0; k < down; k++)
+            sum += in[k];
+        const int16_t mean = (int16_t)(sum / (int32_t)down);
+        if (morse_feed(&receiver.morse, &mean, 1, id))
+            heardCallSign(id);
+    }
+}
+
+void fmData_morse(bool on, uint32_t hz)
+{
+    if (!on || hz != morseHz) {
+        morseEnd();
+        morseHz = hz;
+    }
+    morseOn = on;
+}
+#endif
 
 /* ---- What is received ---- */
 
@@ -532,7 +606,15 @@ bool fmData_run(bool off)
         giveMemory();
 #endif
     const bool judged = judging && !off;
-    if ((kind == FM_DATA_NONE && !rec && !judged) || (stream < 0 && !start(kind))) {
+#ifdef CONFIG_MORSE_ID
+    const bool listen = morseOn && !off && kind == FM_DATA_NONE;
+    if (!listen)
+        morseEnd();
+#else
+    const bool listen = false;
+#endif
+    if ((kind == FM_DATA_NONE && !rec && !judged && !listen)
+        || (stream < 0 && !start(kind))) {
         halt();
         return false;
     }
@@ -541,6 +623,10 @@ bool fmData_run(bool off)
         return false;
     if (kind != FM_DATA_NONE)
         receive(block.data, block.len);
+#ifdef CONFIG_MORSE_ID
+    if (listen)
+        morseReceive(block.data, block.len);
+#endif
 #ifdef CONFIG_FM_VSC_TAP
     if (judged)
         judge(block.data, block.len);
@@ -566,6 +652,10 @@ void fmData_record(bool on)
 
 void fmData_stop(void)
 {
+#ifdef CONFIG_MORSE_ID
+    morseEnd();
+    morseOn = false;
+#endif
     halt();
 #ifdef CONFIG_FM_SSTV
     sstv = NULL; /* The next mode has it: replay_setMode() */

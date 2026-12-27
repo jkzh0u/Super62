@@ -316,6 +316,9 @@ typedef struct
     uint8_t  acarsAt;             // Menu > Aircraft's frequency
                                   // (_ui_acarsHz()), 0 131.550
 #endif
+#ifdef CONFIG_MORSE_ID
+    uint8_t  morseIdOff;          // 1: no call signs read from Morse
+#endif
 }
 __attribute__((packed)) settings_t;
 

@@ -84,6 +84,10 @@
 #define CONFIG_SIDES
 /* Its alerts, and Menu > APRS: data heard in FM (core/fm_data.h) */
 #define CONFIG_FM_DATA
+/* Call signs that repeaters send in Morse (protocols/Morse) */
+#define CONFIG_MORSE_ID
+/* Menu > Tools > Fox hunt (ui/default/ui_fox.c) */
+#define CONFIG_FOX_HUNT
 /* And Menu > Pictures: SSTV, with the extra memory */
 #define CONFIG_FM_SSTV
 /* And Menu > Aircraft: ACARS messages, received in AM */

@@ -25,7 +25,8 @@ SRC := $(addprefix openrtx/src/core/, \
     voicePromptUtils.c voicePromptData.S) \
   $(addprefix openrtx/src/rtx/, rtx.cpp OpMode_FM.cpp) \
   $(addprefix openrtx/src/ui/default/, \
-    ui.c ui_main.c ui_menu.c ui_modes.c ui_small.c ui_strings.c ui_tall.c) \
+    ui.c ui_fox.c ui_main.c ui_menu.c ui_modes.c ui_small.c ui_strings.c \
+    ui_tall.c) \
   lib/QRCode/qrcode.c lib/minmea/minmea.c \
   $(addprefix platform/drivers/, \
     CPS/cps_io_builtin.c GPIO/gpio_at32.c NVM/eeep.c NVM/nvmem_rt950.c \
@@ -57,7 +58,8 @@ SRC += $(addprefix openrtx/src/rtx/, \
 # Weather alerts, APRS, pagers and pictures
 SRC += $(addprefix openrtx/src/protocols/AFSK/, Afsk.c Aprs.c Same.c) \
     openrtx/src/protocols/POCSAG/Pocsag.c openrtx/src/protocols/SSTV/Sstv.c \
-    openrtx/src/protocols/ACARS/Acars.c openrtx/src/protocols/ACARS/AcarsList.c
+    openrtx/src/protocols/ACARS/Acars.c openrtx/src/protocols/ACARS/AcarsList.c \
+    openrtx/src/protocols/Morse/Morse.c
 
 # mbelib-neo's decoders, as the C62's CMakeLists.txt builds them: PFFFT and
 # the allocator in the precision they are written in, the rest in single

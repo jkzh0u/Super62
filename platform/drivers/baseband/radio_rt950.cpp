@@ -194,6 +194,30 @@ static void scramble(const struct BK4819 *dev)
     bk4819_set_scrambler(dev, scrambler);
 }
 
+#ifdef CONFIG_FOX_HUNT
+/*
+ * Less gain, for a transmitter close by: the AGC held at the table entry of
+ * REG_13 (REG_7E bit 15), which gets a lower gain. How many dB that is isn't
+ * known. Step 0 is startValues' again.
+ */
+static void setGain(const struct BK4819 *dev, uint8_t step)
+{
+    /* REG_13: LNA short, LNA, mixer and amplifier */
+    static const uint16_t gains[] = { 0x03df, 0x035f, 0x0004 };
+    static bool held;
+    if (step == 0 && !held)
+        return;
+    held = step != 0;
+    /* The other chip too: it may have been the one */
+    static const struct BK4819 *const chips[] = { &rt950_vhf, &rt950_uhf };
+    for (const struct BK4819 *chip : chips) {
+        const uint8_t of = (chip == dev) ? step : 0;
+        BK4819_writeReg(chip, REG(0x13), gains[of]);
+        BK4819_writeReg(chip, REG(0x7e), of ? 0xb03e : 0x303e);
+    }
+}
+#endif
+
 static void setBandwidth(const struct BK4819 *dev, bool wide)
 {
     BK4819_writeReg(dev, REG(0x43), wide ? 0x3028 : 0x4008);
@@ -411,6 +435,9 @@ void radio_enableRx()
     }
     if (config->rxToneEn && !nowRaw)
         setRxTone(chip, config->rxTone);
+#ifdef CONFIG_FOX_HUNT
+    setGain(chip, config->fox ? (config->fox & 0x7f) - 1 : 0);
+#endif
     tune(chip, config->rxFrequency + correction());
     radioStatus = RX;
     if (!nowRaw)

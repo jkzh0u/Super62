@@ -10,6 +10,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include "protocols/AFSK/Aprs.h"
+#include "protocols/Morse/Morse.h"
 #include "protocols/AFSK/Same.h"
 #include "protocols/ACARS/AcarsList.h"
 #include "protocols/POCSAG/Pocsag.h"
@@ -144,6 +145,23 @@ bool fmData_speech(bool on);
 
 /** @return true if a signal is received whose speech has not come yet */
 bool fmData_waitsForSpeech(void);
+
+/**
+ * Call signs sent in Morse (CONFIG_MORSE_ID), read from the audio while the
+ * FM mode says it is a channel's. To be called before fmData_run().
+ *
+ * @param on: listen.
+ * @param hz: the frequency the audio is from.
+ */
+void fmData_morse(bool on, uint32_t hz);
+
+/**
+ * The call sign heard on a frequency in the last minute.
+ *
+ * @param id: MORSE_ID_MAX bytes.
+ * @return false if there is none.
+ */
+bool fmData_callSign(uint32_t hz, char *id);
 
 /** Another mode takes over the memory */
 void fmData_stop(void);
