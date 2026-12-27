@@ -517,8 +517,13 @@ int _ui_getDisplayValueName(char *buf, uint8_t max_len, uint8_t index)
             return 0;
         }
         case D_BATTERY: {
+#ifdef CONFIG_UI_TALL
+            static const char *const styles[] = { "% in icon", "Icon", "%",
+                                                  "Icon, %" };
+#else
             static const char *const styles[] = { "Icon, %", "Icon", "%",
                                                   "% in icon" };
+#endif
             sniprintf(buf, max_len, "%s",
                       styles[last_state.settings.batteryStyle & 3]);
             return 0;

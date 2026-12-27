@@ -4331,16 +4331,20 @@ static void _ui_tallCalls(int y, struct tallCall *calls, unsigned n)
 static struct tallSide _ui_tallDigitalSide(bool named, uint32_t hz, float rssi,
                                            char *where, size_t len)
 {
-    /* TETRA is always alone: on the status bar, with no letter */
+    /* TETRA is always alone, with no letter */
     const bool tetra = last_state.channel.mode == OPMODE_TETRA;
     if (last_state.ui_screen == MAIN_MEM)
         snprintf(where, len, "Ch %u", last_state.channel_number);
     else
         snprintf(where, len, "VFO");
+    /* A talkgroup held: it has no place on the status bar */
+    char held[16];
+    if (_ui_heldText(held, sizeof(held)))
+        snprintf(where, len, "%.*s", (int)len - 1, held);
     const struct tallSide s = {
         .letter = tetra ? NULL : "A",
         .picked = true,
-        .mode = tetra ? NULL : _ui_frameModeName(last_state.channel.mode),
+        .mode = _ui_frameModeName(last_state.channel.mode),
         .where = where,
         .name = named ? last_state.channel.name : NULL,
         .hz = hz,

@@ -72,7 +72,13 @@ struct tallStatus {
     const char *note;
     color_t noteColour;
     bool keyLock;
-    bool privacy; /**< A key applies: a padlock by the mode */
+    bool privacy; /**< A key applies: a key among the icons */
+    /* What else has an icon while it is on */
+    bool gps, gpsFix; /**< The GPS, grey until it has a position */
+    bool vox;
+    bool scrambler;
+    bool monitor; /**< The squelch is open */
+    bool saving;  /**< A call is being saved */
 };
 void tall_status(const struct tallStatus *s);
 
