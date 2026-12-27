@@ -3270,6 +3270,16 @@ static void _ui_fieldTestFill(const struct tetraStatus *ts, rssi_t rssi,
 
     fieldTestRows = 0;
 
+#ifdef CONFIG_TETRA_RECORD
+    static const char *const rec[] = { "1 record, 2 send", "Erasing %u%%",
+                                       "Recording %u%%", "Saved, 2 sends it",
+                                       "Sending %u%%", "Sent",
+                                       "Nothing recorded", "Recording failed" };
+    uint8_t percent;
+    const enum tetraRecState r = tetraRec_state(&percent);
+    _ui_fieldTestRow(r == REC_IDLE ? tetraMuted : tetraWarn, rec[r], percent);
+#endif
+
     // Reception
     if (ts->sync)
         _ui_fieldTestRow(ts->phaseErr <= 10   ? tetraGood

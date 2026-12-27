@@ -224,6 +224,27 @@ bool rt950_amplifierOn(void);
 /* TETRA's audio into the converter, turned down when it clips */
 bool rt950_tetraQuieter(void);
 uint8_t rt950_tetraGain(void);
+void rt950_tetraRegs(uint16_t regs[4]);
+
+/* A recording of TETRA's raw input (tetrarec_rt950.c) */
+#define CONFIG_TETRA_RECORD 1
+enum tetraRecState {
+    REC_IDLE,
+    REC_ERASING,
+    REC_RECORDING,
+    REC_SAVED,
+    REC_SENDING,
+    REC_SENT,
+    REC_NONE, /* Nothing recorded to send */
+    REC_FAILED,
+};
+void tetraRec_ask(uint8_t what); /* 1 record, 2 send */
+void tetraRec_cancel(void);
+enum tetraRecState tetraRec_state(uint8_t *percent);
+/* For the receiver's loop: true while erasing or sending */
+bool tetraRec_step(uint32_t freq, int32_t rssi);
+/* A block of samples, or NULL for one lost: true while recording */
+bool tetraRec_add(const int16_t *samples, size_t len);
 
 /* Where the application ends in the flash, and what is after the image */
 #define RT950_APP_END 0x080F0000u

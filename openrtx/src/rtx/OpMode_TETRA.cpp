@@ -1699,6 +1699,9 @@ void OpMode_TETRA::disable()
     stopSampling();
     tetraSpeech_stop();
     platform_ledOff(GREEN);
+#ifdef CONFIG_TETRA_RECORD
+    tetraRec_cancel();
+#endif
 #ifdef CONFIG_TETRA_AFC
     afcApply(0); /* The other modes tune where they are told */
 #endif
@@ -1870,7 +1873,24 @@ void OpMode_TETRA::update(rtxStatus_t *const rtx, const bool newCfg)
      * late and samples were lost: the symbol stream jumped, so resync, and
      * do not lose more by sleeping (unless the stream keeps failing).
      */
+#ifdef CONFIG_TETRA_RECORD
+    /* Erasing and sending take the loop: samples are lost meanwhile */
+    if (tetraRec_step(rtxCfg->rxFrequency, rtx_getRssi())) {
+        demodRestart = true;
+        sleepFor(0, 1);
+        return;
+    }
+#endif
     dataBlock_t block = inputStream_getData(basebandId);
+#ifdef CONFIG_TETRA_RECORD
+    /* Recording has no time left over for decoding */
+    if (tetraRec_add(block.data, block.len)) {
+        demodRestart = true;
+        if (block.data == NULL)
+            sleepFor(0, 1);
+        return;
+    }
+#endif
     if (block.data == NULL) {
         if (dataErrors++ == 0) {
             resync(true);

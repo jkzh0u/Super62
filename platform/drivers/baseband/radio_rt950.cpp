@@ -441,6 +441,13 @@ extern "C" bool rt950_tetraQuieter(void)
     return true;
 }
 
+extern "C" void rt950_tetraRegs(uint16_t regs[4])
+{
+    static const uint8_t which[4] = { 0x43, 0x47, 0x2B, 0x48 };
+    for (int i = 0; i < 4; i++)
+        regs[i] = BK4819_readReg(chip, which[i]);
+}
+
 extern "C" uint8_t rt950_tetraGain(void)
 {
     return tetraGain;
