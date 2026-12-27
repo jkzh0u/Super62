@@ -137,7 +137,15 @@ def main():
 #include <stdint.h>
 #include "fonts/adafruit/gfxfont.h"
 """
-    out += "".join('#include "fonts/adafruit/%s.h"\n' % own(p) for p in OWN) + "\n"
+    # graphics.c has these sizes already: its copies, not second ones here
+    out += "#ifdef FONT_UBUNTU_REGULAR\nextern const GFXfont gfxTextFonts[];\n"
+    for i, p in enumerate(POINTS):
+        out += "#define %s gfxTextFonts[%d]\n" % (own(p), i + 1)
+    out += "#else\n"
+    out += "".join('#include "fonts/adafruit/%s.h"\n' % own(p) for p in POINTS)
+    out += "#endif\n"
+    out += "".join('#include "fonts/adafruit/%s.h"\n' % own(p)
+                   for p in OWN if p not in POINTS) + "\n"
     names = ["scaled5pt"]
     with gzip.open(FIXED) as f:
         fixed = freetype.Face(io.BytesIO(f.read()))

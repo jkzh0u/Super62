@@ -95,7 +95,8 @@ def background():
 
 
 def glyph(char, width, cap):
-    """Coverage from 0 to 15, two pixels a byte, the capital's height"""
+    """Coverage from 0 to 15 of each row, the capital's height: a byte for each
+    run of up to 16 alike pixels, (length - 1) << 4 | coverage"""
     size = 10
     while True:
         font = bold(size)
@@ -109,11 +110,17 @@ def glyph(char, width, cap):
     ImageDraw.Draw(im).text(((width - box[2] + box[0]) / 2 - box[0], -top),
                             char, font=font, fill=255)
     px = [(v + 8) // 17 for v in im.tobytes()]
-    out = []
+    rows = []
     for y in range(cap):
-        row = px[y * width:(y + 1) * width] + [0]
-        out += [row[x] | row[x + 1] << 4 for x in range(0, width, 2)]
-    return out
+        row, x, out = px[y * width:(y + 1) * width], 0, []
+        while x < width:
+            n = 1
+            while n < 16 and x + n < width and row[x + n] == row[x]:
+                n += 1
+            out.append((n - 1) << 4 | row[x])
+            x += n
+        rows.append(out)
+    return rows
 
 
 def table(values, fmt='%d'):
@@ -153,15 +160,23 @@ def main():
                 % (table(flat), table(starts)))
         size = 0
         for name, (chars, width, cap) in zip(('small', 'large'), TILES):
-            data = [glyph(c, width, cap) for c in chars]
-            size += sum(map(len, data))
+            data, rows = [], []
+            for c in chars:
+                of = []
+                for row in glyph(c, width, cap):
+                    of.append(len(data))
+                    data += row
+                rows.append(of)
+            size += len(data) + 2 * len(chars) * cap
             f.write('\n#define SPLASH_%s_CAP %d\n' % (name.upper(), cap))
             f.write('static const char splash_%sChars[] = "%s";\n'
-                    'static const uint8_t splash_%s[][%d] = {\n'
-                    % (name, chars, name, len(data[0])))
-            for g in data:
-                f.write('    {\n%s    },\n' % table(g, '0x%02X').replace(
-                    '    ', '        '))
+                    'static const uint8_t splash_%s[] = {\n%s};\n'
+                    '/* Where each row of each character starts in it */\n'
+                    'static const uint16_t splash_%sRows[][%d] = {\n'
+                    % (name, chars, name, table(data, '0x%02X'), name, cap))
+            for of in rows:
+                f.write('    {\n%s    },\n'
+                        % table(of).replace('    ', '        '))
             f.write('};\n')
         f.write('\n#endif\n')
     print('%s: %d colours, %d bytes of map, %d of characters'

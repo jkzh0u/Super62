@@ -78,8 +78,9 @@ static void _splash_face(const splashTile_t *t, char c, int y, int shade,
     const int row = y - (t->h - cap) / 2;
     const uint8_t *g = NULL;
     if (at != NULL && row >= 0 && row < cap)
-        g = (t->large ? splash_large[at - chars] : splash_small[at - chars])
-          + row * ((t->w + 1) / 2);
+        g = t->large
+              ? &splash_large[splash_largeRows[at - chars][row]]
+              : &splash_small[splash_smallRows[at - chars][row]];
 
     /* The lower half is a little darker, the hinge between them darkest */
     int r = 62, gr = 65, b = 74;
@@ -99,8 +100,11 @@ static void _splash_face(const splashTile_t *t, char c, int y, int shade,
             _splash_565((unsigned)((r + (ink[0] - r) * i / 15) * shade) >> 8,
                         (unsigned)((gr + (ink[1] - gr) * i / 15) * shade) >> 8,
                         (unsigned)((b + (ink[2] - b) * i / 15) * shade) >> 8);
-    for (int x = 0; x < t->w; x++)
-        out[x] = mix[g == NULL ? 0 : (g[x / 2] >> (x % 2 * 4)) & 15];
+    for (int x = 0; x < t->w;) {
+        const uint8_t run = g == NULL ? 0xf0 : *g++;
+        for (int n = (run >> 4) + 1; n > 0 && x < t->w; n--)
+            out[x++] = mix[run & 15];
+    }
 }
 
 /* A row of a tile at the time shown */

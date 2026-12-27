@@ -57,7 +57,13 @@
 /**
  * Fonts, ordered by the fontSize_t enum.
  */
+#if defined(CONFIG_GFX_SCALED) && defined(FONT_UBUNTU_REGULAR)
+/* graphics_scaled.c draws with these too: one copy of their pictures */
+#define fonts gfxTextFonts
+const GFXfont gfxTextFonts[] = {
+#else
 static const GFXfont fonts[] = {
+#endif
     TomThumb,       // 5pt
 #if defined FONT_FREE_SANS
     FreeSans6pt7b,  // 6pt
