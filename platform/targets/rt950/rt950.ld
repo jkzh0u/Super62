@@ -124,6 +124,7 @@ SECTIONS
         .scratch_nxdn { *(.bss.scratch.nxdn) }
         .scratch_dpmr { *(.bss.scratch.dpmr) }
         .scratch_p25 { *(.bss.scratch.p25) }
+        .scratch_places { *(.bss.scratch.places) }
     } > RAM
 
     /* The extra memory. Its modes too run one at a time, each clearing its

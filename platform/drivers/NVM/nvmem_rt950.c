@@ -123,6 +123,19 @@ BUILD_ASSERT(MEMZONE_BANK0 >= NXDN_BANK0 + 2 * NXDN_BANK_SIZE
 #include "drivers/NVM/memzone_flash.h"
 #endif
 
+#ifdef CONFIG_PLACES
+/* Where channels are, and the satellites' orbits */
+#define PLACES_BANK0 RT950_PLACES
+#define SATS_BANK0 RT950_SATS
+
+BUILD_ASSERT(MEMZONE_BANK0 + 2 * MEMZONE_BANK_SIZE <= RT950_SATS
+                 && RT950_SATS + 2 * 4096u <= RT950_PLACES
+                 && RT950_PLACES + 2 * 4096u <= RT950_STORE_END,
+             "places or satellites outside their place in the store");
+
+#include "drivers/NVM/places_flash.h"
+#endif
+
 #ifdef CONFIG_REPLAY_SAVED
 /* The rest of the store: the calls saved (core/replay.h) */
 #define REPLAY_STORE (RT950_STORE + 0xC000)

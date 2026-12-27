@@ -128,7 +128,10 @@ enum uiScreen
     PAGER_LIST,       /* Pager messages heard, and one of them */
     PAGER_DETAIL,
     PICTURES,         /* SSTV */
-    REPLAY_LIST       /* Menu > Replay: the calls kept to hear again */
+    REPLAY_LIST,      /* Menu > Replay: the calls kept to hear again */
+    NEARBY,           /* Menu > Tools > Nearby: channels closest by */
+    SATELLITES,       /* Menu > Satellites: their passes, and one of them */
+    SATELLITE_VIEW
 };
 
 /*
@@ -266,6 +269,9 @@ enum menuItems
     M_PICTURES,
 #endif
 #endif
+#ifdef CONFIG_SATELLITES
+    M_SATELLITES,
+#endif
 #ifdef UI_TOOLS
     M_TOOLS,
 #endif
@@ -303,6 +309,9 @@ enum toolsItems
 #endif
 #ifdef CONFIG_SPECTRUM
     TL_SPECTRUM,
+#endif
+#ifdef CONFIG_NEARBY
+    TL_NEARBY,
 #endif
 #ifdef CONFIG_TETRA
     TL_FINDER,
@@ -580,6 +589,7 @@ enum memFormRows
     MF_SAVE,
     MF_RATE,      // NXDN: NXDN48 or NXDN96
     MF_ZONES,     // Opens the zones to pick (CONFIG_MEMZONE)
+    MF_PLACE,     // Set position here, from the GPS (CONFIG_PLACES)
     MF_NUM
 };
 

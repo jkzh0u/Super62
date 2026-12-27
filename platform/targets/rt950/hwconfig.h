@@ -98,6 +98,15 @@
 #define CONFIG_RTC
 #define CONFIG_GPS_CLOCK
 
+/* Menu > Satellites: passes and Doppler (core/satpass.h), and Menu > Tools
+ * > Nearby: the channels closest by; both with where channels and orbits are
+ * kept (core/places.h, core/satstore.h) */
+#define CONFIG_SATELLITES
+#define CONFIG_NEARBY
+#define CONFIG_PLACES
+/* Positions of channel list channels (core/chlist.h, chlist_place()) */
+#define CONFIG_CHLIST_PLACES
+
 /* Menu > Self test (selftest_rt950.c) */
 #define CONFIG_SELFTEST
 

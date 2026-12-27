@@ -19,13 +19,14 @@ TETRA ?= 1
 
 SRC := $(addprefix openrtx/src/core/, \
     audio_path.cpp audio_stream.c battery.c bcast.c chlist.c cps.c crc.c datetime.c dtmf.c \
-    fast_copy.c fm_data.c vsc.c gps.c graphics.c graphics_scaled.c heard.c input.c mic_agc.c nvmem_access.c scan_look.c \
+    fast_copy.c fm_data.c vsc.c gps.c satpass.c sgp4.c graphics.c graphics_scaled.c heard.c input.c mic_agc.c nvmem_access.c scan_look.c \
     openrtx.c replay_compact.c roger_beep.c scan_skip.c spectrum.c \
     startup_sound.c state.c threads.c tone_scan.c utils.c voicePrompts.c \
     voicePromptUtils.c voicePromptData.S) \
   $(addprefix openrtx/src/rtx/, rtx.cpp OpMode_FM.cpp) \
   $(addprefix openrtx/src/ui/default/, \
-    ui.c ui_main.c ui_menu.c ui_modes.c ui_small.c ui_strings.c ui_tall.c) \
+    ui.c ui_main.c ui_menu.c ui_modes.c ui_places.c ui_small.c ui_strings.c \
+    ui_tall.c) \
   lib/QRCode/qrcode.c lib/minmea/minmea.c \
   $(addprefix platform/drivers/, \
     CPS/cps_io_builtin.c GPIO/gpio_at32.c NVM/eeep.c NVM/nvmem_rt950.c \
@@ -147,6 +148,12 @@ endif
 SPEED := $(addprefix $(OUT)/openrtx/src/protocols/TETRA/, \
     TetraBurst.c.o TetraDemod.c.o TetraRestore.c.o)
 $(SPEED): CFLAGS += -O2 -funroll-loops
+
+# The satellites' arithmetic: smaller and faster with the FPU's own roots and
+# fused multiplies
+$(addprefix $(OUT)/openrtx/src/, core/sgp4.c.o core/satpass.c.o \
+    ui/default/ui_places.c.o): CFLAGS += -fno-math-errno -ffp-contract=fast \
+    -fno-inline-functions-called-once
 
 $(OUT)/%.c.o: $(ROOT)/%.c $(OUT)/flags
 	@mkdir -p $(@D)

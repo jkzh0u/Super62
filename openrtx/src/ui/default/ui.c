@@ -53,6 +53,8 @@
 #include <math.h>
 #include "interfaces/radio.h"
 #include "ui/ui_default.h"
+#include "ui/ui_places.h"
+#include "core/places.h"
 #ifdef CONFIG_UI_STATUS_BAR
 #include "core/heard.h"
 #endif
@@ -269,6 +271,9 @@ const char *const menu_items[] =
 #ifdef CONFIG_FM_SSTV
     "Pictures",
 #endif
+#endif
+#ifdef CONFIG_SATELLITES
+    "Satellites",
 #endif
 #ifdef UI_TOOLS
     "Tools",
@@ -625,6 +630,9 @@ const char *const tools_items[TL_NUM] =
 #endif
 #ifdef CONFIG_SPECTRUM
     "Spectrum",
+#endif
+#ifdef CONFIG_NEARBY
+    "Nearby",
 #endif
 #ifdef CONFIG_TETRA
     "TETRA finder",
@@ -6029,6 +6037,20 @@ static void _ui_weatherTick(long long now, bool *sync_rtx)
         return;
     }
 #endif
+#ifdef CONFIG_SATELLITES
+    if (state.ui_screen == SATELLITES || state.ui_screen == SATELLITE_VIEW) {
+        uint32_t down;
+        if (sats_tick(&down)) {
+            if (!state.weather || state.watchHz != down || state.watchTxOk) {
+                state.weather = true; /* FM, and it never transmits */
+                state.watchHz = down;
+                state.watchTxOk = false;
+                *sync_rtx = true;
+            }
+            return;
+        }
+    }
+#endif
     if (state.ui_screen != WEATHER) {
         if (state.weather) {
             state.weather = false; /* Dual-Watch's tick sets watchHz */
@@ -6443,6 +6465,9 @@ static void _ui_sidesTick(long long now, bool *sync_rtx)
     others = others || state.ui_screen == WEATHER || state.ui_screen == APRS_LIST
           || state.ui_screen == APRS_DETAIL || state.ui_screen == PAGER_LIST
           || state.ui_screen == PAGER_DETAIL || state.ui_screen == PICTURES;
+#ifdef CONFIG_SATELLITES
+    others = others || state.ui_screen == SATELLITE_VIEW;
+#endif
 #endif
     if (others)
         also = SIDE_NONE;
@@ -6617,7 +6642,8 @@ static void _ui_dualWatchTick(long long now, bool *sync_rtx)
 #ifdef CONFIG_WEATHER
     if(state.ui_screen == WEATHER || state.ui_screen == APRS_LIST
        || state.ui_screen == APRS_DETAIL || state.ui_screen == PAGER_LIST
-       || state.ui_screen == PAGER_DETAIL || state.ui_screen == PICTURES)
+       || state.ui_screen == PAGER_DETAIL || state.ui_screen == PICTURES
+       || state.ui_screen == SATELLITE_VIEW)
         return; /* _ui_weatherTick() has it */
 #endif
     if((want != state.watchHz) || (txOk != state.watchTxOk))
@@ -8722,8 +8748,19 @@ static int _ui_memStore(uint8_t slot, const channel_t *ch,
                         const struct memchCodes *codes)
 {
     const struct memPlaces kept = _ui_memPlaces();
+#ifdef CONFIG_PLACES
+    channel_t was;
+    const uint32_t wasHz = memch_read(slot, &was) ? was.rx_frequency : 0;
+    struct place at;
+    const bool placed = places_get(slot, wasHz, &at);
+#endif
     int result = ch != NULL ? memch_write(slot, ch, codes)
                             : memch_delete(slot);
+#ifdef CONFIG_PLACES
+    // Cleared, or another channel: its place is not this one's
+    if (result == 0 && placed && (ch == NULL || ch->rx_frequency != wasHz))
+        places_set(slot, 0, NULL);
+#endif
 #ifdef CONFIG_MEMZONE
     if (result == 0 && ch == NULL)
         result = memzone_setOfSlot(slot, 0);
@@ -9107,6 +9144,34 @@ static void _ui_memTypedApply(void)
     }
 }
 
+#ifdef CONFIG_PLACES
+/** Programming > Set position here: of the slot's channel as it is saved */
+static void _ui_setPlace(uint8_t slot)
+{
+    channel_t ch;
+    const gps_t *g = &state.gps_data;
+    const struct place at = { g->latitude, g->longitude };
+    if (!memch_read(slot, &ch))
+        ui_state.mem_status = "Save the channel first";
+    else if (!state.settings.gps_enabled || g->fix_quality == 0
+             || g->fix_quality == 6)
+        ui_state.mem_status = state.settings.gps_enabled ? "No GPS fix yet"
+                                                         : "GPS is off";
+    else if (places_set(slot, ch.rx_frequency, &at) != 0)
+        ui_state.mem_status = "Write failed";
+    else
+        ui_state.mem_status = "Position saved";
+}
+
+static void _ui_forgetPlace(uint8_t slot)
+{
+    if (places_set(slot, 0, NULL) == 0)
+        ui_state.mem_status = "Position removed";
+    else
+        ui_state.mem_status = "Write failed";
+}
+#endif
+
 /**
  * A slot's form: up and down choose a row; green on it types a name, a
  * frequency or a talkgroup (digits also start typing in those rows), on
@@ -9162,7 +9227,8 @@ static void _ui_memFormKeys(kbd_msg_t msg)
     }
 
     bool numberRow = (row == MF_RX) || (row == MF_TX) || (row == MF_TX_TG);
-    ui_state.mem_status = NULL;
+    if (msg.keys != 0) /* Letting go of a key leaves what it said */
+        ui_state.mem_status = NULL;
     if (msg.keys & (KEY_UP | KNOB_LEFT)) {
         if (ui_state.mem_row > 0)
             ui_state.mem_row--;
@@ -9174,6 +9240,10 @@ static void _ui_memFormKeys(kbd_msg_t msg)
         bool used = memch_used(slot);
         _ui_memoryToList();
         ui_state.mem_actions = used;
+#ifdef CONFIG_PLACES
+    } else if ((row == MF_PLACE) && (msg.keys & KEY_HASH)) {
+        _ui_forgetPlace(slot);
+#endif
     } else if (numberRow && input_isNumberPressed(msg)) {
         ui_state.mem_typing = row;
         ui_state.mem_digits[0] = (char)('0' + input_getPressedNumber(msg));
@@ -9201,6 +9271,11 @@ static void _ui_memFormKeys(kbd_msg_t msg)
                 ui_state.zones.zone = 0;
                 ui_state.zones.status = NULL;
                 state.ui_screen = SETTINGS_ZONES;
+                break;
+#endif
+#ifdef CONFIG_PLACES
+            case MF_PLACE:
+                _ui_setPlace(slot);
                 break;
 #endif
             case MF_SAVE:
@@ -12527,6 +12602,12 @@ static bool _ui_repeatScreen()
         case MENU_PROGRAM:
         case MENU_TOOLS:
         case MENU_INFO:
+#ifdef CONFIG_NEARBY
+        case NEARBY:
+#endif
+#ifdef CONFIG_SATELLITES
+        case SATELLITES:
+#endif
         case SETTINGS_TIMEDATE:
         case SETTINGS_DISPLAY:
         case SETTINGS_GPS:
@@ -13372,6 +13453,15 @@ static void _ui_toolOpen(uint8_t item, bool *sync_rtx)
             state.ui_screen = TETRA_FIELD_TEST;
             break;
 #endif
+#ifdef CONFIG_NEARBY
+        case TL_NEARBY:
+#ifdef CONFIG_SCAN
+            if(ui_state.scan_on)
+                _ui_scanStop();
+#endif
+            nearby_open();
+            break;
+#endif
 #ifdef CONFIG_SELFTEST
         case TL_SELF_TEST:
             _ui_selfTestOpen();
@@ -13388,6 +13478,29 @@ static void _ui_toolOpen(uint8_t item, bool *sync_rtx)
 #endif
         default:
             break;
+    }
+}
+#endif
+
+#ifdef CONFIG_NEARBY
+/** A channel by its place in the whole list, as Menu > Channels picks one */
+static void _ui_goToChannel(uint16_t pos, bool *sync_rtx)
+{
+    // If we were in VFO mode, save VFO channel
+    if(ui_state.last_main_state == MAIN_VFO)
+        _ui_keepVfo();
+    const bool zone = state.bank_enabled;
+    state.bank_enabled = false;
+    if(_ui_fsm_loadChannel((int16_t)pos, sync_rtx) != -1)
+    {
+        state.ui_screen = MAIN_MEM;
+        ui_state.last_main_state = MAIN_MEM;
+    }
+    else
+    {
+        state.bank_enabled = zone;
+        state.ui_screen = ui_state.last_main_state;
+        _ui_keyNote("That mode is not available");
     }
 }
 #endif
@@ -13537,6 +13650,17 @@ void ui_updateFSM(bool *sync_rtx)
     #endif
     #ifdef CONFIG_SELFTEST
     onMain = onMain || (state.ui_screen == SELF_TEST);
+    #endif
+    #ifdef CONFIG_SATELLITES
+    // A satellite's page never transmits: PTT there would go out on the
+    // channel underneath, not on the uplink shown
+    if (state.ui_screen == SATELLITE_VIEW) {
+        onMain = true; // stay
+        if (!state.txDisable) {
+            state.txDisable = true;
+            *sync_rtx = true;
+        }
+    }
     #endif
     if(txOngoing && !onMain && (state.ui_screen != LOW_BAT))
     {
@@ -14395,6 +14519,15 @@ void ui_updateFSM(bool *sync_rtx)
                             _ui_picturesOpen();
                             break;
 #endif
+#endif
+#ifdef CONFIG_SATELLITES
+                        case M_SATELLITES:
+#ifdef CONFIG_SCAN
+                            if(ui_state.scan_on)
+                                _ui_scanStop();
+#endif
+                            sats_open();
+                            break;
 #endif
 #ifdef UI_TOOLS
                         case M_TOOLS:
@@ -15501,6 +15634,24 @@ void ui_updateFSM(bool *sync_rtx)
 #endif
             #endif
             #endif
+#ifdef CONFIG_NEARBY
+            case NEARBY:
+            {
+                int pick = nearby_key(msg);
+                if(pick == PLACES_BACK)
+                    _ui_menuBack(MENU_TOOLS);
+                else if(pick >= 0)
+                    _ui_goToChannel((uint16_t)pick, sync_rtx);
+                break;
+            }
+#endif
+#ifdef CONFIG_SATELLITES
+            case SATELLITES:
+            case SATELLITE_VIEW:
+                if(sats_key(msg) == PLACES_BACK)
+                    state.ui_screen = ui_state.last_main_state;
+                break;
+#endif
 
             #ifdef CONFIG_TETRA
             // Messages: up / down select, green opens one, red goes back
@@ -15809,6 +15960,9 @@ void ui_updateFSM(bool *sync_rtx)
     else if(event.type == EVENT_STATUS)
     {
         _ui_txTimeoutTick(now, txOngoing, sync_rtx);
+#if defined(CONFIG_NEARBY) || defined(CONFIG_SATELLITES)
+        places_track();
+#endif
         _ui_txBusyTick(txOngoing);
 #if defined(CONFIG_CHLIST) && !defined(CONFIG_MEMZONE)
         /* A zone hold let go, its release event taken by another key's
@@ -16163,6 +16317,19 @@ bool ui_updateGUI()
             _ui_drawPictures(&ui_state);
             break;
 #endif
+#endif
+#ifdef CONFIG_NEARBY
+        case NEARBY:
+            _ui_drawNearby(&ui_state);
+            break;
+#endif
+#ifdef CONFIG_SATELLITES
+        case SATELLITES:
+            _ui_drawSatellites(&ui_state);
+            break;
+        case SATELLITE_VIEW:
+            _ui_drawSatellite(&ui_state);
+            break;
 #endif
 #ifdef CONFIG_TETRA
         case TETRA_MESSAGES:
