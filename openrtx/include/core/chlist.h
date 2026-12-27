@@ -100,6 +100,19 @@ extern "C" {
  *     keyringProto), u8 algorithm (enum keyringAlg), u8 key ID, u8 0, 5 bytes
  *     of key (normalised as in core/keyring.h), u8 0
  *
+ * Scan lists (SL(n) and SKIP on a channel) follow the zones, at their end
+ * rounded up to 4; a list with them has a zones extension before them, empty
+ * if need be:
+ *
+ *   scan lists header, 16 bytes:
+ *     0  magic "SCNL"
+ *     4  u16 version (1), u16 entries
+ *     8  u32 size, header included
+ *    12  u32 CRC-32 (IEEE) of the bytes after the header
+ *   then the entries, 4 bytes each, by channel: u16 channel (index, 0 the
+ *     first), u8 scan list (0 none, 1 to 15), u8 flags (bit 0: skipped by
+ *     the scan)
+ *
  * Filter masks: bit n for filter n, bit 0 for an alarm talkgroup, bit 31
  * unused. Priorities: 0 none, 1 (lowest) to 15. A range's
  * name format has exactly one %u (with optional flags and width), given
@@ -519,6 +532,16 @@ size_t chlist_zoneSize(size_t z);
 /** \brief The index of a zone's i-th channel in the list, -1 if none. */
 int chlist_zoneChannel(size_t z, size_t i);
 
+/** Scan lists are 1 to this */
+#define CHLIST_SCAN_LISTS 15
+/** An SCNL entry's flags: the scan passes over the channel */
+#define CHLIST_SCAN_SKIP 0x01
+
+/** \brief The scan list a channel is in, 0 for none. */
+uint8_t chlist_scanList(size_t i);
+
+/** \brief Whether the list has the scan pass over a channel (SKIP). */
+bool chlist_skip(size_t i);
 
 /*
  * Raw access for the channel list editor (core/chlist_edit.h): what it

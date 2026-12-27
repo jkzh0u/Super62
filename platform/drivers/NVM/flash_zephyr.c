@@ -4,8 +4,10 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+#include <errno.h>
 #include <stdio.h>
 #include <zephyr/drivers/flash.h>
+#include "flash_guard_c62.h"
 #include "flash_zephyr.h"
 
 #define TO_DEV_HANDLE(x) ((const struct device *) x)
@@ -20,11 +22,17 @@ static int nvm_api_read(const struct nvmDevice *dev, uint32_t offset,
 static int nvm_api_write(const struct nvmDevice *dev, uint32_t offset,
                          const void *data, size_t len)
 {
+    if (!c62Flash_writable(offset, len))
+        return -EACCES;
+
     return flash_write(TO_DEV_HANDLE(dev->priv), offset, data, len);
 }
 
 static int nvm_api_erase(const struct nvmDevice *dev, uint32_t offset, size_t size)
 {
+    if (!c62Flash_writable(offset, size))
+        return -EACCES;
+
     return flash_erase(TO_DEV_HANDLE(dev->priv), offset, size);
 }
 

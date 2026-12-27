@@ -6,6 +6,7 @@
 
 #include <stdio.h>
 #include <string.h>
+#include "core/fm_width.h"
 #include "core/scan_skip.h"
 #include <stdlib.h>
 #include <inttypes.h>
@@ -631,6 +632,14 @@ static void _ui_radioChoiceName(uint8_t item, uint8_t choice, char *buf,
             else
                 _ui_stepName(buf, max_len, freq_steps[choice - 1]);
             return;
+#ifdef CONFIG_CHLIST
+        case R_SCAN_LIST:
+            if (choice == 0)
+                sniprintf(buf, max_len, "All channels");
+            else
+                sniprintf(buf, max_len, "List %u", choice);
+            return;
+#endif
 #endif
         default:
             buf[0] = '\0';
@@ -849,6 +858,15 @@ int _ui_getRadioValueName(char *buf, uint8_t max_len, uint8_t index)
             sniprintf(buf, max_len, "%s",
                       scanResume_name(last_state.settings.scanResume));
             return 0;
+#ifdef CONFIG_CHLIST
+        case R_SCAN_LIST:
+            if (last_state.settings.scanList == 0)
+                sniprintf(buf, max_len, "All");
+            else
+                sniprintf(buf, max_len, "List %u",
+                          last_state.settings.scanList);
+            return 0;
+#endif
         case R_SCAN_LO:
             _ui_menuFreq(buf, max_len, last_state.settings.scanRangeLo,
                          "Band start");
@@ -1544,8 +1562,8 @@ int _ui_getFMValueName(char* buf, uint8_t max_len, uint8_t index)
 
         case FM_WIDTH:
             sniprintf(buf, max_len, "%s",
-                      ch->am ? "AM" : (ch->bandwidth == BW_12_5) ? "12.5 kHz"
-                                                                 : "25 kHz");
+                      fmWidth_name(fmWidth_toList(ch->am, ch->bandwidth),
+                                   false));
             break;
 
         case FM_POWER:
@@ -1944,8 +1962,8 @@ static int _ui_getMemFormValue(char *buf, uint8_t max_len, uint8_t index)
             break;
         case MF_WIDTH:
             sniprintf(buf, max_len, "%s",
-                      ch->am ? "AM" : (ch->bandwidth == BW_25) ? "25 kHz"
-                                                               : "12.5 kHz");
+                      fmWidth_name(fmWidth_toList(ch->am, ch->bandwidth),
+                                   false));
             break;
         case MF_POWER:
             sniprintf(buf, max_len, "%lu.%lu W",
@@ -2868,8 +2886,7 @@ static void _ui_chlFormValue(char *buf, size_t max_len, uint16_t i)
             break;
         case CF_WIDTH:
             sniprintf(buf, max_len, "%s",
-                      (c->bandwidth & 2) ? "AM"
-                      : (c->bandwidth & 1) ? "25 kHz" : "12.5 kHz");
+                      fmWidth_name(c->bandwidth, false));
             break;
         case CF_RX_TONE:
             if (!(c->rxTone & 0x80))
@@ -5933,7 +5950,7 @@ static bool _ui_drawMacroGrid(ui_state_t *ui_state)
     }
 #endif
     sniprintf(width, sizeof(width), "%s",
-              (ch->bandwidth == BW_25) ? "25k" : "12.5k");
+              fmWidth_name(fmWidth_toList(ch->am, ch->bandwidth), true));
 #ifdef CONFIG_DMR_RX
     if(dmr)
     {
@@ -6106,15 +6123,13 @@ bool _ui_drawMacroMenu(ui_state_t* ui_state)
     if (last_state.channel.mode == OPMODE_FM)
     {
         char bw_str[12] = { 0 };
-        switch (last_state.channel.bandwidth)
-        {
-            case BW_12_5:
-                sniprintf(bw_str, 12, "  BW12.5");
-                break;
-            case BW_25:
-                sniprintf(bw_str, 12, "  BW   25");
-                break;
-        }
+        if (last_state.channel.am)
+            sniprintf(bw_str, 12, "  %s",
+                      fmWidth_amNarrow(&last_state.channel) ? "AM N" : "AM");
+        else if (last_state.channel.bandwidth & 1)
+            sniprintf(bw_str, 12, "  BW   25");
+        else
+            sniprintf(bw_str, 12, "  BW12.5");
 
         gfx_print(pos_2, layout.top_font, TEXT_ALIGN_LEFT,
                   color_white, bw_str);

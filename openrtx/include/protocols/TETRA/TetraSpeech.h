@@ -40,7 +40,8 @@ void tetraSpeech_stop(void);
 
 /**
  * Queue the speech frames of a traffic slot. Call from the libtetra event
- * callback; encrypted and data slots are ignored.
+ * callback, the only place t->cipher_keystream is valid. Data slots are
+ * ignored, and encrypted ones without a keystream (no key).
  */
 void tetraSpeech_traffic(const struct tetra_traffic *t);
 

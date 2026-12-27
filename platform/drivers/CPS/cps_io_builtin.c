@@ -22,6 +22,7 @@
  * frequency, bandwidth and tones.
  */
 
+#include "core/fm_width.h"
 #include <string.h>
 #include "interfaces/cps_io.h"
 #include "rtx/rtx.h"
@@ -126,7 +127,7 @@ int cps_readChannel(channel_t *channel, uint16_t pos)
         channel->fm.rxTone = c.rxTone & 0x7f;
         channel->fm.txToneEn = (c.txTone >> 7) & 1;
         channel->fm.txTone = c.txTone & 0x7f;
-        channel->am = (c.bandwidth >> 1) & 1;  /* chlist.py FM_CHANNEL AM */
+        fmWidth_fromList(channel, c.bandwidth);  /* chlist.py FM_CHANNEL */
         channel->rxDcs = (c.toneFlags & CHLIST_RX_DCS) ? 1 : 0;
         channel->txDcs = (c.toneFlags & CHLIST_TX_DCS) ? 1 : 0;
         channel->rxDcsInv = (c.toneFlags & CHLIST_RX_DCS_INV) ? 1 : 0;

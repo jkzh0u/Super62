@@ -34,10 +34,13 @@ CPS_CHANNEL("DMR Rptr", 443850000, OPMODE_DMR)
  * (normal) or D023I (inverted), or 0 for none. For a
  * repeater, transmit is the input frequency and the transmit tone is the
  * one it needs.
+ *
+ * Any channel may end with SL(n), 1 to 15: the scan list it is in, picked in
+ * Settings > Scan > Scan list. SKIP: the scan passes over it.
  */
-FM_CHANNEL("2m Calling", 146520000, 146520000, 25000, 0, 0)
-FM_CHANNEL("70cm Rptr", 443150000, 448150000, 12500, 1035, 1035)
-FM_CHANNEL("Marine 16", 156800000, 0, 25000, 0, 0)
+FM_CHANNEL("2m Calling", 146520000, 146520000, 25000, 0, 0, SL(1))
+FM_CHANNEL("70cm Rptr", 443150000, 448150000, 12500, 1035, 1035, SL(1))
+FM_CHANNEL("Marine 16", 156800000, 0, 25000, 0, 0, SL(2))
 FM_CHANNEL("GMRS 1 DCS", 462562500, 462562500, 12500, D023N, D023N)
 
 /*

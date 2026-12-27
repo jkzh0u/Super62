@@ -34,6 +34,8 @@
 #define KEYS_SIZE 40
 #define ZONE_HEADER_SIZE 16
 #define ZONE_SIZE 8
+#define SCAN_HEADER_SIZE 16
+#define SCAN_SIZE 4
 #define HEADER_SIZE 32
 #define VERSION 2
 
@@ -132,6 +134,8 @@ int che_open(void)
         m->toneFlags = (uint8_t)c.toneFlags;
         m->spare = c.spare;
         m->zones[0] = m->zones[1] = 0;
+        m->scanList = chlist_scanList(i);
+        m->scanFlags = chlist_skip(i) ? CHLIST_SCAN_SKIP : 0;
 #ifdef CONFIG_CHEDITS
         uint8_t bw = m->bandwidth, rt, tt, tf;
         if (m->mode == 1 /* OPMODE_FM */
@@ -813,12 +817,12 @@ struct gen {
     uint32_t nStr;
     uint32_t strLen;
     /* Size and CRC of what each section after its header came to, from the
-     * first pass: OCHL, DMRC, KEYS, ZONE (TGFM is carried over) */
-    uint32_t size[4];
-    uint32_t sum[4];
+     * first pass: OCHL, DMRC, KEYS, ZONE, SCNL (TGFM is carried over) */
+    uint32_t size[5];
+    uint32_t sum[5];
 };
 
-enum { S_IMAGE = 0, S_DMR, S_KEYS, S_ZONE };
+enum { S_IMAGE = 0, S_DMR, S_KEYS, S_ZONE, S_SCAN };
 
 static uint32_t crcStep(uint32_t crc, const uint8_t *p, size_t len)
 {
@@ -1155,6 +1159,43 @@ static void genZones(struct gen *g, size_t live)
     g->size[S_ZONE] += ZONE_HEADER_SIZE;
 }
 
+/** Channels with a scan list or SKIP */
+static size_t scanEntries(void)
+{
+    size_t n = 0;
+
+    for (size_t i = 0; i < nChans; i++)
+        if (chans[i].scanList != 0 || chans[i].scanFlags != 0)
+            n++;
+    return n;
+}
+
+static void genScan(struct gen *g, size_t n)
+{
+    uint8_t b[SCAN_HEADER_SIZE];
+
+    memset(b, 0, sizeof(b));
+    memcpy(b, "SCNL", 4);
+    put16(b + 4, 1);
+    put16(b + 6, (uint32_t)n);
+    put32(b + 8, g->size[S_SCAN]);
+    put32(b + 12, g->sum[S_SCAN]);
+    emit(g, b, sizeof(b));
+    uint32_t start = g->pos;
+    bodyBegin(g);
+    for (size_t i = 0; i < nChans; i++) {
+        if (chans[i].scanList == 0 && chans[i].scanFlags == 0)
+            continue;
+        uint8_t r[SCAN_SIZE];
+        put16(r, (uint32_t)i);
+        r[2] = chans[i].scanList;
+        r[3] = chans[i].scanFlags;
+        emit(g, r, sizeof(r));
+    }
+    bodyEnd(g, S_SCAN, start);
+    g->size[S_SCAN] += SCAN_HEADER_SIZE;
+}
+
 static void genAll(struct gen *g)
 {
     g->pos = 0;
@@ -1163,7 +1204,9 @@ static void genAll(struct gen *g)
     size_t live = liveZones();
     const uint8_t *ext;
     size_t len;
-    bool zoneExt = live > 0;
+    size_t scans = scanEntries();
+    /* The scan lists follow the zones, which are then there if only empty */
+    bool zoneExt = live > 0 || scans > 0;
     bool keysExt = nKeys > 0 || zoneExt;
     bool dmrExt = nContacts > 0 || nDmrKeys > 0 || keysExt;
     bool tgfExt = chlist_extension(1, &ext, &len)
@@ -1186,6 +1229,10 @@ static void genAll(struct gen *g)
         return;
     pad4(g);
     genZones(g, live);
+    if (scans == 0)
+        return;
+    pad4(g);
+    genScan(g, scans);
 }
 
 int che_write(cheSink sink, void *ctx)

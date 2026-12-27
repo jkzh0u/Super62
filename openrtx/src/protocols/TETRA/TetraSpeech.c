@@ -315,9 +315,39 @@ void tetraSpeech_stop(void)
 #endif
 }
 
+/**
+ * The two speech frames of a slot, deciphered when it is encrypted.
+ *
+ * TEA covers the speech coder's bits before channel coding (EN 300 392-7), so
+ * the CRC is over the ciphered bits: the keystream comes off after it is
+ * checked, bit B1 first. tetra_speech_decode() takes it off before the check,
+ * which fails every slot, so it is not given the keystream. A CRC that passes
+ * therefore says nothing about the key: a wrong one plays noise.
+ */
+static void decodeSlot(const struct tetra_traffic *t, struct tetra_speech *sp)
+{
+    struct tetra_traffic coded = *t;
+    coded.cipher_keystream = NULL;
+    tetra_speech_decode(&channelWs, &coded, sp);
+
+    if (!t->encrypted)
+        return;
+
+    /* A stolen first half leaves the second frame, from keystream bit 216 */
+    const unsigned second = (t->half[0] == TETRA_HALF_TCH) ? OA_FRAME_BITS
+                                                           : 216;
+    for (unsigned i = 0; i < OA_FRAME_BITS; i++) {
+        sp->bits[0][i] ^= t->cipher_keystream[i] & 1u;
+        sp->bits[1][i] ^= t->cipher_keystream[second + i] & 1u;
+    }
+}
+
 void tetraSpeech_traffic(const struct tetra_traffic *t)
 {
-    if (!running || t->encrypted || t->circuit_type != 0)
+    if (!running || t->circuit_type != 0)
+        return;
+    /* Without a key there is nothing to hear */
+    if (t->encrypted && t->cipher_keystream == NULL)
         return;
 
     /*
@@ -336,7 +366,7 @@ void tetraSpeech_traffic(const struct tetra_traffic *t)
     followLast = now;
 
     struct tetra_speech sp;
-    tetra_speech_decode(&channelWs, t, &sp);
+    decodeSlot(t, &sp);
 
     pthread_mutex_lock(&queueMutex);
     for (int i = 0; i < 2; i++) {

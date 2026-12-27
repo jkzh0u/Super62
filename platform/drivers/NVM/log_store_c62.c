@@ -32,6 +32,7 @@
 #include "core/logstore.h"
 #include "interfaces/platform.h"
 #include "protocols/TETRA/TetraLog.h"
+#include "flash_guard_c62.h"
 #include "log_store_c62.h"
 
 #define PART_BASE FIXED_PARTITION_OFFSET(log_store_partition)
@@ -40,6 +41,10 @@
 BUILD_ASSERT(FIXED_PARTITION_SIZE(log_store_partition)
                  == LOGSTORE_SECTOR * LOGSTORE_SECTORS,
              "log store partition size");
+BUILD_ASSERT(FIXED_PARTITION_OFFSET(log_store_partition)
+                     + FIXED_PARTITION_SIZE(log_store_partition)
+                 <= C62_FLASH_WRITE_END,
+             "log store reaches the factory data");
 
 /* At most this much log is lost if the power goes without warning */
 #define COMMIT_MS 30000

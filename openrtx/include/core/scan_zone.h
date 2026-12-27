@@ -56,6 +56,17 @@ static inline bool scanZone_mode(uint8_t mode, bool zone, bool allModes,
 }
 
 /**
+ * @param selected: the scan list picked (settings.scanList), 0 for all.
+ * @param list: the channel's scan list, 0 for none.
+ * @param skip: the channel list has it skipped.
+ * @return true if the memory scan goes to the channel.
+ */
+static inline bool scanZone_listed(uint8_t selected, uint8_t list, bool skip)
+{
+    return !skip && (selected == 0 || list == selected);
+}
+
+/**
  * Nothing in the batch looked at: the channel shown next.
  *
  * @param at: the batch's channels.

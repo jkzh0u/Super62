@@ -94,6 +94,10 @@ static void state_sanitiseSettings(void)
         s->nxdnRan = 0;
     if (s->nxdnTxRan > 64)
         s->nxdnTxRan = 0;
+#ifdef CONFIG_CHLIST
+    if (s->scanList > CHLIST_SCAN_LISTS)
+        s->scanList = 0;
+#endif
     s->nxdnRate = (s->nxdnRate == 1);
     if (s->dpmrCode > 64)
         s->dpmrCode = 0;

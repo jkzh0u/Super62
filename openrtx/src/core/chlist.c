@@ -32,6 +32,9 @@
 #define ZONE_HEADER_SIZE 16
 #define ZONE_VERSION 1
 #define ZONE_SIZE 8
+#define SCAN_HEADER_SIZE 16
+#define SCAN_VERSION 1
+#define SCAN_SIZE 4
 
 /* The image in use, NULL if none */
 static const uint8_t *img;
@@ -47,6 +50,8 @@ static uint16_t nKeys;
 static uint8_t keysRec;        /* KEYS_SIZE, or KEYS_V1_SIZE for a v1 list */
 static const uint8_t *zoneImg; /* The zones, NULL if none */
 static uint16_t nZones, nZoneIdx;
+static const uint8_t *scanImg; /* The scan lists, NULL if none */
+static uint16_t nScan;
 
 static uint16_t rd16(const uint8_t *p)
 {
@@ -212,7 +217,7 @@ static void openZones(const uint8_t *ext, size_t room)
     uint16_t n = rd16(ext + 6);
     uint32_t size = rd32(ext + 8);
     if (size > room || size < ZONE_HEADER_SIZE + (uint32_t)n * ZONE_SIZE
-        || ext[size - 1] != '\0')
+        || (n > 0 && ext[size - 1] != '\0'))
         return;
     if (chlist_crc32(ext + ZONE_HEADER_SIZE, size - ZONE_HEADER_SIZE)
         != rd32(ext + 12))
@@ -226,7 +231,8 @@ static void openZones(const uint8_t *ext, size_t room)
         total += rd16(r + 6);
     }
     uint32_t namesAt = ZONE_HEADER_SIZE + (uint32_t)n * ZONE_SIZE + 2 * total;
-    if (namesAt >= size)
+    /* No zones: nothing after the header (before the scan lists) */
+    if (namesAt > size || (n > 0 && namesAt == size))
         return;
     for (unsigned i = 0; i < n; i++) {
         uint32_t ref = rd32(ext + ZONE_HEADER_SIZE + i * ZONE_SIZE);
@@ -236,6 +242,40 @@ static void openZones(const uint8_t *ext, size_t room)
     zoneImg = ext;
     nZones = n;
     nZoneIdx = (uint16_t)total;
+}
+
+/**
+ * Use the scan lists after the zones, if valid ones are there.
+ *
+ * @param ext: where they would start.
+ * @param room: bytes readable from ext.
+ */
+static void openScan(const uint8_t *ext, size_t room)
+{
+    scanImg = NULL;
+    nScan = 0;
+    if (room < SCAN_HEADER_SIZE || memcmp(ext, "SCNL", 4) != 0
+        || rd16(ext + 4) != SCAN_VERSION)
+        return;
+    uint16_t n = rd16(ext + 6);
+    uint32_t size = rd32(ext + 8);
+    if (size > room || size != SCAN_HEADER_SIZE + (uint32_t)n * SCAN_SIZE)
+        return;
+    if (chlist_crc32(ext + SCAN_HEADER_SIZE, size - SCAN_HEADER_SIZE)
+        != rd32(ext + 12))
+        return;
+    /* By channel, each once, each saying something */
+    int32_t last = -1;
+    for (unsigned i = 0; i < n; i++) {
+        const uint8_t *r = ext + SCAN_HEADER_SIZE + i * SCAN_SIZE;
+        uint16_t c = rd16(r);
+        if (c <= last || c >= nChannels || r[2] > CHLIST_SCAN_LISTS
+            || (r[3] & ~CHLIST_SCAN_SKIP) != 0 || (r[2] == 0 && r[3] == 0))
+            return;
+        last = c;
+    }
+    scanImg = ext;
+    nScan = n;
 }
 
 int chlist_open(const void *image, size_t maxSize)
@@ -324,6 +364,13 @@ int chlist_open(const void *image, size_t maxSize)
                 uint32_t zoneAt = keysAt + ((rd32(keysImg + 8) + 3u) & ~3u);
                 if (zoneAt < maxSize)
                     openZones(p + zoneAt, maxSize - zoneAt);
+                if (zoneImg != NULL) {
+                    /* The scan lists follow the zones */
+                    uint32_t scanAt =
+                        zoneAt + ((rd32(zoneImg + 8) + 3u) & ~3u);
+                    if (scanAt < maxSize)
+                        openScan(p + scanAt, maxSize - scanAt);
+                }
             }
         }
     }
@@ -343,6 +390,8 @@ void chlist_close(void)
     nKeys = 0;
     zoneImg = NULL;
     nZones = nZoneIdx = 0;
+    scanImg = NULL;
+    nScan = 0;
 }
 
 bool chlist_valid(void)
@@ -793,4 +842,34 @@ int chlist_zoneChannel(size_t z, size_t i)
     uint16_t c = rd16(zoneImg + ZONE_HEADER_SIZE + (uint32_t)nZones * ZONE_SIZE
                       + 2u * (first + i));
     return (c < nChannels) ? c : -1;
+}
+
+/** A channel's entry of the scan lists, NULL if it has none */
+static const uint8_t *scanEntry(size_t i)
+{
+    size_t lo = 0, hi = (img != NULL && scanImg != NULL) ? nScan : 0;
+
+    while (lo < hi) {
+        size_t mid = (lo + hi) / 2;
+        const uint8_t *r = scanImg + SCAN_HEADER_SIZE + mid * SCAN_SIZE;
+        if (rd16(r) == i)
+            return r;
+        if (rd16(r) < i)
+            lo = mid + 1;
+        else
+            hi = mid;
+    }
+    return NULL;
+}
+
+uint8_t chlist_scanList(size_t i)
+{
+    const uint8_t *r = scanEntry(i);
+    return (r != NULL) ? r[2] : 0;
+}
+
+bool chlist_skip(size_t i)
+{
+    const uint8_t *r = scanEntry(i);
+    return (r != NULL) && (r[3] & CHLIST_SCAN_SKIP) != 0;
 }

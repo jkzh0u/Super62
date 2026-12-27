@@ -52,6 +52,7 @@
 #include <stdlib.h>
 #include <math.h>
 #include "ui/ui_default.h"
+#include "core/fm_width.h"
 #include "core/tx_band.h"
 #include "core/airband.h"
 #include "core/freq_step.h"
@@ -397,6 +398,9 @@ const char *settings_radio_items[] =
 #endif
 #ifdef CONFIG_SCAN
     "Skipped",
+#endif
+#if defined(CONFIG_SCAN) && defined(CONFIG_CHLIST)
+    "Scan list",
 #endif
 };
 
@@ -820,8 +824,11 @@ static const uint8_t rgTransmit[] = {
 };
 #ifdef CONFIG_SCAN
 static const uint8_t rgScan[] = {
-    R_SCAN_RESUME, R_SCAN_MODES, R_SCAN_LO, R_SCAN_HI, R_SCAN_STEP, R_DW,
-    R_DW_FREQ, R_SCAN_SKIPPED,
+    R_SCAN_RESUME, R_SCAN_MODES,
+#ifdef CONFIG_CHLIST
+    R_SCAN_LIST,
+#endif
+    R_SCAN_LO, R_SCAN_HI, R_SCAN_STEP, R_DW, R_DW_FREQ, R_SCAN_SKIPPED,
 };
 #endif
 
@@ -1194,19 +1201,6 @@ static freq_t _ui_freq_add_digit(freq_t freq, uint8_t pos, uint8_t number)
     for(uint8_t i = 1; i < pos; i++)
         coefficient /= 10;
     return freq += number * coefficient;
-}
-
-/** FM's width, in turn: 12.5 kHz, 25 kHz, AM (receive only, 25 kHz) */
-static void _ui_fmWidthNext(channel_t *ch)
-{
-    if (ch->am) {
-        ch->am = 0;
-        ch->bandwidth = BW_12_5;
-    } else if (ch->bandwidth == BW_12_5) {
-        ch->bandwidth = BW_25;
-    } else {
-        ch->am = 1;
-    }
 }
 
 #ifdef CONFIG_RTC
@@ -3508,6 +3502,13 @@ static void _ui_changeRadioSetting(uint8_t item, int step)
         case R_SCAN_MODES:
             state.settings.scanAllModes = !state.settings.scanAllModes;
             break;
+#ifdef CONFIG_CHLIST
+        case R_SCAN_LIST:
+            state.settings.scanList =
+                (uint8_t)((state.settings.scanList + CHLIST_SCAN_LISTS + 1
+                           + step) % (CHLIST_SCAN_LISTS + 1));
+            break;
+#endif
         case R_SCAN_LO:
             state.settings.scanRangeLo =
                 _ui_stepWatchFreq(state.settings.scanRangeLo, step);
@@ -3588,6 +3589,10 @@ uint8_t _ui_radioChoices(uint8_t item)
 #ifdef CONFIG_SCAN
         case R_SCAN_STEP:
             return n_freq_steps + 1;
+#ifdef CONFIG_CHLIST
+        case R_SCAN_LIST:
+            return CHLIST_SCAN_LISTS + 1;
+#endif
 #endif
         default:
             return 0;
@@ -3646,6 +3651,10 @@ uint8_t _ui_radioChoiceNow(uint8_t item)
 #ifdef CONFIG_SCAN
         case R_SCAN_STEP:
             return state.settings.scanRangeStep;
+#ifdef CONFIG_CHLIST
+        case R_SCAN_LIST:
+            return state.settings.scanList;
+#endif
 #endif
         default:
             return 0;
@@ -3734,6 +3743,11 @@ static void _ui_radioChoiceSet(uint8_t item, uint8_t choice)
         case R_SCAN_STEP:
             state.settings.scanRangeStep = choice;
             break;
+#ifdef CONFIG_CHLIST
+        case R_SCAN_LIST:
+            state.settings.scanList = choice;
+            break;
+#endif
 #endif
         default:
             break;
@@ -3824,7 +3838,7 @@ static void _ui_changeFmSetting(uint8_t item, int step)
             break;
 
         case FM_WIDTH:
-            _ui_fmWidthNext(&state.channel);
+            fmWidth_next(&state.channel);
             if (!state.channel.am)
                 vp_announceBandwidth(state.channel.bandwidth, queueFlags);
             break;
@@ -4712,6 +4726,22 @@ static bool _ui_zoneKey(kbd_msg_t msg, bool *sync_rtx)
 }
 #endif
 
+/** @return the scan list picked, 0 for all channels */
+static uint8_t _ui_scanList(void)
+{
+#ifdef CONFIG_CHLIST
+    return state.settings.scanList;
+#else
+    return 0;
+#endif
+}
+
+/** @return true if a zone or a scan list says which channels are scanned */
+static bool _ui_scanPicked(void)
+{
+    return state.bank_enabled || (_ui_scanList() != 0);
+}
+
 /** @return true for a mode whose channels the scan goes through */
 static bool _ui_scanModeOk(uint8_t mode)
 {
@@ -4754,8 +4784,8 @@ static bool _ui_scanModeOk(uint8_t mode)
         default:
             break;
     }
-    /* A zone is a list picked to scan: all its channels, any mode */
-    return scanZone_mode(mode, state.bank_enabled,
+    /* A zone or scan list is picked to scan: all its channels, any mode */
+    return scanZone_mode(mode, _ui_scanPicked(),
                          state.settings.scanAllModes, ui_state.scan_mode);
 }
 
@@ -4844,6 +4874,13 @@ static bool _ui_scanChannelOk(int32_t idx, channel_t *c)
 {
     int32_t listed = state.bank_enabled
                    ? cps_readBankData(state.bank, (uint16_t)idx) : idx;
+#ifdef CONFIG_CHLIST
+    // Channels saved on the radio are past the list's: in no scan list
+    if((listed >= 0)
+       && !scanZone_listed(_ui_scanList(), chlist_scanList((size_t)listed),
+                           chlist_skip((size_t)listed)))
+        return false;
+#endif
     return !_ui_scanTrunked(listed) && (cps_readChannel(c, listed) != -1)
         && _ui_scanModeOk(c->mode) && _ui_channel_valid(c)
         && !scanSkip_has(c);
@@ -5091,7 +5128,7 @@ static bool _ui_scanLookPost(bool here)
             bool fm = (c.mode == OPMODE_FM);
             items[n].hz = c.rx_frequency;
             items[n].open = fm ? _ui_scanSquelch() + 1 : _ui_scanCarrier();
-            items[n].wide = fm && (c.bandwidth == BW_25);
+            items[n].wide = fm && (fmWidth_filter(&c) == BW_25);
             items[n].tdma = (c.mode == OPMODE_DMR);
             ms += SCAN_LOOK_COST_MS + (items[n].tdma ? SCAN_LOOK_TDMA_MS : 0);
             scanLookMode[n] = c.mode;
@@ -5158,7 +5195,7 @@ static void _ui_scanLookShow(long long now, bool *sync_rtx)
         return;
     }
     uint32_t on = (uint32_t)state.channel_index;
-    bool anyMode = state.bank_enabled
+    bool anyMode = _ui_scanPicked()
                 && (now - scanModeShown >= SCAN_SHOW_MODE_MS);
     int go = scanZone_show(scanLookAt, scanLookMode, scanLookN, scanLookAll,
                            on, state.channel.mode, anyMode);
@@ -5253,10 +5290,10 @@ static void _ui_scanBegin(bool *sync_rtx);
 static void _ui_scanStart(bool *sync_rtx)
 {
     ui_state.scan_mode = state.channel.mode;
-    /* In a zone the channel on can be one not scanned (TETRA, trunked):
-     * the scan starts from it all the same */
+    /* In a zone or scan list the channel on can be one not scanned (TETRA,
+     * trunked): the scan starts from it all the same */
     if(!_ui_scanModeOk(state.channel.mode)
-       && !((state.ui_screen == MAIN_MEM) && state.bank_enabled))
+       && !((state.ui_screen == MAIN_MEM) && _ui_scanPicked()))
         return;
 
     // In VFO mode, whichever mode: from where to where first
@@ -5271,7 +5308,7 @@ static void _ui_scanStart(bool *sync_rtx)
         if(ui_state.scan_count < 2)
             return;
 #ifdef CONFIG_CHLIST
-        if(state.bank_enabled)
+        if(_ui_scanPicked())
         {
             // How many of its channels: any mode, less those passed over
             unsigned n = 0;
@@ -5280,15 +5317,28 @@ static void _ui_scanStart(bool *sync_rtx)
                 channel_t c;
                 n += _ui_scanChannelOk(i, &c);
             }
+            static char note[32];
+            unsigned list = _ui_scanList();
             if(n == 0)
             {
-                _ui_keyNote("Nothing to scan in zone");
+                if(list == 0)
+                    snprintf(note, sizeof(note), "Nothing to scan in zone");
+                else
+                    snprintf(note, sizeof(note), "Nothing in scan list %u",
+                             list);
+                _ui_keyNote(note);
                 return;
             }
-            static char note[28];
-            const char *z = chlist_zoneName(state.bank);
-            snprintf(note, sizeof(note), "Scan %.10s: %u ch", z ? z : "zone",
-                     n);
+            const char *z = state.bank_enabled ? chlist_zoneName(state.bank)
+                                               : NULL;
+            if(!state.bank_enabled)
+                snprintf(note, sizeof(note), "Scan list %u: %u ch", list, n);
+            else if(list == 0)
+                snprintf(note, sizeof(note), "Scan %.10s: %u ch",
+                         z ? z : "zone", n);
+            else
+                snprintf(note, sizeof(note), "Scan %.8s L%u: %u ch",
+                         z ? z : "zone", list, n);
             _ui_keyNote(note);
         }
 #endif
@@ -5445,7 +5495,7 @@ static void _ui_scanChannels(bool *sync_rtx)
     if(state.ui_screen != MAIN_MEM)
         return; // No channel of this mode: said by _ui_toMemory()
     ui_state.last_main_state = MAIN_MEM;
-    if((state.channel.mode == OPMODE_TETRA) && !state.bank_enabled)
+    if((state.channel.mode == OPMODE_TETRA) && !_ui_scanPicked())
     {
         _ui_keyNote("TETRA: use TETRA finder");
         return;
@@ -7658,7 +7708,7 @@ static void _ui_memFormStep(uint8_t row, int step)
             break;
         }
         case MF_WIDTH:
-            _ui_fmWidthNext(ch);
+            fmWidth_next(ch);
             break;
         case MF_POWER:
             for (i = 0; i < 2 && ch->power > powers[i]; i++)
@@ -8156,14 +8206,8 @@ static void _ui_chlFormStep(uint8_t row, int step)
             break;
         }
         case CF_WIDTH:
-            if (c->bandwidth == 0) {
-                c->bandwidth = (step > 0) ? 1 : 3;
-            } else if (c->bandwidth == 1) {
-                c->bandwidth = (step > 0) ? 3 : 0;
-            } else {
-                c->bandwidth = (step > 0) ? 0 : 1;
-            }
-            if (c->bandwidth == 3)
+            c->bandwidth = fmWidth_listNext(c->bandwidth, step);
+            if (c->bandwidth & 2) /* AM receives only */
                 c->flags |= CHLIST_RX_ONLY;
             break;
         case CF_RX_TONE:
@@ -10211,7 +10255,7 @@ static void _ui_fsm_menuMacro(kbd_msg_t msg, bool *sync_rtx)
         case 4:
             if(state.channel.mode == OPMODE_FM)
             {
-                _ui_fmWidthNext(&state.channel);
+                fmWidth_next(&state.channel);
                 *sync_rtx = true;
                 if (!state.channel.am)
                     vp_announceBandwidth(state.channel.bandwidth, queueFlags);

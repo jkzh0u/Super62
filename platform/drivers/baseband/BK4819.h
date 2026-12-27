@@ -332,6 +332,15 @@ void bk4819_set_modulation(const struct BK4819 *dev, bool is_FM);
 void bk4819_setAmReceive(const struct BK4819 *dev, bool on);
 
 /**
+ * @brief Fix the receiver's front end gain, instead of the chip's AGC.
+ * @param gain: REG_13's fields, see core/am_agc.h.
+ */
+void bk4819_setRxGain(const struct BK4819 *dev, uint16_t gain);
+
+/** @brief Give the receiver's gain back to the chip's AGC. */
+void bk4819_setRxGainAuto(const struct BK4819 *dev);
+
+/**
  * @brief Turn on TX
  *
  * @param dev: pointer to device data.

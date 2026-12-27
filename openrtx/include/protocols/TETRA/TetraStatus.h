@@ -106,6 +106,7 @@ struct tetraStatus {
     bool callKindKnown;    /**< callGroup was told by the call's setup: a call
                                 joined later may be either */
     bool callEncrypted;    /**< Call or its traffic is encrypted */
+    bool callDecrypted;    /**< ... and a key is deciphering its speech */
     bool voice;            /**< Traffic seen in the last second */
     uint16_t callId;       /**< Call identifier */
     uint32_t callDst;      /**< Called (group) SSI, 0 if unknown */

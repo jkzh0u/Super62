@@ -19,7 +19,7 @@ extern "C" {
 /*
  * Front panel programming (CONFIG_CHLIST_EDIT): the channel list edited on
  * the radio. The editor takes the list in use (core/chlist.h) into a model
- * of its own: the channels, their zones and privacy keys, and the contacts
+ * of its own: the channels, their zones, scan lists and privacy keys, and the contacts
  * (the DMR, NXDN and P25 names, and the TETRA ones). What it does not edit
  * (the TETRA filters, ranges and location areas, the NXDN and P25 talkgroup
  * filters) is carried over from the list in use. Saving writes a whole new image, in the format chlist.h describes and
@@ -73,6 +73,8 @@ struct cheChannel {
     uint8_t toneFlags;
     uint16_t spare;
     uint32_t zones[2]; /**< bit z of the 64: in zone z (che_inZone()) */
+    uint8_t scanList;  /**< 0 none, 1 to CHLIST_SCAN_LISTS */
+    uint8_t scanFlags; /**< CHLIST_SCAN_SKIP */
 };
 
 /** A channel's privacy key */

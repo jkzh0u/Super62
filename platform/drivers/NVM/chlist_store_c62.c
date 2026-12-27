@@ -22,6 +22,7 @@
 #include "core/chlist.h"
 #include "core/chlist_edit.h"
 #include "drivers/NVM/chlist_store_c62.h"
+#include "drivers/NVM/flash_guard_c62.h"
 
 #define BANKS 2
 #define BANK_SIZE 0x10000u
@@ -32,10 +33,16 @@
 #define VERSION 1
 #define ERASE_PAUSE_MS 20
 #define PAGE_PAUSE_MS 2
+/* Where the banks were before: read, never erased or written */
+#define OLD_OFFSET 0x380000u
 
 BUILD_ASSERT(FIXED_PARTITION_SIZE(channel_edit_partition) >= BANKS * BANK_SIZE,
              "two banks do not fit channel_edit_partition");
 BUILD_ASSERT(CHE_IMAGE_MAX == BANK_SIZE - IMAGE_AT, "bank size");
+BUILD_ASSERT(FIXED_PARTITION_OFFSET(channel_edit_partition)
+                     + FIXED_PARTITION_SIZE(channel_edit_partition)
+                 <= C62_FLASH_WRITE_END,
+             "channel edit partition reaches the factory data");
 
 #define EDIT_OFFSET FIXED_PARTITION_OFFSET(channel_edit_partition)
 #define LIST_OFFSET FIXED_PARTITION_OFFSET(channel_list_partition)
@@ -48,13 +55,14 @@ struct bankHeader {
     uint16_t version;
     uint16_t size;
     uint32_t seq;      /* Higher is newer, 0 and 0xffffffff are not */
-    uint32_t imageLen;
+    uint32_t imageLen; /* 0: none, the flashed list was restored */
     uint32_t imageCrc;
     uint32_t baseCrc;  /* Of the flashed list the image was made from */
     uint32_t crc;      /* Of the fields before it */
 } __attribute__((packed));
 
 static bool inUse;
+static int usedBank = -1; /* Of the partition, -1: none or an old one */
 
 static const struct device *dev(void)
 {
@@ -77,14 +85,35 @@ static uint32_t flashedCrc(void)
     return chlist_crc32(XIP(LIST_OFFSET), LIST_SIZE);
 }
 
+/** A bank's header at a flash offset, false if it holds none */
+static bool headerAt(uint32_t off, struct bankHeader *h)
+{
+    memcpy(h, XIP(off), sizeof(*h));
+    return h->magic == MAGIC && h->version == VERSION
+        && h->size == sizeof(*h) && h->seq != 0 && h->seq != 0xffffffffu
+        && h->imageLen <= CHE_IMAGE_MAX
+        && h->crc == chlist_crc32(h, sizeof(*h) - sizeof(h->crc));
+}
+
 /** A bank's header, false if it holds none */
 static bool readHeader(unsigned bank, struct bankHeader *h)
 {
-    memcpy(h, XIP(EDIT_OFFSET + bank * BANK_SIZE), sizeof(*h));
-    return h->magic == MAGIC && h->version == VERSION
-        && h->size == sizeof(*h) && h->seq != 0 && h->seq != 0xffffffffu
-        && h->imageLen > 0 && h->imageLen <= CHE_IMAGE_MAX
-        && h->crc == chlist_crc32(h, sizeof(*h) - sizeof(h->crc));
+    return headerAt(EDIT_OFFSET + bank * BANK_SIZE, h);
+}
+
+/* Every erase and write of the banks goes through these two */
+static int eraseAt(uint32_t off, size_t len)
+{
+    if (!c62Flash_writable(off, len))
+        return -1;
+    return flash_erase(dev(), off, len);
+}
+
+static int writeAt(uint32_t off, const void *data, size_t len)
+{
+    if (!c62Flash_writable(off, len))
+        return -1;
+    return flash_write(dev(), off, data, len);
 }
 
 int chlistStore_find(const void **image, size_t *len)
@@ -93,8 +122,17 @@ int chlistStore_find(const void **image, size_t *len)
     bool ok[BANKS];
 
     inUse = false;
+    usedBank = -1;
     for (unsigned b = 0; b < BANKS; b++)
         ok[b] = readHeader(b, &h[b]);
+
+    /* Nothing was ever stored here: the edits of an older firmware */
+    uint32_t at = EDIT_OFFSET;
+    if (!ok[0] && !ok[1]) {
+        at = OLD_OFFSET;
+        for (unsigned b = 0; b < BANKS; b++)
+            ok[b] = headerAt(at + b * BANK_SIZE, &h[b]) && h[b].imageLen > 0;
+    }
 
     /* Newest first: a bank that fails its CRC leaves the one before */
     int order[BANKS] = { 0, 1 };
@@ -102,18 +140,18 @@ int chlistStore_find(const void **image, size_t *len)
         order[0] = 1;
         order[1] = 0;
     }
-    bool any = false;
     uint32_t base = 0;
     for (int i = 0; i < BANKS; i++) {
         unsigned b = (unsigned)order[i];
         if (!ok[b])
             continue;
-        const uint8_t *img = XIP(EDIT_OFFSET + b * BANK_SIZE + IMAGE_AT);
+        if (h[b].imageLen == 0)
+            return -1; /* The flashed list was restored */
+        const uint8_t *img = XIP(at + b * BANK_SIZE + IMAGE_AT);
         if (chlist_crc32(img, h[b].imageLen) != h[b].imageCrc) {
             printk("Channel edit: bank %u damaged\n", b);
             continue;
         }
-        any = true;
         if (base == 0)
             base = flashedCrc();
         if (h[b].baseCrc != base) {
@@ -123,11 +161,11 @@ int chlistStore_find(const void **image, size_t *len)
         *image = img;
         *len = h[b].imageLen;
         inUse = true;
-        printk("Channel edit: bank %u, sequence %u\n", b,
-               (unsigned)h[b].seq);
+        usedBank = (at == EDIT_OFFSET) ? (int)b : -1;
+        printk("Channel edit: bank %u at 0x%x, sequence %u\n", b,
+               (unsigned)at, (unsigned)h[b].seq);
         return 0;
     }
-    (void)any;
     return -1;
 }
 
@@ -185,7 +223,7 @@ struct writer {
 static int flushPage(struct writer *w)
 {
     memset(w->page + w->fill, 0xff, PAGE - w->fill);
-    int r = flash_write(dev(), w->at, w->page, PAGE);
+    int r = writeAt(w->at, w->page, PAGE);
     w->at += PAGE;
     w->fill = 0;
     k_msleep(PAGE_PAUSE_MS);
@@ -210,6 +248,25 @@ static int put(void *ctx, const void *data, size_t len)
     return w->err;
 }
 
+/** A bank's header page, written last: the bank is valid from then on */
+static int writeHeader(uint32_t off, uint32_t seq, uint32_t len, uint32_t crc)
+{
+    uint8_t buf[PAGE];
+    struct bankHeader h = {
+        .magic = MAGIC,
+        .version = VERSION,
+        .size = sizeof(h),
+        .seq = seq,
+        .imageLen = len,
+        .imageCrc = crc,
+        .baseCrc = flashedCrc(),
+    };
+    h.crc = chlist_crc32(&h, sizeof(h) - sizeof(h.crc));
+    memset(buf, 0xff, sizeof(buf));
+    memcpy(buf, &h, sizeof(h));
+    return writeAt(off, buf, PAGE);
+}
+
 int che_save(void)
 {
     int size = che_write(NULL, NULL);
@@ -222,7 +279,7 @@ int che_save(void)
     uint32_t off = EDIT_OFFSET + bank * BANK_SIZE;
 
     for (uint32_t s = 0; s < BANK_SIZE; s += SECTOR) {
-        if (flash_erase(dev(), off + s, SECTOR) != 0)
+        if (eraseAt(off + s, SECTOR) != 0)
             return -4;
         k_msleep(ERASE_PAUSE_MS);
     }
@@ -250,19 +307,7 @@ int che_save(void)
     }
     crc = ~crc;
 
-    struct bankHeader h = {
-        .magic = MAGIC,
-        .version = VERSION,
-        .size = sizeof(h),
-        .seq = seq,
-        .imageLen = (uint32_t)size,
-        .imageCrc = crc,
-        .baseCrc = flashedCrc(),
-    };
-    h.crc = chlist_crc32(&h, sizeof(h) - sizeof(h.crc));
-    memset(buf, 0xff, sizeof(buf));
-    memcpy(buf, &h, sizeof(h));
-    if (flash_write(dev(), off, buf, PAGE) != 0)
+    if (writeHeader(off, seq, (uint32_t)size, crc) != 0)
         return -4;
     printk("Channel edit: saved to bank %u, %d bytes, sequence %u\n", bank,
            size, (unsigned)seq);
@@ -272,18 +317,31 @@ int che_save(void)
 int che_restore(void)
 {
     uint8_t zero[PAGE];
+    unsigned bank;
+    uint32_t seq;
 
+    /* First a header with no image: it keeps the old location's edits from
+     * coming back. In the bank not in use, so that the image in use stays
+     * readable until the restart that follows */
+    plan(&bank, &seq);
+    if (usedBank >= 0)
+        bank = (unsigned)usedBank ^ 1u;
+    uint32_t off = EDIT_OFFSET + bank * BANK_SIZE;
+    if (eraseAt(off, SECTOR) != 0)
+        return -4;
+    k_msleep(ERASE_PAUSE_MS);
+    if (writeHeader(off, seq, 0, 0) != 0)
+        return -4;
+    k_msleep(PAGE_PAUSE_MS);
+
+    /* Then the other bank is made empty, with a header page of zeros: no
+     * erase */
     memset(zero, 0, sizeof(zero));
-    for (unsigned b = 0; b < BANKS; b++) {
-        struct bankHeader h;
-        /* A header page of zeros makes a bank empty without an erase: the
-         * image stays readable until the restart that follows */
-        if (readHeader(b, &h)) {
-            if (flash_write(dev(), EDIT_OFFSET + b * BANK_SIZE, zero, PAGE)
-                != 0)
-                return -4;
-            k_msleep(PAGE_PAUSE_MS);
-        }
+    struct bankHeader h;
+    if (readHeader(bank ^ 1u, &h)) {
+        if (writeAt(EDIT_OFFSET + (bank ^ 1u) * BANK_SIZE, zero, PAGE) != 0)
+            return -4;
+        k_msleep(PAGE_PAUSE_MS);
     }
     return 0;
 }

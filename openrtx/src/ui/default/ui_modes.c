@@ -20,6 +20,7 @@
 
 #if defined(CONFIG_UI_FM_SCREEN) || defined(CONFIG_DMR_RX)
 
+#include "core/fm_width.h"
 #include "core/utils.h"
 #include "core/airband.h"
 #include "interfaces/delays.h"
@@ -1014,7 +1015,7 @@ static void _ui_drawFmInfo(void)
     char t[10], r[10];
 
     snprintf(p[n].text, sizeof(p[n].text), "%s",
-             ch->am ? "AM" : (ch->bandwidth == BW_12_5) ? "12.5k" : "25k");
+             fmWidth_name(fmWidth_toList(ch->am, ch->bandwidth), true));
     p[n++].color = mdMuted;
 
     _ui_toneName(t, sizeof(t), ch->fm.txTone, ch->txDcs, ch->txDcsInv);
@@ -1197,8 +1198,9 @@ void _ui_drawFmMain(ui_state_t *ui_state, bool memory)
             snprintf(info, sizeof(info), "%s%s",
                      (isB ? airBand_watchAm(last_state.settings.dwFreq,
                                             ch->rx_frequency, ch->am)
-                          : ch->am) ? "AM" :
-                     (ch->bandwidth == BW_12_5) ? "12.5k" : "25k", tone);
+                          : ch->am)
+                         ? (fmWidth_amNarrow(ch) ? "AM N" : "AM")
+                         : (ch->bandwidth & 1) ? "25k" : "12.5k", tone);
             _ui_dwSide(top + side * half, half - 3, isB,
                        isB == last_state.dwOnB, info, hz, num, name,
                        isB ? last_state.settings.dwFreq : ch->rx_frequency,

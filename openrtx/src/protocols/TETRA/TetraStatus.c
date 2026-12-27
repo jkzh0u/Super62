@@ -307,7 +307,7 @@ static void onCall(const struct tetra_call *c)
         status.callDst = 0;
         status.talker = 0;
         status.lastTalker = 0;
-        status.callEncrypted = false;
+        status.callEncrypted = status.callDecrypted = false;
         status.callAlarm = status.callEmergency = false;
     }
 
@@ -383,7 +383,7 @@ static bool onTraffic(const struct tetra_traffic *t)
         status.callGroup = false;
         status.talker = 0;
         status.lastTalker = 0;
-        status.callEncrypted = false;
+        status.callEncrypted = status.callDecrypted = false;
         status.callAlarm = status.callEmergency = false;
         status.callId = id;
         if (tetraActivity_openDst(&activity, id, &dst, &group)) {
@@ -396,11 +396,15 @@ static bool onTraffic(const struct tetra_traffic *t)
     if (t->talker_ssi != 0)
         status.talker = status.lastTalker = t->talker_ssi;
     status.callEncrypted |= t->encrypted;
+    /* Ciphered and a key for it: heard as any other call */
+    bool keyed = t->encrypted && t->cipher_keystream != NULL;
+    status.callDecrypted |= keyed;
     status.call = true;
     lastCall = lastVoice = now;
 
     tetraCalls_note(&status.recent, status.callDst, status.talker,
-                    status.callGroup, !t->encrypted && t->circuit_type == 0,
+                    status.callGroup,
+                    (!t->encrypted || keyed) && t->circuit_type == 0,
                     t->encrypted, now);
     return true;
 }

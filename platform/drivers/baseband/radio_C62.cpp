@@ -17,6 +17,7 @@
 
 #include "drivers/baseband/BK4819.h"
 #include "drivers/baseband/pa_curve_c62.h"
+#include "core/am_agc.h"
 #include "core/tx_band.h"
 #ifdef CONFIG_BCAST_FM
 #include "drivers/I2C/i2c_bitbang.h"
@@ -290,10 +291,33 @@ void radio_setScrambler(uint8_t code)
 /* The receiver is set up for AM (bk4819_setAmReceive()) */
 static bool amSet;
 
+/* AM: the front end gain is ours (core/am_agc.h), stepped by every reading
+ * of the signal strength in radio_getRssi(). Off while something else reads
+ * the strength on other frequencies: those want the most gain */
+static struct amAgc amAgc;
+static bool amGainOn;
+
+static void amGainStart(void)
+{
+    amAgc_start(&amAgc);
+    bk4819_setRxGain(&c62_bk4819, amAgcGains[0].reg);
+    amGainOn = true;
+}
+
+static void amGainStop(void)
+{
+    if (!amGainOn)
+        return;
+    amGainOn = false;
+    bk4819_setRxGainAuto(&c62_bk4819);
+}
+
 /** The receiver for AM or not, as the configuration and the mode ask */
 static void applyAm(void)
 {
     bool want = (radioMode == OPMODE_FM) && (config != NULL) && config->am;
+    if (!want)
+        amGainStop();
     if (want == amSet)
         return;
     bk4819_setAmReceive(&c62_bk4819, want);
@@ -306,6 +330,7 @@ void radio_init(const rtxStatus_t *rtxState)
     radioStatus = OFF;
     radioMode = OPMODE_FM;
     amSet = false; /* The chip starts in FM (reset) */
+    amGainOn = false;
 #ifdef CONFIG_FM_SCRAMBLER
     scrSet = 0; /* The chip starts with it off (reset) */
 #endif
@@ -477,6 +502,8 @@ void radio_enableRx()
     applyScrambler(true);
 #endif
     bk4819_rx_on(&c62_bk4819);
+    if (amSet)
+        amGainStart();
     radioStatus = RX;
 }
 
@@ -594,6 +621,7 @@ void radio_txPaBias(uint8_t level)
 
 void radio_disableRtx()
 {
+    amGainStop();
 #ifdef CONFIG_DMR_TX_RAMP
     /* The bias a ramp left low back to full, for any other transmit */
     BK4819_writeReg(&c62_bk4819, BK4819_REG_36,
@@ -674,7 +702,14 @@ rssi_t radio_getRssi()
         }
     }
 #endif
-    return bk4819_get_rssi(&c62_bk4819);
+    rssi_t rssi = bk4819_get_rssi(&c62_bk4819);
+    if (amGainOn && radioStatus == RX) {
+        uint8_t was = amAgc.at;
+        rssi = amAgc_step(&amAgc, rssi, getTick());
+        if (amAgc.at != was)
+            bk4819_setRxGain(&c62_bk4819, amAgcGains[amAgc.at].reg);
+    }
+    return rssi;
 }
 
 #if defined(CONFIG_FAST_COPY) || defined(CONFIG_SCAN_LOOK)
@@ -759,6 +794,7 @@ void radio_fastCopyStart()
         gpioDev_set(&c62_bk4819_gpio, GPIO_VHF_RX_LNA);
         gpioDev_set(&c62_bk4819_gpio, GPIO_UHF_RX_LNA);
     }
+    amGainStop();
     sweepWidth = -1;
     sweepTuned = 0;
     BK4819_SetAF(&c62_bk4819, 0);
@@ -991,6 +1027,7 @@ static bool spectrumVhf; /* LNA in use for the spectrum */
 
 void radio_spectrumStart()
 {
+    amGainStop();
     BK4819_SetAF(&c62_bk4819, 0);
     bk4819_disable_ctdcss(&c62_bk4819);
     bk4819_SetFilterBandwidth(&c62_bk4819, BW_12_5);
@@ -1032,6 +1069,7 @@ void radio_scanLookStart()
 {
     if (radioStatus != RX)
         radio_enableRx();
+    amGainStop();
     lookVhf = rxVhf;
     lookReg43 = -1;
     lookFm43 = BK4819_readReg(&c62_bk4819, BK4819_REG_43);

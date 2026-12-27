@@ -79,7 +79,9 @@ openrtx/include/protocols/TETRA/TetraIds.h:
                                                    # 10, 32 or 64 hex digits
     KEY(DPMR, SCRAMBLER, 0, key, "Name")           # dPMR's voice scrambler
 
-with C comments. CPS_CHANNEL channels are receive only, 25 kHz, without
+with C comments. Any channel entry may end with SL(n), n from 1 to 15, to
+put it in scan list n (one per channel), and SKIP to have the scan pass over
+it: CPS_CHANNEL("Name", hz, OPMODE_FM, SL(2)). CPS_CHANNEL channels are receive only, 25 kHz, without
 tones. FM_CHANNEL is an FM channel with all its settings: tx_hz the
 transmit frequency (0: receive only), width_hz 12500 or 25000, and the
 tones: CTCSS in tenths of Hz (885 for 88.5 Hz), a DCS code as D023N
@@ -240,6 +242,12 @@ KEYS_VERSION = 2
 KEYS_HEADER_SIZE = 16
 KEY_EVERY = 0xFFFF
 # Zones: an extension after the privacy keys (core/chlist.h)
+# Scan lists: an extension after the zones (core/chlist.h)
+SCAN_MAGIC = b"SCNL"
+SCAN_VERSION = 1
+SCAN_HEADER_SIZE = 16
+SCAN_LISTS = 15
+SCAN_SKIP = 0x01
 ZONE_MAGIC = b"ZONE"
 ZONE_VERSION = 1
 ZONE_HEADER_SIZE = 16
@@ -255,6 +263,12 @@ KEY_PROTO_MODES = {"DMR": OPMODES["OPMODE_DMR"],
 KEY_ALGS = {"SCRAMBLER": (1, ("NXDN", "DPMR")), "BP": (2, "DMR"),
             "TEA1": (4, "TETRA"), "TEA2": (5, "TETRA"), "TEA3": (6, "TETRA"),
             "AES256": (7, ("DMR", "P25")), "HBP": (8, "DMR")}
+# KEYRING_ALG_TEA1_SHORT (core/keyring.h): TEA1's own already-reduced
+# 32-bit key register (e.g. recovered off-air with a tool such as
+# sq5bpf's TEAtime, exploiting TEA1's deliberately weakened effective
+# keyspace, CVE-2022-24402), KEY(TETRA, TEA1, 0, short:XXXXXXXX). TEA2/3
+# are different ciphers and do not share this weakness.
+KEY_ALG_TEA1_SHORT = 9
 FORMAT_RE = re.compile(r"%(%|[0-]*\d{0,2}u|.?)")
 
 
@@ -530,10 +544,31 @@ def dpmr_id_text(ident):
     return text
 
 
+def scan_words(line, args):
+    """Takes a channel's SL(n) and SKIP out of its words: (the words left,
+    scan list or 0, flags)."""
+    rest, scan_list, flags = [], 0, 0
+    for a in args:
+        m = re.fullmatch(r"SL\((.+)\)", a.strip())
+        if m:
+            if scan_list:
+                raise ListError(f"line {line}: SL() twice")
+            scan_list = number(m.group(1), line)
+            if not 1 <= scan_list <= SCAN_LISTS:
+                raise ListError(f"line {line}: scan list {scan_list}: 1 to "
+                                f"{SCAN_LISTS}")
+        elif a.strip() == "SKIP":
+            flags |= SCAN_SKIP
+        else:
+            rest.append(a)
+    return rest, scan_list, flags
+
+
 def parse(text):
     channels, filters, ids, las, ranges, dmr = [], {}, [], [], [], {}
     keys = []  # (channel index, key ID, key bytes)
     tgf = {}  # NXDN and P25 talkgroup filter masks, by key
+    scan = []  # (channel index, scan list, flags)
     filter_names = []
     items = list(entries(text))
 
@@ -560,6 +595,10 @@ def parse(text):
                 "NXDN_ID": 2, "P25_CHANNEL": 2, "P25_TG": 2,
                 "DSTAR_CHANNEL": 2, "YSF_CHANNEL": 2, "M17_CHANNEL": 2,
                 "DPMR_CHANNEL": 2}[name]
+        if name in CHANNEL_MACROS:
+            args, scan_list, scan_flags = scan_words(line, args)
+            if scan_list or scan_flags:
+                scan.append((len(channels), scan_list, scan_flags))
         # DMR and NXDN channels: TX or RX_ONLY may follow
         tx_word = None
         p25_flags = 0
@@ -728,21 +767,24 @@ def parse(text):
             rx = number(args[1], line)
             tx = number(args[2], line)
             # AM: receive only, the AM demodulator (bit 1 of the width)
-            am = args[3].strip().upper() == "AM"
+            # or AM_NARROW, the same with the 12.5 kHz filter
+            kind = args[3].strip().upper()
+            am = kind in ("AM", "AM_NARROW")
             width = 25000 if am else number(args[3], line)
             if not 1 <= rx < 1 << 32:
                 raise ListError(f"line {line}: bad frequency {args[1]}")
             if not 0 <= tx < 1 << 32:
                 raise ListError(f"line {line}: bad frequency {args[2]}")
             if width not in (12500, 25000):
-                raise ListError(f"line {line}: width {args[3]}: 12500 or "
-                                f"25000")
+                raise ListError(f"line {line}: width {args[3]}: 12500, "
+                                f"25000, AM or AM_NARROW")
             rxt, rxd, rxi = tone(args[4], line)
             txt, txd, txi = tone(args[5], line)
             tflags = ((RX_DCS if rxd else 0) | (TX_DCS if txd else 0)
                       | (RX_DCS_INV if rxi else 0) | (TX_DCS_INV if txi else 0))
             channels.append((rx, tx if tx else rx, string(args[0], line),
                              OPMODES["OPMODE_FM"],
+                             2 if kind == "AM_NARROW" else
                              (BW_25 | 2) if am else
                              BW_12_5 if width == 12500 else BW_25,
                              0 if tx and not am else RX_ONLY, rxt, txt,
@@ -884,7 +926,7 @@ def parse(text):
     pkeys = privacy_keys([i for i in items if i[1] == "KEY"], channels)
     zones = parse_zones(items, len(channels))
     return (channels, filter_names, ids, las, ranges,
-            (dmr, keys, tgf, pkeys, zones))
+            (dmr, keys, tgf, pkeys, zones, scan))
 
 
 def parse_zones(items, count):
@@ -992,11 +1034,26 @@ def privacy_keys(items, channels):
             if not 0 <= key_id <= 255:
                 raise ListError(f"line {line}: key ID {args[2]}: 0 to 255")
             h = args[3].strip()
-            if len(h) != 20 or any(c not in "0123456789abcdefABCDEF"
-                                   for c in h):
-                raise ListError(f"line {line}: TETRA TEA key {args[3]}: "
-                                "exactly 20 hex digits (80 bits)")
-            key, keylen = bytes.fromhex(h), 10
+            if h[:6] == "short:":
+                if alg != "TEA1":
+                    raise ListError(f"line {line}: short: is a TEA1 short "
+                                    f"key (its own weakened 32-bit "
+                                    f"keyspace, recovered with a tool like "
+                                    f"TEAtime); {alg} has no such key")
+                h = h[6:]
+                if len(h) != 8 or any(c not in "0123456789abcdefABCDEF"
+                                      for c in h):
+                    raise ListError(f"line {line}: TEA1 short key "
+                                    f"{args[3]}: short: then exactly 8 hex "
+                                    "digits (32 bits)")
+                key, keylen = bytes.fromhex(h), 4
+                alg_code = KEY_ALG_TEA1_SHORT
+            else:
+                if len(h) != 20 or any(c not in "0123456789abcdefABCDEF"
+                                       for c in h):
+                    raise ListError(f"line {line}: TETRA TEA key {args[3]}: "
+                                    "exactly 20 hex digits (80 bits)")
+                key, keylen = bytes.fromhex(h), 10
         if len(args) == 5:
             pattern = string(args[4], line)
             mode = KEY_PROTO_MODES[proto]
@@ -1074,9 +1131,20 @@ def build_keys(pkeys, force=False):
                        zlib.crc32(body) & 0xFFFFFFFF) + body
 
 
-def build_zones(zones):
-    """The zones extension; empty without any."""
-    if not zones:
+def build_scan(scan):
+    """The scan lists extension; empty without any."""
+    if not scan:
+        return b""
+    body = b"".join(struct.pack("<HBB", *e) for e in scan)
+    return struct.pack("<4sHHII", SCAN_MAGIC, SCAN_VERSION, len(scan),
+                       SCAN_HEADER_SIZE + len(body),
+                       zlib.crc32(body) & 0xFFFFFFFF) + body
+
+
+def build_zones(zones, force=False):
+    """The zones extension; empty without any, unless forced (scan lists
+    follow it)."""
+    if not zones and not force:
         return b""
     strings, recs, idx = bytearray(), bytearray(), bytearray()
     for name, chans in zones:
@@ -1091,7 +1159,7 @@ def build_zones(zones):
 
 def build(lists):
     channels, filter_names, ids, las, ranges, \
-        (dmr, keys, tgf, pkeys, zones) = lists
+        (dmr, keys, tgf, pkeys, zones, scan) = lists
     strings, offsets = bytearray(), {}
 
     def ref(s):
@@ -1124,7 +1192,8 @@ def build(lists):
                          len(filter_names), len(ids), len(las), len(ranges),
                          0, str_at)
     image = header + rest
-    zone_ext = build_zones(zones)
+    scan_ext = build_scan(scan)
+    zone_ext = build_zones(zones, force=bool(scan_ext))
     keys_ext = build_keys(pkeys, force=bool(zone_ext))
     # The zones follow the keys, which follow the talkgroup filters, which
     # follow the DMR extension: with a later one, the earlier ones are
@@ -1141,6 +1210,8 @@ def build(lists):
                 image += b"\0" * (-len(image) % 4) + keys_ext
                 if zone_ext:
                     image += b"\0" * (-len(image) % 4) + zone_ext
+                    if scan_ext:
+                        image += b"\0" * (-len(image) % 4) + scan_ext
     return image
 
 
@@ -1180,7 +1251,8 @@ def show(data):
                     return "-"
                 c = CTCSS[v & 0x7F]
                 return f"{c // 10}.{c % 10}"
-            extra = (" AM" if bw & 2 else
+            extra = (" AM" if bw & 3 == 3 else
+                     " AM narrow" if bw & 2 else
                      f" {'12.5' if (bw & 1) == BW_12_5 else '25'} kHz")
             extra += (
                      f" tones {t(rxt, tflags & RX_DCS, tflags & RX_DCS_INV)}"
@@ -1351,6 +1423,20 @@ def show_keys(data, at, channel_names):
         show_zones(data, zat, channel_names)
 
 
+def show_scan(data, at, channel_names):
+    _, ver, n, size, crc = struct.unpack_from("<4sHHII", data, at)
+    body = data[at + SCAN_HEADER_SIZE:at + size]
+    if ver != SCAN_VERSION or zlib.crc32(body) & 0xFFFFFFFF != crc:
+        print("  scan lists: damaged, not used")
+        return
+    print(f"  scan lists: {n} channels")
+    for i in range(n):
+        c, scan_list, flags = struct.unpack_from("<HBB", body, 4 * i)
+        what = ([f"SL({scan_list})"] if scan_list else []) + \
+            (["SKIP"] if flags & SCAN_SKIP else [])
+        print(f"    {c + 1} {channel_names.get(c, '?')}: {' '.join(what)}")
+
+
 def show_zones(data, at, channel_names):
     _, ver, n, zsize, zcrc = struct.unpack_from("<4sHHII", data, at)
     body = data[at + ZONE_HEADER_SIZE:at + zsize]
@@ -1367,6 +1453,10 @@ def show_zones(data, at, channel_names):
                  for j in range(count)]
         print(f"    {body[names_at + ref:end].decode()}: " + ", ".join(
             f"{c + 1} {channel_names.get(c, '?')}" for c in chans))
+    zsize = struct.unpack_from("<I", data, at + 8)[0]
+    sat = at + zsize + (-zsize % 4)
+    if data[sat:sat + 4] == SCAN_MAGIC:
+        show_scan(data, sat, channel_names)
 
 
 def main():

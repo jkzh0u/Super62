@@ -17,12 +17,17 @@
 
 #include <stddef.h>
 #include <string.h>
+#include <zephyr/kernel.h>
+#include <zephyr/drivers/flash.h>
+#include <drivers/csk6_flash.h>
 #include <zephyr/storage/flash_map.h>
 #include "interfaces/nvmem.h"
+#include "core/fm_width.h"
 #include "core/nvmem_access.h"
 #include "core/nvmem_device.h"
 #include "core/crc.h"
 #include "drivers/NVM/eeep.h"
+#include "drivers/NVM/flash_guard_c62.h"
 #include "drivers/NVM/flash_zephyr.h"
 #include "hwconfig.h"
 #if defined(CONFIG_MEMCH) || defined(CONFIG_TETRA_CALLREC)
@@ -44,6 +49,9 @@
 
 BUILD_ASSERT(C62_EEEP_SIZE <= FIXED_PARTITION_SIZE(storage_partition),
              "eeep area larger than the storage partition");
+BUILD_ASSERT(C62_EEEP_OFFSET + FIXED_PARTITION_SIZE(storage_partition)
+                 <= C62_FLASH_WRITE_END,
+             "storage partition reaches the factory data");
 
 /* eeep record ids, as on the CS7000 */
 #define EEEP_VFO 0x0001
@@ -303,7 +311,8 @@ bool memch_read(uint16_t slot, channel_t *ch)
         ch->fm.rxToneEn = (r->flags & MEMCH_F_RX_TONE) ? 1 : 0;
         ch->fm.txToneEn = (r->flags & MEMCH_F_TX_TONE) ? 1 : 0;
         ch->fm.rxTone = r->rxTone & 0x7f;
-        ch->am = (r->rxTone & MEMCH_FM_AM) ? 1 : 0;
+        fmWidth_setAm(ch, (r->rxTone & MEMCH_FM_AM) != 0,
+                      (r->txTone & MEMCH_FM_AM_NARROW) != 0);
         ch->fm.txTone = r->txTone & 0x7f;
         ch->rxDcs = (r->flags & MEMCH_F_RX_DCS) ? 1 : 0;
         ch->txDcs = (r->flags & MEMCH_F_TX_DCS) ? 1 : 0;
@@ -346,7 +355,7 @@ int memch_write(uint16_t slot, const channel_t *ch,
     r.tx = ch->tx_frequency;
     r.mode = (uint8_t)(((ch->mode == OPMODE_FM) ? 0 : ch->mode)
                        | (ch->rx_only ? MEMCH_M_RX_ONLY : 0));
-    r.flags = MEMCH_F_USED | ((ch->bandwidth == BW_25) ? MEMCH_F_WIDE : 0);
+    r.flags = MEMCH_F_USED | ((ch->bandwidth & 1) ? MEMCH_F_WIDE : 0);
     if (ch->mode == OPMODE_FM) {
         r.flags |= (ch->fm.rxToneEn ? MEMCH_F_RX_TONE : 0)
                  | (ch->fm.txToneEn ? MEMCH_F_TX_TONE : 0)
@@ -355,7 +364,8 @@ int memch_write(uint16_t slot, const channel_t *ch,
                  | (ch->rxDcsInv ? MEMCH_F_RX_INV : 0)
                  | (ch->txDcsInv ? MEMCH_F_TX_INV : 0);
         r.rxTone = (uint8_t)(ch->fm.rxTone | (ch->am ? MEMCH_FM_AM : 0));
-        r.txTone = ch->fm.txTone;
+        r.txTone = (uint8_t)(ch->fm.txTone
+                             | (fmWidth_amNarrow(ch) ? MEMCH_FM_AM_NARROW : 0));
     } else if (memchHasCodes(ch->mode)) {
         struct memchCodes kept;
         if (codes == NULL) {
@@ -585,6 +595,8 @@ BUILD_ASSERT(sizeof(struct callHeader) <= CALL_HDR2, "call header too long");
 BUILD_ASSERT(offsetof(struct callStoreInfo, hz) >= sizeof(struct callInfo1),
              "old call info is not a prefix");
 BUILD_ASSERT(CALL_SECTORS <= 255, "call store too large for the index");
+BUILD_ASSERT(CALL_BASE + CALL_SIZE <= C62_FLASH_WRITE_END,
+             "call store reaches the factory data");
 
 /* The calls saved, newest first */
 static struct {
@@ -841,6 +853,39 @@ _Static_assert(sizeof(settings_t) < 255, "settings_t too long to be saved");
 static uint16_t vfoCrc;
 static bool ready;
 
+#ifdef CONFIG_TETRA_LOG
+#include "protocols/TETRA/TetraLog.h"
+#define NVM_LOG(...) tetraLog_printf(k_uptime_get(), __VA_ARGS__)
+#else
+#define NVM_LOG(...) \
+    do {             \
+    } while (0)
+#endif
+
+/**
+ * Write a record and read it back: a flash chip that is write protected
+ * ignores a write without an error (GitHub issue 19). Only then its ID and
+ * lock are asked for, for the log.
+ */
+static int writeChecked(uint16_t id, const void *data, size_t len)
+{
+    static uint8_t back[256];
+    int ret = nvm_write(1, 0, id, data, len);
+    if (ret >= 0) {
+        ret = nvm_read(1, 0, id, back, len);
+        if (ret >= 0 && memcmp(back, data, len) == 0)
+            return 0;
+    }
+
+    uint8_t jedec[4] = { 0 };
+    flash_read_jedec_id(FIXED_PARTITION_DEVICE(storage_partition), jedec);
+    NVM_LOG("settings NOT saved: record %u, error %d, flash %02x%02x%02x, "
+            "locked %d",
+            id, ret, jedec[0], jedec[1], jedec[2],
+            flash_get_lock_status(FIXED_PARTITION_DEVICE(storage_partition)));
+    return -1;
+}
+
 void nvm_init()
 {
     if (zephirFlash_init(&eflash) < 0)
@@ -895,10 +940,13 @@ int nvm_readSettings(settings_t *settings)
         return -1;
 
     memset(settings, 0x00, sizeof(settings_t));
-    if (nvm_read(1, 0, EEEP_SETTINGS, settings, sizeof(settings_t)) < 0)
+    if (nvm_read(1, 0, EEEP_SETTINGS, settings, sizeof(settings_t)) < 0) {
+        NVM_LOG("settings: none stored, defaults");
         return -1;
+    }
 
     settingsCrc = crc_ccitt(settings, sizeof(settings_t));
+    NVM_LOG("settings: loaded");
     return 0;
 }
 
@@ -910,10 +958,11 @@ int nvm_writeSettings(const settings_t *settings)
     uint16_t crc = crc_ccitt(settings, sizeof(settings_t));
     if (crc == settingsCrc)
         return 0;
-    if (nvm_write(1, 0, EEEP_SETTINGS, settings, sizeof(settings_t)) < 0)
+    if (writeChecked(EEEP_SETTINGS, settings, sizeof(settings_t)) < 0)
         return -1;
 
     settingsCrc = crc;
+    NVM_LOG("settings saved");
     return 0;
 }
 
@@ -924,7 +973,7 @@ int nvm_writeSettingsAndVfo(const settings_t *settings, const channel_t *vfo)
 
     uint16_t crc = crc_ccitt(vfo, sizeof(channel_t));
     if (crc != vfoCrc) {
-        if (nvm_write(1, 0, EEEP_VFO, vfo, sizeof(channel_t)) < 0)
+        if (writeChecked(EEEP_VFO, vfo, sizeof(channel_t)) < 0)
             return -1;
         vfoCrc = crc;
     }

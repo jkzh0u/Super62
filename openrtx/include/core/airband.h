@@ -10,6 +10,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include "core/cps.h"
+#include "core/fm_width.h"
 #include "rtx/rtx.h"
 
 #ifdef __cplusplus
@@ -40,7 +41,7 @@ static inline void airBand_follow(channel_t *ch, uint32_t from)
     bool was = airBand_has(from);
     bool is = airBand_has(ch->rx_frequency);
     if (was != is)
-        ch->am = is ? 1 : 0;
+        fmWidth_setAm(ch, is, false);
 }
 
 /**

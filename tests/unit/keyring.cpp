@@ -154,6 +154,22 @@ TEST_CASE("Keyring loads a TETRA TEA key", "[keyring]")
     REQUIRE(keyring_at(2) == nullptr);
 }
 
+TEST_CASE("Keyring loads a TEA1 short key", "[keyring]")
+{
+    /* short: is TEA1's own already-reduced 32-bit key register */
+    const char *cfg = "tetra tea1 0 short:a1b2c3d4\n";
+    REQUIRE(keyring_loadText(cfg) == 1);
+
+    const struct keyringEntry *e = keyring_lookup(KEYRING_PROTO_TETRA, 0);
+    REQUIRE(e != nullptr);
+    REQUIRE(e->alg == KEYRING_ALG_TEA1_SHORT);
+    REQUIRE(e->keyLen == 4);
+    REQUIRE(e->key[0] == 0xa1);
+    REQUIRE(e->key[1] == 0xb2);
+    REQUIRE(e->key[2] == 0xc3);
+    REQUIRE(e->key[3] == 0xd4);
+}
+
 TEST_CASE("Keyring rejects malformed TETRA keys", "[keyring]")
 {
     REQUIRE(keyring_loadText("tetra tea1 0 00112233445566778899\n") == 1);
@@ -164,6 +180,15 @@ TEST_CASE("Keyring rejects malformed TETRA keys", "[keyring]")
     REQUIRE(keyring_loadText("tetra tea1 0 0011223344556677889g\n") == -1);
     REQUIRE(keyring_loadText("dmr tea1 0 00112233445566778899\n") == -1);
     REQUIRE(keyring_loadText("tetra scrambler 0 4096\n") == -1);
+
+    /* A short key: 7 and 9 hex digits, a non-hex digit, wrong proto, and
+     * TEA2/TEA3 (which do not share TEA1's weakness) do not take one */
+    REQUIRE(keyring_loadText("tetra tea1 0 short:a1b2c3d\n") == -1);
+    REQUIRE(keyring_loadText("tetra tea1 0 short:a1b2c3d40\n") == -1);
+    REQUIRE(keyring_loadText("tetra tea1 0 short:a1b2c3dg\n") == -1);
+    REQUIRE(keyring_loadText("dmr tea1 0 short:a1b2c3d4\n") == -1);
+    REQUIRE(keyring_loadText("tetra tea2 0 short:a1b2c3d4\n") == -1);
+    REQUIRE(keyring_loadText("tetra tea3 0 short:a1b2c3d4\n") == -1);
 
     /* The good earlier load is still in place */
     REQUIRE(keyring_count() == 1);

@@ -636,6 +636,16 @@ radio_c62_test = executable('radio_c62_test',
                                     ['tests/unit/c62_stub'] + linux_inc,
                                 'cpp_args' : radio_c62_args})
 
+# The C62's store of the edited channel list, on a flash in RAM
+chlist_store_c62_test = executable('chlist_store_c62_test',
+                                   sources : ['openrtx/src/core/chlist.c',
+                                              'platform/drivers/NVM/chlist_store_c62.c',
+                                              'tests/unit/chlist_store_c62.cpp'],
+                                   kwargs  : unit_test_opts + {
+                                       'include_directories' :
+                                           ['tests/unit/c62_stub'] + linux_inc,
+                                       'c_args' : chlist_c_args})
+
 vsc_test = executable('vsc_test',
                       sources : ['openrtx/src/core/vsc.c',
                                  'tests/unit/vsc.cpp'],
@@ -751,6 +761,20 @@ chlist_edit_test = executable('chlist_edit_test',
                                       '-DCHE_CONTACTS_A_IMAGE="' + che_images['contacts_a'].full_path() + '"',
                                       '-DCHE_CONTACTS_B_IMAGE="' + che_images['contacts_b'].full_path() + '"',
                                       '-DCHE_KEYS_IMAGE="' + chlist_keys_image.full_path() + '"']})
+
+# Scan lists (SL, SKIP): read, scanned, and kept by the editor
+chlist_scan_image = custom_target('chlist_scan_image',
+                                  input   : 'tests/unit/chlist_scan_list.h',
+                                  output  : 'chlist_scan_list.bin',
+                                  command : [chlist_py, '@INPUT@', '-o', '@OUTPUT@'])
+chlist_scan_test = executable('chlist_scan_test',
+                              sources : ['openrtx/src/core/chlist.c',
+                                         'openrtx/src/core/chlist_edit.c',
+                                         'tests/unit/chlist_scan.cpp'],
+                              kwargs  : unit_test_opts + {
+                                  'c_args'   : chlist_c_args,
+                                  'cpp_args' : linux_cpp_args + ['-DCONFIG_CHLIST',
+                                      '-DCHLIST_IMAGE="' + chlist_scan_image.full_path() + '"']})
 
 keyring_test = executable('keyring_test',
                           sources : ['openrtx/src/core/keyring.c',
@@ -918,6 +942,9 @@ scan_found_test = executable('scan_found_test',
 scan_zone_test = executable('scan_zone_test',
                             sources : ['tests/unit/scan_zone.cpp'],
                             kwargs  : unit_test_opts)
+am_receive_test = executable('am_receive_test',
+                             sources : ['tests/unit/am_receive.cpp'],
+                             kwargs  : unit_test_opts)
 scan_resume_test = executable('scan_resume_test',
                             sources : ['tests/unit/scan_resume.cpp'],
                             kwargs  : unit_test_opts)
@@ -934,6 +961,39 @@ tetra_focus_test = executable('tetra_focus_test',
                               sources : ['openrtx/src/protocols/TETRA/TetraFocus.c',
                                          'tests/unit/tetra_focus.cpp'],
                               kwargs  : unit_test_opts)
+
+# Encrypted TETRA speech: built with libtetra's channel coder and TEA from
+# the west workspace
+libtetra_dir = meson.current_source_dir() / '../modules/lib/libtetra'
+openacelp_inc = meson.current_source_dir() / '../modules/lib/openacelp/include'
+if import('fs').is_file(libtetra_dir / 'src/l2/speech.c')
+    tetra_crypt_c_args = ['-DCONFIG_TETRA_SPEECH', '-DCONFIG_TETRA_CALLREC',
+                          '-I' + meson.current_source_dir() / 'tests/unit/libtetra_config',
+                          '-I' + libtetra_dir / 'include',
+                          '-I' + libtetra_dir / 'src',
+                          '-I' + openacelp_inc]
+    tetra_crypt_src = []
+    foreach f : ['l2/speech.c', 'l2/conv.c', 'l2/coding.c', 'l2/lmac.c',
+                 'util/bits.c', 'crypto/tea.c', 'crypto/tea1.c',
+                 'crypto/tea2.c', 'crypto/tea3.c',
+                 'l3/sds.c', 'l3/lip.c']
+        tetra_crypt_src += libtetra_dir / 'src' / f
+    endforeach
+    tetra_crypt_speech_test = executable('tetra_crypt_speech_test',
+        sources : tetra_crypt_src
+                  + ['openrtx/src/protocols/TETRA/TetraSpeech.c',
+                     'openrtx/src/protocols/TETRA/TetraStatus.c',
+                     'openrtx/src/protocols/TETRA/TetraActivity.c',
+                     'openrtx/src/protocols/TETRA/TetraCalls.c',
+                     'openrtx/src/protocols/TETRA/TetraFocus.c',
+                     'openrtx/src/protocols/TETRA/TetraIds.c',
+                     'openrtx/src/protocols/TETRA/TetraHunt.c',
+                     'tests/unit/tetra_crypt_speech.cpp'],
+        kwargs  : unit_test_opts + {
+            'c_args'   : linux_c_args + tetra_crypt_c_args,
+            'cpp_args' : linux_cpp_args + tetra_crypt_c_args})
+    test('TETRA encrypted speech', tetra_crypt_speech_test)
+endif
 
 # Baseband replay (tests/platform/M17Replay.hpp): a command line tool and a
 # unit test replaying a committed recording through the same class. The test
@@ -1011,6 +1071,7 @@ test('Busy Lockout Test', busy_lockout_test)
 test('Scan Found Test', scan_found_test)
 test('Scan Zone Test', scan_zone_test)
 test('Scan Resume Test', scan_resume_test)
+test('AM Receive Test', am_receive_test)
 test('Channel Edits AM Test', chedits_am_test)
 test('DMR Talker Alias Test', dmr_alias_test)
 test('D-STAR Receiver Test', dstar_rx_test)
@@ -1029,11 +1090,13 @@ test('Channel List Hytera BP Test', chlist_hbp_test, depends : chlist_hbp_image)
 test('Channel List YSF TX Test', chlist_ysftx_test, depends : chlist_ysftx_image)
 test('Channel List NXDN96 Test', chlist_nxdn96_test, depends : chlist_nxdn96_image)
 test('Channel List dPMR Test', chlist_dpmr_test, depends : chlist_dpmr_image)
+test('Channel List Scan Test', chlist_scan_test, depends : chlist_scan_image)
 test('Channel List Editor Test', chlist_edit_test,
      depends : [che_images['example'], che_images['ttc'], che_images['gmrs'],
                 che_images['cps'], che_images['ids'], che_images['contacts_a'],
                 che_images['contacts_b'], che_images['tetra_a'],
                 che_images['tetra_b'], chlist_keys_image])
+test('C62 Channel Store Test', chlist_store_c62_test)
 test('AES Test', aes_test)
 test('Crypt TX Test', crypt_tx_test)
 test('Voice Squelch Test', vsc_test)

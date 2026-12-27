@@ -57,6 +57,14 @@ enum keyringAlg {
     KEYRING_ALG_AES256,         /**< key: 32 bytes, AES-256 (DMR/P25 TX) */
     KEYRING_ALG_HYTERA_BP,      /**< key: 5, 16 or 32 bytes, DMR Hytera Basic
                                      Privacy, 40, 128 or 256 bits */
+    KEYRING_ALG_TEA1_SHORT,     /**< key: 4 bytes, TEA1's own already-reduced
+                                     32-bit key register (its weakened
+                                     effective keyspace), MSB first; e.g.
+                                     recovered off-air with a tool such as
+                                     sq5bpf's TEAtime. Used as-is, with no
+                                     TB5 cell-key derivation: only decrypts
+                                     the cell it was recovered from. TEA2/3
+                                     do not share this weakness. */
 };
 
 struct keyringEntry {
@@ -127,7 +135,12 @@ const struct keyringEntry *keyring_find(uint8_t proto, uint8_t keyId,
  * tea2 or tea3; <id> is decimal; and <key> is the scrambler seed
  * (decimal or 0x hex, 1 to 32767), the Basic Privacy index (decimal, 1 to
  * 255), the Enhanced Privacy key (up to 10 hex digits), or the TETRA TEA key
- * (exactly 20 hex digits, 80 bits). On a parse error nothing is changed.
+ * (exactly 20 hex digits, 80 bits). A tea1 key may instead be "short:" then
+ * exactly 8 hex digits: TEA1's own already-reduced 32-bit key register (its
+ * weakened effective keyspace), as recovered off-air with a tool such as
+ * sq5bpf's TEAtime, used as-is with no TB5 cell-key derivation -- it only
+ * decrypts the cell it was recovered from. tea2 and tea3 have no such key.
+ * On a parse error nothing is changed.
  *
  * @param text: the key list.
  * @return the number of entries loaded, or -1 on a parse error.

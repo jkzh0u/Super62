@@ -58,6 +58,7 @@
 #include <string.h>
 #include "interfaces/delays.h"
 #include "interfaces/platform.h"
+#include "core/fm_width.h"
 #include "core/state.h"
 #include "rtx/rtx.h"
 #include "core/chlist.h"
@@ -746,7 +747,7 @@ static bool statusPacket(long long now)
     /* What the FM and M17 screens show on line 1 (_ui_drawFmInfo()) */
     if (mode == OPMODE_FM || mode == OPMODE_M17) {
         const channel_t *ch = &state.channel;
-        field("bw", "%u", (ch->bandwidth == BW_12_5) ? 125u : 250u);
+        field("bw", "%u", (fmWidth_filter(ch) == BW_12_5) ? 125u : 250u);
         field("pw", "%lu", (unsigned long)ch->power);
         field("ro", "%d", ch->rx_only);
         field("txf", "%lu", (unsigned long)ch->tx_frequency);

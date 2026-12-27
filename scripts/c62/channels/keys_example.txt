@@ -15,6 +15,10 @@
 #              hbp       (Hytera Basic Privacy, key = 10, 32 or 64 hex digits)
 #              ep        (DMR Enhanced Privacy, key = up to 10 hex digits)
 #              tea1/tea2/tea3 (TETRA, key = 20 hex digits, 80 bits)
+#              tea1      can instead take "short:" then 8 hex digits: TEA1's
+#                        own already-reduced 32-bit key (e.g. from TEAtime).
+#                        Only decrypts the cell it was recovered from, since
+#                        it skips TB5. TEA2/3 have no such key.
 #   id         the key ID the call advertises (NXDN), 0..255 (a label for TETRA)
 #
 # NXDN scrambler, key ID 1, seed 4096:
@@ -29,3 +33,7 @@
 # TETRA TEA1 with a known 80-bit key (your own amateur network only; one
 # TETRA key is used, for every cell):
 # tetra tea1 0 00112233445566778899
+# Or TEA1's own already-reduced 32-bit short key (e.g. recovered with
+# TEAtime); unlike the 80-bit key above, this one only decrypts the cell
+# it was recovered from:
+# tetra tea1 0 short:a1b2c3d4

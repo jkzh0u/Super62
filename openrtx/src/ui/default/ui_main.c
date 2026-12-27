@@ -910,10 +910,10 @@ static void _ui_drawTetraInfo(bool memory)
             .place = place,
             .plain = tetraAlarmScreen,
         };
-        if (ts.callEncrypted) {
+        c.lock = ts.callEncrypted;
+        if (ts.callEncrypted && !ts.callDecrypted) {
             c.state = "Encrypted";
             c.stateColor = _ui_tetraColor(tetraWarn);
-            c.lock = true;
         } else if (ts.voice) {
             long long talk = (getTick() - ts.txStart) / 1000;
             snprintf(state, sizeof(state), "%lld:%02lld", talk / 60,
@@ -996,7 +996,7 @@ static void _ui_drawTetraInfo(bool memory)
         }
 
         // Call state
-        if (ts.callEncrypted) {
+        if (ts.callEncrypted && !ts.callDecrypted) {
             gfx_drawSymbol(l4, layout.line4_symbol_size, TEXT_ALIGN_LEFT,
                            _ui_tetraColor(tetraWarn), SYMBOL_LOCK);
             gfx_print(l4, layout.line4_font, TEXT_ALIGN_CENTER,
@@ -2453,11 +2453,13 @@ static void _ui_callDetailCard(ui_state_t *ui_state, const struct uiCall *c,
         snprintf(state, sizeof(state), "Saved %lu:%02lu",
                  (unsigned long)(sec / 60), (unsigned long)(sec % 60));
         card.stateColor = green;
-    } else if (c->encrypted) {
+    } else if (c->encrypted && !(c->mode == OPMODE_TETRA && c->voice)) {
         snprintf(state, sizeof(state), "Encrypted");
         card.stateColor = tetraWarn;
         card.lock = true;
     }
+    if (c->encrypted && c->mode == OPMODE_TETRA)
+        card.lock = true; /* Heard with a key: the mark stays */
     card.state = (state[0] != '\0') ? state : NULL;
 
     if (c->dst != 0 || c->mode == OPMODE_M17)

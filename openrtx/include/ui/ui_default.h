@@ -428,6 +428,9 @@ enum settingsRadioItems
 #ifdef CONFIG_SCAN
     R_SCAN_SKIPPED, // How many channels the scan skips; pressed: none
 #endif
+#if defined(CONFIG_SCAN) && defined(CONFIG_CHLIST)
+    R_SCAN_LIST,    // The scan list scanned (settings.scanList)
+#endif
 };
 
 enum settingsM17Items

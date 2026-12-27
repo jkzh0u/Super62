@@ -2082,6 +2082,7 @@ KEY(NXDN, SCRAMBLER, 1, 777, "GO*")         /* every channel named GO... */
 KEY(NXDN, SCRAMBLER, 2, 4321, "GO1 Barrie") /* this one, key ID 2 too */
 KEY(DPMR, SCRAMBLER, 0, 1234, "dPMR 1")     /* dPMR sends no key ID: 0 */
 KEY(TETRA, TEA1, 0, 00112233445566778899)   /* TETRA TEA1, 80-bit key */
+KEY(TETRA, TEA1, 0, short:a1b2c3d4)         /* TEA1 short key, 32 bits */
 KEY(DMR, AES256, 2, 0123...def)             /* DMR AES-256 transmit, 64 hex */
 KEY(P25, AES256, 1, 0123...def, "Home P25") /* P25 AES-256 transmit */
 ```
@@ -2095,6 +2096,7 @@ The fields are the mode, the scheme, the key ID and the key:
 | `SCRAMBLER` | `NXDN` | The key ID the calls send, 0 to 255 | 1 to 32767 |
 | `SCRAMBLER` | `DPMR` | `0` (dPMR sends no key ID) | 1 to 32767 (section 16) |
 | `TEA1`, `TEA2`, `TEA3` | `TETRA` | `0` (TETRA sends no key ID) | 20 hex digits (80 bits) |
+| `TEA1` | `TETRA` | `0` | `short:` then 8 hex digits: a TEA1 short key (32 bits) |
 | `AES256` | `DMR`, `P25` | The key ID the call sends, 0 to 255 | 64 hex digits (256 bits) |
 
 The TETRA decryption is in every build since 0.7.0, so a TEA key works
@@ -2170,6 +2172,21 @@ real-world use is emergency-service and commercial networks, and
 decrypting traffic you are not entitled to is illegal in most places.
 That is on you, the same as staying within your licence when you
 transmit.
+
+##### TEA1 short keys
+
+TEA1 is publicly documented to use only 32 bits of its 80-bit key
+(Midnight Blue's TETRA:BURST disclosure, CVE-2022-24402): a tool such as
+sq5bpf's TEAtime recovers that 32-bit value from captured traffic, not
+the full 80-bit key. `KEY(TETRA, TEA1, 0, short:a1b2c3d4)` (`short:` then
+exactly 8 hex digits) takes that value directly, in both the channel
+list and `-DC62_KEYS` text (`tetra tea1 0 short:a1b2c3d4`); TEA2 and TEA3
+do not share this weakness and have no short form. Unlike a full 80-bit
+key, a short key skips the per-cell key derivation (TB5), so it only
+decrypts the specific cell (main carrier, location area and colour code)
+it was recovered from; a different cell needs its own recovered short
+key, even on the same network. This still only *uses* an already-recovered
+key faster — the radio does not search for or recover one.
 
 ### Receive log
 

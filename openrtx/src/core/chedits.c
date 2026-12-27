@@ -5,6 +5,7 @@
  */
 
 #include "hwconfig.h"
+#include "core/fm_width.h"
 #include "core/chedits.h"
 
 #ifdef CONFIG_CHEDITS
@@ -173,10 +174,10 @@ bool chedits_peek(uint16_t index, uint32_t rxHz, uint8_t *bandwidth,
     pthread_mutex_lock(&mutex);
     const struct edit *e = find(index, rxHz);
     if (e != NULL) {
-        uint8_t am = *bandwidth & 2;
         if (e->flags & F_AM_KNOWN)
-            am = (e->flags & F_AM) ? 2 : 0;
-        *bandwidth = (uint8_t)((e->bandwidth & 1) | am);
+            *bandwidth = fmWidth_toList((e->flags & F_AM) != 0, e->bandwidth);
+        else if (!(*bandwidth & 2)) /* An old edit: the list's AM stays */
+            *bandwidth = e->bandwidth & 1;
         *rxTone = (uint8_t)((e->flags & F_RX_TONE ? 0x80 : 0) | e->rxTone);
         *txTone = (uint8_t)((e->flags & F_TX_TONE ? 0x80 : 0) | e->txTone);
         *toneFlags = (uint8_t)((e->flags & F_RX_DCS ? 0x01 : 0)

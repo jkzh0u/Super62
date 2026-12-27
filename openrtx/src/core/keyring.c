@@ -10,6 +10,9 @@
 #include "core/chlist.h"
 #endif
 
+#define KEYRING_TEA1_SHORT_BYTES 4
+#define KEYRING_TEA1_SHORT_PREFIX "short:"
+
 static struct keyringEntry entries[KEYRING_MAX_ENTRIES];
 static size_t nEntries;
 
@@ -78,6 +81,9 @@ const struct keyringEntry *keyring_find(uint8_t proto, uint8_t keyId,
             case KEYRING_ALG_TEA2:
             case KEYRING_ALG_TEA3:
                 fromList.keyLen = KEYRING_TEA_BYTES;
+                break;
+            case KEYRING_ALG_TEA1_SHORT:
+                fromList.keyLen = KEYRING_TEA1_SHORT_BYTES;
                 break;
             case KEYRING_ALG_AES256:
                 fromList.keyLen = 32;
@@ -209,6 +215,28 @@ static bool parseTeaKey(const struct token *t, uint8_t *key)
     return true;
 }
 
+/*
+ * A TEA1 short key token ("short:" then exactly 8 hex digits) into 4
+ * bytes, MSB first: TEA1's own already-reduced 32-bit key register (its
+ * weakened effective keyspace), e.g. recovered off-air with a tool such
+ * as sq5bpf's TEAtime.
+ */
+static bool parseTea1ShortKey(const struct token *t, uint8_t *key)
+{
+    size_t prefixLen = strlen(KEYRING_TEA1_SHORT_PREFIX);
+    if (t->len != prefixLen + 2 * KEYRING_TEA1_SHORT_BYTES
+        || strncmp(t->s, KEYRING_TEA1_SHORT_PREFIX, prefixLen) != 0)
+        return false;
+    for (int i = 0; i < KEYRING_TEA1_SHORT_BYTES; i++) {
+        int hi = hexDigit(t->s[prefixLen + 2 * i]);
+        int lo = hexDigit(t->s[prefixLen + 2 * i + 1]);
+        if (hi < 0 || lo < 0)
+            return false;
+        key[i] = (uint8_t)((hi << 4) | lo);
+    }
+    return true;
+}
+
 /* An AES-256 key token (exactly 64 hex digits) into 32 bytes, MSB first. */
 static bool parseAesKey(const struct token *t, uint8_t *key)
 {
@@ -294,6 +322,14 @@ static bool parseLine(const char *line, struct keyringEntry *out)
             return false;
         out->alg = KEYRING_ALG_DMR_EP;
         out->keyLen = KEYRING_EP_BYTES;
+    } else if (tokenIs(&alg, "tea1") && key.len > 0
+               && strncmp(key.s, KEYRING_TEA1_SHORT_PREFIX,
+                          strlen(KEYRING_TEA1_SHORT_PREFIX)) == 0) {
+        if (out->proto != KEYRING_PROTO_TETRA
+            || !parseTea1ShortKey(&key, out->key))
+            return false;
+        out->alg = KEYRING_ALG_TEA1_SHORT;
+        out->keyLen = KEYRING_TEA1_SHORT_BYTES;
     } else if (tokenIs(&alg, "tea1") || tokenIs(&alg, "tea2")
                || tokenIs(&alg, "tea3")) {
         if (out->proto != KEYRING_PROTO_TETRA || !parseTeaKey(&key, out->key))
@@ -317,6 +353,7 @@ static bool parseLine(const char *line, struct keyringEntry *out)
         case KEYRING_ALG_TEA1:
         case KEYRING_ALG_TEA2:
         case KEYRING_ALG_TEA3:
+        case KEYRING_ALG_TEA1_SHORT:
             if (out->proto != KEYRING_PROTO_TETRA)
                 return false;
             break;

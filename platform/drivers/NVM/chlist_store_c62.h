@@ -18,6 +18,12 @@
  * sequence number is used, so a save cut short leaves the one before. An
  * edited list made from a flashed list that has since been replaced
  * (cskburn, the web flasher) is ignored: the new flashed list wins.
+ *
+ * The banks were at 0x380000 before, in OEM data. While neither bank of the
+ * partition has a valid header, those are read instead (never erased or
+ * written); the next save goes to the partition. Restoring the flashed list
+ * leaves a header with no image in the partition, so that the old edits do
+ * not come back.
  */
 
 /**

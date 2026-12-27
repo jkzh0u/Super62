@@ -192,6 +192,22 @@ void bk4819_setAmReceive(const struct BK4819 *dev, bool on)
                     on ? (value | BIT(4)) : (value & ~BIT(4)));
 }
 
+void bk4819_setRxGain(const struct BK4819 *dev, uint16_t gain)
+{
+    /* REG_7E: <15> the gain fixed, <14:12> which one, 3 for REG_13 */
+    uint16_t value = BK4819_readReg(dev, BK4819_REG_7E) & 0x0fff;
+    BK4819_writeReg(dev, BK4819_REG_13, gain);
+    BK4819_writeReg(dev, BK4819_REG_7E, value | BIT(15) | (3u << 12));
+}
+
+void bk4819_setRxGainAuto(const struct BK4819 *dev)
+{
+    /* The chip's own AGC again, REG_13 as bk4819_init() has it */
+    uint16_t value = BK4819_readReg(dev, BK4819_REG_7E);
+    BK4819_writeReg(dev, BK4819_REG_13, 0x3be);
+    BK4819_writeReg(dev, BK4819_REG_7E, value & (uint16_t)~BIT(15));
+}
+
 void bk4819_tx_on(const struct BK4819 *dev)
 {
     BK4819_writeReg(dev, BK4819_REG_30, 0x00); /* reset */

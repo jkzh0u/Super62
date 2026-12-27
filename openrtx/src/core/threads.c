@@ -6,6 +6,7 @@
 
 #include "hwconfig.h"
 #include <pthread.h>
+#include "core/fm_width.h"
 #include "core/ui.h"
 #include "core/state.h"
 #include "core/threads.h"
@@ -122,7 +123,7 @@ void *ui_threadFunc(void *arg)
         {
             pthread_mutex_lock(&rtx_mutex);
             rtx_cfg.opMode      = state.channel.mode;
-            rtx_cfg.bandwidth   = state.channel.bandwidth;
+            rtx_cfg.bandwidth   = fmWidth_filter(&state.channel);
             rtx_cfg.rxFrequency = state.channel.rx_frequency;
             rtx_cfg.txFrequency = state.channel.tx_frequency;
             rtx_cfg.txPower     = state.channel.power;
@@ -141,7 +142,6 @@ void *ui_threadFunc(void *arg)
             rtx_cfg.am = (state.channel.mode == OPMODE_FM)
                          && state.channel.am;
             if (rtx_cfg.am) {
-                rtx_cfg.bandwidth = BW_25;
                 rtx_cfg.rxToneEn = false;
                 rtx_cfg.txToneEn = false;
             }
@@ -163,8 +163,11 @@ void *ui_threadFunc(void *arg)
                 rtx_cfg.am = airBand_watchAm(state.watchHz,
                                              state.channel.rx_frequency,
                                              state.channel.am);
-                rtx_cfg.bandwidth = rtx_cfg.am ? BW_25
-                                               : state.channel.bandwidth;
+                if (rtx_cfg.am)
+                    rtx_cfg.bandwidth = fmWidth_amNarrow(&state.channel)
+                                      ? BW_12_5 : BW_25;
+                else
+                    rtx_cfg.bandwidth = state.channel.bandwidth & 1;
                 if (!state.watchTxOk || !txBand_rated(state.watchHz)
                     || rtx_cfg.am)
                     rtx_cfg.txDisable = true;

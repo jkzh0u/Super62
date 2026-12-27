@@ -121,6 +121,55 @@ static bool tetraKeyProvider(void *user,
     }
     return false;
 }
+
+/*
+ * A TEA1 "short key" entry (its own already-reduced 32-bit key register,
+ * e.g. recovered off-air with a tool such as sq5bpf's TEAtime, exploiting
+ * TEA1's deliberately weakened effective keyspace, CVE-2022-24402) to the
+ * libtetra short-key request, or false to skip it. libtetra uses this
+ * value as-is, with no TB5 cell-key derivation: unlike a full key, it only
+ * decrypts traffic on the serving cell it was recovered from.
+ */
+static bool tetraUseShortKey(const struct keyringEntry *e,
+                             uint32_t *keyRegister)
+{
+    if (e == NULL || e->proto != KEYRING_PROTO_TETRA
+        || e->alg != KEYRING_ALG_TEA1_SHORT || e->keyLen != 4)
+        return false;
+    *keyRegister = ((uint32_t)e->key[0] << 24) | ((uint32_t)e->key[1] << 16)
+                 | ((uint32_t)e->key[2] << 8) | (uint32_t)e->key[3];
+    return true;
+}
+
+static bool tetraShortKeyProvider(void *user, uint32_t *keyRegister)
+{
+    (void)user;
+    if (tetraUseShortKey(keyring_find(KEYRING_PROTO_TETRA, 0,
+                                      state_listChannel(OPMODE_TETRA)),
+                         keyRegister))
+        return true;
+    for (size_t i = 0; i < keyring_count(); i++) {
+        if (tetraUseShortKey(keyring_at(i), keyRegister))
+            return true;
+    }
+    return false;
+}
+#endif
+
+#ifdef CONFIG_TETRA_FOLLOW
+/** A TEA key is loaded: encrypted calls are worth following */
+static bool teaKeyLoaded(void)
+{
+#if TETRA_ENABLE_CRYPTO
+    enum tetra_tea_algorithm algorithm;
+    uint8_t ck[TETRA_TEA_KEY_BYTES];
+    uint32_t keyRegister;
+    return tetraKeyProvider(NULL, NULL, &algorithm, ck)
+        || tetraShortKeyProvider(NULL, &keyRegister);
+#else
+    return false;
+#endif
+}
 #endif
 
 /*
@@ -1107,6 +1156,7 @@ static void onEvent(void *user, const struct tetra_event *ev)
                 }
             }
             fc.priority = callPriority(c->dst_ssi, c->src_ssi, c->priority);
+            follower.followEncrypted = teaKeyLoaded();
             tetraFollow_call(&follower, &fc, getTick());
             priorityTakeover();
             tune();
@@ -1114,6 +1164,8 @@ static void onEvent(void *user, const struct tetra_event *ev)
         }
 
         case TETRA_EV_TRAFFIC:
+            /* Traffic tells: without a keystream it cannot be heard */
+            follower.followEncrypted = ev->u.traffic.cipher_keystream != NULL;
             tetraFollow_traffic(&follower, ev->u.traffic.call_id,
                                 ev->u.traffic.circuit_type == 0,
                                 ev->u.traffic.encrypted, getTick());
@@ -1211,6 +1263,7 @@ static bool onRetune(void *user, const struct tetra_retune *r)
      * decline once per call
      */
     static uint16_t lastDeclined = 0xffff;
+    follower.followEncrypted = teaKeyLoaded();
     if (!tetraFollow_retune(&follower, &fr, getTick())) {
         static const char *const why[] = {
             "",
@@ -1553,6 +1606,7 @@ void OpMode_TETRA::resync(bool overrun)
     tetra_tmo_init(&tmo, &cfg);
 #if TETRA_ENABLE_CRYPTO
     tetra_tmo_set_key_provider(&tmo, tetraKeyProvider, NULL);
+    tetra_tmo_set_shortkey_provider(&tmo, tetraShortKeyProvider, NULL);
 #endif
     tmoLastCrc = getTick() - MODE_HOLD_MS;
     slots = TETRA_FOLLOW_ALL_SLOTS;
@@ -1938,6 +1992,7 @@ void OpMode_TETRA::update(rtxStatus_t *const rtx, const bool newCfg)
 #ifdef CONFIG_TETRA_ROAM
     searching = tetraRoam_searching(&roam);
 #endif
+    follower.followEncrypted = teaKeyLoaded();
     if (tetraConfig_follow() && tetraConfig_join() && !searching
         && tetra_tmo_locked(&tmo)
         && tetraFollow_join(&follower, joinAllowed, getTick())) {

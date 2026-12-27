@@ -277,6 +277,9 @@ typedef struct
     char     dstarRpt[8];         // D-STAR repeater and its module letter
                                   // ("VE3YYZ B"), no zero if 8; empty direct
     char     dstarUr[8];          // D-STAR called station; empty CQCQCQ
+    /* Zero (all channels) as before it was added */
+    uint8_t  scanList;            // Memory scan: only this scan list of the
+                                  // channel list (1 to 15); 0 all
 }
 __attribute__((packed)) settings_t;
 

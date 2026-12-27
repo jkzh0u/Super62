@@ -12,6 +12,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <string.h>
 #include "core/chedits.h"
+#include "core/fm_width.h"
 #include "core/nvmem_access.h"
 #include "rtx/rtx.h"
 
@@ -97,4 +98,19 @@ TEST_CASE("An edit from before AM was kept leaves the list's AM", "[chedits]")
     uint8_t bw = 3, rt, tt, tf;
     REQUIRE(chedits_peek(3, base.rx_frequency, &bw, &rt, &tt, &tf));
     REQUIRE(bw == 3);
+}
+
+TEST_CASE("AM narrow is kept in a list channel's edit", "[chedits]")
+{
+    storedLen = 0;
+    chedits_init();
+    channel_t base = fmChannel(false), ch = base;
+    fmWidth_setAm(&ch, true, true);
+    chedits_note(3, &base, &ch);
+    channel_t back = base;
+    chedits_apply(3, &back);
+    CHECK(fmWidth_amNarrow(&back));
+    uint8_t bw = 1, rt = 0, tt = 0, tf = 0;
+    CHECK(chedits_peek(3, base.rx_frequency, &bw, &rt, &tt, &tf));
+    CHECK(bw == 2);
 }
