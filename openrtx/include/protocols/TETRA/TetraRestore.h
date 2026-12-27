@@ -30,7 +30,7 @@ extern "C" {
  * On the rtx thread only.
  */
 
-#define TETRA_RESTORE_FILTERS 10
+#define TETRA_RESTORE_FILTERS 11
 
 /**
  * Start again after a retune: the resting level is measured first, over 0.2
