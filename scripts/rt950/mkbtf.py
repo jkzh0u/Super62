@@ -6,7 +6,7 @@
 #
 # Make the update file (.BTF) that the RT-950 Pro's bootloader takes, from a
 # firmware image. Usage: mkbtf.py IMAGE.bin OUT.BTF [--ssb-from RADTEL.BTF]
-# [--channels LIST]
+# [--channels LIST] [--satellites TLE.txt]
 #
 # The file is the image's first 1 KB as it is, a 1 KB block with the key the
 # rest is encrypted with (all zeros: it is not), then the image from 1 KB on,
@@ -18,6 +18,8 @@
 # --channels puts a channel list after that: a text file of entries or a CSV
 # file of CHIRP's (scripts/chlist.py). The radio shows its channels and zones
 # along with those saved on it.
+# --satellites puts orbits of satellites after those: a file of two-line
+# element sets (scripts/rt950/satellites.py). The radio shows their passes.
 # --image OUT.bin writes the image with it too, for the emulator.
 
 import argparse
@@ -27,6 +29,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import chlist  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import satellites  # noqa: E402
 
 BASE = 0x08003000
 END = 0x080F0000
@@ -89,6 +93,7 @@ def main():
     p.add_argument("btf")
     p.add_argument("--ssb-from", metavar="RADTEL.BTF")
     p.add_argument("--channels", metavar="LIST")
+    p.add_argument("--satellites", metavar="TLE.txt")
     p.add_argument("--image", metavar="OUT.bin")
     args = p.parse_args()
     with open(args.bin, "rb") as f:
@@ -103,6 +108,12 @@ def main():
             image += chlist.load(args.channels)
         except (chlist.ListError, OSError) as e:
             sys.exit("the channel list: %s" % e)
+        image += b"\xff" * (-len(image) % KB)
+    if args.satellites:
+        try:
+            image += satellites.load(args.satellites)
+        except (satellites.SatError, OSError) as e:
+            sys.exit("the satellites: %s" % e)
         image += b"\xff" * (-len(image) % KB)
     if len(image) > END - BASE:
         sys.exit("the image is %d bytes, more than fits" % len(image))

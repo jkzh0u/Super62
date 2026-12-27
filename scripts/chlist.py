@@ -79,7 +79,11 @@ openrtx/include/protocols/TETRA/TetraIds.h:
                                                    # 10, 32 or 64 hex digits
     KEY(DPMR, SCRAMBLER, 0, key, "Name")           # dPMR's voice scrambler
 
-with C comments. CPS_CHANNEL channels are receive only, 25 kHz, without
+with C comments. PLACE(latitude, longitude), in degrees, north and east
+positive (PLACE(43.6426, -79.3871)), says where the channels after it are, up
+to the next PLACE; PLACE() ends it. The radios that have it show the nearest
+channels (Super950's Menu > Tools > Nearby); firmware without it ignores it.
+CPS_CHANNEL channels are receive only, 25 kHz, without
 tones. FM_CHANNEL is an FM channel with all its settings: tx_hz the
 transmit frequency (0: receive only), width_hz 12500 or 25000, and the
 tones: CTCSS in tenths of Hz (885 for 88.5 Hz), a DCS code as D023N
@@ -165,6 +169,8 @@ which CHIRP does not have, NXDN96, dPMR, M17 and TETRA. Other columns, none of
 them CHIRP's, all optional:
 
     Zone        the zone the channel is in
+    Latitude    where the channel is, degrees north, with Longitude, degrees
+    Longitude   east (negative: south, west)
     TX          yes or no, whether it transmits. Empty: FM, NFM, DMR and M17
                 do, as their entries in a text list; P25, NXDN, D-STAR, Yaesu
                 and dPMR do not. AM and TETRA never, nor a row with Duplex off
@@ -183,6 +189,7 @@ import argparse
 import ast
 import csv
 import io
+import math
 import re
 import struct
 import sys
@@ -240,7 +247,7 @@ MACROS = ("CPS_CHANNEL", "FM_CHANNEL", "TETRA_FILTER", "TETRA_ID",
           "TETRA_LA", "TETRA_ID_RANGE", "DMR_ID", "DMR_CHANNEL",
           "NXDN_CHANNEL", "NXDN_ID", "P25_CHANNEL", "P25_TG", "KEY",
           "DSTAR_CHANNEL", "YSF_CHANNEL", "M17_CHANNEL", "DPMR_CHANNEL",
-          "ZONE")
+          "ZONE", "PLACE")
 # Channel-making entries, one channel each, in list order (zones count them)
 CHANNEL_MACROS = ("CPS_CHANNEL", "FM_CHANNEL", "DMR_CHANNEL", "NXDN_CHANNEL",
                   "P25_CHANNEL", "DSTAR_CHANNEL", "YSF_CHANNEL",
@@ -270,6 +277,10 @@ ZONE_MAGIC = b"ZONE"
 ZONE_VERSION = 1
 ZONE_HEADER_SIZE = 16
 MAX_ZONES = 64
+# Places: an extension after the zones (core/chlist.h)
+PLACE_MAGIC = b"PLAC"
+PLACE_VERSION = 1
+PLACE_HEADER_SIZE = 16
 # enum keyringProto and enum keyringAlg (core/keyring.h)
 KEY_PROTOS = {"DMR": 0, "NXDN": 1, "P25": 2, "TETRA": 3, "DPMR": 4}
 KEY_PROTO_MODES = {"DMR": OPMODES["OPMODE_DMR"],
@@ -579,7 +590,7 @@ def parse(text):
         raise ListError(f"{len(filters)} filters: at most {MAX_FILTERS}")
 
     for line, name, args in items:
-        if name in ("KEY", "ZONE"):
+        if name in ("KEY", "ZONE", "PLACE"):
             continue
         want = {"CPS_CHANNEL": 3, "FM_CHANNEL": 6, "TETRA_FILTER": 2,
                 "TETRA_ID": 3, "TETRA_LA": 2, "TETRA_ID_RANGE": 5,
@@ -910,8 +921,38 @@ def parse(text):
 
     pkeys = privacy_keys([i for i in items if i[1] == "KEY"], channels)
     zones = parse_zones(items, len(channels))
+    places = parse_places(items)
     return (channels, filter_names, ids, las, ranges,
-            (dmr, keys, tgf, pkeys, zones))
+            (dmr, keys, tgf, pkeys, zones, places))
+
+
+def degrees(arg, line, limit):
+    """A latitude or longitude in degrees, as millionths."""
+    a = arg.strip()
+    if not re.fullmatch(r"[+-]?([0-9]+(\.[0-9]*)?|\.[0-9]+)", a) \
+            or abs(float(a)) > limit:
+        raise ListError(f"line {line}: {arg}: degrees, -{limit} to {limit}")
+    return math.floor(float(a) * 1e6 + 0.5)
+
+
+def parse_places(items):
+    """PLACE(lat, lon) says where the channels after it are, up to the next
+    PLACE; PLACE() ends it. Returns [(channel index, lat, lon)]."""
+    out, current, at = [], None, 0
+    for line, name, args in items:
+        if name == "PLACE":
+            if len(args) == 0 or (len(args) == 1 and args[0].strip() == ""):
+                current = None
+            elif len(args) == 2:
+                current = (degrees(args[0], line, 90),
+                           degrees(args[1], line, 180))
+            else:
+                raise ListError(f"line {line}: PLACE(latitude, longitude)")
+        elif name in CHANNEL_MACROS:
+            if current is not None:
+                out.append((at, *current))
+            at += 1
+    return out
 
 
 def parse_zones(items, count):
@@ -1101,9 +1142,10 @@ def build_keys(pkeys, force=False):
                        zlib.crc32(body) & 0xFFFFFFFF) + body
 
 
-def build_zones(zones):
-    """The zones extension; empty without any."""
-    if not zones:
+def build_zones(zones, force=False):
+    """The zones extension; empty without any, unless forced (places follow
+    it)."""
+    if not zones and not force:
         return b""
     strings, recs, idx = bytearray(), bytearray(), bytearray()
     for name, chans in zones:
@@ -1116,9 +1158,20 @@ def build_zones(zones):
                        zlib.crc32(body) & 0xFFFFFFFF) + body
 
 
+def build_places(places):
+    """The places extension; empty without any."""
+    if not places:
+        return b""
+    body = b"".join(struct.pack("<HHii", c, 0, lat, lon)
+                    for c, lat, lon in places)
+    return struct.pack("<4sHHII", PLACE_MAGIC, PLACE_VERSION, len(places),
+                       PLACE_HEADER_SIZE + len(body),
+                       zlib.crc32(body) & 0xFFFFFFFF) + body
+
+
 def build(lists):
     channels, filter_names, ids, las, ranges, \
-        (dmr, keys, tgf, pkeys, zones) = lists
+        (dmr, keys, tgf, pkeys, zones, places) = lists
     strings, offsets = bytearray(), {}
 
     def ref(s):
@@ -1151,7 +1204,8 @@ def build(lists):
                          len(filter_names), len(ids), len(las), len(ranges),
                          0, str_at)
     image = header + rest
-    zone_ext = build_zones(zones)
+    place_ext = build_places(places)
+    zone_ext = build_zones(zones, force=bool(place_ext))
     keys_ext = build_keys(pkeys, force=bool(zone_ext))
     # The zones follow the keys, which follow the talkgroup filters, which
     # follow the DMR extension: with a later one, the earlier ones are
@@ -1168,6 +1222,8 @@ def build(lists):
                 image += b"\0" * (-len(image) % 4) + keys_ext
                 if zone_ext:
                     image += b"\0" * (-len(image) % 4) + zone_ext
+                    if place_ext:
+                        image += b"\0" * (-len(image) % 4) + place_ext
     return image
 
 
@@ -1394,6 +1450,22 @@ def show_zones(data, at, channel_names):
                  for j in range(count)]
         print(f"    {body[names_at + ref:end].decode()}: " + ", ".join(
             f"{c + 1} {channel_names.get(c, '?')}" for c in chans))
+    pat = at + zsize + (-zsize % 4)
+    if data[pat:pat + 4] == PLACE_MAGIC:
+        show_places(data, pat, channel_names)
+
+
+def show_places(data, at, channel_names):
+    _, ver, n, psize, pcrc = struct.unpack_from("<4sHHII", data, at)
+    body = data[at + PLACE_HEADER_SIZE:at + psize]
+    if ver != PLACE_VERSION or zlib.crc32(body) & 0xFFFFFFFF != pcrc:
+        print("  places: damaged, not used")
+        return
+    print(f"  places: {n}")
+    for i in range(n):
+        c, _, lat, lon = struct.unpack_from("<HHii", body, 12 * i)
+        print(f"    {c + 1} {channel_names.get(c, '?')}: {lat / 1e6:.6f}, "
+              f"{lon / 1e6:.6f}")
 
 
 class Left(Exception):
@@ -1491,6 +1563,7 @@ def csv_entries(text):
         return f"D{code}{'I' if polarity == 'R' else 'N'}"
 
     out, zone, left, notes = [], "", [], []
+    place = ()
     rows = csv.DictReader(io.StringIO(text.lstrip("\ufeff")))
     if not {"Name", "Frequency"} <= set(rows.fieldnames or ()):
         raise ListError("not a CSV file of CHIRP's: no Name and Frequency")
@@ -1564,6 +1637,18 @@ def csv_entries(text):
         if into != zone:
             zone = into
             out.append(f'ZONE("{zone}")' if zone else "ZONE()")
+        here = ()
+        lat, lon = r.get("Latitude", ""), r.get("Longitude", "")
+        if lat or lon:
+            try:
+                degrees(lat, 0, 90), degrees(lon, 0, 180)
+                here = (lat, lon)
+            except ListError:
+                notes.append(f"{name}: Latitude and Longitude are degrees, "
+                             "both of them")
+        if here != place:
+            place = here
+            out.append(f"PLACE({', '.join(here)})")
         out.append(entry)
     return "\n".join(out) + "\n", left, notes
 

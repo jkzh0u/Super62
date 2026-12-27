@@ -135,7 +135,10 @@ enum uiScreen
     REPLAY_LIST,      /* Menu > Replay: the calls kept to hear again */
     PICTURES_SAVED,   /* Pictures > Saved: a list, and one of them */
     PICTURE_VIEW,
-    FOX_HUNT          /* Menu > Tools > Fox hunt (ui_fox.c) */
+    FOX_HUNT          /* Menu > Tools > Fox hunt (ui_fox.c) */,
+    NEARBY,           /* Menu > Tools > Nearby: channels closest by */
+    SATELLITES,       /* Menu > Satellites: their passes, and one of them */
+    SATELLITE_VIEW
 };
 
 /*
@@ -300,6 +303,9 @@ enum menuItems
     M_PICTURES,
 #endif
 #endif
+#ifdef CONFIG_SATELLITES
+    M_SATELLITES,
+#endif
 #ifdef UI_TOOLS
     M_TOOLS,
 #endif
@@ -340,6 +346,9 @@ enum toolsItems
 #endif
 #ifdef CONFIG_SPECTRUM
     TL_SPECTRUM,
+#endif
+#ifdef CONFIG_NEARBY
+    TL_NEARBY,
 #endif
 #ifdef CONFIG_TETRA
     TL_FINDER,
@@ -620,6 +629,7 @@ enum memFormRows
     MF_SAVE,
     MF_RATE,      // NXDN: NXDN48 or NXDN96
     MF_ZONES,     // Opens the zones to pick (CONFIG_MEMZONE)
+    MF_PLACE,     // Set position here, from the GPS (CONFIG_PLACES)
     MF_NUM
 };
 

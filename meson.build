@@ -466,6 +466,38 @@ cps_builtin_image_test = executable('cps_builtin_image_test',
                                         'c_args'   : chlist_c_args,
                                         'cpp_args' : cps_image_args})
 
+# Where channels are (PLACE), and passes of satellites (core/satpass.h)
+places_image = custom_target('places_image',
+                             input   : 'tests/unit/places_list.h',
+                             output  : 'places_list.bin',
+                             command : [chlist_py, '@INPUT@', '-o', '@OUTPUT@'])
+places_test = executable('places_test',
+                         sources : ['openrtx/src/core/chlist.c',
+                                    'openrtx/src/core/satpass.c',
+                                    'openrtx/src/core/sgp4.c',
+                                    'tests/unit/places.cpp'],
+                         kwargs  : unit_test_opts + {
+                             'c_args'   : chlist_c_args
+                                        + ['-DCONFIG_CHLIST_PLACES'],
+                             'cpp_args' : linux_cpp_args + ['-DCONFIG_CHLIST',
+                                 '-DCONFIG_CHLIST_PLACES',
+                                 '-DCHLIST_IMAGE="' + places_image.full_path() + '"']})
+
+sats_py = find_program('scripts/rt950/satellites.py')
+sats_image = custom_target('sats_image',
+                           input   : 'scripts/rt950/satellites_example.txt',
+                           output  : 'satellites_example.bin',
+                           command : [sats_py, '@INPUT@', '@OUTPUT@'])
+satpass_test = executable('satpass_test',
+                          sources : ['openrtx/src/core/chlist.c',
+                                     'openrtx/src/core/satpass.c',
+                                     'openrtx/src/core/sgp4.c',
+                                     'tests/unit/satpass.cpp'],
+                          kwargs  : unit_test_opts + {
+                              'c_args'   : chlist_c_args,
+                              'cpp_args' : linux_cpp_args + [
+                                  '-DSATS_IMAGE="' + sats_image.full_path() + '"']})
+
 # TETRA demodulators on flat audio: no hang, and locked afterwards
 tetra_demod_test = executable('tetra_demod_test',
                               sources : ['openrtx/src/protocols/TETRA/TetraDemod.c',
@@ -1037,6 +1069,8 @@ test('TETRA Filter Image Test', tetra_filter_image_test,
      depends : tetra_ids_image)
 test('CPS Builtin Image Test', cps_builtin_image_test,
      depends : cps_builtin_image)
+test('Channel List Places Test', places_test, depends : places_image)
+test('Satellite Pass Test', satpass_test, depends : sats_image)
 test('TETRA Demodulator Test', tetra_demod_test, timeout : 120)
 test('TETRA Calls Test',     tetra_calls_test)
 test('TETRA Activity Test',  tetra_activity_test)

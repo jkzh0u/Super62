@@ -115,6 +115,17 @@ settings code, with drivers for this radio beside those of the C62.
   Saving takes about a second
 - Custom keys: what A/B/C, the lower side key and V/M do, pressed and held
 - GPS: position, locator, height, speed, time and satellites
+- Menu > Tools > Nearby: with a position, the 32 channels closest by, with
+  distance and direction; green goes to one. The positions come from the
+  channel list ([below](#positions-of-channels)) and from channels saved on the
+  radio: Programming > Edit > Set position here takes the GPS's, # on that row
+  forgets it
+- Menu > Satellites: the next pass of each satellite in the next 24 hours,
+  soonest first, with a countdown and the highest elevation; green opens one,
+  with its height, bearing and distance, a plot of the pass and the
+  frequencies. Green there listens in FM, retuning for Doppler; left and right
+  change between a satellite's two frequencies. That page never transmits
+  ([below](#satellites))
 - The self test: the radio's chips, live readings, keys and registers
 - The stations heard last, on the main screen (until it is switched off)
 - Spoken menus (Settings > Sound > Voice, 1 to 3): menus, modes and frequencies
@@ -153,6 +164,8 @@ Only a radio can show whether these work:
   reading follows
 - Morse ID: whether a real repeater's tone is read, over its speech too
 - The processor's load and the battery use at 240 MHz
+- Satellites: whether the squelch opens on a weak signal (the monitor key
+  helps), and the retune for Doppler every 500 Hz as heard
 - The broadcast receiver's antenna and audio path, sideband, and the GPS
 
 ## Transmitting
@@ -259,6 +272,43 @@ M17 or TETRA. Extra columns, all optional: Zone, TX (yes or no), ColorCode,
 TimeSlot, RxSlot, NAC, Talkgroup and RadioID; `scripts/chlist.py --help` says
 what each takes. Without TX, FM, NFM, DMR and M17 rows may transmit and the
 others not; a row with Duplex off never does.
+
+#### Positions of channels
+
+A CSV file takes two more columns, `Latitude` and `Longitude`, in degrees,
+north and east positive (43.6426 and -79.3871); a row without both has no
+position. A text list takes `PLACE(latitude, longitude)` before the channels
+there, up to the next `PLACE`; `PLACE()` ends it. A list without positions
+makes the same bytes as before, and Super62 reads one with them and ignores
+them.
+
+#### Satellites
+
+    python3 scripts/rt950/mkbtf.py build_rt950/super950.bin \
+        super950.BTF --satellites amateur.txt
+
+puts the orbits of up to 24 satellites in the update file (with `--channels`
+too if wanted). The file holds two-line element sets, each a name line and the
+lines beginning 1 and 2, as celestrak.org gives them; `#` starts a comment.
+After a set, up to two lines `FM downlink_MHz [uplink_MHz [tone_Hz]]` say what
+to listen to ("-" for no downlink); without them
+`scripts/rt950/satellites.py` knows the usual FM satellites by their number.
+[`satellites_example.txt`](../../../scripts/rt950/satellites_example.txt) is a
+made-up example: its satellites do not exist. Orbits of 225 minutes or more
+are left out.
+
+The radio keeps the orbits in its flash, so a later update file without any
+still has them. They go stale: get new ones every week or two (the radio says
+how old they are, in amber after 14 days). It needs the time and a position,
+both from the GPS.
+
+The orbits are worked out by our own SGP4, after Spacetrack Report No. 3 as
+revised by Vallado et al. (2006). On a PC it agrees with that paper's
+published verification output for its near-earth cases to within 50 m, and
+for the made-up example at four places over two days its passes agree with
+Python's skyfield within 1.5 s at rise and set and 0.2 degrees of highest
+elevation. That says nothing about how old elements or the radio's clock are
+off.
 
 What is different on this radio:
 
