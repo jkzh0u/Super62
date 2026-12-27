@@ -86,6 +86,10 @@ an SDR; R transmit is not yet tested on air.
    [`channels/example.h`](channels/example.h), put in your channels and
    talkgroups, and build its image with
    `python3 scripts/chlist.py my_channels.h -o channels.bin` (section 6).
+   A CSV file from CHIRP works too:
+   [`channels/mixed_example.csv`](channels/mixed_example.csv) shows one with
+   digital channels, and the [main README](../../.github/README.md#channel-lists)
+   explains its columns.
    [`channels/ttc_tetra.h`](channels/ttc_tetra.h) is a full example for
    Toronto, and [write a channel list](https://jkzhou.ca/projects/c62/channels) walks through it.
 5. **Flash** the firmware, the DSP image and your list (FLASHING.md). For a

@@ -1042,6 +1042,43 @@ python3 Super62/scripts/chlist.py my_channels.h -o channels.bin
 python3 Super62/scripts/chlist.py --show channels.bin
 ```
 
+**From a CSV file.** You can also give the script a `.csv` file saved from
+[CHIRP](https://chirpmyradio.com), in place of the text file:
+
+```bash
+python3 Super62/scripts/chlist.py my_channels.csv -o channels.bin
+```
+
+Each row is a channel. CHIRP's columns give the name, frequency, repeater
+shift, FM tones and `Mode`: `FM`, `NFM`, `AM` (or `NAM`), `DMR`, `P25`,
+`NXDN`, `DV` (D-STAR, with the repeater's callsign in `RPT1CALL`) and `DN`
+(Yaesu System Fusion). You may also type `dPMR`, `M17`, `TETRA` or `NXDN96`
+as the mode, though CHIRP itself does not know these. A row with Duplex
+`off` never transmits.
+
+CHIRP has no columns for the digital settings, so you add your own, with
+these names, in a spreadsheet. Leave a cell empty to skip it.
+
+| Column | What to put in it |
+| --- | --- |
+| `Zone` | The zone the channel belongs to |
+| `TX` | `yes` or `no`: may the channel transmit? Left empty: FM, NFM, DMR and M17 channels transmit; P25, NXDN, D-STAR, Fusion and dPMR channels only receive |
+| `ColorCode` | DMR colour code, 0 to 15 (dPMR channel code, 0 to 63) |
+| `TimeSlot` | DMR timeslot you transmit on, 1 or 2 |
+| `RxSlot` | DMR timeslot you listen to: 1, 2 or Both |
+| `NAC` | P25 NAC, for example 293 |
+| `Talkgroup`, `RadioID` | P25: the talkgroup and radio ID to send, both or neither. dPMR: `Talkgroup` alone, the ID to call |
+
+The script tells you which rows it left out, and why. Names of talkgroups
+and radios, privacy keys and trunked systems are not possible in a CSV file:
+use a text list for those.
+
+The same list works on the Super950 (Radtel RT-950 Pro) too, text, CSV or
+image. [`channels/mixed_example.h`](../scripts/c62/channels/mixed_example.h)
+and [`mixed_example.csv`](../scripts/c62/channels/mixed_example.csv) are
+made-up examples with analog and digital channels. The Super950 has no M17,
+so it skips M17 channels.
+
 The script stops with the line number of anything it cannot read. Then
 flash the image, radio in burn mode (FLASHING.md, step 4):
 

@@ -700,6 +700,19 @@ chlist_ysftx_test = executable('chlist_ysftx_test',
                                   'cpp_args' : linux_cpp_args + ['-DCONFIG_CHLIST',
                                       '-DCHLIST_IMAGE="' + chlist_ysftx_image.full_path() + '"']})
 
+# A CSV file's rows of the digital modes
+chlist_csv_image = custom_target('chlist_csv_image',
+                                input   : 'tests/unit/chlist_csv_list.csv',
+                                output  : 'chlist_csv_list.bin',
+                                command : [chlist_py, '@INPUT@', '-o', '@OUTPUT@'])
+chlist_csv_test = executable('chlist_csv_test',
+                            sources : ['openrtx/src/core/chlist.c',
+                                       'tests/unit/chlist_csv.cpp'],
+                            kwargs  : unit_test_opts + {
+                                'c_args'   : chlist_c_args,
+                                'cpp_args' : linux_cpp_args + ['-DCONFIG_CHLIST',
+                                    '-DCHLIST_IMAGE="' + chlist_csv_image.full_path() + '"']})
+
 # NXDN channels with their rate, NXDN96
 chlist_nxdn96_image = custom_target('chlist_nxdn96_image',
                                    input   : 'tests/unit/chlist_nxdn96_list.h',
@@ -1060,6 +1073,7 @@ test('Channel List Hytera BP Test', chlist_hbp_test, depends : chlist_hbp_image)
 test('Channel List YSF TX Test', chlist_ysftx_test, depends : chlist_ysftx_image)
 test('Channel List NXDN96 Test', chlist_nxdn96_test, depends : chlist_nxdn96_image)
 test('Channel List dPMR Test', chlist_dpmr_test, depends : chlist_dpmr_image)
+test('Channel List CSV Test', chlist_csv_test, depends : chlist_csv_image)
 test('Channel List Editor Test', chlist_edit_test,
      depends : [che_images['example'], che_images['ttc'], che_images['gmrs'],
                 che_images['cps'], che_images['ids'], che_images['contacts_a'],
