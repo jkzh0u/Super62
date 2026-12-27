@@ -161,18 +161,21 @@ void replay_end(void);
 
 #ifdef CONFIG_REPLAY_SAVED
 /*
- * Calls saved, one at a time as the user asks, in flash that the radio gives:
- * they stay over other modes and switching off. No index is kept in RAM: the
- * sectors' headers are read each time.
+ * Calls saved as the user asks, in flash that the radio gives: they stay over
+ * other modes and switching off. A call is written a little at a time, and one
+ * still coming in as long as it does, so that it may be longer than what is
+ * kept in memory.
  */
 #define REPLAY_STORE_SECTOR 4096u
-#define REPLAY_STORE_SECTORS 12u
+#define REPLAY_STORE_SECTORS 80u
 /** To play the saved call n (0 the newest): replay_playIndex() with this */
 #define REPLAY_SAVED(n) ((uint8_t)(0x80 + (n)))
 
 enum replaySave {
+    REPLAY_SAVE_STARTED, /**< Being written; nothing finished yet */
+    REPLAY_SAVE_BUSY,    /**< Another is being written */
     REPLAY_SAVE_DONE,
-    REPLAY_SAVE_CUT,    /**< Its beginning: no room for all */
+    REPLAY_SAVE_CUT,    /**< Its beginning: no room for all, or lost */
     REPLAY_SAVE_FULL,   /**< No room: nothing saved */
     REPLAY_SAVE_FAILED, /**< Not kept any more, or the flash's fault */
 };
@@ -184,8 +187,22 @@ struct replaySaved {
     bool playable;    /**< In the mode in use */
 };
 
-/** Save a call kept, 1 the last (UI): takes up to a second and a half */
+/** Begin to save a call kept, 1 the last (UI) */
 enum replaySave replay_save(uint8_t index, const datetime_t *when);
+
+/**
+ * Write some more of the call being saved (the UI's loop, often): at most a
+ * sector's erasing or 1 kB.
+ *
+ * @return REPLAY_SAVE_STARTED but when it ends, once.
+ */
+enum replaySave replay_saveStep(void);
+
+/** @return seconds written of the call being saved, 0 if none is (UI) */
+uint16_t replay_saving(void);
+
+/** @return seconds of the mode in use that there is room for (UI) */
+uint32_t replay_savedRoom(void);
 
 /** @return how many are saved (UI) */
 uint8_t replay_savedCount(void);

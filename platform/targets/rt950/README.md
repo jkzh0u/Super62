@@ -30,15 +30,19 @@ settings code, with drivers for this radio beside those of the C62.
   and receives only where there is a signal
 - TETRA direct mode with the extra memory: calls, repeaters, gateways and text
   messages, found by itself on the frequency. Not transmitting
-- Menu > Replay: * saves a call, hold * deletes it. 48 KB of the SPI flash:
-  about two minutes of DMR, or 11 seconds of FM or TETRA
+- Menu > Replay: * saves a call, hold * deletes it. A call still coming in goes
+  on being saved. 320 KB of the SPI flash: about 76 seconds of FM or TETRA, 9 to
+  13 minutes of the other modes. Power lost leaves a call shorter, or not
+  there. Calls saved by an earlier version are no longer listed
 - Settings > Transmit > Busy lockout: no transmitting while the channel is busy
 - The voice scrambler (the radio chips' own frequency inversion), and a voice
   squelch: the speaker stays off until the received audio sounds like speech
 - Programming: up to 200 channels saved on the radio, and memory mode and scan
   with them
 - TETRA receive: calls in clear speech, who is calling, messages, talkgroup
-  activity, the cell finder and the field test
+  activity, the cell finder and the field test. It tunes out what is left of the
+  carrier's offset, up to 4 kHz (TETRA > Settings > Freq. correct), in TETRA
+  only
 - DMR receive: who is calling and which talkgroup, the timeslot,
   colour code and kind of station, the calls heard last, talkgroup hold, and
   fast copy. TETRA and DMR share their memory: one runs at a time.
@@ -94,7 +98,11 @@ settings code, with drivers for this radio beside those of the C62.
 - Pictures (SSTV): Martin, Scottie, Robot and PD, drawn as they come in, on the
   main screen's frequency, the space station's (145.800 MHz) or 144.500 MHz.
   With the extra memory; the calls kept to replay make way for them, and a
-  picture is gone once its screen is left.
+  picture is gone once its screen is left, unless saved.
+- Saved pictures: green on a picture saves it, * lists them (five fit), green
+  views one, left and right go through them, hold * deletes. Each with its date
+  and mode. Kept at 10 bits a pixel, so sharp edges of colour blur a little.
+  Saving takes about a second
 - Custom keys: what A/B/C, the lower side key and V/M do, pressed and held
 - GPS: position, locator, height, speed, time and satellites
 - The self test: the radio's chips, live readings, keys and registers
@@ -112,7 +120,6 @@ Not there yet:
 
 - Transmitting in digital modes and APRS. Settings and
   menus this radio doesn't have yet are greyed out and marked "later".
-- TETRA's automatic frequency correction
 - Bluetooth
 
 Only a radio can show whether these work:
@@ -124,6 +131,8 @@ Only a radio can show whether these work:
   and heat
 - TETRA: whether the receiver chip's audio is clean enough to decode, and how
   the speech sounds. The chip's audio pin also feeds the speaker amplifier.
+- TETRA's frequency correction: how far off a radio is, and whether what the
+  receiver reads of it is as in simulation
 - DMR and the other digital modes: whether the receiver chip's audio decodes.
   The filter in front of them is chosen from simulation.
 - Whether the raw signal is heard under the decoded speech: both reach the same
@@ -278,7 +287,9 @@ They take about three seconds to start. The knob tunes 100 Hz, up and down 1 kHz
 - `openrtx/src/ui/default/ui_tall.c`: the main screen, menus, pickers, shortcuts
   and spectrum as laid out for this screen, in its own pixels
 
-In the radio's flash, only 0x0C8000 to 0x0DFFFF is written. The calibration
+In the radio's flash, only 0x0C8000 to 0x0DFFFF is written, and, once a call
+or picture is saved, 0x160000 to 0x1FFFFF, where Ferrite keeps its pictures
+(saving writes over them). The calibration
 (0x00F000), the bootloader's fonts and the update area are left alone.
 
 ## Sources and licence

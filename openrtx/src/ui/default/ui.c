@@ -85,6 +85,7 @@
 #include "core/bcast.h"
 #include "core/dtmf.h"
 #include "core/replay.h"
+#include "core/pictures.h"
 #include "interfaces/audio.h"
 #include "protocols/TETRA/TetraCallRec.h"
 #ifdef CONFIG_FAST_COPY
@@ -232,6 +233,7 @@ extern uint32_t _ui_acarsHz(const ui_state_t *ui_state);
 extern uint8_t _ui_acarsLines(const ui_state_t *ui_state, uint8_t *shown);
 #endif
 extern void _ui_drawPictures(ui_state_t *ui_state);
+extern void _ui_drawSavedPictures(ui_state_t *ui_state);
 extern uint32_t _ui_sstvHz(const ui_state_t *ui_state);
 static bool _ui_exitStandby(long long now);
 #endif
@@ -6006,6 +6008,16 @@ static void _ui_weatherOpen(void)
     _ui_weatherFind();
 }
 
+/** Pictures, or one of the saved ones over it */
+static bool _ui_onPictures(void)
+{
+#ifdef CONFIG_SAVED_PICTURES
+    if (state.ui_screen == PICTURES_SAVED || state.ui_screen == PICTURE_VIEW)
+        return true;
+#endif
+    return state.ui_screen == PICTURES;
+}
+
 /** On each status update */
 static void _ui_weatherTick(long long now, bool *sync_rtx)
 {
@@ -6014,7 +6026,8 @@ static void _ui_weatherTick(long long now, bool *sync_rtx)
                    || state.ui_screen == APRS_DETAIL;
     const bool pager = state.ui_screen == PAGER_LIST
                     || state.ui_screen == PAGER_DETAIL;
-    const bool sstv = state.ui_screen == PICTURES;
+    /* Also over the saved ones: what is being received goes on */
+    const bool sstv = _ui_onPictures();
 #ifdef CONFIG_ACARS
     const bool air = state.ui_screen == ACARS_LIST
                   || state.ui_screen == ACARS_DETAIL;
@@ -6326,9 +6339,23 @@ static void _ui_picturesOpen(void)
     state.ui_screen = PICTURES;
 }
 
-/** Left and right pick the frequency, # the speaker */
+/** Left and right pick the frequency, # the speaker, green saves */
 static void _ui_picturesKey(kbd_msg_t msg)
 {
+#ifdef CONFIG_SAVED_PICTURES
+    if (msg.long_press || msg.keys == 0)
+        return;
+    if (msg.keys & KEY_ENTER) {
+        ui_state.sstv_save = 2;
+        return;
+    }
+    if (msg.keys & KEY_STAR) {
+        ui_state.menu_selected = 0;
+        ui_state.sstv_star = false;
+        state.ui_screen = PICTURES_SAVED;
+        return;
+    }
+#endif
     if (msg.long_press || msg.keys == 0)
         return;
     if (msg.keys & KEY_ESC)
@@ -6341,6 +6368,39 @@ static void _ui_picturesKey(kbd_msg_t msg)
         ui_state.sstv_at =
             (uint8_t)((ui_state.sstv_at + SSTV_PLACES - 1) % SSTV_PLACES);
 }
+
+#ifdef CONFIG_SAVED_PICTURES
+/** The saved ones: green views one, holding * deletes it */
+static void _ui_savedPicturesKey(kbd_msg_t msg)
+{
+    const bool view = state.ui_screen == PICTURE_VIEW;
+    const uint8_t total = pictures_count();
+    struct pictureInfo info;
+
+    if (msg.long_press) {
+        /* Not the press that opened this screen */
+        if ((msg.keys & KEY_STAR) && ui_state.sstv_star
+            && pictures_info(ui_state.menu_selected, &info)
+            && pictures_delete(info.slot)) {
+            state.ui_screen = PICTURES_SAVED;
+            _ui_keyNote("Deleted");
+        }
+        return;
+    }
+    if (msg.keys & KEY_STAR)
+        ui_state.sstv_star = true;
+    if (msg.keys & KEY_ESC)
+        state.ui_screen = view ? PICTURES_SAVED : PICTURES;
+    else if ((msg.keys & KEY_ENTER) && total > 0)
+        state.ui_screen = PICTURE_VIEW;
+    else if ((msg.keys & (KEY_UP | KEY_LEFT | KNOB_LEFT))
+             && ui_state.menu_selected > 0)
+        ui_state.menu_selected--;
+    else if ((msg.keys & (KEY_DOWN | KEY_RIGHT | KNOB_RIGHT))
+             && ui_state.menu_selected + 1 < total)
+        ui_state.menu_selected++;
+}
+#endif
 #endif
 #endif
 #endif
@@ -6560,7 +6620,7 @@ static void _ui_sidesTick(long long now, bool *sync_rtx)
 #ifdef CONFIG_WEATHER
     others = others || state.ui_screen == WEATHER || state.ui_screen == APRS_LIST
           || state.ui_screen == APRS_DETAIL || state.ui_screen == PAGER_LIST
-          || state.ui_screen == PAGER_DETAIL || state.ui_screen == PICTURES;
+          || state.ui_screen == PAGER_DETAIL || _ui_onPictures();
 #endif
 #ifdef CONFIG_ACARS
     others = others || state.ui_screen == ACARS_LIST
@@ -6739,7 +6799,7 @@ static void _ui_dualWatchTick(long long now, bool *sync_rtx)
 #ifdef CONFIG_WEATHER
     if(state.ui_screen == WEATHER || state.ui_screen == APRS_LIST
        || state.ui_screen == APRS_DETAIL || state.ui_screen == PAGER_LIST
-       || state.ui_screen == PAGER_DETAIL || state.ui_screen == PICTURES)
+       || state.ui_screen == PAGER_DETAIL || _ui_onPictures())
         return; /* _ui_weatherTick() has it */
 #ifdef CONFIG_ACARS
     if(state.ui_screen == ACARS_LIST || state.ui_screen == ACARS_DETAIL)
@@ -7864,6 +7924,36 @@ static struct progKey p1State, p2State;
 static bool torchOn;
 #endif
 
+#ifdef CONFIG_REPLAY_SAVED
+/** From the UI's loop, unlocked: what is being saved, and its end said */
+void ui_saveStep(void)
+{
+#ifdef CONFIG_SAVED_PICTURES
+    /* A loop later, for the note to be on the screen: it takes a second */
+    if (ui_state.sstv_save == 2) {
+        ui_state.sstv_save = 1;
+        _ui_keyNote("Saving");
+    } else if (ui_state.sstv_save == 1) {
+        datetime_t when = { 0 };
+        if (state.time.year != 0)
+            when = state.time;
+        ui_state.sstv_save = 0;
+        switch (pictures_save(fmData_sstv(), &when)) {
+            case PICTURE_SAVED: _ui_keyNote("Saved"); break;
+            case PICTURE_FULL: _ui_keyNote("Full: delete one first"); break;
+            default: _ui_keyNote("Not saved"); break;
+        }
+    }
+#endif
+    switch (replay_saveStep()) {
+        case REPLAY_SAVE_DONE: _ui_keyNote("Saved"); break;
+        case REPLAY_SAVE_CUT: _ui_keyNote("Saved what fits"); break;
+        case REPLAY_SAVE_FAILED: _ui_keyNote("Not saved"); break;
+        default: break;
+    }
+}
+#endif
+
 #ifdef CONFIG_REPLAY_COMPACT
 /** Menu > Replay: up and down pick a call, green plays it or stops it */
 static void _ui_replayKey(kbd_msg_t msg)
@@ -7906,6 +7996,11 @@ static void _ui_replayKey(kbd_msg_t msg)
                                 : "Play it in a digital mode");
                 return;
             }
+            /* An erase holds the flash longer than the sound lasts */
+            if (replay_saving() != 0) {
+                _ui_keyNote("Still saving");
+                return;
+            }
             index = REPLAY_SAVED(n);
         }
 #endif
@@ -7923,8 +8018,8 @@ static void _ui_replayKey(kbd_msg_t msg)
             if (state.time.year != 0)
                 when = state.time;
             switch (replay_save((uint8_t)(on + 1), &when)) {
-                case REPLAY_SAVE_DONE: _ui_keyNote("Saved"); break;
-                case REPLAY_SAVE_CUT: _ui_keyNote("Saved what fits"); break;
+                case REPLAY_SAVE_STARTED: break; /* The list says so */
+                case REPLAY_SAVE_BUSY: _ui_keyNote("Still saving"); break;
                 case REPLAY_SAVE_FULL:
                     _ui_keyNote("Full: delete one first");
                     break;
@@ -15635,6 +15730,12 @@ void ui_updateFSM(bool *sync_rtx)
             case PICTURES:
                 _ui_picturesKey(msg);
                 break;
+#ifdef CONFIG_SAVED_PICTURES
+            case PICTURES_SAVED:
+            case PICTURE_VIEW:
+                _ui_savedPicturesKey(msg);
+                break;
+#endif
 #endif
             #endif
             #endif
@@ -16307,6 +16408,12 @@ bool ui_updateGUI()
         case PICTURES:
             _ui_drawPictures(&ui_state);
             break;
+#ifdef CONFIG_SAVED_PICTURES
+        case PICTURES_SAVED:
+        case PICTURE_VIEW:
+            _ui_drawSavedPictures(&ui_state);
+            break;
+#endif
 #endif
 #endif
 #ifdef CONFIG_TETRA

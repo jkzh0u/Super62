@@ -132,7 +132,9 @@ enum uiScreen
     ACARS_DETAIL,
 #endif
     PICTURES,         /* SSTV */
-    REPLAY_LIST       /* Menu > Replay: the calls kept to hear again */
+    REPLAY_LIST,      /* Menu > Replay: the calls kept to hear again */
+    PICTURES_SAVED,   /* Pictures > Saved: a list, and one of them */
+    PICTURE_VIEW
 };
 
 /*
@@ -1197,6 +1199,8 @@ typedef struct ui_state_t
     uint16_t pager_id;   /* The message chosen, 0 for the last one */
     uint8_t sstv_at;     /* Where pictures are looked for (_ui_sstvHz()) */
     bool sstv_sound;     /* Their tones heard too */
+    uint8_t sstv_save;   /* The picture is to be saved (ui_saveStep()) */
+    bool sstv_star;      /* * pressed here: holding it may delete */
     uint32_t data_news;  /* fmData_news() when last looked at */
 #ifdef CONFIG_ACARS
     bool acars_sound;    /* The bursts heard too */

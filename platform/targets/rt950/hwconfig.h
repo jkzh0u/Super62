@@ -88,6 +88,8 @@
 #define CONFIG_FM_SSTV
 /* And Menu > Aircraft: ACARS messages, received in AM */
 #define CONFIG_ACARS
+/* Its pictures saved in the media area, if the user asks */
+#define CONFIG_SAVED_PICTURES
 
 /* Settings > Custom Keys: A/B/C (P1), the lower side key (P2) and V/M */
 #define CONFIG_PROG_KEYS
@@ -149,6 +151,8 @@
 #define CONFIG_TETRA_DMO_EXTRA __attribute__((section(".bss.extra")))
 /* The board and the chip take the lows and highs off what is received */
 #define CONFIG_TETRA_RESTORE
+/* Tunes out what is left of the carrier's offset */
+#define CONFIG_TETRA_AFC
 #endif
 
 /* Settings and channels saved on the radio */

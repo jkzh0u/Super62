@@ -108,6 +108,12 @@ bool ui_voxAllowed(void);
  */
 void ui_terminate();
 
+#ifdef CONFIG_REPLAY_SAVED
+/** Write more of what is being saved (ui.c), from the UI's loop */
+void ui_saveStep(void);
+
+#endif
+
 #ifdef __cplusplus
 }
 #endif
