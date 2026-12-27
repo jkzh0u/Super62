@@ -9,6 +9,7 @@
 
 #ifdef CONFIG_FM_DATA
 #include <pthread.h>
+#include <stdio.h>
 #include <string.h>
 #include "core/audio_path.h"
 #include "core/audio_stream.h"
@@ -21,6 +22,10 @@
 #endif
 #ifdef CONFIG_FM_VSC_TAP
 #include "core/vsc.h"
+#endif
+
+#ifdef CONFIG_ACARS
+#include "rtx/rtx.h"
 #endif
 
 #define IN_RATE (AFSK_RATE * AFSK_DOWN)
@@ -47,6 +52,9 @@ static union {
         struct lowsRestore lows;
         struct pocsag pocsag;
     } pager;
+#ifdef CONFIG_ACARS
+    struct acars acars;
+#endif
 } receiver FM_RAM;
 static union {
     struct {
@@ -62,6 +70,12 @@ static union {
 #define stations heard.stations
 #define pages heard.pages
 _Static_assert(FM_DATA_PAGES <= FM_DATA_STATIONS, "order[] is for both");
+#ifdef CONFIG_ACARS
+/* Aircraft's messages in the same memory: protocols/ACARS/AcarsList.h */
+#define aircraft ((struct acarsList *)&heard)
+_Static_assert(sizeof(struct acarsNote) + ACARS_JOINED + 8 < sizeof(heard),
+               "Room for the longest message");
+#endif
 static uint8_t order[FM_DATA_STATIONS] FM_RAM; /* The last one first */
 
 static pthread_mutex_t mutex = PTHREAD_MUTEX_INITIALIZER;
@@ -296,8 +310,66 @@ static void giveMemory(void)
 }
 #endif
 
+#ifdef CONFIG_ACARS
+bool fmData_wantsAm(void)
+{
+    return wanted == FM_DATA_ACARS;
+}
+
+bool fmData_aircraft(uint8_t index, struct acarsNote *note, uint32_t *age,
+                     size_t from, char *text, size_t size)
+{
+    pthread_mutex_lock(&mutex);
+    const char *all;
+    const struct acarsNote *n =
+        (kept && listed == FM_DATA_ACARS)
+            ? acarsList_get(aircraft, index, &all)
+            : NULL;
+    if (n != NULL) {
+        *note = *n;
+        if (age != NULL)
+            *age = (uint32_t)(getTick() / 1000) - n->at;
+        if (size > 0)
+            snprintf(text, size, "%s", from < n->length ? all + from : "");
+    }
+    pthread_mutex_unlock(&mutex);
+    return n != NULL;
+}
+
+bool fmData_acarsReceiving(void)
+{
+    return paging && running == FM_DATA_ACARS;
+}
+
+static void receiveAircraft(const stream_sample_t *in, size_t n)
+{
+    static const size_t down = IN_RATE / ACARS_RATE;
+    struct acarsMessage m;
+    for (size_t i = 0; i + down <= n; i += down) {
+        int32_t sum = 0;
+        for (size_t k = 0; k < down; k++)
+            sum += in[i + k];
+        if (!acars_sample(&receiver.acars, (float)sum * 0.2f, &m))
+            continue;
+        const uint32_t hz = rtx_getCurrentStatus().rxFrequency;
+        const int16_t rssi = (int16_t)rtx_getRssi();
+        pthread_mutex_lock(&mutex);
+        acarsList_add(aircraft, &m, hz, rssi, (uint32_t)(getTick() / 1000));
+        pthread_mutex_unlock(&mutex);
+        news++;
+    }
+    paging = acars_receiving(&receiver.acars);
+}
+#endif
+
 static void receive(const stream_sample_t *in, size_t n)
 {
+#ifdef CONFIG_ACARS
+    if (running == FM_DATA_ACARS) {
+        receiveAircraft(in, n);
+        return;
+    }
+#endif
     if (running == FM_DATA_PAGER) {
         receivePages(in, n);
         return;
@@ -406,11 +478,19 @@ static bool start(uint8_t kind)
     if (path < 0)
         return false;
     pthread_mutex_lock(&mutex);
-    if (!kept)
+    if (!kept) {
         count = 0;
-    if ((kind == FM_DATA_APRS || kind == FM_DATA_PAGER) && listed != kind) {
+        listed = FM_DATA_NONE; /* The memory has been another's */
+    }
+    if ((kind == FM_DATA_APRS || kind == FM_DATA_PAGER
+         || kind == FM_DATA_ACARS)
+        && listed != kind) {
         listed = kind;
         count = 0;
+#ifdef CONFIG_ACARS
+        if (kind == FM_DATA_ACARS)
+            acarsList_init(aircraft, sizeof(heard));
+#endif
     }
     kept = true;
     pthread_mutex_unlock(&mutex);
@@ -423,6 +503,12 @@ static bool start(uint8_t kind)
         pocsag_init(&receiver.pager.pocsag);
         paging = false;
     }
+#ifdef CONFIG_ACARS
+    else if (kind == FM_DATA_ACARS) {
+        acars_init(&receiver.acars);
+        paging = false;
+    }
+#endif
 #ifdef CONFIG_FM_SSTV
     else if (kind == FM_DATA_SSTV)
         takeMemory();

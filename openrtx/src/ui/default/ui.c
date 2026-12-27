@@ -224,6 +224,13 @@ extern void _ui_drawPagerList(ui_state_t *ui_state);
 extern void _ui_drawPagerDetail(ui_state_t *ui_state);
 extern uint8_t _ui_pagerIndex(const ui_state_t *ui_state);
 extern uint32_t _ui_pagerHz(const ui_state_t *ui_state);
+#ifdef CONFIG_ACARS
+extern void _ui_drawAircraftList(ui_state_t *ui_state);
+extern void _ui_drawAircraftDetail(ui_state_t *ui_state);
+extern uint8_t _ui_acarsIndex(const ui_state_t *ui_state);
+extern uint32_t _ui_acarsHz(const ui_state_t *ui_state);
+extern uint8_t _ui_acarsLines(const ui_state_t *ui_state, uint8_t *shown);
+#endif
 extern void _ui_drawPictures(ui_state_t *ui_state);
 extern uint32_t _ui_sstvHz(const ui_state_t *ui_state);
 static bool _ui_exitStandby(long long now);
@@ -266,6 +273,9 @@ const char *const menu_items[] =
 #ifdef CONFIG_FM_DATA
     "APRS",
     "Pagers",
+#ifdef CONFIG_ACARS
+    "Aircraft",
+#endif
 #ifdef CONFIG_FM_SSTV
     "Pictures",
 #endif
@@ -5970,6 +5980,11 @@ static bool _ui_scanKey(kbd_msg_t msg, bool *sync_rtx)
  * the channel in use stays as it is. It opens on the strongest.
  */
 
+#ifdef CONFIG_ACARS
+/* On each frequency of the scan */
+#define ACARS_DWELL_MS 2500
+#endif
+
 /* On each to measure it: longer than a status update, and settled */
 #define WEATHER_LOOK_MS 200
 
@@ -6000,8 +6015,24 @@ static void _ui_weatherTick(long long now, bool *sync_rtx)
     const bool pager = state.ui_screen == PAGER_LIST
                     || state.ui_screen == PAGER_DETAIL;
     const bool sstv = state.ui_screen == PICTURES;
+#ifdef CONFIG_ACARS
+    const bool air = state.ui_screen == ACARS_LIST
+                  || state.ui_screen == ACARS_DETAIL;
+    /* On to the next frequency, but not in the middle of a message */
+    if (air && ui_state.acars_scan) {
+        if (!fmData_acarsReceiving()
+            && (uint32_t)now - ui_state.acars_hop >= ACARS_DWELL_MS) {
+            ui_state.acars_hop = (uint32_t)now;
+            ui_state.acars_at =
+                (uint8_t)((ui_state.acars_at + 1) % ACARS_PRESETS);
+        }
+    }
+#else
+    const bool air = false;
+#endif
     fmData_want(aprs                           ? FM_DATA_APRS
                 : pager                        ? FM_DATA_PAGER
+                : air                          ? FM_DATA_ACARS
                 : sstv                         ? FM_DATA_SSTV
                 : state.ui_screen != WEATHER
                       || ui_state.weather_finding ? FM_DATA_NONE
@@ -6009,6 +6040,9 @@ static void _ui_weatherTick(long long now, bool *sync_rtx)
     fmData_setQuiet(aprs    ? !ui_state.aprs_sound
                     : pager ? !ui_state.pager_sound
                     : sstv  ? !ui_state.sstv_sound
+#ifdef CONFIG_ACARS
+                    : air   ? !ui_state.acars_sound
+#endif
                             : ui_state.weather_quiet);
     if (fmData_news() != ui_state.data_news) {
         ui_state.data_news = fmData_news();
@@ -6016,9 +6050,12 @@ static void _ui_weatherTick(long long now, bool *sync_rtx)
         if (state.ui_screen == WEATHER)
             _ui_exitStandby(now);
     }
-    if (aprs || pager || sstv) {
+    if (aprs || pager || sstv || air) {
         const uint32_t on = aprs    ? aprs_hz(state.settings.aprsArea)
                             : pager ? _ui_pagerHz(&ui_state)
+#ifdef CONFIG_ACARS
+                            : air   ? _ui_acarsHz(&ui_state)
+#endif
                                     : _ui_sstvHz(&ui_state);
         if (!state.weather || state.watchHz != on || state.watchTxOk) {
             state.weather = true;
@@ -6196,6 +6233,87 @@ static void _ui_pagerKey(kbd_msg_t msg)
         ui_state.pager_id = 0;
     }
 }
+
+#ifdef CONFIG_ACARS
+/* Menu > Aircraft: the messages heard, the last one first */
+static void _ui_aircraftOpen(void)
+{
+#ifdef CONFIG_SCAN
+    if (ui_state.scan_on)
+        _ui_scanStop();
+#endif
+    ui_state.acars_id = 0;
+    ui_state.acars_scan = false;
+    ui_state.acars_at = state.settings.acarsAt < ACARS_PLACES
+                            ? state.settings.acarsAt
+                            : 0;
+    state.ui_screen = ACARS_LIST;
+}
+
+/**
+ * Up and down pick a message, or scroll one; left and right the frequency, or
+ * the message; * the scan, # the speaker
+ */
+static void _ui_aircraftKey(kbd_msg_t msg)
+{
+    const bool detail = state.ui_screen == ACARS_DETAIL;
+    uint8_t at = _ui_acarsIndex(&ui_state);
+    const uint8_t was = at;
+    struct acarsNote note;
+
+    if (msg.long_press || msg.keys == 0)
+        return;
+    const bool up = msg.keys & (KEY_UP | KNOB_LEFT);
+    const bool down = msg.keys & (KEY_DOWN | KNOB_RIGHT);
+    const bool left = msg.keys & KEY_LEFT;
+    const bool right = msg.keys & KEY_RIGHT;
+
+    if (msg.keys & KEY_ESC) {
+        state.ui_screen = detail ? ACARS_LIST : ui_state.last_main_state;
+    } else if (msg.keys & KEY_ENTER) {
+        if (!detail && fmData_aircraft(at, &note, NULL, 0, NULL, 0)) {
+            ui_state.acars_id = note.id;
+            ui_state.acars_line = 0;
+            state.ui_screen = ACARS_DETAIL;
+        }
+    } else if (msg.keys & KEY_HASH) {
+        ui_state.acars_sound = !ui_state.acars_sound;
+    } else if (!detail && (msg.keys & KEY_STAR)) {
+        ui_state.acars_scan = !ui_state.acars_scan;
+        ui_state.acars_hop = (uint32_t)getTick();
+        if (ui_state.acars_scan && ui_state.acars_at >= ACARS_PRESETS)
+            ui_state.acars_at = 0;
+        /* Off: stay where it is */
+        if (!ui_state.acars_scan)
+            state.settings.acarsAt = ui_state.acars_at;
+    } else if (detail && (up || down)) {
+        uint8_t shown;
+        const uint8_t lines = _ui_acarsLines(&ui_state, &shown);
+        if (down && ui_state.acars_line + shown < lines)
+            ui_state.acars_line++;
+        else if (up && ui_state.acars_line > 0)
+            ui_state.acars_line--;
+    } else if (!detail && (left || right)) {
+        const uint8_t step = right ? 1 : ACARS_PLACES - 1;
+        ui_state.acars_scan = false;
+        ui_state.acars_at =
+            (uint8_t)((ui_state.acars_at + step) % ACARS_PLACES);
+        state.settings.acarsAt = ui_state.acars_at;
+    } else if (up || down || left || right) {
+        /* The next older, or newer, one */
+        if (down || right)
+            at++;
+        else if (at > 0)
+            at--;
+        if (fmData_aircraft(at, &note, NULL, 0, NULL, 0)) {
+            /* At the top of the list it stays on the last one heard */
+            ui_state.acars_id = (at == 0 && !detail) ? 0 : note.id;
+            if (at != was)
+                ui_state.acars_line = 0;
+        }
+    }
+}
+#endif
 
 #ifdef CONFIG_FM_SSTV
 /* Menu > Pictures: SSTV, drawn as it comes in */
@@ -6444,6 +6562,10 @@ static void _ui_sidesTick(long long now, bool *sync_rtx)
           || state.ui_screen == APRS_DETAIL || state.ui_screen == PAGER_LIST
           || state.ui_screen == PAGER_DETAIL || state.ui_screen == PICTURES;
 #endif
+#ifdef CONFIG_ACARS
+    others = others || state.ui_screen == ACARS_LIST
+          || state.ui_screen == ACARS_DETAIL;
+#endif
     if (others)
         also = SIDE_NONE;
     if (state.sideSecond != also) {
@@ -6619,6 +6741,10 @@ static void _ui_dualWatchTick(long long now, bool *sync_rtx)
        || state.ui_screen == APRS_DETAIL || state.ui_screen == PAGER_LIST
        || state.ui_screen == PAGER_DETAIL || state.ui_screen == PICTURES)
         return; /* _ui_weatherTick() has it */
+#ifdef CONFIG_ACARS
+    if(state.ui_screen == ACARS_LIST || state.ui_screen == ACARS_DETAIL)
+        return;
+#endif
 #endif
     if((want != state.watchHz) || (txOk != state.watchTxOk))
     {
@@ -14390,6 +14516,11 @@ void ui_updateFSM(bool *sync_rtx)
                         case M_PAGERS:
                             _ui_pagerOpen();
                             break;
+#ifdef CONFIG_ACARS
+                        case M_AIRCRAFT:
+                            _ui_aircraftOpen();
+                            break;
+#endif
 #ifdef CONFIG_FM_SSTV
                         case M_PICTURES:
                             _ui_picturesOpen();
@@ -15494,6 +15625,12 @@ void ui_updateFSM(bool *sync_rtx)
             case PAGER_DETAIL:
                 _ui_pagerKey(msg);
                 break;
+#ifdef CONFIG_ACARS
+            case ACARS_LIST:
+            case ACARS_DETAIL:
+                _ui_aircraftKey(msg);
+                break;
+#endif
 #ifdef CONFIG_FM_SSTV
             case PICTURES:
                 _ui_picturesKey(msg);
@@ -16158,6 +16295,14 @@ bool ui_updateGUI()
         case PAGER_DETAIL:
             _ui_drawPagerDetail(&ui_state);
             break;
+#ifdef CONFIG_ACARS
+        case ACARS_LIST:
+            _ui_drawAircraftList(&ui_state);
+            break;
+        case ACARS_DETAIL:
+            _ui_drawAircraftDetail(&ui_state);
+            break;
+#endif
 #ifdef CONFIG_FM_SSTV
         case PICTURES:
             _ui_drawPictures(&ui_state);

@@ -269,6 +269,7 @@ static const struct {
     { "Menu", "Weather", "Weather radio in the US", "and Canada, with alerts" },
     { "Menu", "APRS", "Stations nearby: where", "they are, what they say" },
     { "Menu", "Pagers", "Messages sent to pagers", "" },
+    { "Menu", "Aircraft", "Text messages of", "airliners (ACARS)" },
     { "Menu", "Pictures", "SSTV, from radio amateurs", "and the space station" },
     { "Menu", "Tools", "Fast copy, scan, spectrum", "and tests" },
     { "Tools", "FM fast copy", "Copies the frequency and", "tone of a radio near you" },

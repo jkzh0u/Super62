@@ -11,6 +11,7 @@
 #include <stdint.h>
 #include "protocols/AFSK/Aprs.h"
 #include "protocols/AFSK/Same.h"
+#include "protocols/ACARS/AcarsList.h"
 #include "protocols/POCSAG/Pocsag.h"
 #include "protocols/SSTV/Sstv.h"
 
@@ -19,7 +20,8 @@ extern "C" {
 #endif
 
 /*
- * Data heard in FM (CONFIG_FM_DATA): weather alerts, APRS, pagers or pictures,
+ * Data heard in FM (CONFIG_FM_DATA), and aircraft's messages in AM
+ * (CONFIG_ACARS): weather alerts, APRS, pagers or pictures,
  * out of the audio that also goes to the speaker. A screen asks for one of them while it
  * is open; OpMode_FM has the receiver, on the rtx thread. The same audio is
  * what is kept to be played again.
@@ -30,6 +32,7 @@ enum fmData {
     FM_DATA_APRS,
     FM_DATA_PAGER,
     FM_DATA_SSTV,
+    FM_DATA_ACARS, /**< Aircraft, received in AM (CONFIG_ACARS) */
 };
 
 /* ---- For the UI ---- */
@@ -88,6 +91,27 @@ bool fmData_page(uint8_t index, struct pocsagPage *page, uint32_t *age,
 
 /** @return true while a transmission to pagers comes in */
 bool fmData_paging(void);
+
+#ifdef CONFIG_ACARS
+/** @return true if what is wanted comes in AM */
+bool fmData_wantsAm(void);
+
+/**
+ * An aircraft's message heard, the last one first. They make way for APRS's
+ * stations and pager messages, and those for them.
+ *
+ * @param index: from 0.
+ * @param note: all but the text.
+ * @param age: seconds since; may be NULL.
+ * @param from: where in the text to copy from, up to size - 1 of it.
+ * @return false if there are no more.
+ */
+bool fmData_aircraft(uint8_t index, struct acarsNote *note, uint32_t *age,
+                     size_t from, char *text, size_t size);
+
+/** @return true while a message comes in */
+bool fmData_acarsReceiving(void);
+#endif
 
 /**
  * The picture coming in, or the last one (CONFIG_FM_SSTV). It is in the memory

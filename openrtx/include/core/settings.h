@@ -312,6 +312,10 @@ typedef struct
     uint16_t listChannels;        // How many the channel list had: the saved
                                   // channels come after them
 #endif
+#ifdef CONFIG_ACARS
+    uint8_t  acarsAt;             // Menu > Aircraft's frequency
+                                  // (_ui_acarsHz()), 0 131.550
+#endif
 }
 __attribute__((packed)) settings_t;
 

@@ -1428,6 +1428,212 @@ void _ui_drawPagerDetail(ui_state_t *ui_state)
     _ui_frameDraw(ui_state);
 }
 
+#ifdef CONFIG_ACARS
+/* ---- Menu > Aircraft ---- */
+
+/* The text of a message, on its own page: from here, lines this far apart */
+#define ACARS_TEXT_Y 176
+#define ACARS_PITCH  18
+
+/** Where the message chosen is in the list, 0 if it is not there */
+uint8_t _ui_acarsIndex(const ui_state_t *ui_state)
+{
+    struct acarsNote n;
+    if (ui_state->acars_id != 0)
+        for (uint8_t i = 0; fmData_aircraft(i, &n, NULL, 0, NULL, 0); i++)
+            if (n.id == ui_state->acars_id)
+                return i;
+    return 0;
+}
+
+/** The frequency listened to */
+uint32_t _ui_acarsHz(const ui_state_t *ui_state)
+{
+    return ui_state->acars_at >= ACARS_PRESETS
+               ? last_state.channel.rx_frequency
+               : acars_hz(ui_state->acars_at);
+}
+
+/**
+ * The text in lines: each line break as sent, long ones broken between words.
+ *
+ * @param from: the first line drawn; -1 to only count.
+ * @return how many there are.
+ */
+static uint8_t _ui_acarsWrap(uint8_t index, int from)
+{
+    struct acarsNote n;
+    char line[48];
+    unsigned at = 0, count = 0;
+    int y = ACARS_TEXT_Y;
+
+    while (fmData_aircraft(index, &n, NULL, at, line, sizeof(line))
+           && line[0] != '\0') {
+        size_t fit = 0, space = 0;
+        const size_t len = strlen(line);
+        for (size_t i = 1; i <= len && line[i - 1] != '\n'; i++) {
+            const char next = line[i];
+            line[i] = '\0';
+            const bool wide =
+                gfxFull_width(FULL_9PT, line) > TALL_RIGHT - TALL_LEFT;
+            line[i] = next;
+            if (wide)
+                break;
+            fit = i;
+            if (next == ' ')
+                space = i;
+        }
+        /* The rest of this line, its break included */
+        size_t take = fit;
+        if (line[fit] == '\n') {
+            take++;
+        } else if (fit < len && space != 0) {
+            fit = space;
+            take = space + 1;
+        }
+        line[fit] = '\0';
+        if (from >= 0 && (int)count >= from && y < TALL_FOOT_Y - 3) {
+            gfxFull_text(TALL_LEFT, y, FULL_9PT, TEXT_ALIGN_LEFT,
+                         color_white, line);
+            y += ACARS_PITCH;
+        }
+        count++;
+        if (take == 0 || count == 255)
+            break;
+        at += take;
+    }
+    return (uint8_t)count;
+}
+
+/** @return the text's lines; in `shown` how many the page takes */
+uint8_t _ui_acarsLines(const ui_state_t *ui_state, uint8_t *shown)
+{
+    *shown = (TALL_FOOT_Y - 4 - ACARS_TEXT_Y) / ACARS_PITCH + 1;
+    return _ui_acarsWrap(_ui_acarsIndex(ui_state), -1);
+}
+
+void _ui_drawAircraftList(ui_state_t *ui_state)
+{
+    const uint8_t on = _ui_acarsIndex(ui_state);
+    const uint8_t rows = TALL_ROWS(76);
+    const uint8_t first = on < rows ? 0 : (uint8_t)(on - rows + 1);
+    const uint32_t hz = _ui_acarsHz(ui_state);
+    struct acarsNote n;
+    uint32_t age;
+    char t[32], sub[64], text[40];
+    const bool any = fmData_aircraft(0, &n, NULL, 0, NULL, 0);
+
+    gfx_clearScreen();
+    _ui_frameMode("Aircraft");
+    _ui_frameKeys(any ? "Read" : NULL, "Back");
+
+    snprintf(t, sizeof(t), "%lu.%03lu", (unsigned long)(hz / 1000000),
+             (unsigned long)(hz % 1000000 / 1000));
+    gfxFull_text(TALL_LEFT, 48, FULL_10PT, TEXT_ALIGN_LEFT,
+                 fmData_acarsReceiving() ? mdVoice : color_white, t);
+    gfxFull_text(TALL_RIGHT, 48, FULL_8PT, TEXT_ALIGN_RIGHT, mdMuted,
+                 ui_state->acars_sound ? "#  Speaker on" : "#  Speaker off");
+    gfxFull_text(TALL_LEFT, 66, FULL_8PT, TEXT_ALIGN_LEFT, mdMuted,
+                 acars_where(ui_state->acars_at));
+    gfxFull_text(TALL_RIGHT, 66, FULL_8PT, TEXT_ALIGN_RIGHT,
+                 ui_state->acars_scan ? color_white : mdMuted,
+                 ui_state->acars_scan ? "*  Scanning" : "*  Scan");
+    if (!any) {
+        gfxFull_text(TALL_LEFT, 108, FULL_10PT, TEXT_ALIGN_LEFT, color_white,
+                     fmData_acarsReceiving() ? "Receiving" : "Listening");
+        tall_wrap(132, FULL_8PT, 18, mdMuted,
+                  "Messages between airliners and the ground.");
+        tall_wrap(176, FULL_8PT, 18, mdMuted,
+                  "Left, right: other frequencies.");
+    }
+    for (uint8_t i = 0; i < rows; i++) {
+        if (!fmData_aircraft((uint8_t)(first + i), &n, &age, 0, text,
+                             sizeof(text)))
+            break;
+        for (char *c = text; *c != '\0'; c++)
+            if (*c == '\n')
+                *c = ' ';
+        const char *says = acars_meaning(n.label);
+        snprintf(sub, sizeof(sub), "%s%s%s", n.flight,
+                 n.flight[0] != '\0' ? "  " : "",
+                 text[0] != '\0' ? text : says != NULL ? says : "No text");
+        tall_fit(sub, FULL_8PT, TALL_RIGHT - TALL_LEFT - 8);
+        char when[8];
+        _ui_mdAge(when, sizeof(when), (long long)age * 1000);
+        if (n.count > 1)
+            snprintf(t, sizeof(t), "x%u  %s  %s", n.count, n.label, when);
+        else
+            snprintf(t, sizeof(t), "%s  %s", n.label, when);
+        const struct tallRow row = {
+            .left = n.reg, .leftColour = color_white,
+            .right = t,    .rightColour = mdMuted,
+            .sub = sub,    .subColour = mdMuted,
+        };
+        tall_row(76 + i * TALL_ROW_H, first + i == on, &row);
+    }
+    _ui_frameDraw(ui_state);
+}
+
+void _ui_drawAircraftDetail(ui_state_t *ui_state)
+{
+    const uint8_t on = _ui_acarsIndex(ui_state);
+    struct acarsNote n;
+    uint32_t age;
+    char t[40];
+
+    gfx_clearScreen();
+    _ui_frameMode("Aircraft");
+    _ui_frameKeys(NULL, "Back");
+    if (!fmData_aircraft(on, &n, &age, 0, NULL, 0)) {
+        _ui_frameDraw(ui_state);
+        return;
+    }
+    const bool down = n.block >= '0' && n.block <= '9';
+
+    tall_block(29, 108, false);
+    gfxFull_text(TALL_LEFT, 46, FULL_8PT, TEXT_ALIGN_LEFT, mdMuted,
+                 down ? "From the aircraft" : "To the aircraft");
+    _ui_mdAge(t, sizeof(t), (long long)age * 1000);
+    gfxFull_text(TALL_RIGHT, 46, FULL_8PT, TEXT_ALIGN_RIGHT, mdMuted, t);
+    gfxFull_text(TALL_LEFT, 77, FULL_18PT, TEXT_ALIGN_LEFT, color_white,
+                 n.reg);
+    gfxFull_text(TALL_RIGHT, 77, FULL_12PT, TEXT_ALIGN_RIGHT, color_white,
+                 n.flight);
+
+    const char *says = acars_meaning(n.label);
+    snprintf(t, sizeof(t), "%s  %s", n.label,
+             says != NULL ? says : "Label");
+    gfxFull_text(TALL_LEFT, 99, FULL_8PT, TEXT_ALIGN_LEFT, color_white, t);
+    if (n.count > 1)
+        snprintf(t, sizeof(t), "Block %c, heard %u times", n.block, n.count);
+    else
+        snprintf(t, sizeof(t), "Block %c", n.block);
+    gfxFull_text(TALL_LEFT, 116, FULL_8PT, TEXT_ALIGN_LEFT, mdMuted, t);
+    snprintf(t, sizeof(t), "%lu.%03lu MHz", (unsigned long)(n.hz / 1000000),
+             (unsigned long)(n.hz % 1000000 / 1000));
+    gfxFull_text(TALL_LEFT, 132, FULL_8PT, TEXT_ALIGN_LEFT, mdMuted, t);
+    snprintf(t, sizeof(t), "%d dBm", n.rssi);
+    gfxFull_text(TALL_RIGHT, 132, FULL_8PT, TEXT_ALIGN_RIGHT, mdMuted, t);
+
+    if (n.length == 0) {
+        gfxFull_text(TALL_LEFT, ACARS_TEXT_Y - 12, FULL_10PT, TEXT_ALIGN_LEFT,
+                     mdMuted, "No text");
+    } else {
+        tall_section(155, mdMuted, n.more ? "Text, more to come" : "Text");
+        _ui_acarsWrap(on, ui_state->acars_line);
+        uint8_t shown;
+        const uint8_t lines = _ui_acarsLines(ui_state, &shown);
+        if (lines > shown) {
+            /* How far down it is scrolled */
+            const int top = ACARS_TEXT_Y - 12, high = TALL_FOOT_Y - 6 - top;
+            tall_box(TALL_W - 4, top + high * ui_state->acars_line / lines, 2,
+                     high * shown / lines, 1, mdMuted);
+        }
+    }
+    _ui_frameDraw(ui_state);
+}
+#endif
+
 #ifdef CONFIG_FM_SSTV
 /* ---- Menu > Pictures ---- */
 

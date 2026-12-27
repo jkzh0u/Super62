@@ -84,6 +84,13 @@ settings code, with drivers for this radio beside those of the C62.
   right switch between the amateurs' frequency (439.9875 MHz) and the main
   screen's, \# the speaker. In many places only messages meant for everyone, or
   for you, may be read.
+- Aircraft: ACARS, the short text messages between airliners and the ground,
+  in AM on the air band (131.550 MHz and six other frequencies, or the main
+  screen's). The list has registration, flight, label and the start of the
+  text; OK reads one, with its line breaks. Left and right pick the frequency
+  (older or newer while reading), \* scans them, \# the speaker. Received in
+  simulation only; the decoder also reads a recording of real transmissions.
+  In some places receiving messages not meant for you isn't allowed.
 - Pictures (SSTV): Martin, Scottie, Robot and PD, drawn as they come in, on the
   main screen's frequency, the space station's (145.800 MHz) or 144.500 MHz.
   With the extra memory; the calls kept to replay make way for them, and a

@@ -871,6 +871,13 @@ pocsag_test = executable('pocsag_test',
                                     'tests/unit/pocsag.cpp'],
                          kwargs  : unit_test_opts)
 
+# Aircraft messages (ACARS): made-up blocks with noise and damage
+acars_test = executable('acars_test',
+                        sources : ['openrtx/src/protocols/ACARS/Acars.c',
+                                   'openrtx/src/protocols/ACARS/AcarsList.c',
+                                   'tests/unit/acars.cpp'],
+                        kwargs  : unit_test_opts)
+
 # Pictures (SSTV): one sent in each mode with noise and by a clock that is off
 sstv_test = executable('sstv_test',
                        sources : ['openrtx/src/protocols/SSTV/Sstv.c',
@@ -1060,6 +1067,7 @@ test('dPMR Receive Test',    dpmr_rx_test, timeout : 120) # ~40 s in Docker
 test('dPMR Transmit Test',   dpmr_tx_test)
 test('Weather Alerts and APRS Test', afsk_test)
 test('Pager Messages Test',          pocsag_test)
+test('Aircraft Messages Test',       acars_test)
 test('Pictures Test',                sstv_test, timeout : 300)
 test('D-STAR and YSF Transmit Test', dv_tx_test)
 test('D-STAR Reference Test', dstar_ref_test)

@@ -11,6 +11,9 @@
 #include "core/threads.h"
 #include "core/tx_band.h"
 #include "core/airband.h"
+#ifdef CONFIG_ACARS
+#include "core/fm_data.h"
+#endif
 #include "core/graphics.h"
 #include "interfaces/platform.h"
 #include "interfaces/delays.h"
@@ -216,6 +219,10 @@ void *ui_threadFunc(void *arg)
                 rtx_cfg.opMode = OPMODE_FM;
                 rtx_cfg.bandwidth = BW_25;
                 rtx_cfg.am = false;
+#ifdef CONFIG_ACARS
+                /* Aircraft send in AM */
+                rtx_cfg.am = fmData_wantsAm();
+#endif
                 rtx_cfg.txDisable = true;
             }
 #endif
