@@ -100,20 +100,26 @@ typedef int (*tallEntry)(char *buf, uint8_t max_len, uint8_t index);
 void tall_list(uint8_t selected, tallEntry name, tallEntry value, bool edit);
 
 /**
- * Signal meter: dots, a mark where the squelch opens, the S level.
+ * Signal meter where there is no block: a thin bar, a mark where the squelch
+ * opens, the S level to its right.
  *
- * @param y: top of the dots.
+ * @param y: top of its row, 10 high.
  */
 void tall_meter(int y, rssi_t rssi, uint8_t squelch, color_t colour,
                 bool shown);
 
 /**
- * The same dots for how loud the microphone is.
+ * The same bar as the bottom edge of a block, drawn after tall_block().
  *
- * @param y: top of the dots.
- * @param level: 0 to 255.
+ * @param y: the block's.
+ * @param h: the block's.
  */
-void tall_level(int y, unsigned level, const char *label, color_t colour);
+void tall_edge(int y, int h, rssi_t rssi, uint8_t squelch, color_t colour,
+               bool shown);
+
+/** The S level at the right end of a line, muted when quiet.
+ * @return its width */
+int tall_reading(int baseline, rssi_t rssi, color_t colour, bool shown);
 
 /** S level as text */
 void tall_sLevel(char *buf, size_t len, rssi_t rssi);
@@ -220,7 +226,7 @@ struct tallSide {
     uint8_t squelch;     /**< The meter's mark, 0 for none */
     color_t meterColour;
     bool signal;         /**< rssi is this one's */
-    int level;           /**< Sending: the microphone, else -1 */
+    int level;           /**< Sending: the microphone, 0 to 255, else -1 */
 };
 
 /** One, two or three of them share the screen */

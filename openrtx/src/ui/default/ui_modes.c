@@ -1539,8 +1539,9 @@ void _ui_drawWeather(ui_state_t *ui_state)
                          : "Nothing heard");
     tall_freq(6, 95, FULL_24PT, weather_hz(on),
               finding ? mdMuted : rx ? mdVoice : color_white);
-    tall_meter(112, rssi, last_state.settings.sqlLevel,
-               rx ? mdVoice : mdMuted, rssi != 0);
+    tall_edge(29, 101, rssi, last_state.settings.sqlLevel,
+              rx ? mdVoice : mdMuted, rssi != 0);
+    tall_reading(121, rssi, rx ? mdVoice : mdMuted, rssi != 0);
 
 #ifdef CONFIG_FM_DATA
     struct sameAlert alert;
@@ -2650,7 +2651,8 @@ static void _ui_fastCopyTallRead(uint32_t hz, uint8_t mode)
     snprintf(t, sizeof(t), "%d dBm", (int)last_state.rssi);
     _ui_fastCopyHead(wait ? "Found, reading" : "Found",
                      wait ? yellow_fab413 : mdVoice, t, NULL, hz, mdVoice);
-    tall_meter(118, last_state.rssi, 0, mdVoice, true);
+    tall_edge(30, 116, last_state.rssi, 0, mdVoice, true);
+    tall_reading(137, last_state.rssi, mdVoice, true);
 
     tall_block(150, 98, false);
     if (ids.codeKnown || ids.codeHeard) {
@@ -2718,7 +2720,8 @@ static void _ui_fastCopyTallSweep(const struct fastCopyResult *r)
         tall_freq(6, 203, FULL_16PT, r->bestHz, c);
         snprintf(t, sizeof(t), "%d dBm", (int)r->bestRssi);
         gfxFull_text(TALL_RIGHT, 203, FULL_9PT, TEXT_ALIGN_RIGHT, c, t);
-        tall_meter(221, r->bestRssi, 0, c, true);
+        tall_edge(150, 98, r->bestRssi, 0, c, true);
+        tall_reading(239, r->bestRssi, c, true);
     }
     tall_footer(NULL, "Stop");
     _ui_fastCopyHelp("Hold the other radio close", "and keep it transmitting");
@@ -3646,12 +3649,11 @@ void _ui_drawBcast(ui_state_t *ui_state)
                      TEXT_ALIGN_LEFT, c, am ? "kHz" : "MHz");
     }
 
-    /* Its signal: 60 dBuV fills the dots, 3 dB each */
+    /* Its signal: 57 dBuV fills the block's edge; beside it the SNR */
     const int level = st.rssi > 57 ? 57 : st.rssi;
-    tall_meter(112, -127 + level, 0, st.snr >= 5 ? mdVoice : mdMuted, true);
-    gfxFull_rect(186, 108, 50, 18, tallBlock);
+    tall_edge(29, 104, -127 + level, 0, st.snr >= 5 ? mdVoice : mdMuted, true);
     snprintf(t, sizeof(t), "%u dB", st.snr);
-    gfxFull_text(TALL_RIGHT, 121, FULL_8PT, TEXT_ALIGN_RIGHT, mdMuted, t);
+    gfxFull_text(TALL_RIGHT, 124, FULL_8PT, TEXT_ALIGN_RIGHT, mdMuted, t);
 
     /* The channel heard over it, else the stations saved */
     if (st.channelBusy) {
@@ -3920,7 +3922,7 @@ struct tallCall {
     bool encrypted;
     long long last;
 };
-#define TALL_CALLS 5 /**< As many as fit with the keys' guide off */
+#define TALL_CALLS 7 /**< As many as fit with the keys' guide off */
 
 /** The calls heard last, from a row down to the guide */
 static void _ui_tallCalls(int y, struct tallCall *calls, unsigned n)

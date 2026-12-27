@@ -585,54 +585,73 @@ void tall_progress(int y, unsigned percent, color_t colour)
 
 /* ---- Signal ---- */
 
-/* Dots across, 3 dB each from -127 dBm */
-#define DOTS 19
-#define DOT_PITCH 10
+/* What a meter spans, from -127 dBm */
+#define METER_DB 57
+#define METER_H 4
+/* The inside of a box's width */
+#define EDGE_X 3
+#define EDGE_W (TALL_W - 2 * EDGE_X)
 
-/* Painted after all else is listed: one for each half of the screen, as with
- * two frequencies in dual watch */
-static struct dots {
-    int y;
-    uint8_t lit;
-    uint8_t mark; /* Left of this dot; 0 for none */
-    color_t colour;
-} upper, lower;
-
-static void paintDots(const struct dots *d)
+/** How much of a meter that wide a signal lights */
+static int span(int dbm, int width)
 {
-    for (int i = 0; i < DOTS; i++) {
-        color_t c = i < d->lit ? d->colour : unlit;
-        int x = TALL_LEFT + i * DOT_PITCH;
-        gfxFull_fill(x + 1, d->y, 5, 7, c);
-        gfxFull_fill(x, d->y + 1, 7, 5, c);
+    const int n = (dbm + 127) * width / METER_DB;
+    return n < 0 ? 0 : n > width ? width : n;
+}
+
+/** The same for what was received: nothing below S1, where it is noise */
+static int heardSpan(rssi_t rssi, int width, bool shown)
+{
+    return shown && rssiToSlevel(rssi) > 0 ? span(rssi, width) : 0;
+}
+
+static int opensAt(uint8_t squelch)
+{
+    return -127 + squelch * 66 / 15;
+}
+
+/** The mark where the squelch opens, over a meter whose top is y */
+static void squelchMark(int x, int y, int h, bool past)
+{
+    gfxFull_rect(x, y - 2, 2, h + 2, past ? color_white : tallMuted);
+}
+
+/** Rows of a box's edge: unlit from x to as far from the other side, lit up
+ * to 'end' */
+static void edgeRows(int x, int y, int h, int end, color_t colour)
+{
+    gfxFull_rect(x, y, TALL_W - 2 * x, h, unlit);
+    gfxFull_rect(x, y, end - x, h, colour);
+}
+
+/** The meter as the bottom edge of a box, inside its outline if it has one,
+ * following its round corners */
+static void edge(int y, int h, bool picked, int lit, uint8_t squelch,
+                 color_t colour)
+{
+    const int end = EDGE_X + lit;
+    const int top = y + h - METER_H - (picked ? 1 : 0);
+    if (picked) {
+        edgeRows(EDGE_X, top, 1, end, colour);
+        edgeRows(EDGE_X + 1, top + 1, 2, end, colour);
+        edgeRows(EDGE_X + 3, top + 3, 1, end, colour);
+    } else {
+        edgeRows(EDGE_X, top, 3, end, colour);
+        edgeRows(EDGE_X + 2, top + 3, 1, end, colour);
     }
-    if (d->mark != 0)
-        gfxFull_fill(TALL_LEFT + d->mark * DOT_PITCH - 2, d->y - 3, 1, 13,
-                     tallMuted);
+    if (squelch == 0)
+        return;
+    const int at = span(opensAt(squelch), EDGE_W);
+    /* Clear of the corners */
+    const int x = EDGE_X + at;
+    squelchMark(x < 6 ? 6 : x > TALL_W - 8 ? TALL_W - 8 : x, top, METER_H,
+                lit > at);
 }
 
-static void paintUpper(void)
+void tall_edge(int y, int h, rssi_t rssi, uint8_t squelch, color_t colour,
+               bool shown)
 {
-    paintDots(&upper);
-}
-
-static void paintLower(void)
-{
-    paintDots(&lower);
-}
-
-static void showDots(int y, int lit, int mark, color_t colour)
-{
-    const bool low = y >= TALL_H / 2;
-    const struct dots d = { y, (uint8_t)lit, (uint8_t)mark, colour };
-    *(low ? &lower : &upper) = d;
-    gfxFull_paint(y - 3, 13, low ? paintLower : paintUpper);
-}
-
-static int dotsOf(int dbm)
-{
-    int n = (dbm + 127 + 1) / 3;
-    return n < 0 ? 0 : n > DOTS ? DOTS : n;
+    edge(y, h, false, heardSpan(rssi, EDGE_W, shown), squelch, colour);
 }
 
 void tall_sLevel(char *buf, size_t len, rssi_t rssi)
@@ -644,22 +663,31 @@ void tall_sLevel(char *buf, size_t len, rssi_t rssi)
         snprintf(buf, len, "S%u", s);
 }
 
+int tall_reading(int baseline, rssi_t rssi, color_t colour, bool shown)
+{
+    char text[8] = "S0";
+    if (shown)
+        tall_sLevel(text, sizeof(text), rssi);
+    gfxFull_text(TALL_RIGHT, baseline, FULL_8PT, TEXT_ALIGN_RIGHT,
+                 strcmp(text, "S0") == 0 ? tallMuted : colour, text);
+    return gfxFull_width(FULL_8PT, text);
+}
+
 void tall_meter(int y, rssi_t rssi, uint8_t squelch, color_t colour,
                 bool shown)
 {
-    char text[8] = "S0";
-    showDots(y, shown ? dotsOf(rssi) : 0,
-             squelch == 0 ? 0 : dotsOf(-127 + squelch * 66 / 15), colour);
-    if (shown)
-        tall_sLevel(text, sizeof(text), rssi);
-    gfxFull_text(TALL_RIGHT, y + 9, FULL_8PT, TEXT_ALIGN_RIGHT, colour, text);
-}
-
-void tall_level(int y, unsigned level, const char *label, color_t colour)
-{
-    showDots(y, (int)(level * DOTS / 255), 0, colour);
-    gfxFull_text(TALL_RIGHT, y + 9, FULL_8PT, TEXT_ALIGN_RIGHT, tallMuted,
-                 label);
+    /* Room for "S9+" after it */
+    const int w = TALL_RIGHT - TALL_LEFT - 34;
+    const int lit = heardSpan(rssi, w, shown);
+    tall_box(TALL_LEFT, y + 2, w, METER_H, 1, unlit);
+    if (lit > 0)
+        tall_box(TALL_LEFT, y + 2, lit, METER_H, 1, colour);
+    if (squelch != 0) {
+        const int at = span(opensAt(squelch), w);
+        squelchMark(TALL_LEFT + (at > w - 2 ? w - 2 : at), y + 2, METER_H,
+                    lit > at);
+    }
+    tall_reading(y + 9, rssi, colour, shown);
 }
 
 void tall_squelch(uint8_t level, rssi_t rssi)
@@ -682,7 +710,7 @@ void tall_squelch(uint8_t level, rssi_t rssi)
                  "tight");
     tall_rule(166);
 
-    const int opens = -127 + level * 66 / 15;
+    const int opens = opensAt(level);
     const color_t c = (level == 0 || rssi >= opens) ? tallGreen : color_white;
     gfxFull_text(TALL_LEFT, 189, FULL_9PT, TEXT_ALIGN_LEFT, tallMuted,
                  "Signal now");
@@ -813,9 +841,19 @@ static void details(int x, int y, int end, const struct tallDetail *d)
         const int label = d[i].label[0] == '\0'
                             ? 0 : gfxFull_width(FULL_7PT, d[i].label) + 4;
         snprintf(t, sizeof(t), "%s", d[i].value);
-        const int wide = gfxFull_width(FULL_7PT, t);
-        if (x + label + wide > end)
-            break;
+        int wide = gfxFull_width(FULL_7PT, t);
+        if (x + label + wide > end) {
+            /* A caller's place is shortened rather than left out */
+            if (i != 0 || label != 0)
+                break;
+            /* Its parts are two spaces apart: whole ones go from the end */
+            for (size_t n = strlen(t);
+                 n > 2 && gfxFull_width(FULL_7PT, t) > end - x; n--)
+                if (t[n - 2] == ' ' && t[n - 3] == ' ')
+                    t[n - 3] = '\0';
+            tall_fit(t, FULL_7PT, end - x);
+            wide = gfxFull_width(FULL_7PT, t);
+        }
         if (label != 0)
             gfxFull_text(x, y, FULL_7PT, TEXT_ALIGN_LEFT, tallMuted,
                          d[i].label);
@@ -826,10 +864,11 @@ static void details(int x, int y, int end, const struct tallDetail *d)
 
 /** The zone at the end of a line, between arrows if left and right change
  * it. @return where it starts */
-static int zoneAt(int baseline, const char *name, bool keys, color_t colour)
+static int zoneAt(int end, int baseline, const char *name, bool keys,
+                  color_t colour)
 {
+    const int right = end;
     char t[24];
-    int end = TALL_RIGHT;
     snprintf(t, sizeof(t), "%s", name);
     tall_fit(t, FULL_7PT, keys ? 94 : 110);
     if (keys)
@@ -839,7 +878,7 @@ static int zoneAt(int baseline, const char *name, bool keys, color_t colour)
     if (!keys)
         return x;
     for (int i = 0; i < 4; i++) {
-        gfxFull_rect(TALL_RIGHT - 1 - i, baseline - 5 - i, 1, 2 * i + 1,
+        gfxFull_rect(right - 1 - i, baseline - 5 - i, 1, 2 * i + 1,
                      colour);
         gfxFull_rect(x - 9 + i, baseline - 5 - i, 1, 2 * i + 1, colour);
     }
@@ -848,15 +887,16 @@ static int zoneAt(int baseline, const char *name, bool keys, color_t colour)
 
 int tall_side(int y, enum tallShare share, const struct tallSide *s)
 {
-    /* The large line, who talks, the two lines below, the meter, the height */
-    static const uint8_t places[3][6] = { { 54, 75, 79, 97, 108, 122 },
-                                          { 45, 63, 64, 80, 87, 103 },
-                                          { 39, 57, 57, 0, 0, 68 } };
+    /* The large line, who talks, the two lines below, the block's height, to
+     * the next block */
+    static const uint8_t places[3][6] = { { 54, 75, 79, 97, 112, 114 },
+                                          { 45, 63, 64, 80, 91, 95 },
+                                          { 38, 55, 55, 0, 64, 68 } };
     static const enum fullFont names[] = { FULL_18PT_BOLD, FULL_16PT_BOLD,
                                            FULL_12PT_BOLD };
     static const enum fullFont freqs[] = { FULL_24PT, FULL_16PT, FULL_12PT };
     const uint8_t *at = places[share];
-    const int height = share == TALL_ONE ? 120 : share == TALL_TWO ? 99 : 64;
+    const int height = at[4];
     const int width = TALL_RIGHT - TALL_LEFT;
     char t[48];
 
@@ -886,11 +926,14 @@ int tall_side(int y, enum tallShare share, const struct tallSide *s)
         gfxFull_text(x, y + 17, FULL_8PT, TEXT_ALIGN_LEFT, tallMuted, t);
     }
 
-    /* With three there is no meter: the S level by the name */
+    /* With three the reading is by the name */
     int room = width;
     if (share == TALL_THREE) {
-        tall_sLevel(t, sizeof(t), s->rssi);
-        if (s->signal && s->level < 0)
+        if (s->level >= 0)
+            snprintf(t, sizeof(t), "Mic");
+        else
+            tall_sLevel(t, sizeof(t), s->rssi);
+        if (s->signal || s->level >= 0)
             gfxFull_text(TALL_RIGHT, y + at[0], FULL_8PT, TEXT_ALIGN_RIGHT,
                          s->meterColour, t);
         room -= 30;
@@ -931,6 +974,15 @@ int tall_side(int y, enum tallShare share, const struct tallSide *s)
     for (int i = first; i < 2 && at[2 + i] != 0; i++) {
         const int line = y + at[2 + i] + lower;
         end = TALL_RIGHT;
+        /* The meter's reading ends the last line, the rest has what is
+         * left */
+        if (i == 1 && s->level >= 0) {
+            gfxFull_text(end, line, FULL_8PT, TEXT_ALIGN_RIGHT,
+                         s->meterColour, "Mic");
+            end -= gfxFull_width(FULL_8PT, "Mic") + 8;
+        } else if (i == 1) {
+            end -= tall_reading(line, s->rssi, s->meterColour, s->signal) + 8;
+        }
         if (s->right[i] != NULL) {
             snprintf(t, sizeof(t), "%s", s->right[i]);
             tall_fit(t, FULL_7PT, 110);
@@ -940,7 +992,7 @@ int tall_side(int y, enum tallShare share, const struct tallSide *s)
         }
         /* Three blocks have one line */
         if (s->zone != NULL && (i == 1 || at[3] == 0))
-            end = zoneAt(line, s->zone, s->zoneKeys, tallMuted) - 6;
+            end = zoneAt(end, line, s->zone, s->zoneKeys, tallMuted) - 6;
         x = TALL_LEFT;
         if (i == first && s->name != NULL) {
             snprintf(t, sizeof(t), "%lu.%05lu",
@@ -952,10 +1004,11 @@ int tall_side(int y, enum tallShare share, const struct tallSide *s)
         details(x, line, end, s->line[i]);
     }
 
-    if (at[4] != 0 && s->level >= 0)
-        tall_level(y + at[4], (unsigned)s->level, "Mic", s->meterColour);
-    else if (at[4] != 0)
-        tall_meter(y + at[4], s->rssi, s->squelch, s->meterColour, s->signal);
+    const bool mic = s->level >= 0;
+    edge(y, height, s->outlined,
+         mic ? s->level * EDGE_W / 255
+             : heardSpan(s->rssi, EDGE_W, s->signal),
+         mic ? 0 : s->squelch, s->meterColour);
     return y + at[5];
 }
 
@@ -1060,7 +1113,7 @@ void tall_heard(int y)
         tall_text(TALL_LEFT, y, FULL_8PT, TEXT_ALIGN_LEFT, color_white, t);
         tall_sLevel(t, sizeof(t), e->rssi);
         gfxFull_text(128, y, FULL_8PT, TEXT_ALIGN_LEFT, tallMuted, t);
-        unsigned long s = (unsigned long)((getTick() - e->when) / 1000);
+        unsigned long s = (unsigned long)((uint32_t)(getTick() - e->when) / 1000);
         if (s < 60)
             snprintf(t, sizeof(t), "%lu s", s);
         else if (s < 3600)
