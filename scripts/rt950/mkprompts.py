@@ -27,7 +27,7 @@ MAGIC, VERSION = 0x5056, 0x3000
 TOC = 600  # VOICE_PROMPTS_TOC_SIZE
 SPOKEN = 24000  # Samples a second, of Kokoro
 RATE = 8000
-SPEED = 1.25
+SPEED = 1.3
 LEVEL = 3000  # RMS of the loud parts
 LEAD = 0.005  # Seconds kept before the word; the player pauses after it
 # Quality of the variable bit rate: digits and letters are heard all the time

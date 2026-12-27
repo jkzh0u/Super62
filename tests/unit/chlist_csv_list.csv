@@ -1,0 +1,17 @@
+Location,Name,Frequency,Duplex,Offset,Tone,rToneFreq,cToneFreq,Mode,RPT1CALL,Zone,TX,ColorCode,TimeSlot,RxSlot,NAC,Talkgroup,RadioID
+1,FM,146.940000,-,0.600000,Tone,88.5,88.5,FM,,A,,,,,,,
+2,FM no TX,146.960000,,0,,,,NFM,,A,no,,,,,,
+3,DMR,438.500000,-,7.600000,,,,DMR,,A,,7,2,1,,,
+4,DMR off,438.600000,off,0,,,,DMR,,A,,,,,,,
+5,P25,154.500000,,0,,,,P25,,A,yes,,,,293,4001,12345
+6,P25 listen,154.600000,+,1,,,,P25,,A,,,,,,4001,12345
+7,NXDN,451.100000,+,5,,,,NXDN,,A,yes,,,,,,
+8,NXDN96,451.200000,,0,,,,NXDN96,,A,yes,,,,,,
+9,DSTAR,439.100000,-,7.6,,,,DV,AB1CDE B,B,yes,,,,,,
+10,YSF,439.200000,,0,,,,DN,AB1CDE B,B,,,,,,,
+11,dPMR,446.103125,,0,,,,dPMR,,B,yes,12,,,,123456*,
+12,TETRA,425.000000,+,10,,,,TETRA,,B,,,,,,,
+13,M17,439.300000,,0,,,,M17,,B,,,,,,,
+14,Left out,438.700000,off,0,,,,DMR,,B,yes,,,,,,
+15,Left out too,438.700000,,0,,,,DMR,,B,,16,,,,,
+16,Left out three,438.700000,,0,,,,WFM,,B,,,,,,,

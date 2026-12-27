@@ -22,14 +22,14 @@ extern "C" {
  */
 
 /** Entries kept */
-#define HEARD_MAX 6 /**< As many as fit on the main screen */
+#define HEARD_MAX 7 /**< As many as fit on the main screen */
 #define HEARD_RECEIVERS 2 /**< That can hear something at the same time */
 
 struct heardEntry {
     uint32_t hz;
-    char name[16];  /**< The channel's, empty in VFO mode */
-    rssi_t rssi;    /**< The strongest */
-    long long when; /**< When it ended, by getTick() */
+    char name[16]; /**< The channel's, empty in VFO mode */
+    int16_t rssi;  /**< The strongest */
+    uint32_t when; /**< When it ended, by getTick(), its low half */
 };
 
 /**

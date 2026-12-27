@@ -18,7 +18,7 @@ static unsigned count;
 /* The signal each receiver has */
 static struct {
     struct heardEntry now;
-    long long since;
+    uint32_t since;
     bool receiving;
 } on[HEARD_RECEIVERS];
 
@@ -43,7 +43,7 @@ void heard_update(unsigned receiver, bool open, uint32_t hz, const char *name,
     if (on[receiver].receiving && (!open || hz != e->hz)) {
         on[receiver].receiving = false;
         e->when = now;
-        if (now - on[receiver].since >= HEARD_MIN_MS)
+        if ((uint32_t)now - on[receiver].since >= HEARD_MIN_MS)
             add(e);
     }
     if (!open)

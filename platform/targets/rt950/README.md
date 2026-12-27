@@ -241,12 +241,33 @@ draws the screens on a computer.
     python3 scripts/rt950/mkbtf.py build_rt950/super950.bin \
         super950-channels.BTF --channels my_channels.csv
 
-puts a list in the update file: a CSV file saved from CHIRP, whose FM, NFM and AM
-channels are taken, or a text file of `scripts/chlist.py`, which has zones, the
-digital modes' channels and names too. A column named Zone in the CSV file puts
-channels in zones. Those a list has can't be changed on the radio; the ones saved
-there stay, after them. Menu > Channels shows the first 255 of a kind, the main
-screen and the zones have all.
+puts a list in the update file: a text file of `scripts/chlist.py`, a CSV file
+saved from CHIRP, or an image `chlist.py` made. They are Super62's lists: one
+file serves both radios.
+[`mixed_example.h`](../../../scripts/c62/channels/mixed_example.h) and
+[`mixed_example.csv`](../../../scripts/c62/channels/mixed_example.csv) are
+made-up examples with analog and digital channels.
+
+A text list has everything: every mode's channels, zones, the names of
+talkgroups and radios, TETRA filters and privacy keys. In a CSV file a row's
+Mode is FM, NFM, AM, NAM, DMR, P25, NXDN, DV (D-STAR, its repeater in
+RPT1CALL) or DN (Yaesu System Fusion), as CHIRP writes them, or NXDN96, dPMR,
+M17 or TETRA. Extra columns, all optional: Zone, TX (yes or no), ColorCode,
+TimeSlot, RxSlot, NAC, Talkgroup and RadioID; `scripts/chlist.py --help` says
+what each takes. Without TX, FM, NFM, DMR and M17 rows may transmit and the
+others not; a row with Duplex off never does.
+
+What is different on this radio:
+
+- Only FM is transmitted. A digital channel's transmit settings are kept for
+  Super62 and do nothing here
+- No M17: its channels are passed over, and a zone of nothing else is not shown
+- NXDN, P25, D-STAR, YSF and dPMR channels need the extra memory, as does the
+  sound of DMR calls
+
+Those a list has can't be changed on the radio; the ones saved there stay,
+after them. Menu > Channels shows the first 255 of a kind, the main screen and
+the zones have all.
 
 ### Single sideband
 
