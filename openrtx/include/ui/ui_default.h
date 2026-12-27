@@ -127,8 +127,19 @@ enum uiScreen
     APRS_DETAIL,
     PAGER_LIST,       /* Pager messages heard, and one of them */
     PAGER_DETAIL,
+#ifdef CONFIG_ACARS
+    ACARS_LIST,       /* Aircraft's messages heard, and one of them */
+    ACARS_DETAIL,
+#endif
     PICTURES,         /* SSTV */
-    REPLAY_LIST       /* Menu > Replay: the calls kept to hear again */
+    REPLAY_LIST,      /* Menu > Replay: the calls kept to hear again */
+    PICTURES_SAVED,   /* Pictures > Saved: a list, and one of them */
+    PICTURE_VIEW,
+    PICTURE_SEND,     /* Confirming, then sending it (CONFIG_SSTV_TX) */
+    FOX_HUNT          /* Menu > Tools > Fox hunt (ui_fox.c) */,
+    NEARBY,           /* Menu > Tools > Nearby: channels closest by */
+    SATELLITES,       /* Menu > Satellites: their passes, and one of them */
+    SATELLITE_VIEW
 };
 
 /*
@@ -173,6 +184,30 @@ static inline uint32_t weather_hz(uint8_t channel)
 
 /* Where radio amateurs' pagers are (DAPNET), all over the world */
 #define PAGER_HZ 439987500
+
+#ifdef CONFIG_ACARS
+/* Menu > Aircraft: where ACARS is sent (the frequencies of
+ * udxf.nl/Digital-aero.pdf), then the main screen's (settings.acarsAt) */
+#define ACARS_PRESETS 7
+#define ACARS_PLACES  (ACARS_PRESETS + 1)
+static inline uint32_t acars_hz(uint8_t at)
+{
+    static const uint32_t hz[ACARS_PRESETS] = {
+        131550000, 131725000, 131525000, 131825000,
+        130025000, 129125000, 131450000,
+    };
+    return hz[at < ACARS_PRESETS ? at : 0];
+}
+
+static inline const char *acars_where(uint8_t at)
+{
+    static const char *const where[ACARS_PLACES] = {
+        "World",  "Europe",     "Europe 2", "Europe 3",
+        "US, Canada", "US, Canada 2", "Japan", "Main frequency",
+    };
+    return where[at < ACARS_PLACES ? at : 0];
+}
+#endif
 
 /* Where pictures are looked for: the main screen's frequency, the space
  * station's and Europe's */
@@ -262,9 +297,15 @@ enum menuItems
 #ifdef CONFIG_FM_DATA
     M_APRS,
     M_PAGERS,
+#ifdef CONFIG_ACARS
+    M_AIRCRAFT,
+#endif
 #ifdef CONFIG_FM_SSTV
     M_PICTURES,
 #endif
+#endif
+#ifdef CONFIG_SATELLITES
+    M_SATELLITES,
 #endif
 #ifdef UI_TOOLS
     M_TOOLS,
@@ -301,8 +342,14 @@ enum toolsItems
 #ifdef CONFIG_SCAN
     TL_SCAN,
 #endif
+#ifdef CONFIG_FOX_HUNT
+    TL_FOX_HUNT,
+#endif
 #ifdef CONFIG_SPECTRUM
     TL_SPECTRUM,
+#endif
+#ifdef CONFIG_NEARBY
+    TL_NEARBY,
 #endif
 #ifdef CONFIG_TETRA
     TL_FINDER,
@@ -465,6 +512,9 @@ enum settingsRadioItems
 #ifdef CONFIG_FM_VSC
     R_FM_VSC,       // FM voice squelch (settings.fmVsc)
 #endif
+#ifdef CONFIG_MORSE_ID
+    R_MORSE_ID,     // Call signs read from Morse (settings.morseIdOff)
+#endif
 #ifdef CONFIG_SCAN
     R_SCAN_RESUME,
     R_SCAN_MODES,
@@ -583,6 +633,7 @@ enum memFormRows
     MF_SAVE,
     MF_RATE,      // NXDN: NXDN48 or NXDN96
     MF_ZONES,     // Opens the zones to pick (CONFIG_MEMZONE)
+    MF_PLACE,     // Set position here, from the GPS (CONFIG_PLACES)
     MF_NUM
 };
 
@@ -1169,7 +1220,18 @@ typedef struct ui_state_t
     uint16_t pager_id;   /* The message chosen, 0 for the last one */
     uint8_t sstv_at;     /* Where pictures are looked for (_ui_sstvHz()) */
     bool sstv_sound;     /* Their tones heard too */
+    uint8_t sstv_save;   /* The picture is to be saved (ui_saveStep()) */
+    bool sstv_star;      /* * pressed here: holding it may delete */
+    uint8_t sstv_mode;   /* To send in (enum sstvTxMode) */
     uint32_t data_news;  /* fmData_news() when last looked at */
+#ifdef CONFIG_ACARS
+    bool acars_sound;    /* The bursts heard too */
+    bool acars_scan;     /* Through the frequencies, one after another */
+    uint8_t acars_at;    /* The frequency listened to: acars_hz() */
+    uint8_t acars_line;  /* The first line of the text shown */
+    uint16_t acars_id;   /* The message chosen, 0 for the last one */
+    uint32_t acars_hop;  /* When the scan went to this one, ms */
+#endif
 #endif
 #ifdef CONFIG_SPECTRUM
     // Spectrum view: the frequency in the middle and the zoom
@@ -1200,6 +1262,17 @@ uint8_t _ui_dwSides(const state_t *s);
 
 /** @return the frequency of side B (1) or C (2), Hz; 0 for the channel. */
 uint32_t _ui_dwFreq(const state_t *s, uint8_t side);
+
+#ifdef CONFIG_FOX_HUNT
+/* Menu > Tools > Fox hunt (ui_fox.c) */
+void _ui_foxOpen(void);
+/** The frequency it listens on, offset and all */
+uint32_t _ui_foxHz(void);
+/** On each turn of the UI, whatever the screen. @return true to draw */
+bool _ui_foxTick(long long now, bool *sync_rtx);
+void _ui_foxKey(const ui_state_t *ui_state, uint32_t keys);
+void _ui_drawFox(ui_state_t *ui_state);
+#endif
 #endif
 
 #ifdef CONFIG_SPECTRUM
@@ -1519,6 +1592,9 @@ const char *_ui_frameModeName(uint8_t mode);
 
 /** The mode name, in place of the channel's mode */
 void _ui_frameMode(const char *name);
+
+/** After it: the screen needs the line its name would take */
+void _ui_frameBare(void);
 /** A privacy key applies to the channel: a padlock by the mode */
 void _ui_frameKeyed(void);
 /** What the last main screen showed, for the PC link: a privacy key applies

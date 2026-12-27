@@ -38,6 +38,12 @@ void rt950_pressKeys(uint32_t keys, uint32_t ms)
     remoteKeys = keys;
 }
 
+bool rt950_keysRemote(void)
+{
+    /* A second past the press: it may wait to be handled */
+    return remoteUntil != 0 && getTick() < remoteUntil + 1000;
+}
+
 void rt950_turnKnob(int turns)
 {
     remoteTurns = turns;

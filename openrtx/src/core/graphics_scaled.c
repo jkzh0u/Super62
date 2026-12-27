@@ -19,6 +19,9 @@
 static uint16_t band[W * GFX_BAND_ROWS] __attribute__((aligned(4)));
 static uint32_t sent[BANDS]; /* Hash of what the panel shows; 0 unknown */
 static int16_t bandTop, bandEnd;
+/* What a screen draws is moved down by shiftY (gfxFull_shift()); paintY is
+ * that of the rows a function is drawing */
+static int16_t shiftY, paintY;
 
 /* An item of the list, read */
 typedef struct {
@@ -102,6 +105,7 @@ static size_t readItem(const uint8_t *p, size_t left, item_t *it)
             it->chars = &p[11];
             return 11u + p[10];
         case GFX_DL_FULL_PAINT:
+            it->x = get16(&p[1]);
             it->h = (uint16_t)get16(&p[5]);
             memcpy(&it->paint, &p[7], sizeof(it->paint));
             return 7u + sizeof(it->paint);
@@ -351,8 +355,11 @@ void gfxScaled_renderRows(const uint8_t *list, size_t len, int top, int end)
                     fullText(&it);
                     break;
                 case GFX_DL_FULL_PAINT:
-                    if (it.y < bandEnd && it.y + it.h > bandTop)
+                    if (it.y < bandEnd && it.y + it.h > bandTop) {
+                        paintY = (int16_t)it.x;
                         it.paint();
+                        paintY = 0;
+                    }
                     break;
                 case GFX_DL_CIRCLE:
                     circle(&it);
@@ -469,7 +476,7 @@ void gfxFull_rect(int x, int y, int w, int h, color_t colour)
     uint8_t *p = gfxScaled_item(GFX_DL_FULL_RECT, 12);
     if (p == NULL)
         return;
-    putColour(put16(put16(put16(put16(p, x), y), w), h), colour);
+    putColour(put16(put16(put16(put16(p, x), y + shiftY), w), h), colour);
 }
 
 int gfxFull_width(enum fullFont font, const char *text)
@@ -501,7 +508,7 @@ void gfxFull_text(int x, int y, enum fullFont font, textAlign_t align,
     uint8_t *p = gfxScaled_item(GFX_DL_FULL_TEXT, 10 + n);
     if (p == NULL)
         return;
-    p = putColour(put16(put16(p, x), y), colour);
+    p = putColour(put16(put16(p, x), y + shiftY), colour);
     p[0] = (uint8_t)font;
     p[1] = (uint8_t)n;
     memcpy(&p[2], text, n);
@@ -512,21 +519,33 @@ void gfxFull_paint(int y, int h, void (*paint)(void))
     uint8_t *p = gfxScaled_item(GFX_DL_FULL_PAINT, 6 + sizeof(paint));
     if (p == NULL)
         return;
-    memcpy(put16(put16(put16(p, 0), y), h), &paint, sizeof(paint));
+    memcpy(put16(put16(put16(p, shiftY), y + shiftY), h), &paint,
+           sizeof(paint));
+}
+
+void gfxFull_shift(int dy)
+{
+    shiftY = (int16_t)dy;
+}
+
+int gfxFull_shifted(void)
+{
+    return shiftY;
 }
 
 int gfxFull_bandTop(void)
 {
-    return bandTop;
+    return bandTop - paintY;
 }
 
 void gfxFull_fill(int x, int y, int w, int h, color_t colour)
 {
-    fill(x, y, x + w, y + h, colour);
+    fill(x, y + paintY, x + w, y + h + paintY, colour);
 }
 
 void gfxFull_pixels(int x, int y, int w, const uint16_t *pixels)
 {
+    y += paintY;
     if (y >= bandTop && y < bandEnd && x >= 0 && x + w <= W)
         memcpy(&band[(y - bandTop) * W + x], pixels, (size_t)w * 2);
 }

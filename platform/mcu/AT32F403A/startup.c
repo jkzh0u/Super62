@@ -80,6 +80,8 @@ __attribute__((naked, noreturn)) void Reset_Handler(void)
                      ".ltorg                \n");
 }
 
+void TMR3_Handler(void) __attribute__((weak, alias("Unused_Handler")));
+
 #define UNUSED4 Unused_Handler, Unused_Handler, Unused_Handler, Unused_Handler
 #define UNUSED16 UNUSED4, UNUSED4, UNUSED4, UNUSED4
 
@@ -100,8 +102,10 @@ __attribute__((section(".vectors"), used)) void (*const vectors[])(void) = {
     NULL,
     PendSV_Handler,
     SysTick_Handler,
-    UNUSED16,
-    UNUSED16,
+    /* Interrupts 0 to 28 */
+    UNUSED16, UNUSED4, UNUSED4, UNUSED4, Unused_Handler,
+    TMR3_Handler, /* 29: the tones of a picture sent */
+    Unused_Handler, Unused_Handler,
     UNUSED4,
     Unused_Handler,
     USART1_Handler, /* 37 */

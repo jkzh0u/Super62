@@ -5,6 +5,9 @@
  */
 
 #include "interfaces/platform.h"
+#ifdef CONFIG_REPLAY_SAVED
+#include "core/replay.h"
+#endif
 #include "core/tx_band.h"
 #include "interfaces/cps_io.h"
 #include "interfaces/delays.h"
@@ -1444,6 +1447,8 @@ static void _ui_tallTetraIdle(const struct tetraStatus *ts, bool memory)
     const bool moved = ts->sync && ts->sysinfo && _ui_tetraMoveShown(ts, now);
     const bool direct = ts->sync && ts->dmo;
     struct tallSide s = {
+        /* TETRA is always alone: named here, with no letter */
+        .mode = "TETRA",
         .where = where,
         .state = hunting         ? "Finding a cell"
                  : ts->searching ? "Scanning"
@@ -3582,6 +3587,7 @@ static struct {
     bool noteZone; /* The zone memory mode is in: its own colour */
     bool lock;     /* A privacy key applies: a padlock by the mode */
     const char *mode;
+    bool bare; /* A picture screen: no line for its name */
     bool keysSet;
     const char *green;
     const char *red;
@@ -3679,9 +3685,21 @@ void _ui_frameKeyed(void)
     frame.lock = true;
 }
 
+void _ui_frameBare(void)
+{
+#ifdef CONFIG_UI_TALL
+    gfxFull_shift(0);
+#endif
+    frame.bare = true;
+}
+
 void _ui_frameMode(const char *name)
 {
     frame.mode = name;
+#ifdef CONFIG_UI_TALL
+    /* What the screen draws from here on goes below its name */
+    gfxFull_shift((name != NULL) ? TALL_NAME_H : 0);
+#endif
 }
 
 void _ui_frameKeys(const char *green, const char *red)
@@ -3934,6 +3952,7 @@ void _ui_drawStatusBar(ui_state_t *ui_state)
     static const char *const pillText[] = { "IDLE", "RX", "CALL", "SCAN",
                                             "TX", "NO TX", "BUSY" };
 #ifdef CONFIG_UI_TALL
+    gfxFull_shift(0);
     {
         static const color_t held = { 255, 80, 170, 255 };
         /* The main screens have the mode by the frequency. TETRA, which is
@@ -3952,18 +3971,32 @@ void _ui_drawStatusBar(ui_state_t *ui_state)
             .tag = pillText[frame.pill],
             .tagBg = pillBg[frame.pill],
             .tagText = (frame.pill >= UI_PILL_TX) ? color_white : color_black,
-            .mode = !main ? frame.mode
-                  : last_state.channel.mode == OPMODE_TETRA
-                        ? _ui_frameModeName(OPMODE_TETRA)
-                        : NULL,
-            .time = main ? now : NULL,
-            .note = frame.note,
+            .mode = frame.bare ? NULL : frame.mode,
+            .time = now,
+            /* The main screens show their notes by the frequency, or as
+             * icons */
+            .note = main ? NULL : frame.note,
             .noteColour = frame.noteHeld ? held
                         : frame.noteZone ? tallBlue
                         : frame.noteActive ? yellow_fab413 : tallMuted,
             .keyLock = ui_state->input_locked,
             .privacy = frame.lock,
         };
+        const bool fm = last_state.channel.mode == OPMODE_FM;
+        const gps_t *g = &last_state.gps_data;
+        s.gps = last_state.settings.gps_enabled && last_state.gpsDetected;
+        s.gpsFix = g->fix_quality != FIX_QUALITY_NO_FIX
+                && g->fix_quality != FIX_QUALITY_ESTIMATED;
+#ifdef CONFIG_VOX
+        s.vox = last_state.settings.voxLevel != 0;
+#endif
+#ifdef CONFIG_FM_SCRAMBLER
+        s.scrambler = fm && last_state.settings.fmScrambler != 0;
+#endif
+        s.monitor = fm && last_state.settings.sqlLevel == 0;
+#ifdef CONFIG_REPLAY_SAVED
+        s.saving = replay_saving() != 0;
+#endif
         tall_status(&s);
         return;
     }

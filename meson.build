@@ -466,12 +466,52 @@ cps_builtin_image_test = executable('cps_builtin_image_test',
                                         'c_args'   : chlist_c_args,
                                         'cpp_args' : cps_image_args})
 
+# Where channels are (PLACE), and passes of satellites (core/satpass.h)
+places_image = custom_target('places_image',
+                             input   : 'tests/unit/places_list.h',
+                             output  : 'places_list.bin',
+                             command : [chlist_py, '@INPUT@', '-o', '@OUTPUT@'])
+places_test = executable('places_test',
+                         sources : ['openrtx/src/core/chlist.c',
+                                    'openrtx/src/core/satpass.c',
+                                    'openrtx/src/core/sgp4.c',
+                                    'tests/unit/places.cpp'],
+                         kwargs  : unit_test_opts + {
+                             'c_args'   : chlist_c_args
+                                        + ['-DCONFIG_CHLIST_PLACES'],
+                             'cpp_args' : linux_cpp_args + ['-DCONFIG_CHLIST',
+                                 '-DCONFIG_CHLIST_PLACES',
+                                 '-DCHLIST_IMAGE="' + places_image.full_path() + '"']})
+
+sats_py = find_program('scripts/rt950/satellites.py')
+sats_image = custom_target('sats_image',
+                           input   : 'scripts/rt950/satellites_example.txt',
+                           output  : 'satellites_example.bin',
+                           command : [sats_py, '@INPUT@', '@OUTPUT@'])
+satpass_test = executable('satpass_test',
+                          sources : ['openrtx/src/core/chlist.c',
+                                     'openrtx/src/core/satpass.c',
+                                     'openrtx/src/core/sgp4.c',
+                                     'tests/unit/satpass.cpp'],
+                          kwargs  : unit_test_opts + {
+                              'c_args'   : chlist_c_args,
+                              'cpp_args' : linux_cpp_args + [
+                                  '-DSATS_IMAGE="' + sats_image.full_path() + '"']})
+
 # TETRA demodulators on flat audio: no hang, and locked afterwards
 tetra_demod_test = executable('tetra_demod_test',
                               sources : ['openrtx/src/protocols/TETRA/TetraDemod.c',
                                          'openrtx/src/protocols/TETRA/TetraBurst.c',
                                          'tests/unit/tetra_demod.cpp'],
                               kwargs  : unit_test_opts)
+
+sstv_tx_test = executable('sstv_tx_test',
+                          sources : ['openrtx/src/core/sstv_tx.c',
+                                     'openrtx/src/protocols/SSTV/Sstv.c',
+                                     'tests/unit/sstv_tx.cpp'],
+                          kwargs  : unit_test_opts + {
+                              'c_args'   : linux_c_args + ['-DCONFIG_SSTV_TX'],
+                              'cpp_args' : linux_cpp_args})
 
 tetra_calls_test = executable('tetra_calls_test',
                               sources : ['openrtx/src/protocols/TETRA/TetraCalls.c',
@@ -871,6 +911,19 @@ pocsag_test = executable('pocsag_test',
                                     'tests/unit/pocsag.cpp'],
                          kwargs  : unit_test_opts)
 
+# Aircraft messages (ACARS): made-up blocks with noise and damage
+acars_test = executable('acars_test',
+                        sources : ['openrtx/src/protocols/ACARS/Acars.c',
+                                   'openrtx/src/protocols/ACARS/AcarsList.c',
+                                   'tests/unit/acars.cpp'],
+                        kwargs  : unit_test_opts)
+
+# Call signs in Morse: made-up audio
+morse_test = executable('morse_test',
+                        sources : ['openrtx/src/protocols/Morse/Morse.c',
+                                   'tests/unit/morse.cpp'],
+                        kwargs  : unit_test_opts)
+
 # Pictures (SSTV): one sent in each mode with noise and by a clock that is off
 sstv_test = executable('sstv_test',
                        sources : ['openrtx/src/protocols/SSTV/Sstv.c',
@@ -1024,7 +1077,10 @@ test('TETRA Filter Image Test', tetra_filter_image_test,
      depends : tetra_ids_image)
 test('CPS Builtin Image Test', cps_builtin_image_test,
      depends : cps_builtin_image)
+test('Channel List Places Test', places_test, depends : places_image)
+test('Satellite Pass Test', satpass_test, depends : sats_image)
 test('TETRA Demodulator Test', tetra_demod_test, timeout : 120)
+test('SSTV Send Test',       sstv_tx_test)
 test('TETRA Calls Test',     tetra_calls_test)
 test('TETRA Activity Test',  tetra_activity_test)
 test('TETRA Roam Test',      tetra_roam_test)
@@ -1060,6 +1116,8 @@ test('dPMR Receive Test',    dpmr_rx_test, timeout : 120) # ~40 s in Docker
 test('dPMR Transmit Test',   dpmr_tx_test)
 test('Weather Alerts and APRS Test', afsk_test)
 test('Pager Messages Test',          pocsag_test)
+test('Aircraft Messages Test',       acars_test)
+test('Morse Call Sign Test',         morse_test)
 test('Pictures Test',                sstv_test, timeout : 300)
 test('D-STAR and YSF Transmit Test', dv_tx_test)
 test('D-STAR Reference Test', dstar_ref_test)

@@ -53,10 +53,15 @@
 #include <math.h>
 #include "interfaces/radio.h"
 #include "ui/ui_default.h"
+#include "ui/ui_places.h"
+#include "core/places.h"
 #ifdef CONFIG_UI_STATUS_BAR
 #include "core/heard.h"
 #endif
 #include "core/tx_band.h"
+#ifdef CONFIG_SSTV_TX
+#include "core/sstv_tx.h"
+#endif
 #include "core/airband.h"
 #include "core/freq_step.h"
 #include "rtx/rtx.h"
@@ -85,6 +90,7 @@
 #include "core/bcast.h"
 #include "core/dtmf.h"
 #include "core/replay.h"
+#include "core/pictures.h"
 #include "interfaces/audio.h"
 #include "protocols/TETRA/TetraCallRec.h"
 #ifdef CONFIG_FAST_COPY
@@ -224,7 +230,18 @@ extern void _ui_drawPagerList(ui_state_t *ui_state);
 extern void _ui_drawPagerDetail(ui_state_t *ui_state);
 extern uint8_t _ui_pagerIndex(const ui_state_t *ui_state);
 extern uint32_t _ui_pagerHz(const ui_state_t *ui_state);
+#ifdef CONFIG_ACARS
+extern void _ui_drawAircraftList(ui_state_t *ui_state);
+extern void _ui_drawAircraftDetail(ui_state_t *ui_state);
+extern uint8_t _ui_acarsIndex(const ui_state_t *ui_state);
+extern uint32_t _ui_acarsHz(const ui_state_t *ui_state);
+extern uint8_t _ui_acarsLines(const ui_state_t *ui_state, uint8_t *shown);
+#endif
 extern void _ui_drawPictures(ui_state_t *ui_state);
+extern void _ui_drawSavedPictures(ui_state_t *ui_state);
+#ifdef CONFIG_SSTV_TX
+extern void _ui_drawSendPicture(ui_state_t *ui_state, const char *why);
+#endif
 extern uint32_t _ui_sstvHz(const ui_state_t *ui_state);
 static bool _ui_exitStandby(long long now);
 #endif
@@ -266,9 +283,15 @@ const char *const menu_items[] =
 #ifdef CONFIG_FM_DATA
     "APRS",
     "Pagers",
+#ifdef CONFIG_ACARS
+    "Aircraft",
+#endif
 #ifdef CONFIG_FM_SSTV
     "Pictures",
 #endif
+#endif
+#ifdef CONFIG_SATELLITES
+    "Satellites",
 #endif
 #ifdef UI_TOOLS
     "Tools",
@@ -378,6 +401,9 @@ const char *const settings_radio_items[] =
 #endif
 #ifdef CONFIG_FM_VSC
     "Voice squelch",
+#endif
+#ifdef CONFIG_MORSE_ID
+    "Morse ID",
 #endif
 #ifdef CONFIG_SCAN
     "Scan resume",
@@ -626,8 +652,14 @@ const char *const tools_items[TL_NUM] =
 #ifdef CONFIG_SCAN
     "Scan",
 #endif
+#ifdef CONFIG_FOX_HUNT
+    "Fox hunt",
+#endif
 #ifdef CONFIG_SPECTRUM
     "Spectrum",
+#endif
+#ifdef CONFIG_NEARBY
+    "Nearby",
 #endif
 #ifdef CONFIG_TETRA
     "TETRA finder",
@@ -863,6 +895,9 @@ static const uint8_t rgSound[] = {
 #endif
 #ifdef CONFIG_FM_VSC
     R_FM_VSC,
+#endif
+#ifdef CONFIG_MORSE_ID
+    R_MORSE_ID,
 #endif
     R_VOICE, R_PHONETIC,
 };
@@ -3587,6 +3622,11 @@ static void _ui_changeRadioSetting(uint8_t item, int step)
             state.settings.fmVsc = !state.settings.fmVsc;
             break;
 #endif
+#ifdef CONFIG_MORSE_ID
+        case R_MORSE_ID:
+            state.settings.morseIdOff = !state.settings.morseIdOff;
+            break;
+#endif
 #ifdef CONFIG_VOX
         case R_VOX:
             state.settings.voxLevel =
@@ -5981,6 +6021,11 @@ static bool _ui_scanKey(kbd_msg_t msg, bool *sync_rtx)
  * the channel in use stays as it is. It opens on the strongest.
  */
 
+#ifdef CONFIG_ACARS
+/* On each frequency of the scan */
+#define ACARS_DWELL_MS 2500
+#endif
+
 /* On each to measure it: longer than a status update, and settled */
 #define WEATHER_LOOK_MS 200
 
@@ -6002,6 +6047,16 @@ static void _ui_weatherOpen(void)
     _ui_weatherFind();
 }
 
+/** Pictures, or one of the saved ones over it */
+static bool _ui_onPictures(void)
+{
+#ifdef CONFIG_SAVED_PICTURES
+    if (state.ui_screen == PICTURES_SAVED || state.ui_screen == PICTURE_VIEW)
+        return true;
+#endif
+    return state.ui_screen == PICTURES;
+}
+
 /** On each status update */
 static void _ui_weatherTick(long long now, bool *sync_rtx)
 {
@@ -6010,9 +6065,31 @@ static void _ui_weatherTick(long long now, bool *sync_rtx)
                    || state.ui_screen == APRS_DETAIL;
     const bool pager = state.ui_screen == PAGER_LIST
                     || state.ui_screen == PAGER_DETAIL;
-    const bool sstv = state.ui_screen == PICTURES;
+    /* Also over the saved ones: what is being received goes on */
+    const bool sstv = _ui_onPictures();
+#ifdef CONFIG_ACARS
+    const bool air = state.ui_screen == ACARS_LIST
+                  || state.ui_screen == ACARS_DETAIL;
+    /* On to the next frequency, but not in the middle of a message */
+    if (air && ui_state.acars_scan) {
+        if (!fmData_acarsReceiving()
+            && (uint32_t)now - ui_state.acars_hop >= ACARS_DWELL_MS) {
+            ui_state.acars_hop = (uint32_t)now;
+            ui_state.acars_at =
+                (uint8_t)((ui_state.acars_at + 1) % ACARS_PRESETS);
+        }
+    }
+#else
+    const bool air = false;
+#endif
+#ifdef CONFIG_FOX_HUNT
+    const bool fox = state.ui_screen == FOX_HUNT;
+#else
+    const bool fox = false;
+#endif
     fmData_want(aprs                           ? FM_DATA_APRS
                 : pager                        ? FM_DATA_PAGER
+                : air                          ? FM_DATA_ACARS
                 : sstv                         ? FM_DATA_SSTV
                 : state.ui_screen != WEATHER
                       || ui_state.weather_finding ? FM_DATA_NONE
@@ -6020,6 +6097,9 @@ static void _ui_weatherTick(long long now, bool *sync_rtx)
     fmData_setQuiet(aprs    ? !ui_state.aprs_sound
                     : pager ? !ui_state.pager_sound
                     : sstv  ? !ui_state.sstv_sound
+#ifdef CONFIG_ACARS
+                    : air   ? !ui_state.acars_sound
+#endif
                             : ui_state.weather_quiet);
     if (fmData_news() != ui_state.data_news) {
         ui_state.data_news = fmData_news();
@@ -6027,10 +6107,17 @@ static void _ui_weatherTick(long long now, bool *sync_rtx)
         if (state.ui_screen == WEATHER)
             _ui_exitStandby(now);
     }
-    if (aprs || pager || sstv) {
+#ifndef CONFIG_FOX_HUNT
+#define _ui_foxHz() 0u
+#endif
+    if (aprs || pager || sstv || air || fox) {
         const uint32_t on = aprs    ? aprs_hz(state.settings.aprsArea)
                             : pager ? _ui_pagerHz(&ui_state)
-                                    : _ui_sstvHz(&ui_state);
+#ifdef CONFIG_ACARS
+                            : air   ? _ui_acarsHz(&ui_state)
+#endif
+                            : sstv  ? _ui_sstvHz(&ui_state)
+                                    : _ui_foxHz();
         if (!state.weather || state.watchHz != on || state.watchTxOk) {
             state.weather = true;
             state.watchHz = on;
@@ -6038,6 +6125,20 @@ static void _ui_weatherTick(long long now, bool *sync_rtx)
             *sync_rtx = true;
         }
         return;
+    }
+#endif
+#ifdef CONFIG_SATELLITES
+    if (state.ui_screen == SATELLITES || state.ui_screen == SATELLITE_VIEW) {
+        uint32_t down;
+        if (sats_tick(&down)) {
+            if (!state.weather || state.watchHz != down || state.watchTxOk) {
+                state.weather = true; /* FM, and it never transmits */
+                state.watchHz = down;
+                state.watchTxOk = false;
+                *sync_rtx = true;
+            }
+            return;
+        }
     }
 #endif
     if (state.ui_screen != WEATHER) {
@@ -6208,6 +6309,87 @@ static void _ui_pagerKey(kbd_msg_t msg)
     }
 }
 
+#ifdef CONFIG_ACARS
+/* Menu > Aircraft: the messages heard, the last one first */
+static void _ui_aircraftOpen(void)
+{
+#ifdef CONFIG_SCAN
+    if (ui_state.scan_on)
+        _ui_scanStop();
+#endif
+    ui_state.acars_id = 0;
+    ui_state.acars_scan = false;
+    ui_state.acars_at = state.settings.acarsAt < ACARS_PLACES
+                            ? state.settings.acarsAt
+                            : 0;
+    state.ui_screen = ACARS_LIST;
+}
+
+/**
+ * Up and down pick a message, or scroll one; left and right the frequency, or
+ * the message; * the scan, # the speaker
+ */
+static void _ui_aircraftKey(kbd_msg_t msg)
+{
+    const bool detail = state.ui_screen == ACARS_DETAIL;
+    uint8_t at = _ui_acarsIndex(&ui_state);
+    const uint8_t was = at;
+    struct acarsNote note;
+
+    if (msg.long_press || msg.keys == 0)
+        return;
+    const bool up = msg.keys & (KEY_UP | KNOB_LEFT);
+    const bool down = msg.keys & (KEY_DOWN | KNOB_RIGHT);
+    const bool left = msg.keys & KEY_LEFT;
+    const bool right = msg.keys & KEY_RIGHT;
+
+    if (msg.keys & KEY_ESC) {
+        state.ui_screen = detail ? ACARS_LIST : ui_state.last_main_state;
+    } else if (msg.keys & KEY_ENTER) {
+        if (!detail && fmData_aircraft(at, &note, NULL, 0, NULL, 0)) {
+            ui_state.acars_id = note.id;
+            ui_state.acars_line = 0;
+            state.ui_screen = ACARS_DETAIL;
+        }
+    } else if (msg.keys & KEY_HASH) {
+        ui_state.acars_sound = !ui_state.acars_sound;
+    } else if (!detail && (msg.keys & KEY_STAR)) {
+        ui_state.acars_scan = !ui_state.acars_scan;
+        ui_state.acars_hop = (uint32_t)getTick();
+        if (ui_state.acars_scan && ui_state.acars_at >= ACARS_PRESETS)
+            ui_state.acars_at = 0;
+        /* Off: stay where it is */
+        if (!ui_state.acars_scan)
+            state.settings.acarsAt = ui_state.acars_at;
+    } else if (detail && (up || down)) {
+        uint8_t shown;
+        const uint8_t lines = _ui_acarsLines(&ui_state, &shown);
+        if (down && ui_state.acars_line + shown < lines)
+            ui_state.acars_line++;
+        else if (up && ui_state.acars_line > 0)
+            ui_state.acars_line--;
+    } else if (!detail && (left || right)) {
+        const uint8_t step = right ? 1 : ACARS_PLACES - 1;
+        ui_state.acars_scan = false;
+        ui_state.acars_at =
+            (uint8_t)((ui_state.acars_at + step) % ACARS_PLACES);
+        state.settings.acarsAt = ui_state.acars_at;
+    } else if (up || down || left || right) {
+        /* The next older, or newer, one */
+        if (down || right)
+            at++;
+        else if (at > 0)
+            at--;
+        if (fmData_aircraft(at, &note, NULL, 0, NULL, 0)) {
+            /* At the top of the list it stays on the last one heard */
+            ui_state.acars_id = (at == 0 && !detail) ? 0 : note.id;
+            if (at != was)
+                ui_state.acars_line = 0;
+        }
+    }
+}
+#endif
+
 #ifdef CONFIG_FM_SSTV
 /* Menu > Pictures: SSTV, drawn as it comes in */
 static void _ui_picturesOpen(void)
@@ -6219,9 +6401,23 @@ static void _ui_picturesOpen(void)
     state.ui_screen = PICTURES;
 }
 
-/** Left and right pick the frequency, # the speaker */
+/** Left and right pick the frequency, # the speaker, green saves */
 static void _ui_picturesKey(kbd_msg_t msg)
 {
+#ifdef CONFIG_SAVED_PICTURES
+    if (msg.long_press || msg.keys == 0)
+        return;
+    if (msg.keys & KEY_ENTER) {
+        ui_state.sstv_save = 2;
+        return;
+    }
+    if (msg.keys & KEY_STAR) {
+        ui_state.menu_selected = 0;
+        ui_state.sstv_star = false;
+        state.ui_screen = PICTURES_SAVED;
+        return;
+    }
+#endif
     if (msg.long_press || msg.keys == 0)
         return;
     if (msg.keys & KEY_ESC)
@@ -6234,6 +6430,128 @@ static void _ui_picturesKey(kbd_msg_t msg)
         ui_state.sstv_at =
             (uint8_t)((ui_state.sstv_at + SSTV_PLACES - 1) % SSTV_PLACES);
 }
+
+#ifdef CONFIG_SAVED_PICTURES
+/** The saved ones: green views one, holding * deletes it */
+static void _ui_savedPicturesKey(kbd_msg_t msg)
+{
+    const bool view = state.ui_screen == PICTURE_VIEW;
+    const uint8_t total = pictures_count();
+    struct pictureInfo info;
+
+    if (msg.long_press) {
+        /* Not the press that opened this screen */
+        if ((msg.keys & KEY_STAR) && ui_state.sstv_star
+            && pictures_info(ui_state.menu_selected, &info)
+            && pictures_delete(info.slot)) {
+            state.ui_screen = PICTURES_SAVED;
+            _ui_keyNote("Deleted");
+        }
+        return;
+    }
+    if (msg.keys & KEY_STAR)
+        ui_state.sstv_star = true;
+    if (msg.keys & KEY_ESC)
+        state.ui_screen = view ? PICTURES_SAVED : PICTURES;
+#ifdef CONFIG_SSTV_TX
+    /* The first of two presses: nothing is sent yet */
+    else if ((msg.keys & KEY_ENTER) && view && total > 0) {
+        sstvTx_open();
+        state.ui_screen = PICTURE_SEND;
+    }
+#endif
+    else if ((msg.keys & KEY_ENTER) && total > 0)
+        state.ui_screen = PICTURE_VIEW;
+    else if ((msg.keys & (KEY_UP | KEY_LEFT | KNOB_LEFT))
+             && ui_state.menu_selected > 0)
+        ui_state.menu_selected--;
+    else if ((msg.keys & (KEY_DOWN | KEY_RIGHT | KNOB_RIGHT))
+             && ui_state.menu_selected + 1 < total)
+        ui_state.menu_selected++;
+}
+#endif
+
+#ifdef CONFIG_SSTV_TX
+/** Why the picture can't be sent as things are, NULL if it can. The radio's
+ * own checks come on top, as for PTT */
+static const char *_ui_sendWhyNot(void)
+{
+    const uint8_t n = state.settings.txTimeout;
+    if (state.channel.mode != OPMODE_FM)
+        return "Set the channel to FM first";
+    if (state.channel.am)
+        return "AM is receive only";
+    if (state.channel.rx_only)
+        return "Receive-only channel";
+    if (state.settings.txOff)
+        return "Transmit is turned off";
+    if (!txBand_rated(state.channel.tx_frequency))
+        return "No transmitting here";
+    if (n != 0 && n <= n_tx_timeouts
+        && tx_timeouts[n - 1] * 1000u <= sstvTx_ms(ui_state.sstv_mode) + 2000)
+        return "TX timeout is too short";
+    return NULL;
+}
+
+/** Left and right pick the mode, green sends, red stops or goes back */
+static void _ui_sendPictureKey(kbd_msg_t msg)
+{
+    struct pictureInfo info;
+    if (msg.long_press || msg.keys == 0)
+        return;
+    if (msg.keys & KEY_ESC) {
+        if (sstvTx_sending())
+            sstvTx_stop("Stopped");
+        else
+            state.ui_screen = PICTURE_VIEW;
+        return;
+    }
+    if (sstvTx_sending())
+        return;
+    if (msg.keys & (KEY_LEFT | KEY_RIGHT | KNOB_LEFT | KNOB_RIGHT))
+        ui_state.sstv_mode = !ui_state.sstv_mode;
+#ifdef CONFIG_PCLINK_POLL
+    /* A computer's key may bring up this screen but never send from it */
+    else if ((msg.keys & KEY_ENTER) && rt950_keysRemote())
+        _ui_keyNote("Send it from the radio");
+#endif
+    else if ((msg.keys & KEY_ENTER) && !platform_getPttStatus()
+             && _ui_sendWhyNot() == NULL
+             && pictures_info(ui_state.menu_selected, &info))
+        sstvTx_start(info.slot, info.rows, ui_state.sstv_mode);
+}
+
+/** On each pass: a send ends with its screen, however it was left */
+static void _ui_sendPictureTick(bool *sync_rtx)
+{
+    static const char *result;
+    static uint8_t percent;
+    if (state.ui_screen != PICTURE_SEND) {
+        sstvTx_close();
+        return;
+    }
+    /* Menus turn transmitting off: this screen may */
+    if (state.txDisable && !macro_menu) {
+        state.txDisable = false;
+        *sync_rtx = true;
+    }
+    /* The main screen's channel, not the frequency pictures were received
+     * on: what PTT would send on */
+    if (!state.weather && state.watchHz != 0) {
+        state.watchHz = 0;
+        state.watchTxOk = false;
+        *sync_rtx = true;
+    }
+    const uint8_t at = sstvTx_sending() ? sstvTx_percent() : 0;
+    /* In steps: each redraw reads the whole picture again */
+    if (at < percent || at >= percent + 3 || sstvTx_result() != result) {
+        percent = at;
+        result = sstvTx_result();
+        if (!standby)
+            redraw_needed = true;
+    }
+}
+#endif
 #endif
 #endif
 #endif
@@ -6453,7 +6771,20 @@ static void _ui_sidesTick(long long now, bool *sync_rtx)
 #ifdef CONFIG_WEATHER
     others = others || state.ui_screen == WEATHER || state.ui_screen == APRS_LIST
           || state.ui_screen == APRS_DETAIL || state.ui_screen == PAGER_LIST
-          || state.ui_screen == PAGER_DETAIL || state.ui_screen == PICTURES;
+          || state.ui_screen == PAGER_DETAIL || _ui_onPictures();
+#ifdef CONFIG_SSTV_TX
+    others = others || state.ui_screen == PICTURE_SEND;
+#endif
+#ifdef CONFIG_SATELLITES
+    others = others || state.ui_screen == SATELLITE_VIEW;
+#endif
+#endif
+#ifdef CONFIG_ACARS
+    others = others || state.ui_screen == ACARS_LIST
+          || state.ui_screen == ACARS_DETAIL;
+#endif
+#ifdef CONFIG_FOX_HUNT
+    others = others || state.ui_screen == FOX_HUNT;
 #endif
     if (others)
         also = SIDE_NONE;
@@ -6628,8 +6959,17 @@ static void _ui_dualWatchTick(long long now, bool *sync_rtx)
 #ifdef CONFIG_WEATHER
     if(state.ui_screen == WEATHER || state.ui_screen == APRS_LIST
        || state.ui_screen == APRS_DETAIL || state.ui_screen == PAGER_LIST
-       || state.ui_screen == PAGER_DETAIL || state.ui_screen == PICTURES)
+       || state.ui_screen == PAGER_DETAIL || _ui_onPictures()
+       || state.ui_screen == SATELLITE_VIEW)
         return; /* _ui_weatherTick() has it */
+#ifdef CONFIG_ACARS
+    if(state.ui_screen == ACARS_LIST || state.ui_screen == ACARS_DETAIL)
+        return;
+#endif
+#endif
+#ifdef CONFIG_FOX_HUNT
+    if(state.ui_screen == FOX_HUNT)
+        return;
 #endif
     if((want != state.watchHz) || (txOk != state.watchTxOk))
     {
@@ -7749,6 +8089,36 @@ static struct progKey p1State, p2State;
 static bool torchOn;
 #endif
 
+#ifdef CONFIG_REPLAY_SAVED
+/** From the UI's loop, unlocked: what is being saved, and its end said */
+void ui_saveStep(void)
+{
+#ifdef CONFIG_SAVED_PICTURES
+    /* A loop later, for the note to be on the screen: it takes a second */
+    if (ui_state.sstv_save == 2) {
+        ui_state.sstv_save = 1;
+        _ui_keyNote("Saving");
+    } else if (ui_state.sstv_save == 1) {
+        datetime_t when = { 0 };
+        if (state.time.year != 0)
+            when = state.time;
+        ui_state.sstv_save = 0;
+        switch (pictures_save(fmData_sstv(), &when)) {
+            case PICTURE_SAVED: _ui_keyNote("Saved"); break;
+            case PICTURE_FULL: _ui_keyNote("Full: delete one first"); break;
+            default: _ui_keyNote("Not saved"); break;
+        }
+    }
+#endif
+    switch (replay_saveStep()) {
+        case REPLAY_SAVE_DONE: _ui_keyNote("Saved"); break;
+        case REPLAY_SAVE_CUT: _ui_keyNote("Saved what fits"); break;
+        case REPLAY_SAVE_FAILED: _ui_keyNote("Not saved"); break;
+        default: break;
+    }
+}
+#endif
+
 #ifdef CONFIG_REPLAY_COMPACT
 /** Menu > Replay: up and down pick a call, green plays it or stops it */
 static void _ui_replayKey(kbd_msg_t msg)
@@ -7791,6 +8161,11 @@ static void _ui_replayKey(kbd_msg_t msg)
                                 : "Play it in a digital mode");
                 return;
             }
+            /* An erase holds the flash longer than the sound lasts */
+            if (replay_saving() != 0) {
+                _ui_keyNote("Still saving");
+                return;
+            }
             index = REPLAY_SAVED(n);
         }
 #endif
@@ -7808,8 +8183,8 @@ static void _ui_replayKey(kbd_msg_t msg)
             if (state.time.year != 0)
                 when = state.time;
             switch (replay_save((uint8_t)(on + 1), &when)) {
-                case REPLAY_SAVE_DONE: _ui_keyNote("Saved"); break;
-                case REPLAY_SAVE_CUT: _ui_keyNote("Saved what fits"); break;
+                case REPLAY_SAVE_STARTED: break; /* The list says so */
+                case REPLAY_SAVE_BUSY: _ui_keyNote("Still saving"); break;
                 case REPLAY_SAVE_FULL:
                     _ui_keyNote("Full: delete one first");
                     break;
@@ -8733,8 +9108,19 @@ static int _ui_memStore(uint8_t slot, const channel_t *ch,
                         const struct memchCodes *codes)
 {
     const struct memPlaces kept = _ui_memPlaces();
+#ifdef CONFIG_PLACES
+    channel_t was;
+    const uint32_t wasHz = memch_read(slot, &was) ? was.rx_frequency : 0;
+    struct place at;
+    const bool placed = places_get(slot, wasHz, &at);
+#endif
     int result = ch != NULL ? memch_write(slot, ch, codes)
                             : memch_delete(slot);
+#ifdef CONFIG_PLACES
+    // Cleared, or another channel: its place is not this one's
+    if (result == 0 && placed && (ch == NULL || ch->rx_frequency != wasHz))
+        places_set(slot, 0, NULL);
+#endif
 #ifdef CONFIG_MEMZONE
     if (result == 0 && ch == NULL)
         result = memzone_setOfSlot(slot, 0);
@@ -9118,6 +9504,34 @@ static void _ui_memTypedApply(void)
     }
 }
 
+#ifdef CONFIG_PLACES
+/** Programming > Set position here: of the slot's channel as it is saved */
+static void _ui_setPlace(uint8_t slot)
+{
+    channel_t ch;
+    const gps_t *g = &state.gps_data;
+    const struct place at = { g->latitude, g->longitude };
+    if (!memch_read(slot, &ch))
+        ui_state.mem_status = "Save the channel first";
+    else if (!state.settings.gps_enabled || g->fix_quality == 0
+             || g->fix_quality == 6)
+        ui_state.mem_status = state.settings.gps_enabled ? "No GPS fix yet"
+                                                         : "GPS is off";
+    else if (places_set(slot, ch.rx_frequency, &at) != 0)
+        ui_state.mem_status = "Write failed";
+    else
+        ui_state.mem_status = "Position saved";
+}
+
+static void _ui_forgetPlace(uint8_t slot)
+{
+    if (places_set(slot, 0, NULL) == 0)
+        ui_state.mem_status = "Position removed";
+    else
+        ui_state.mem_status = "Write failed";
+}
+#endif
+
 /**
  * A slot's form: up and down choose a row; green on it types a name, a
  * frequency or a talkgroup (digits also start typing in those rows), on
@@ -9173,7 +9587,8 @@ static void _ui_memFormKeys(kbd_msg_t msg)
     }
 
     bool numberRow = (row == MF_RX) || (row == MF_TX) || (row == MF_TX_TG);
-    ui_state.mem_status = NULL;
+    if (msg.keys != 0) /* Letting go of a key leaves what it said */
+        ui_state.mem_status = NULL;
     if (msg.keys & (KEY_UP | KNOB_LEFT)) {
         if (ui_state.mem_row > 0)
             ui_state.mem_row--;
@@ -9185,6 +9600,10 @@ static void _ui_memFormKeys(kbd_msg_t msg)
         bool used = memch_used(slot);
         _ui_memoryToList();
         ui_state.mem_actions = used;
+#ifdef CONFIG_PLACES
+    } else if ((row == MF_PLACE) && (msg.keys & KEY_HASH)) {
+        _ui_forgetPlace(slot);
+#endif
     } else if (numberRow && input_isNumberPressed(msg)) {
         ui_state.mem_typing = row;
         ui_state.mem_digits[0] = (char)('0' + input_getPressedNumber(msg));
@@ -9212,6 +9631,11 @@ static void _ui_memFormKeys(kbd_msg_t msg)
                 ui_state.zones.zone = 0;
                 ui_state.zones.status = NULL;
                 state.ui_screen = SETTINGS_ZONES;
+                break;
+#endif
+#ifdef CONFIG_PLACES
+            case MF_PLACE:
+                _ui_setPlace(slot);
                 break;
 #endif
             case MF_SAVE:
@@ -12462,7 +12886,12 @@ void ui_saveState()
     heard_update(1, open && also != SIDE_NONE, ch->rx_frequency,
                  (also == 0 && !channel) ? "" : ch->name, rssi, getTick());
 #endif
-    heard_update(0, rtx_rxSquelchOpen(),
+    heard_update(0, rtx_rxSquelchOpen()
+#ifdef CONFIG_FOX_HUNT
+                        /* Not by its offset frequencies */
+                        && state.ui_screen != FOX_HUNT
+#endif
+                 ,
                  watch ? state.watchHz : state.channel.rx_frequency, name,
                  state.rssi, getTick());
 #endif
@@ -12548,6 +12977,15 @@ static bool _ui_repeatScreen()
         case MENU_PROGRAM:
         case MENU_TOOLS:
         case MENU_INFO:
+#ifdef CONFIG_FOX_HUNT
+        case FOX_HUNT:
+#endif
+#ifdef CONFIG_NEARBY
+        case NEARBY:
+#endif
+#ifdef CONFIG_SATELLITES
+        case SATELLITES:
+#endif
         case SETTINGS_TIMEDATE:
         case SETTINGS_DISPLAY:
         case SETTINGS_GPS:
@@ -13377,6 +13815,14 @@ static void _ui_toolOpen(uint8_t item, bool *sync_rtx)
             _ui_rangeOpen(false);
             break;
 #endif
+#ifdef CONFIG_FOX_HUNT
+        case TL_FOX_HUNT:
+            state.ui_screen = ui_state.last_main_state;
+            _ui_scanStop();
+            _ui_foxOpen();
+            *sync_rtx = true;
+            break;
+#endif
 #ifdef CONFIG_SPECTRUM
         case TL_SPECTRUM:
             if(_ui_toolMode(OPMODE_FM, "No spectrum view in zone", true,
@@ -13391,6 +13837,15 @@ static void _ui_toolOpen(uint8_t item, bool *sync_rtx)
         case TL_FIELD_TEST:
             ui_state.menu_selected = 0;
             state.ui_screen = TETRA_FIELD_TEST;
+            break;
+#endif
+#ifdef CONFIG_NEARBY
+        case TL_NEARBY:
+#ifdef CONFIG_SCAN
+            if(ui_state.scan_on)
+                _ui_scanStop();
+#endif
+            nearby_open();
             break;
 #endif
 #ifdef CONFIG_SELFTEST
@@ -13409,6 +13864,29 @@ static void _ui_toolOpen(uint8_t item, bool *sync_rtx)
 #endif
         default:
             break;
+    }
+}
+#endif
+
+#ifdef CONFIG_NEARBY
+/** A channel by its place in the whole list, as Menu > Channels picks one */
+static void _ui_goToChannel(uint16_t pos, bool *sync_rtx)
+{
+    // If we were in VFO mode, save VFO channel
+    if(ui_state.last_main_state == MAIN_VFO)
+        _ui_keepVfo();
+    const bool zone = state.bank_enabled;
+    state.bank_enabled = false;
+    if(_ui_fsm_loadChannel((int16_t)pos, sync_rtx) != -1)
+    {
+        state.ui_screen = MAIN_MEM;
+        ui_state.last_main_state = MAIN_MEM;
+    }
+    else
+    {
+        state.bank_enabled = zone;
+        state.ui_screen = ui_state.last_main_state;
+        _ui_keyNote("That mode is not available");
     }
 }
 #endif
@@ -13452,6 +13930,14 @@ void ui_updateFSM(bool *sync_rtx)
 
 #ifdef CONFIG_SCAN_LOOK
     _ui_scanLookTick(sync_rtx);
+#endif
+#ifdef CONFIG_SSTV_TX
+    _ui_sendPictureTick(sync_rtx);
+#endif
+#ifdef CONFIG_FOX_HUNT
+    // Its own pace: faster than the status' events
+    if(_ui_foxTick(getTick(), sync_rtx) && !standby)
+        redraw_needed = true;
 #endif
 
     // Check for events
@@ -13558,6 +14044,25 @@ void ui_updateFSM(bool *sync_rtx)
     #endif
     #ifdef CONFIG_SELFTEST
     onMain = onMain || (state.ui_screen == SELF_TEST);
+    #endif
+    #ifdef CONFIG_SSTV_TX
+    // PTT stops a picture being sent, and sends no voice from its screen
+    onMain = onMain || (state.ui_screen == PICTURE_SEND);
+    #endif
+    #ifdef CONFIG_FOX_HUNT
+    // The fox hunt stays: nothing is sent by a PTT pressed while walking
+    onMain = onMain || (state.ui_screen == FOX_HUNT);
+#endif
+    #ifdef CONFIG_SATELLITES
+    // A satellite's page never transmits: PTT there would go out on the
+    // channel underneath, not on the uplink shown
+    if (state.ui_screen == SATELLITE_VIEW) {
+        onMain = true; // stay
+        if (!state.txDisable) {
+            state.txDisable = true;
+            *sync_rtx = true;
+        }
+    }
     #endif
     if(txOngoing && !onMain && (state.ui_screen != LOW_BAT))
     {
@@ -14239,6 +14744,11 @@ void ui_updateFSM(bool *sync_rtx)
                 _ui_spectrumKey(msg, sync_rtx);
                 break;
             #endif
+            #ifdef CONFIG_FOX_HUNT
+            case FOX_HUNT:
+                _ui_foxKey(&ui_state, msg.value);
+                break;
+            #endif
             #ifdef CONFIG_SCAN
             // Before a VFO scan or a fast copy: from where to where
             case RANGE_SETUP:
@@ -14411,11 +14921,25 @@ void ui_updateFSM(bool *sync_rtx)
                         case M_PAGERS:
                             _ui_pagerOpen();
                             break;
+#ifdef CONFIG_ACARS
+                        case M_AIRCRAFT:
+                            _ui_aircraftOpen();
+                            break;
+#endif
 #ifdef CONFIG_FM_SSTV
                         case M_PICTURES:
                             _ui_picturesOpen();
                             break;
 #endif
+#endif
+#ifdef CONFIG_SATELLITES
+                        case M_SATELLITES:
+#ifdef CONFIG_SCAN
+                            if(ui_state.scan_on)
+                                _ui_scanStop();
+#endif
+                            sats_open();
+                            break;
 #endif
 #ifdef UI_TOOLS
                         case M_TOOLS:
@@ -15515,13 +16039,48 @@ void ui_updateFSM(bool *sync_rtx)
             case PAGER_DETAIL:
                 _ui_pagerKey(msg);
                 break;
+#ifdef CONFIG_ACARS
+            case ACARS_LIST:
+            case ACARS_DETAIL:
+                _ui_aircraftKey(msg);
+                break;
+#endif
 #ifdef CONFIG_FM_SSTV
             case PICTURES:
                 _ui_picturesKey(msg);
                 break;
+#ifdef CONFIG_SAVED_PICTURES
+            case PICTURES_SAVED:
+            case PICTURE_VIEW:
+                _ui_savedPicturesKey(msg);
+                break;
+#endif
+#ifdef CONFIG_SSTV_TX
+            case PICTURE_SEND:
+                _ui_sendPictureKey(msg);
+                break;
+#endif
 #endif
             #endif
             #endif
+#ifdef CONFIG_NEARBY
+            case NEARBY:
+            {
+                int pick = nearby_key(msg);
+                if(pick == PLACES_BACK)
+                    _ui_menuBack(MENU_TOOLS);
+                else if(pick >= 0)
+                    _ui_goToChannel((uint16_t)pick, sync_rtx);
+                break;
+            }
+#endif
+#ifdef CONFIG_SATELLITES
+            case SATELLITES:
+            case SATELLITE_VIEW:
+                if(sats_key(msg) == PLACES_BACK)
+                    state.ui_screen = ui_state.last_main_state;
+                break;
+#endif
 
             #ifdef CONFIG_TETRA
             // Messages: up / down select, green opens one, red goes back
@@ -15791,6 +16350,10 @@ void ui_updateFSM(bool *sync_rtx)
         // The FM channel stays in use behind the broadcast radio
         inMemOrVfo = inMemOrVfo || (state.ui_screen == BCAST_FM);
         #endif
+        #ifdef CONFIG_SSTV_TX
+        // A picture is sent from its own screen
+        inMemOrVfo = inMemOrVfo || (state.ui_screen == PICTURE_SEND);
+        #endif
         if ((macro_menu == true) || ((inMemOrVfo == false) && (state.txDisable == false)))
         {
             state.txDisable = true;
@@ -15830,6 +16393,9 @@ void ui_updateFSM(bool *sync_rtx)
     else if(event.type == EVENT_STATUS)
     {
         _ui_txTimeoutTick(now, txOngoing, sync_rtx);
+#if defined(CONFIG_NEARBY) || defined(CONFIG_SATELLITES)
+        places_track();
+#endif
         _ui_txBusyTick(txOngoing);
 #if defined(CONFIG_CHLIST) && !defined(CONFIG_MEMZONE)
         /* A zone hold let go, its release event taken by another key's
@@ -15928,6 +16494,9 @@ void ui_updateFSM(bool *sync_rtx)
         // The spectrum view keeps the screen on
         watching = (state.ui_screen == SPECTRUM);
         #endif
+        #ifdef CONFIG_FOX_HUNT
+        watching = watching || (state.ui_screen == FOX_HUNT);
+        #endif
         #ifdef CONFIG_FAST_COPY
         // So does a tone scan, until it has a result
         watching = watching || ui_state.tone_scan_on;
@@ -16013,6 +16582,11 @@ bool ui_updateGUI()
         // GPS menu screen
         case MENU_GPS:
             _ui_drawMenuGPS();
+            break;
+#endif
+#ifdef CONFIG_FOX_HUNT
+        case FOX_HUNT:
+            _ui_drawFox(&ui_state);
             break;
 #endif
         // Settings menu screen
@@ -16179,11 +16753,43 @@ bool ui_updateGUI()
         case PAGER_DETAIL:
             _ui_drawPagerDetail(&ui_state);
             break;
+#ifdef CONFIG_ACARS
+        case ACARS_LIST:
+            _ui_drawAircraftList(&ui_state);
+            break;
+        case ACARS_DETAIL:
+            _ui_drawAircraftDetail(&ui_state);
+            break;
+#endif
 #ifdef CONFIG_FM_SSTV
         case PICTURES:
             _ui_drawPictures(&ui_state);
             break;
+#ifdef CONFIG_SAVED_PICTURES
+        case PICTURES_SAVED:
+        case PICTURE_VIEW:
+            _ui_drawSavedPictures(&ui_state);
+            break;
 #endif
+#ifdef CONFIG_SSTV_TX
+        case PICTURE_SEND:
+            _ui_drawSendPicture(&ui_state, _ui_sendWhyNot());
+            break;
+#endif
+#endif
+#endif
+#ifdef CONFIG_NEARBY
+        case NEARBY:
+            _ui_drawNearby(&ui_state);
+            break;
+#endif
+#ifdef CONFIG_SATELLITES
+        case SATELLITES:
+            _ui_drawSatellites(&ui_state);
+            break;
+        case SATELLITE_VIEW:
+            _ui_drawSatellite(&ui_state);
+            break;
 #endif
 #ifdef CONFIG_TETRA
         case TETRA_MESSAGES:

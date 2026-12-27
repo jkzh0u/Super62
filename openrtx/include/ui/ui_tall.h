@@ -28,7 +28,9 @@ extern "C" {
 #define TALL_W 240
 #define TALL_H 320
 #define TALL_BAR_H 26                 /**< Status bar */
-#define TALL_FOOT_Y (TALL_H - 24)     /**< Footer */
+#define TALL_NAME_H 20 /**< A tool screen's name, below the status bar */
+/** Footer, in the coordinates of a screen shifted below its name */
+#define TALL_FOOT_Y (TALL_H - 24 - gfxFull_shifted())
 #define TALL_LEFT 8                   /**< Text's margins */
 #define TALL_RIGHT (TALL_W - 8)
 
@@ -72,7 +74,13 @@ struct tallStatus {
     const char *note;
     color_t noteColour;
     bool keyLock;
-    bool privacy; /**< A key applies: a padlock by the mode */
+    bool privacy; /**< A key applies: a key among the icons */
+    /* What else has an icon while it is on */
+    bool gps, gpsFix; /**< The GPS, grey until it has a position */
+    bool vox;
+    bool scrambler;
+    bool monitor; /**< The squelch is open */
+    bool saving;  /**< A call is being saved */
 };
 void tall_status(const struct tallStatus *s);
 

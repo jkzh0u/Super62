@@ -129,12 +129,74 @@ static int middle(int y, int h, enum fullFont font)
 /* ---- Status bar and footer ---- */
 
 /* @return the left edge of what was drawn */
+/* 17 x 17, a bit for each pixel, the leftmost the lowest */
+#define ICON 17
+static const uint32_t iconGps[ICON] = {
+    0x00030, 0x00078, 0x000fc, 0x0007e, 0x0183c, 0x01c58,
+    0x00e80, 0x00700, 0x00f80, 0x005c0, 0x068e0, 0x0f061,
+    0x1f801, 0x0fc09, 0x07812, 0x03024, 0x00018 };
+static const uint32_t iconKey[ICON] = {
+    0x00000, 0x00000, 0x00000, 0x00000, 0x0007c, 0x000fe,
+    0x001c7, 0x1ff83, 0x1ff83, 0x161c7, 0x160fe, 0x0007c,
+    0x00000, 0x00000, 0x00000, 0x00000, 0x00000 };
+static const uint32_t iconLock[ICON] = {
+    0x00fe0, 0x01830, 0x01830, 0x01830, 0x01830, 0x07ffc,
+    0x07ffc, 0x07efc, 0x07c7c, 0x07efc, 0x07efc, 0x07ffc,
+    0x07ffc, 0x07ffc, 0x00000, 0x00000, 0x00000 };
+static const uint32_t iconScr[ICON] = {
+    0x00000, 0x02000, 0x06000, 0x0f80f, 0x0fc1f, 0x06660,
+    0x023c0, 0x00180, 0x023c0, 0x06660, 0x0fc1f, 0x0f80f,
+    0x06000, 0x02000, 0x00000, 0x00000, 0x00000 };
+static const uint32_t iconVox[ICON] = {
+    0x007c0, 0x00fe0, 0x00fe0, 0x00fe0, 0x00fe0, 0x04fe4,
+    0x06fec, 0x067cc, 0x03018, 0x01ff0, 0x00380, 0x00100,
+    0x00100, 0x01ff0, 0x01ff0, 0x00000, 0x00000 };
+static const uint32_t iconMon[ICON] = {
+    0x00000, 0x00100, 0x02180, 0x041c0, 0x049e0, 0x091bf,
+    0x091ff, 0x091ff, 0x091ff, 0x091bf, 0x049e0, 0x041c0,
+    0x02180, 0x00100, 0x00000, 0x00000, 0x00000 };
+static const uint32_t iconRec[ICON] = {
+    0x00000, 0x00fe0, 0x03018, 0x04004, 0x047c4, 0x08fe2,
+    0x09ff2, 0x09ff2, 0x09ff2, 0x08fe2, 0x047c4, 0x04004,
+    0x03018, 0x00fe0, 0x00000, 0x00000, 0x00000 };
+
+static void icon(int x, const uint32_t *rows, color_t c)
+{
+    for (int y = 0; y < ICON; y++)
+        for (int i = 0; i < ICON; i++)
+            if (rows[y] & (1u << i)) {
+                int w = 1;
+                while (i + w < ICON && (rows[y] & (1u << (i + w))))
+                    w++;
+                gfxFull_rect(x + i, (TALL_BAR_H - ICON) / 2 + y, w, 1, c);
+                i += w;
+            }
+}
+
 static int battery(int right)
 {
     char text[6];
     uint8_t charge = last_state.charge > 100 ? 100 : last_state.charge;
     uint8_t style = last_state.settings.batteryStyle;
     snprintf(text, sizeof(text), "%u%%", charge);
+    /* 0 is the default: on this screen it is the percentage in the battery,
+     * and BATTERY_PERCENT_IN_ICON the two side by side */
+    if (style == BATTERY_ICON_PERCENT)
+        style = BATTERY_PERCENT_IN_ICON;
+    else if (style == BATTERY_PERCENT_IN_ICON)
+        style = BATTERY_ICON_PERCENT;
+    if (style == BATTERY_PERCENT_IN_ICON) {
+        static const color_t level = { 96, 96, 96, 255 };
+        int x = right - 40;
+        tall_box(x, 4, 38, 18, 3, color_white);
+        tall_box(x + 1, 5, 36, 16, 2, bar);
+        gfxFull_rect(x + 38, 9, 2, 8, color_white);
+        gfxFull_rect(x + 2, 6, (34 * charge + 50) / 100, 14,
+                     charge <= 15 ? red : level);
+        gfxFull_text(x + 19, 18, FULL_8PT, TEXT_ALIGN_CENTER, color_white,
+                     text);
+        return x - 5;
+    }
     if (style != BATTERY_ICON) {
         gfxFull_text(right, 18, FULL_8PT, TEXT_ALIGN_RIGHT, color_white, text);
         right -= gfxFull_width(FULL_8PT, text) + 5;
@@ -161,11 +223,6 @@ static int padlockAt(int x, int y, color_t c)
     return x + 14;
 }
 
-static int padlock(int x, color_t c)
-{
-    return padlockAt(x, 0, c);
-}
-
 void tall_status(const struct tallStatus *s)
 {
     gfxFull_rect(0, 0, TALL_W, TALL_BAR_H, bar);
@@ -175,25 +232,48 @@ void tall_status(const struct tallStatus *s)
               s->tag);
 
     int right = battery(TALL_W - 4);
-    if (s->keyLock) {
-        padlock(right - 11, color_white);
-        right -= 16;
-    }
     int x = w + 9;
-    if (s->mode != NULL) {
-        gfxFull_text(x, 18, FULL_8PT, TEXT_ALIGN_LEFT, color_white, s->mode);
-        x += gfxFull_width(FULL_8PT, s->mode) + 7;
-    }
-    if (s->privacy)
-        x = padlock(x, yellow_fab413);
     const bool noted = s->note != NULL && s->note[0] != '\0';
-    if (s->time != NULL && !noted)
+    if (s->time != NULL)
         gfxFull_text(x, 18, FULL_8PT, TEXT_ALIGN_LEFT, barText, s->time);
-    if (noted && right - x > 16) {
-        char note[24];
-        snprintf(note, sizeof(note), "%s", s->note);
-        tall_fit(note, FULL_8PT, right - x);
-        gfxFull_text(x, 18, FULL_8PT, TEXT_ALIGN_LEFT, s->noteColour, note);
+    /* The icons, from the battery leftwards: those that matter most first,
+     * so that they are the ones that fit */
+    const struct {
+        bool on;
+        const uint32_t *rows;
+        color_t colour;
+    } icons[] = {
+        { s->keyLock, iconLock, color_white },
+        { s->privacy, iconKey, yellow_fab413 },
+        { s->saving, iconRec, red },
+        { s->vox, iconVox, color_white },
+        { s->scrambler, iconScr, yellow_fab413 },
+        { s->monitor, iconMon, color_white },
+        { s->gps, iconGps, s->gpsFix ? color_white : tallMuted },
+    };
+    int used = x + (s->time != NULL
+                        ? gfxFull_width(FULL_8PT, s->time) + 4
+                        : 0);
+    for (size_t i = 0; i < sizeof(icons) / sizeof(icons[0]); i++) {
+        if (!icons[i].on || right - ICON < used)
+            continue;
+        right -= ICON;
+        icon(right, icons[i].rows, icons[i].colour);
+        right -= 2;
+    }
+    if (s->mode != NULL) {
+        /* A tool screen's name, on its own line, and its note after it */
+        const int base = TALL_BAR_H + 15;
+        gfxFull_rect(0, TALL_BAR_H, TALL_W, TALL_NAME_H, tallBack);
+        tall_bold(8, base, FULL_8PT, color_white, s->mode);
+        if (noted) {
+            char note[24];
+            snprintf(note, sizeof(note), "%s", s->note);
+            tall_fit(note, FULL_8PT,
+                     TALL_W - 24 - gfxFull_width(FULL_8PT, s->mode));
+            gfxFull_text(TALL_W - 8, base, FULL_8PT, TEXT_ALIGN_RIGHT,
+                         s->noteColour, note);
+        }
     }
 }
 
@@ -269,8 +349,11 @@ static const struct {
     { "Menu", "Weather", "Weather radio in the US", "and Canada, with alerts" },
     { "Menu", "APRS", "Stations nearby: where", "they are, what they say" },
     { "Menu", "Pagers", "Messages sent to pagers", "" },
+    { "Menu", "Aircraft", "Text messages of", "airliners (ACARS)" },
     { "Menu", "Pictures", "SSTV, from radio amateurs", "and the space station" },
+    { "Menu", "Satellites", "Passes of radio amateur", "satellites, with Doppler" },
     { "Menu", "Tools", "Fast copy, scan, spectrum", "and tests" },
+    { "Tools", "Nearby", "Your channels closest to", "where you are" },
     { "Tools", "FM fast copy", "Copies the frequency and", "tone of a radio near you" },
     { "Tools", "DMR fast copy", "Its frequency, colour", "code and talkgroup" },
     { "Tools", "NXDN fast copy", "Its frequency, RAN and", "talkgroup" },
@@ -280,6 +363,7 @@ static const struct {
     { "Tools", "dPMR fast copy", "Its frequency, channel", "code and who it calls" },
     { "Tools", "FM tone scan", "Finds the tone of what", "is received" },
     { "Tools", "Scan", "A range, everything or", "your channels" },
+    { "Tools", "Fox hunt", "Signal strength, to find", "a transmitter" },
     { "Tools", "Spectrum", "Signals around where", "you are tuned" },
     { "Tools", "TETRA finder", "Looks for TETRA cells", "near you" },
     { "Tools", "TETRA test", "Signal, cell and", "neighbours in figures" },
@@ -333,6 +417,7 @@ static const struct {
     { "Sound", "Boot sound", "Played when the radio", "is switched on" },
     { "Sound", "Scrambler", "Inverts your voice in FM.", "Same code on both radios" },
     { "Sound", "Voice squelch", "The speaker stays off in", "FM until someone talks" },
+    { "Sound", "Morse ID", "A repeater's call sign,", "read from Morse" },
     { "Transmit", "VOX", "Sends when you talk, in", "FM. 10 is most sensitive" },
     { "Transmit", "VOX delay", "Keeps sending this long", "after you stop talking" },
     { "Transmit", "Busy lockout", "No sending while someone", "else is on the channel" },

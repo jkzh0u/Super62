@@ -87,8 +87,18 @@
 #define CONFIG_SIDES
 /* Its alerts, and Menu > APRS: data heard in FM (core/fm_data.h) */
 #define CONFIG_FM_DATA
+/* Call signs that repeaters send in Morse (protocols/Morse) */
+#define CONFIG_MORSE_ID
+/* Menu > Tools > Fox hunt (ui/default/ui_fox.c) */
+#define CONFIG_FOX_HUNT
 /* And Menu > Pictures: SSTV, with the extra memory */
 #define CONFIG_FM_SSTV
+/* And Menu > Aircraft: ACARS messages, received in AM */
+#define CONFIG_ACARS
+/* Its pictures saved in the media area, if the user asks */
+#define CONFIG_SAVED_PICTURES
+/* ... and sent again in FM (core/sstv_tx.h) */
+#define CONFIG_SSTV_TX
 
 /* Settings > Custom Keys: A/B/C (P1), the lower side key (P2) and V/M */
 #define CONFIG_PROG_KEYS
@@ -105,6 +115,15 @@
  * and Settings > General > Bluetooth */
 #define CONFIG_PCLINK_POLL
 #define CONFIG_BLUETOOTH
+
+/* Menu > Satellites: passes and Doppler (core/satpass.h), and Menu > Tools
+ * > Nearby: the channels closest by; both with where channels and orbits are
+ * kept (core/places.h, core/satstore.h) */
+#define CONFIG_SATELLITES
+#define CONFIG_NEARBY
+#define CONFIG_PLACES
+/* Positions of channel list channels (core/chlist.h, chlist_place()) */
+#define CONFIG_CHLIST_PLACES
 
 /* Menu > Self test (selftest_rt950.c) */
 #define CONFIG_SELFTEST
@@ -155,6 +174,8 @@
 #define CONFIG_TETRA_DMO_EXTRA __attribute__((section(".bss.extra")))
 /* The board and the chip take the lows and highs off what is received */
 #define CONFIG_TETRA_RESTORE
+/* Tunes out what is left of the carrier's offset */
+#define CONFIG_TETRA_AFC
 #endif
 
 /* Settings and channels saved on the radio */
@@ -229,6 +250,8 @@ void pclink_audioSent(void);
  * turned (clockwise positive) */
 void rt950_pressKeys(uint32_t keys, uint32_t ms);
 void rt950_turnKnob(int turns);
+/* Keys from the computer are, or just were, down: they must not transmit */
+bool rt950_keysRemote(void);
 
 /* The FM audio received handed to pclink_pushSample() while wanted; call it
  * every few ms */

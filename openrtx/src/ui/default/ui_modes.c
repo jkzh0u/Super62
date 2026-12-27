@@ -36,6 +36,10 @@
 #include "core/dtmf.h"
 #include "core/tx_band.h"
 #include "core/replay.h"
+#include "core/pictures.h"
+#ifdef CONFIG_SSTV_TX
+#include "core/sstv_tx.h"
+#endif
 #ifdef CONFIG_FAST_COPY
 #include "core/fast_copy.h"
 #include "core/fast_copy_ids.h"
@@ -1132,7 +1136,7 @@ static void _ui_weatherAlert(const struct sameAlert *a)
         gfxFull_text(TALL_LEFT + i % 3 * 76, 222 + i / 3 * 18, FULL_9PT,
                      TEXT_ALIGN_LEFT, color_white, t);
     }
-    gfxFull_text(TALL_LEFT, 286, FULL_8PT, TEXT_ALIGN_LEFT, mdMuted,
+    gfxFull_text(TALL_LEFT, TALL_FOOT_Y - 10, FULL_8PT, TEXT_ALIGN_LEFT, mdMuted,
                  "*  Clear it");
 }
 
@@ -1422,11 +1426,217 @@ void _ui_drawPagerDetail(ui_state_t *ui_state)
                      p.kind == POCSAG_NUMBER ? "Number" : "Message");
         tall_wrap(159, FULL_10PT, 20, color_white, p.text);
         if (p.cut)
-            gfxFull_text(TALL_LEFT, 285, FULL_8PT, TEXT_ALIGN_LEFT, mdMuted,
+            gfxFull_text(TALL_LEFT, TALL_FOOT_Y - 11, FULL_8PT, TEXT_ALIGN_LEFT, mdMuted,
                          "Parts of it were not received.");
     }
     _ui_frameDraw(ui_state);
 }
+
+#ifdef CONFIG_ACARS
+/* ---- Menu > Aircraft ---- */
+
+/* The text of a message, on its own page: from here, lines this far apart */
+#define ACARS_TEXT_Y 176
+#define ACARS_PITCH  18
+
+/** Where the message chosen is in the list, 0 if it is not there */
+uint8_t _ui_acarsIndex(const ui_state_t *ui_state)
+{
+    struct acarsNote n;
+    if (ui_state->acars_id != 0)
+        for (uint8_t i = 0; fmData_aircraft(i, &n, NULL, 0, NULL, 0); i++)
+            if (n.id == ui_state->acars_id)
+                return i;
+    return 0;
+}
+
+/** The frequency listened to */
+uint32_t _ui_acarsHz(const ui_state_t *ui_state)
+{
+    return ui_state->acars_at >= ACARS_PRESETS
+               ? last_state.channel.rx_frequency
+               : acars_hz(ui_state->acars_at);
+}
+
+/**
+ * The text in lines: each line break as sent, long ones broken between words.
+ *
+ * @param from: the first line drawn; -1 to only count.
+ * @return how many there are.
+ */
+static uint8_t _ui_acarsWrap(uint8_t index, int from)
+{
+    struct acarsNote n;
+    char line[48];
+    unsigned at = 0, count = 0;
+    int y = ACARS_TEXT_Y;
+
+    while (fmData_aircraft(index, &n, NULL, at, line, sizeof(line))
+           && line[0] != '\0') {
+        size_t fit = 0, space = 0;
+        const size_t len = strlen(line);
+        for (size_t i = 1; i <= len && line[i - 1] != '\n'; i++) {
+            const char next = line[i];
+            line[i] = '\0';
+            const bool wide =
+                gfxFull_width(FULL_9PT, line) > TALL_RIGHT - TALL_LEFT;
+            line[i] = next;
+            if (wide)
+                break;
+            fit = i;
+            if (next == ' ')
+                space = i;
+        }
+        /* The rest of this line, its break included */
+        size_t take = fit;
+        if (line[fit] == '\n') {
+            take++;
+        } else if (fit < len && space != 0) {
+            fit = space;
+            take = space + 1;
+        }
+        line[fit] = '\0';
+        if (from >= 0 && (int)count >= from && y < TALL_FOOT_Y - 3) {
+            gfxFull_text(TALL_LEFT, y, FULL_9PT, TEXT_ALIGN_LEFT,
+                         color_white, line);
+            y += ACARS_PITCH;
+        }
+        count++;
+        if (take == 0 || count == 255)
+            break;
+        at += take;
+    }
+    return (uint8_t)count;
+}
+
+/** @return the text's lines; in `shown` how many the page takes */
+uint8_t _ui_acarsLines(const ui_state_t *ui_state, uint8_t *shown)
+{
+    *shown = (TALL_FOOT_Y - 4 - ACARS_TEXT_Y) / ACARS_PITCH + 1;
+    return _ui_acarsWrap(_ui_acarsIndex(ui_state), -1);
+}
+
+void _ui_drawAircraftList(ui_state_t *ui_state)
+{
+    const uint8_t on = _ui_acarsIndex(ui_state);
+    const uint8_t rows = TALL_ROWS(76);
+    const uint8_t first = on < rows ? 0 : (uint8_t)(on - rows + 1);
+    const uint32_t hz = _ui_acarsHz(ui_state);
+    struct acarsNote n;
+    uint32_t age;
+    char t[32], sub[64], text[40];
+    const bool any = fmData_aircraft(0, &n, NULL, 0, NULL, 0);
+
+    gfx_clearScreen();
+    _ui_frameMode("Aircraft");
+    _ui_frameKeys(any ? "Read" : NULL, "Back");
+
+    snprintf(t, sizeof(t), "%lu.%03lu", (unsigned long)(hz / 1000000),
+             (unsigned long)(hz % 1000000 / 1000));
+    gfxFull_text(TALL_LEFT, 48, FULL_10PT, TEXT_ALIGN_LEFT,
+                 fmData_acarsReceiving() ? mdVoice : color_white, t);
+    gfxFull_text(TALL_RIGHT, 48, FULL_8PT, TEXT_ALIGN_RIGHT, mdMuted,
+                 ui_state->acars_sound ? "#  Speaker on" : "#  Speaker off");
+    gfxFull_text(TALL_LEFT, 66, FULL_8PT, TEXT_ALIGN_LEFT, mdMuted,
+                 acars_where(ui_state->acars_at));
+    gfxFull_text(TALL_RIGHT, 66, FULL_8PT, TEXT_ALIGN_RIGHT,
+                 ui_state->acars_scan ? color_white : mdMuted,
+                 ui_state->acars_scan ? "*  Scanning" : "*  Scan");
+    if (!any) {
+        gfxFull_text(TALL_LEFT, 108, FULL_10PT, TEXT_ALIGN_LEFT, color_white,
+                     fmData_acarsReceiving() ? "Receiving" : "Listening");
+        tall_wrap(132, FULL_8PT, 18, mdMuted,
+                  "Messages between airliners and the ground.");
+        tall_wrap(176, FULL_8PT, 18, mdMuted,
+                  "Left, right: other frequencies.");
+    }
+    for (uint8_t i = 0; i < rows; i++) {
+        if (!fmData_aircraft((uint8_t)(first + i), &n, &age, 0, text,
+                             sizeof(text)))
+            break;
+        for (char *c = text; *c != '\0'; c++)
+            if (*c == '\n')
+                *c = ' ';
+        const char *says = acars_meaning(n.label);
+        snprintf(sub, sizeof(sub), "%s%s%s", n.flight,
+                 n.flight[0] != '\0' ? "  " : "",
+                 text[0] != '\0' ? text : says != NULL ? says : "No text");
+        tall_fit(sub, FULL_8PT, TALL_RIGHT - TALL_LEFT - 8);
+        char when[8];
+        _ui_mdAge(when, sizeof(when), (long long)age * 1000);
+        if (n.count > 1)
+            snprintf(t, sizeof(t), "x%u  %s  %s", n.count, n.label, when);
+        else
+            snprintf(t, sizeof(t), "%s  %s", n.label, when);
+        const struct tallRow row = {
+            .left = n.reg, .leftColour = color_white,
+            .right = t,    .rightColour = mdMuted,
+            .sub = sub,    .subColour = mdMuted,
+        };
+        tall_row(76 + i * TALL_ROW_H, first + i == on, &row);
+    }
+    _ui_frameDraw(ui_state);
+}
+
+void _ui_drawAircraftDetail(ui_state_t *ui_state)
+{
+    const uint8_t on = _ui_acarsIndex(ui_state);
+    struct acarsNote n;
+    uint32_t age;
+    char t[40];
+
+    gfx_clearScreen();
+    _ui_frameMode("Aircraft");
+    _ui_frameKeys(NULL, "Back");
+    if (!fmData_aircraft(on, &n, &age, 0, NULL, 0)) {
+        _ui_frameDraw(ui_state);
+        return;
+    }
+    const bool down = n.block >= '0' && n.block <= '9';
+
+    tall_block(29, 108, false);
+    gfxFull_text(TALL_LEFT, 46, FULL_8PT, TEXT_ALIGN_LEFT, mdMuted,
+                 down ? "From the aircraft" : "To the aircraft");
+    _ui_mdAge(t, sizeof(t), (long long)age * 1000);
+    gfxFull_text(TALL_RIGHT, 46, FULL_8PT, TEXT_ALIGN_RIGHT, mdMuted, t);
+    gfxFull_text(TALL_LEFT, 77, FULL_18PT, TEXT_ALIGN_LEFT, color_white,
+                 n.reg);
+    gfxFull_text(TALL_RIGHT, 77, FULL_12PT, TEXT_ALIGN_RIGHT, color_white,
+                 n.flight);
+
+    const char *says = acars_meaning(n.label);
+    snprintf(t, sizeof(t), "%s  %s", n.label,
+             says != NULL ? says : "Label");
+    gfxFull_text(TALL_LEFT, 99, FULL_8PT, TEXT_ALIGN_LEFT, color_white, t);
+    if (n.count > 1)
+        snprintf(t, sizeof(t), "Block %c, heard %u times", n.block, n.count);
+    else
+        snprintf(t, sizeof(t), "Block %c", n.block);
+    gfxFull_text(TALL_LEFT, 116, FULL_8PT, TEXT_ALIGN_LEFT, mdMuted, t);
+    snprintf(t, sizeof(t), "%lu.%03lu MHz", (unsigned long)(n.hz / 1000000),
+             (unsigned long)(n.hz % 1000000 / 1000));
+    gfxFull_text(TALL_LEFT, 132, FULL_8PT, TEXT_ALIGN_LEFT, mdMuted, t);
+    snprintf(t, sizeof(t), "%d dBm", n.rssi);
+    gfxFull_text(TALL_RIGHT, 132, FULL_8PT, TEXT_ALIGN_RIGHT, mdMuted, t);
+
+    if (n.length == 0) {
+        gfxFull_text(TALL_LEFT, ACARS_TEXT_Y - 12, FULL_10PT, TEXT_ALIGN_LEFT,
+                     mdMuted, "No text");
+    } else {
+        tall_section(155, mdMuted, n.more ? "Text, more to come" : "Text");
+        _ui_acarsWrap(on, ui_state->acars_line);
+        uint8_t shown;
+        const uint8_t lines = _ui_acarsLines(ui_state, &shown);
+        if (lines > shown) {
+            /* How far down it is scrolled */
+            const int top = ACARS_TEXT_Y - 12, high = TALL_FOOT_Y - 6 - top;
+            tall_box(TALL_W - 4, top + high * ui_state->acars_line / lines, 2,
+                     high * shown / lines, 1, mdMuted);
+        }
+    }
+    _ui_frameDraw(ui_state);
+}
+#endif
 
 #ifdef CONFIG_FM_SSTV
 /* ---- Menu > Pictures ---- */
@@ -1450,6 +1660,155 @@ static void _ui_paintPicture(void)
                        &s->picture[y * SSTV_WIDTH]);
 }
 
+#ifdef CONFIG_REPLAY_SAVED
+/** When something was saved, in local time */
+static void _ui_savedDate(char *t, size_t len, datetime_t when)
+{
+    if (when.month == 0) {
+        snprintf(t, len, "saved");
+        return;
+    }
+    const datetime_t w =
+        utcToLocalTime(when, last_state.settings.utc_timezone);
+    snprintf(t, len, "%d/%d %02d:%02d", w.month, w.date, w.hour, w.minute);
+}
+#endif
+
+#ifdef CONFIG_SAVED_PICTURES
+/* The one viewed */
+static uint8_t viewSlot, viewRows;
+#ifdef CONFIG_SSTV_TX
+static uint8_t viewMode; /* Being sent */
+#endif
+
+static void _ui_paintSaved(void)
+{
+    uint16_t line[SSTV_WIDTH];
+    int y = gfxFull_bandTop() - PICTURE_Y;
+    for (int end = y + GFX_BAND_ROWS; y < end && y < viewRows; y++)
+        if (y >= 0 && pictures_row(viewSlot, y, line))
+            gfxFull_pixels(0, PICTURE_Y + y, SSTV_WIDTH, line);
+}
+
+/* What a key just did, or what was done (ui.c) */
+extern const char *keyNoteText;
+extern long long keyNoteUntil;
+
+/** What was just done, or else `text`, above the key hints */
+static void _ui_pictureNote(const char *text, int y)
+{
+    const bool note = keyNoteText != NULL && getTick() < keyNoteUntil;
+    gfxFull_text(TALL_LEFT, y, FULL_8PT, TEXT_ALIGN_LEFT,
+                 note ? yellow_fab413 : mdMuted, note ? keyNoteText : text);
+}
+
+/** Pictures > Saved: the newest first, or one of them */
+void _ui_drawSavedPictures(ui_state_t *ui_state)
+{
+    const uint8_t total = pictures_count();
+    if (ui_state->menu_selected >= total)
+        ui_state->menu_selected = (total > 0) ? total - 1 : 0;
+    const uint8_t on = ui_state->menu_selected;
+    const bool view = state.ui_screen == PICTURE_VIEW;
+    struct pictureInfo info;
+    char t[24];
+
+    gfx_clearScreen();
+    if (view && pictures_info(on, &info)) {
+        _ui_frameMode(info.mode);
+        _ui_frameBare();
+        viewSlot = info.slot;
+        viewRows = info.rows;
+        gfxFull_paint(PICTURE_Y, info.rows, _ui_paintSaved);
+        _ui_savedDate(t, sizeof(t), info.when);
+        _ui_pictureNote(t, 270);
+        snprintf(t, sizeof(t), "%u / %u", on + 1, total);
+        gfxFull_text(TALL_RIGHT, 270, FULL_8PT, TEXT_ALIGN_RIGHT, mdMuted, t);
+    } else {
+        _ui_frameMode("Saved");
+        if (total == 0)
+            tall_wrap(60, FULL_9PT, 20, mdMuted,
+                      "Pictures you save are kept here.");
+        int y = TALL_BAR_H + 6;
+        for (uint8_t i = 0; i < total && pictures_info(i, &info);
+             i++, y += TALL_ROW_H) {
+            _ui_savedDate(t, sizeof(t), info.when);
+            const struct tallRow row = {
+                .left = info.mode, .leftColour = color_white,
+                .right = t, .rightColour = mdMuted,
+                .sub = info.broken ? "Signal lost" : "Complete",
+                .subColour = mdMuted,
+            };
+            tall_row(y, i == on, &row);
+        }
+        snprintf(t, sizeof(t), "%u of %u used", total, PICTURES_MAX);
+        _ui_pictureNote(t, TALL_FOOT_Y - 6);
+    }
+#ifdef CONFIG_SSTV_TX
+    _ui_frameKeys(total == 0 ? NULL : view ? "Send" : "View", "Back");
+#else
+    _ui_frameKeys((view || total == 0) ? NULL : "View", "Back");
+#endif
+    if (total > 0)
+        _ui_frameCentre("Hold * Delete");
+    _ui_frameDraw(ui_state);
+}
+#endif
+
+#ifdef CONFIG_SSTV_TX
+/** A saved picture on its way out, or about to be */
+void _ui_drawSendPicture(ui_state_t *ui_state, const char *why)
+{
+    const bool sending = sstvTx_sending();
+    const char *done = sstvTx_result();
+    const uint8_t mode = sending ? viewMode : ui_state->sstv_mode;
+    const uint32_t hz = last_state.channel.tx_frequency;
+    const uint32_t s = (sstvTx_ms(mode) + 500) / 1000;
+    char t[32];
+
+    viewMode = mode;
+    gfx_clearScreen();
+    _ui_frameMode("Send picture");
+    _ui_frameBare();
+    snprintf(t, sizeof(t), "%lu.%04lu MHz", (unsigned long)(hz / 1000000),
+             (unsigned long)(hz % 1000000 / 100));
+    gfxFull_text(TALL_LEFT, 48, FULL_10PT, TEXT_ALIGN_LEFT,
+                 sending ? mdTx : color_white, t);
+    gfxFull_text(TALL_RIGHT, 48, FULL_8PT, TEXT_ALIGN_RIGHT, mdMuted,
+                 "FM");
+    gfxFull_paint(PICTURE_Y, viewRows, _ui_paintSaved);
+
+    if (sending) {
+        const uint8_t p = sstvTx_percent();
+        snprintf(t, sizeof(t), "Sending %s", sstvTx_name(mode));
+        gfxFull_text(TALL_LEFT, 270, FULL_9PT, TEXT_ALIGN_LEFT, mdTx, t);
+        snprintf(t, sizeof(t), "%u%%", p);
+        gfxFull_text(TALL_RIGHT, 270, FULL_9PT, TEXT_ALIGN_RIGHT, mdMuted, t);
+        tall_box(TALL_LEFT, 282, TALL_W - 2 * TALL_LEFT, 4, 1, tallRule);
+        if (p != 0)
+            tall_box(TALL_LEFT, 282, (TALL_W - 2 * TALL_LEFT) * p / 100, 4, 1,
+                     mdTx);
+    } else {
+        snprintf(t, sizeof(t), "< %s >", sstvTx_name(mode));
+        gfxFull_text(TALL_LEFT, 270, FULL_9PT, TEXT_ALIGN_LEFT, color_white, t);
+        if (s < 60)
+            snprintf(t, sizeof(t), "%lu s", (unsigned long)s);
+        else
+            snprintf(t, sizeof(t), "%lu:%02lu min", (unsigned long)(s / 60),
+                     (unsigned long)(s % 60));
+        gfxFull_text(TALL_RIGHT, 270, FULL_9PT, TEXT_ALIGN_RIGHT, mdMuted, t);
+        gfxFull_text(TALL_LEFT, 288, FULL_8PT, TEXT_ALIGN_LEFT,
+                     why != NULL ? yellow_fab413 : mdMuted,
+                     why != NULL    ? why
+                     : done != NULL ? done
+                                    : "Needs a licence. PTT stops it.");
+    }
+    _ui_frameKeys((sending || why != NULL) ? NULL : "Send",
+                  sending ? "Stop" : "Back");
+    _ui_frameDraw(ui_state);
+}
+#endif
+
 void _ui_drawPictures(ui_state_t *ui_state)
 {
     static const char *const places[SSTV_PLACES] = { "Main frequency",
@@ -1461,12 +1820,21 @@ void _ui_drawPictures(ui_state_t *ui_state)
 
     gfx_clearScreen();
     _ui_frameMode("Pictures");
-    _ui_frameKeys(NULL, "Back");
+    _ui_frameBare();
     snprintf(t, sizeof(t), "%lu.%04lu", (unsigned long)(hz / 1000000),
              (unsigned long)(hz % 1000000 / 100));
     gfxFull_text(TALL_LEFT, 48, FULL_10PT, TEXT_ALIGN_LEFT, color_white, t);
     gfxFull_text(TALL_RIGHT, 48, FULL_8PT, TEXT_ALIGN_RIGHT, mdMuted,
                  ui_state->sstv_sound ? "#  Speaker on" : "#  Speaker off");
+
+#ifdef CONFIG_SAVED_PICTURES
+    const bool whole = s != NULL && s->name != NULL && s->row != 0
+                    && s->state != SSTV_RECEIVING;
+    _ui_frameKeys(whole ? "Save" : NULL, "Back");
+    _ui_frameCentre("* Saved");
+#else
+    _ui_frameKeys(NULL, "Back");
+#endif
 
     if (!platform_extraRam()) {
         tall_wrap(92, FULL_10PT, 20, mdMuted,
@@ -1502,7 +1870,11 @@ void _ui_drawPictures(ui_state_t *ui_state)
     gfxFull_text(TALL_RIGHT, 270, FULL_9PT, TEXT_ALIGN_RIGHT,
                  now ? mdVoice : mdMuted, t);
     snprintf(t, sizeof(t), "%s", places[ui_state->sstv_at % SSTV_PLACES]);
+#ifdef CONFIG_SAVED_PICTURES
+    _ui_pictureNote(t, 288);
+#else
     gfxFull_text(TALL_LEFT, 288, FULL_8PT, TEXT_ALIGN_LEFT, mdMuted, t);
+#endif
     _ui_frameDraw(ui_state);
 }
 #endif
@@ -1816,6 +2188,13 @@ static void _ui_drawFmTall(const ui_state_t *ui_state, bool memory, bool rx,
             _ui_tallScanText(ui_state, state, sizeof(state));
             s.stateColour = yellow_fab413;
         }
+#ifdef CONFIG_MORSE_ID
+        /* The call sign, where it says that it listens */
+        char id[MORSE_ID_MAX];
+        if (here && !sends && !ui_state->scan_on
+            && fmData_callSign(ch.rx_frequency, id))
+            snprintf(state, sizeof(state), "ID %s", id);
+#endif
         _ui_tallFmLines(&s, &texts, &ch, s.name != NULL, sides > 2);
         if (named) {
             s.zone = _ui_zoneText(side);
@@ -3381,14 +3760,14 @@ static void _ui_drawSpectrumTall(ui_state_t *ui_state,
         gfxFull_text(TALL_RIGHT, 256, FULL_8PT, TEXT_ALIGN_RIGHT,
                      heard ? mdVoice : color_white, text);
     }
-    gfxFull_text(TALL_LEFT, 280, FULL_8PT, TEXT_ALIGN_LEFT, mdMuted,
+    gfxFull_text(TALL_LEFT, 272, FULL_8PT, TEXT_ALIGN_LEFT, mdMuted,
                  "Strongest");
     if (peak >= 0) {
         _ui_mdFreq(width, sizeof(width),
                    spectrum_binHz(s->center, s->step, peak));
-        gfxFull_text(86, 280, FULL_8PT, TEXT_ALIGN_LEFT, mdMuted, width);
+        gfxFull_text(86, 272, FULL_8PT, TEXT_ALIGN_LEFT, mdMuted, width);
         snprintf(text, sizeof(text), "%d", (int)s->rssi[peak]);
-        gfxFull_text(TALL_RIGHT, 280, FULL_8PT, TEXT_ALIGN_RIGHT, mdMuted,
+        gfxFull_text(TALL_RIGHT, 272, FULL_8PT, TEXT_ALIGN_RIGHT, mdMuted,
                      text);
     }
 
@@ -3687,11 +4066,9 @@ void _ui_drawBcast(ui_state_t *ui_state)
                      here ? mdVoice
                      : saved ? color_white : mdMuted, t);
     }
-    gfxFull_text(TALL_LEFT, 266, FULL_8PT, TEXT_ALIGN_LEFT, mdMuted,
+    gfxFull_text(TALL_LEFT, 262, FULL_8PT, TEXT_ALIGN_LEFT, mdMuted,
                  ssb ? "Knob 100 Hz, up, down 1 kHz"
-                     : "Knob tunes, left and right seek");
-    gfxFull_text(TALL_LEFT, 284, FULL_8PT, TEXT_ALIGN_LEFT, mdMuted,
-                 "* and # go through the saved");
+                     : "Left, right seek. *, # saved");
     _ui_frameDraw(ui_state);
 }
 #else
@@ -3955,16 +4332,20 @@ static void _ui_tallCalls(int y, struct tallCall *calls, unsigned n)
 static struct tallSide _ui_tallDigitalSide(bool named, uint32_t hz, float rssi,
                                            char *where, size_t len)
 {
-    /* TETRA is always alone: on the status bar, with no letter */
+    /* TETRA is always alone, with no letter */
     const bool tetra = last_state.channel.mode == OPMODE_TETRA;
     if (last_state.ui_screen == MAIN_MEM)
         snprintf(where, len, "Ch %u", last_state.channel_number);
     else
         snprintf(where, len, "VFO");
+    /* A talkgroup held: it has no place on the status bar */
+    char held[16];
+    if (_ui_heldText(held, sizeof(held)))
+        snprintf(where, len, "%.*s", (int)len - 1, held);
     const struct tallSide s = {
         .letter = tetra ? NULL : "A",
         .picked = true,
-        .mode = tetra ? NULL : _ui_frameModeName(last_state.channel.mode),
+        .mode = _ui_frameModeName(last_state.channel.mode),
         .where = where,
         .name = named ? last_state.channel.name : NULL,
         .hz = hz,
@@ -6571,8 +6952,35 @@ void _ui_drawReplayList(ui_state_t *ui_state)
                   "change mode.");
 
     int y = TALL_BAR_H + 6;
-    for (unsigned i = _ui_listFirst(on, TALL_ROWS(y), total);
-         i < total && y + TALL_ROW_H <= TALL_FOOT_Y; i++, y += TALL_ROW_H) {
+    int end = TALL_FOOT_Y;
+#ifdef CONFIG_REPLAY_SAVED
+    /* Under the list: how much more can be saved, or what just happened */
+    const uint16_t busy = replay_saving();
+    const bool note = keyNoteText != NULL && now < keyNoteUntil;
+    if (note || (total > 0 && replay_possible())) {
+        char room[40];
+        const char *text = room;
+        const uint32_t s = replay_savedRoom();
+        if (note)
+            text = keyNoteText;
+        else if (busy != 0)
+            snprintf(room, sizeof(room), "Saving, %u s", busy - 1);
+        else if (s == 0)
+            text = "No room left to save";
+        else if (s >= 600)
+            snprintf(room, sizeof(room), "Room to save %lu min",
+                     (unsigned long)(s / 60));
+        else
+            snprintf(room, sizeof(room), "Room to save %lu s",
+                     (unsigned long)s);
+        end -= 18;
+        gfxFull_text(TALL_LEFT, TALL_FOOT_Y - 6, FULL_8PT, TEXT_ALIGN_LEFT,
+                     (note || busy != 0) ? yellow_fab413 : mdMuted, text);
+    }
+#endif
+    const unsigned rows = (unsigned)(end - y) / TALL_ROW_H;
+    for (unsigned i = _ui_listFirst(on, rows, total);
+         i < total && y + TALL_ROW_H <= end; i++, y += TALL_ROW_H) {
         const bool plays = playing == i;
         struct replayInfo info;
         char who[32], sub[72], t[16];
@@ -6592,14 +7000,8 @@ void _ui_drawReplayList(ui_state_t *ui_state)
         if (plays)
             snprintf(t, sizeof(t), "%u / %u s", r.played, r.length);
 #ifdef CONFIG_REPLAY_SAVED
-        else if (i >= r.count && saved.when.month == 0)
-            snprintf(t, sizeof(t), "saved");
-        else if (i >= r.count) {
-            const datetime_t w = utcToLocalTime(
-                saved.when, last_state.settings.utc_timezone);
-            snprintf(t, sizeof(t), "%d/%d %02d:%02d", w.month, w.date, w.hour,
-                     w.minute);
-        }
+        else if (i >= r.count)
+            _ui_savedDate(t, sizeof(t), saved.when);
 #endif
         else
             _ui_mdAge(t, sizeof(t), now - info.start);
@@ -6617,14 +7019,6 @@ void _ui_drawReplayList(ui_state_t *ui_state)
         };
         tall_row(y, i == on, &row);
     }
-#ifdef CONFIG_REPLAY_SAVED
-    if (keyNoteText != NULL && now < keyNoteUntil) {
-        const point_t at = { 0, TALL_FOOT_Y - 26 };
-        gfx_drawRect(at, CONFIG_SCREEN_WIDTH, 26, tallBlock, true);
-        gfxFull_text(TALL_LEFT, TALL_FOOT_Y - 8, FULL_9PT, TEXT_ALIGN_LEFT,
-                     yellow_fab413, keyNoteText);
-    }
-#endif
     _ui_frameDraw(ui_state);
 }
 #endif

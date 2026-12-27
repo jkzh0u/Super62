@@ -18,12 +18,14 @@
 #include "core/crc.h"
 #include "core/memch.h"
 #include "core/nvmem_access.h"
+#include "core/pictures.h"
 #include "core/replay.h"
 #include "core/nvmem_device.h"
 #include "core/utils.h"
 #include "drivers/NVM/eeep.h"
 #include "hwconfig.h"
 #include "rt950_flash.h"
+#include "core/pictures.h"
 #include "rtx/rtx.h"
 
 #define BUILD_ASSERT _Static_assert
@@ -123,14 +125,26 @@ BUILD_ASSERT(MEMZONE_BANK0 >= NXDN_BANK0 + 2 * NXDN_BANK_SIZE
 #include "drivers/NVM/memzone_flash.h"
 #endif
 
+#ifdef CONFIG_PLACES
+/* Where channels are, and the satellites' orbits */
+#define PLACES_BANK0 RT950_PLACES
+#define SATS_BANK0 RT950_SATS
+
+BUILD_ASSERT(MEMZONE_BANK0 + 2 * MEMZONE_BANK_SIZE <= RT950_SATS
+                 && RT950_SATS + 2 * 4096u <= RT950_PLACES
+                 && RT950_PLACES + 2 * 4096u <= RT950_STORE_END,
+             "places or satellites outside their place in the store");
+
+#include "drivers/NVM/places_flash.h"
+#endif
+
 #ifdef CONFIG_REPLAY_SAVED
-/* The rest of the store: the calls saved (core/replay.h) */
-#define REPLAY_STORE (RT950_STORE + 0xC000)
+/* The calls saved (core/replay.h), in the media area */
+#define REPLAY_STORE RT950_CALLS
 #define REPLAY_STORE_SIZE (REPLAY_STORE_SECTORS * REPLAY_STORE_SECTOR)
 
-BUILD_ASSERT(REPLAY_STORE >= MEMZONE_BANK0 + 2 * MEMZONE_BANK_SIZE
-                 && REPLAY_STORE + REPLAY_STORE_SIZE <= RT950_STORE_END,
-             "saved calls outside their place in the store");
+BUILD_ASSERT(REPLAY_STORE + REPLAY_STORE_SIZE <= RT950_PICTURES,
+             "saved calls outside their place");
 
 bool replayStore_read(uint32_t at, void *data, size_t len)
 {
@@ -151,6 +165,29 @@ bool replayStore_erase(unsigned sector)
                                 REPLAY_STORE + sector * REPLAY_STORE_SECTOR,
                                 REPLAY_STORE_SECTOR)
                == 0;
+}
+#endif
+
+#ifdef CONFIG_SAVED_PICTURES
+/* The pictures saved (core/pictures.h), in the media area */
+BUILD_ASSERT(RT950_PICTURES + PICTURES_MAX * PICTURE_SLOT <= RT950_MEDIA_END,
+             "saved pictures outside their place");
+
+bool pictureStore_read(uint32_t at, void *data, size_t len)
+{
+    return rt950Flash_ops.read(&eflash, RT950_PICTURES + at, data, len) == 0;
+}
+
+bool pictureStore_write(uint32_t at, const void *data, size_t len)
+{
+    return rt950Flash_ops.write(&eflash, RT950_PICTURES + at, data, len) == 0;
+}
+
+bool pictureStore_erase(unsigned slot)
+{
+    return rt950Flash_ops.erase(&eflash, RT950_PICTURES + slot * PICTURE_SLOT,
+                                PICTURE_SLOT)
+        == 0;
 }
 #endif
 

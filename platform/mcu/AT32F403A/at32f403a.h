@@ -120,6 +120,7 @@ struct timer {
     volatile uint32_t brk;
 };
 #define TMR2 ((struct timer *)0x40000000)
+#define TMR3 ((struct timer *)0x40000400)
 #define TMR4 ((struct timer *)0x40000800)
 #define TMR6 ((struct timer *)0x40001000)
 #define TMR8 ((struct timer *)0x40013400)

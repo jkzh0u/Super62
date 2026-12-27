@@ -24,6 +24,9 @@
 #include "interfaces/remote_audio.h"
 #endif
 #include "core/replay.h"
+#ifdef CONFIG_SSTV_TX
+#include "core/sstv_tx.h"
+#endif
 #include "interfaces/audio.h"
 #include "core/audio_path.h"
 #include "core/audio_stream.h"
@@ -86,6 +89,9 @@ static bool remoteTx; // This transmission is the computer's
 #ifdef CONFIG_DTMF
 /* The DTMF key being sent, 0 for none */
 static char dtmfSending;
+#endif
+#ifdef CONFIG_SSTV_TX
+static bool sstvOnAir; // This transmission is a picture
 #endif
 /* The transceiver's own audio on (the path turns it on when opened) */
 static bool afOn;
@@ -247,6 +253,10 @@ void OpMode_FM::disable()
     radio_setScrambler(0);
     #endif
     radio_disableRtx();
+    #ifdef CONFIG_SSTV_TX
+    sstvTx_stop("Stopped");
+    sstvOnAir = false;
+    #endif
     #ifdef CONFIG_SIDES
     secondRf = secondOpen = false;
     #endif
@@ -413,6 +423,10 @@ void OpMode_FM::update(rtxStatus_t *const status, const bool newCfg)
     #ifdef CONFIG_SIDES
     judged = judged && !secondOpen;
     #endif
+    #ifdef CONFIG_FOX_HUNT
+    // A hidden transmitter need not talk
+    judged = judged && (status->fox == 0);
+    #endif
     const bool noSpeech = !fmData_speech(judged);
     #endif
 
@@ -426,6 +440,9 @@ void OpMode_FM::update(rtxStatus_t *const status, const bool newCfg)
         #endif
         #ifdef CONFIG_FM_VSC_TAP
         silent = silent || noSpeech;
+        #endif
+        #ifdef CONFIG_FOX_HUNT
+        silent = silent || (status->fox & 0x80) != 0;
         #endif
         bool want = (heard && !silent) || bcastPlay;
         if(!audioOpen && want)
@@ -473,7 +490,11 @@ void OpMode_FM::update(rtxStatus_t *const status, const bool newCfg)
     struct replayStatus replay;
     replay_get(&replay);
     fmData_record(sqlOpen && (status->opStatus == RX) && !replay.playing
-                  && !fmData_waitsForSpeech() && replay_possible());
+                  && !fmData_waitsForSpeech() && replay_possible()
+    #ifdef CONFIG_FOX_HUNT
+                  && (status->fox == 0) // Not off its frequency, nor tones
+    #endif
+                  );
     #else
     audio_setRxRecord(sqlOpen && (status->opStatus == RX));
     #endif
@@ -495,9 +516,19 @@ void OpMode_FM::update(rtxStatus_t *const status, const bool newCfg)
     // TX logic: PTT, or VOX (not while something is heard: the speaker
     // would key it)
     bool ptt   = platform_getPttStatus();
-    bool keyed = ptt;
+    bool sstv  = false;
+    #ifdef CONFIG_SSTV_TX
+    // A picture keys the transmitter as PTT does; PTT stops it
+    ptt = sstvTx_ptt(ptt);
+    sstvTx_pump();
+    sstv = sstvTx_sending();
+    // Never a picture's carrier with voice after it, or the reverse
+    if((status->opStatus == TX) && (sstv != sstvOnAir))
+        sstv = false;
+    #endif
+    bool keyed = ptt || sstv;
     #ifdef CONFIG_VOX
-    keyed = voxUpdate(status, sqlOpen || heard || bcastPlay) || ptt;
+    keyed = voxUpdate(status, sqlOpen || heard || bcastPlay) || ptt || sstv;
     #endif
 
     // Transmit Off or the TX timeout, read here too: a missed RTX sync
@@ -516,6 +547,23 @@ void OpMode_FM::update(rtxStatus_t *const status, const bool newCfg)
     else if(rtx_busyLockout(keyed && !txBlocked, status->opStatus == TX,
                        carrierBusy(status)))
         txBlocked = true;
+    #ifdef CONFIG_SSTV_TX
+    // Refused or stopped by any of that: the picture is over, and is not
+    // started again by itself
+    if(sstv && txBlocked)
+    {
+        const char *why = nullptr;
+        #ifdef CONFIG_TX_GUARD
+        why = radio_txWhy();
+        #endif
+        sstvTx_stop((why != nullptr)     ? why
+                    : state.txBusy       ? "Channel busy"
+                    : state.txTimedOut   ? "Time limit"
+                                         : "Can't send here");
+        sstv = keyed = false;
+    }
+    #endif
+
     #ifdef CONFIG_VOX
     // Stopped by the TX timeout: not again until it is quiet
     if(txBlocked && voxKeyed)
@@ -531,6 +579,10 @@ void OpMode_FM::update(rtxStatus_t *const status, const bool newCfg)
         audioOpen = false;
         afOn = false;
         sqlOpen = false;
+        #ifdef CONFIG_FM_DATA
+        // Ended now: ending it later would mute the transmitter's chip
+        fmData_run(true);
+        #endif
         radio_disableRtx();
 
         #ifdef CONFIG_ROGER_BEEP
@@ -558,6 +610,10 @@ void OpMode_FM::update(rtxStatus_t *const status, const bool newCfg)
             // The radio refused, or did not do as told: as after a timeout,
             // not again until PTT is let go
             state.txTimedOut = true;
+            #ifdef CONFIG_SSTV_TX
+            sstvTx_stop(radio_txWhy() != nullptr ? radio_txWhy()
+                                                 : "Can't send here");
+            #endif
             audioPath_release(txAudioPath);
             enterRx = true;
             status->opStatus = OFF;
@@ -565,6 +621,11 @@ void OpMode_FM::update(rtxStatus_t *const status, const bool newCfg)
         }
         #endif
         status->opStatus = TX;
+        #ifdef CONFIG_SSTV_TX
+        sstvOnAir = sstv;
+        if(sstv)
+            radio_sstvStart();
+        #endif
         #ifdef CONFIG_DTMF
         dtmf_clear();
         dtmfSending = 0;
@@ -575,6 +636,10 @@ void OpMode_FM::update(rtxStatus_t *const status, const bool newCfg)
     // A keypad key held while transmitting: its DTMF tones
     // or 1750 Hz (DTMF_KEY_1750)
     char sending = dtmf_current();
+    #ifdef CONFIG_SSTV_TX
+    if(sstvOnAir)
+        sending = 0; // The generator has the picture
+    #endif
     if(keyed && (status->opStatus == TX) && (sending != dtmfSending))
     {
         uint16_t low = 0, high = 0;
@@ -598,7 +663,15 @@ void OpMode_FM::update(rtxStatus_t *const status, const bool newCfg)
         #endif
 
         #ifdef CONFIG_ROGER_BEEP
-        rogerBeep_play(state.settings.rogerBeep, radio_setTxTone);
+        bool beep = true;
+        #ifdef CONFIG_SSTV_TX
+        beep = !sstvOnAir;
+        #endif
+        if(beep)
+            rogerBeep_play(state.settings.rogerBeep, radio_setTxTone);
+        #endif
+        #ifdef CONFIG_SSTV_TX
+        sstvOnAir = false;
         #endif
 
         #ifdef CONFIG_REMOTE_AUDIO
@@ -648,6 +721,21 @@ void OpMode_FM::update(rtxStatus_t *const status, const bool newCfg)
             platform_ledOff(RED);
             break;
     }
+
+    #ifdef CONFIG_MORSE_ID
+    // The call sign a repeater sends, in what is heard of the channel (the
+    // second receiver's audio is in the same place)
+    bool morse = sqlOpen && (status->opStatus == RX) && (status->am == 0)
+                 && !state.settings.morseIdOff;
+    #ifdef CONFIG_SIDES
+    morse = morse && !secondOpen;
+    #endif
+    #ifdef CONFIG_FOX_HUNT
+    // Listening would turn the chip's audio on, into the fox hunt's tone
+    morse = morse && ((status->fox & 0x80) == 0);
+    #endif
+    fmData_morse(morse, status->rxFrequency);
+    #endif
 
     #ifdef CONFIG_FM_DATA
     // The receiver's audio for data; with it the update rate is the same

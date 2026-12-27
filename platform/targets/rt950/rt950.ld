@@ -40,6 +40,8 @@ SECTIONS
          */
         *kernel.c.o(.text .text.* .rodata .rodata.*)
         *audio_rt950.c.o(.text .text.*)
+        /* The call signs' filters: 8000 times a second */
+        *Morse.c.o(.text.morse_feed .rodata.coeff)
         *Demod.c.o(.text .text.* .rodata .rodata.*)
         *DstarRx.c.o(.text .text.* .rodata .rodata.*)
         *P25P2.c.o(.text .text.* .rodata .rodata.*)
@@ -124,6 +126,9 @@ SECTIONS
         .scratch_nxdn { *(.bss.scratch.nxdn) }
         .scratch_dpmr { *(.bss.scratch.dpmr) }
         .scratch_p25 { *(.bss.scratch.p25) }
+        .scratch_fox { *(.bss.scratch.fox) }
+        .scratch_places { *(.bss.scratch.places) }
+        .scratch_sstvtx { *(.bss.scratch.sstvtx) }
     } > RAM
 
     /* The extra memory. Its modes too run one at a time, each clearing its

@@ -51,6 +51,12 @@ static uint16_t nKeys;
 static uint8_t keysRec;        /* KEYS_SIZE, or KEYS_V1_SIZE for a v1 list */
 static const uint8_t *zoneImg; /* The zones, NULL if none */
 static uint16_t nZones, nZoneIdx;
+#ifdef CONFIG_CHLIST_PLACES
+#define PLACE_HEADER_SIZE 16
+#define PLACE_SIZE 12
+static const uint8_t *placeImg; /* The places, NULL if none */
+static uint16_t nPlaces;
+#endif
 
 static uint16_t rd16(const uint8_t *p)
 {
@@ -242,6 +248,35 @@ static void openZones(const uint8_t *ext, size_t room)
     nZoneIdx = (uint16_t)total;
 }
 
+#ifdef CONFIG_CHLIST_PLACES
+/** Use the places after the zones extension at ext, if valid ones are there */
+static void openPlaces(const uint8_t *ext, size_t room)
+{
+    placeImg = NULL;
+    nPlaces = 0;
+    /* Past the zones extension, which may hold no zone */
+    if (room < ZONE_HEADER_SIZE || memcmp(ext, "ZONE", 4) != 0)
+        return;
+    uint32_t at = rd32(ext + 8);
+    if (at < ZONE_HEADER_SIZE || at > room - 3)
+        return;
+    at = (at + 3u) & ~3u;
+    ext += at;
+    room -= at;
+    if (room < PLACE_HEADER_SIZE || memcmp(ext, "PLAC", 4) != 0
+        || rd16(ext + 4) != 1)
+        return;
+    uint16_t n = rd16(ext + 6);
+    uint32_t size = rd32(ext + 8);
+    if (size > room || size != PLACE_HEADER_SIZE + (uint32_t)n * PLACE_SIZE
+        || chlist_crc32(ext + PLACE_HEADER_SIZE, size - PLACE_HEADER_SIZE)
+               != rd32(ext + 12))
+        return;
+    placeImg = ext;
+    nPlaces = n;
+}
+#endif
+
 int chlist_open(const void *image, size_t maxSize)
 {
     const uint8_t *p = image;
@@ -326,8 +361,12 @@ int chlist_open(const void *image, size_t maxSize)
             if (keysImg != NULL) {
                 /* The zones follow the keys */
                 uint32_t zoneAt = keysAt + ((rd32(keysImg + 8) + 3u) & ~3u);
-                if (zoneAt < maxSize)
+                if (zoneAt < maxSize) {
                     openZones(p + zoneAt, maxSize - zoneAt);
+#ifdef CONFIG_CHLIST_PLACES
+                    openPlaces(p + zoneAt, maxSize - zoneAt);
+#endif
+                }
             }
         }
     }
@@ -338,6 +377,10 @@ int chlist_open(const void *image, size_t maxSize)
 void chlist_close(void)
 {
     img = NULL;
+#ifdef CONFIG_CHLIST_PLACES
+    placeImg = NULL;
+    nPlaces = 0;
+#endif
     nChannels = nFilters = nIds = nLas = nRanges = 0;
     dmrImg = NULL;
     nDmr = nDmrKeys = 0;
@@ -912,3 +955,37 @@ int chlist_zoneChannel(size_t z, size_t i)
 #endif
     return imageZoneChannel(z - own, i);
 }
+
+#ifdef CONFIG_CHLIST_PLACES
+size_t chlist_placeCount(void)
+{
+    return nPlaces;
+}
+
+bool chlist_placeAt(size_t i, size_t *channel, int32_t *lat, int32_t *lon)
+{
+    if (i >= nPlaces)
+        return false;
+    const uint8_t *r = placeImg + PLACE_HEADER_SIZE + i * PLACE_SIZE;
+    *channel = rd16(r);
+    *lat = (int32_t)rd32(r + 4);
+    *lon = (int32_t)rd32(r + 8);
+    return *channel < nChannels;
+}
+
+bool chlist_place(size_t channel, int32_t *lat, int32_t *lon)
+{
+    size_t lo = 0, hi = nPlaces;
+    while (lo < hi) {
+        const size_t mid = (lo + hi) / 2;
+        size_t c;
+        chlist_placeAt(mid, &c, lat, lon);
+        if (c < channel)
+            lo = mid + 1;
+        else
+            hi = mid;
+    }
+    size_t c;
+    return chlist_placeAt(lo, &c, lat, lon) && c == channel;
+}
+#endif

@@ -14,6 +14,7 @@
 #include "core/utils.h"
 #include "rtx/rtx.h"
 #include "ui/ui_default.h"
+#include "core/places.h"
 #include "ui/ui_small.h"
 #ifdef CONFIG_UI_TALL
 #include "ui/ui_tall.h"
@@ -516,8 +517,13 @@ int _ui_getDisplayValueName(char *buf, uint8_t max_len, uint8_t index)
             return 0;
         }
         case D_BATTERY: {
+#ifdef CONFIG_UI_TALL
+            static const char *const styles[] = { "% in icon", "Icon", "%",
+                                                  "Icon, %" };
+#else
             static const char *const styles[] = { "Icon, %", "Icon", "%",
                                                   "% in icon" };
+#endif
             sniprintf(buf, max_len, "%s",
                       styles[last_state.settings.batteryStyle & 3]);
             return 0;
@@ -893,6 +899,12 @@ int _ui_getRadioValueName(char *buf, uint8_t max_len, uint8_t index)
         case R_FM_VSC:
             sniprintf(buf, max_len, "%s",
                       last_state.settings.fmVsc ? "On" : "Off");
+            return 0;
+#endif
+#ifdef CONFIG_MORSE_ID
+        case R_MORSE_ID:
+            sniprintf(buf, max_len, "%s",
+                      last_state.settings.morseIdOff ? "Off" : "On");
             return 0;
 #endif
         case R_TX_TIMEOUT:
@@ -2213,6 +2225,9 @@ uint8_t _ui_memFormRows(const channel_t *ch, uint8_t *out)
 #ifdef CONFIG_MEMZONE
     out[n++] = MF_ZONES;
 #endif
+#ifdef CONFIG_PLACES
+    out[n++] = MF_PLACE;
+#endif
     out[n++] = MF_SAVE;
     return n;
 }
@@ -2326,6 +2341,9 @@ static int _ui_getMemFormName(char *buf, uint8_t max_len, uint8_t index)
             break;
         case MF_ZONES:
             name = "Zones";
+            break;
+        case MF_PLACE:
+            name = "Set position here";
             break;
         case MF_SAVE:
             sniprintf(buf, max_len, "Save to #%u", memUi->mem_slot + 1);
@@ -2453,6 +2471,17 @@ static int _ui_getMemFormValue(char *buf, uint8_t max_len, uint8_t index)
                 sniprintf(buf, max_len, "%s +%d", first, more);
             else
                 sniprintf(buf, max_len, "%s", first);
+            break;
+        }
+#endif
+#ifdef CONFIG_PLACES
+        case MF_PLACE: {
+            channel_t saved;
+            struct place at;
+            const bool set =
+                memch_read(memUi->mem_slot, &saved)
+                && places_get(memUi->mem_slot, saved.rx_frequency, &at);
+            sniprintf(buf, max_len, "%s", set ? "Set" : "None");
             break;
         }
 #endif

@@ -1343,7 +1343,16 @@ static uint32_t lastCrc; /* CRC passes the demodulator was told of */
  * of the band where the C62 decodes (above 30%), the offset reading can
  * have the wrong sign, and at 25 to 30% it is noisy on a weak signal
  */
+#ifdef CONFIG_TETRA_RESTORE
+/*
+ * The restored audio's phase error is higher for the same signal, up to a
+ * third at the levels where the readings still point the right way (host
+ * simulation)
+ */
+#define AFC_ERROR_MAX 30
+#else
 #define AFC_ERROR_MAX 25
+#endif
 /*
  * Readings are taken only this many symbols after the demodulator
  * (re)acquired: it restarts its phase error average from zero, which then

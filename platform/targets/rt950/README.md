@@ -30,15 +30,19 @@ settings code, with drivers for this radio beside those of the C62.
   and receives only where there is a signal
 - TETRA direct mode with the extra memory: calls, repeaters, gateways and text
   messages, found by itself on the frequency. Not transmitting
-- Menu > Replay: * saves a call, hold * deletes it. 48 KB of the SPI flash:
-  about two minutes of DMR, or 11 seconds of FM or TETRA
+- Menu > Replay: * saves a call, hold * deletes it. A call still coming in goes
+  on being saved. 320 KB of the SPI flash: about 76 seconds of FM or TETRA, 9 to
+  13 minutes of the other modes. Power lost leaves a call shorter, or not
+  there. Calls saved by an earlier version are no longer listed
 - Settings > Transmit > Busy lockout: no transmitting while the channel is busy
 - The voice scrambler (the radio chips' own frequency inversion), and a voice
   squelch: the speaker stays off until the received audio sounds like speech
 - Programming: up to 200 channels saved on the radio, and memory mode and scan
   with them
 - TETRA receive: calls in clear speech, who is calling, messages, talkgroup
-  activity, the cell finder and the field test
+  activity, the cell finder and the field test. It tunes out what is left of the
+  carrier's offset, up to 4 kHz (TETRA > Settings > Freq. correct), in TETRA
+  only
 - DMR receive: who is calling and which talkgroup, the timeslot,
   colour code and kind of station, the calls heard last, talkgroup hold, and
   fast copy. TETRA and DMR share their memory: one runs at a time.
@@ -78,18 +82,58 @@ settings code, with drivers for this radio beside those of the C62.
 - Weather: the seven weather channels of the US and Canada; it opens on the
   strongest. Alerts (SAME) are shown with their areas and how long they hold;
   \# keeps the speaker off until one comes, \* clears it
+- Menu > Tools > Fox hunt: to find a transmitter on the main screen's
+  frequency. The signal as an S level and in dBm, the peak (MENU resets it) and
+  a graph of the last 28 seconds. \* gives the receiver less gain for when you
+  are close (two steps; how many dB is not known), \# a tone that rises with the
+  signal in place of the speaker, and up and down move 5 kHz to either side.
+  Nothing is transmitted from this screen, PTT included.
+- Morse ID: a repeater's call sign sent as Morse tones (400 to 1200 Hz, 10 to
+  30 words a minute) is read from the FM audio and shown for a minute on the
+  main screen and the fox hunt. It only shows what is shaped like a call sign,
+  or a word sent twice, and can be turned off (Settings > Sound > Morse ID).
 - APRS: the stations heard, where they are and how far, their messages and
   weather. Left and right pick the region's frequency, \# the speaker
 - Pagers: messages of POCSAG at 512, 1200 and 2400 baud, the last 24. Left and
   right switch between the amateurs' frequency (439.9875 MHz) and the main
   screen's, \# the speaker. In many places only messages meant for everyone, or
   for you, may be read.
+- Aircraft: ACARS, the short text messages between airliners and the ground,
+  in AM on the air band (131.550 MHz and six other frequencies, or the main
+  screen's). The list has registration, flight, label and the start of the
+  text; OK reads one, with its line breaks. Left and right pick the frequency
+  (older or newer while reading), \* scans them, \# the speaker. Received in
+  simulation only; the decoder also reads a recording of real transmissions.
+  In some places receiving messages not meant for you isn't allowed.
 - Pictures (SSTV): Martin, Scottie, Robot and PD, drawn as they come in, on the
   main screen's frequency, the space station's (145.800 MHz) or 144.500 MHz.
   With the extra memory; the calls kept to replay make way for them, and a
-  picture is gone once its screen is left.
+  picture is gone once its screen is left, unless saved.
+- Saved pictures: green on a picture saves it, * lists them (five fit), green
+  views one, left and right go through them, hold * deletes. Each with its date
+  and mode. Kept at 10 bits a pixel, so sharp edges of colour blur a little.
+  Saving takes about a second
+- Sending a saved picture: green on one, then green again, in Robot 36 (37 s)
+  or Martin 1 (1 min 55 s), left and right pick. It goes out in FM on the main
+  screen's channel, with its shift, tone and power, as PTT would send: the same
+  refusals, the same time limit (a longer picture than it allows is not
+  started). PTT or red stops it, and PTT sends no voice from that screen. The
+  tones are the radio chip's generator, set by a timer every 50 us. In
+  simulation our own receiver gets the whole picture back from the tones sent;
+  how they sound off a real chip is not known
 - Custom keys: what A/B/C, the lower side key and V/M do, pressed and held
 - GPS: position, locator, height, speed, time and satellites
+- Menu > Tools > Nearby: with a position, the 32 channels closest by, with
+  distance and direction; green goes to one. The positions come from the
+  channel list ([below](#positions-of-channels)) and from channels saved on the
+  radio: Programming > Edit > Set position here takes the GPS's, # on that row
+  forgets it
+- Menu > Satellites: the next pass of each satellite in the next 24 hours,
+  soonest first, with a countdown and the highest elevation; green opens one,
+  with its height, bearing and distance, a plot of the pass and the
+  frequencies. Green there listens in FM, retuning for Doppler; left and right
+  change between a satellite's two frequencies. That page never transmits
+  ([below](#satellites))
 - The self test: the radio's chips, live readings, keys and registers
 - The console on a computer, over the programming cable or Bluetooth: see below
 - The stations heard last, on the main screen (until it is switched off)
@@ -106,26 +150,37 @@ Not there yet:
 
 - Transmitting in digital modes and APRS. Settings and
   menus this radio doesn't have yet are greyed out and marked "later".
-- TETRA's automatic frequency correction
+- A crossband repeater. The board can feed a receiver's audio to the other
+  chip's microphone input, but that needs the input's receive path on while the
+  amplifier is driven, which the transmit code never does
 
 Only a radio can show whether these work:
 
 - **The scrambler and the voice squelch**: whether other radios' scramblers match,
   and whether real speech opens the squelch in time
 - **VOX**: whether its levels fit the microphone
+- **Sending pictures**: whether the generator's level and its steps from tone
+  to tone give a clean picture on another receiver
 - **Transmit**: power, deviation, the microphone's level, the tones, harmonics
   and heat
 - TETRA: whether the receiver chip's audio is clean enough to decode, and how
   the speech sounds. The chip's audio pin also feeds the speaker amplifier.
+- TETRA's frequency correction: how far off a radio is, and whether what the
+  receiver reads of it is as in simulation
 - DMR and the other digital modes: whether the receiver chip's audio decodes.
   The filter in front of them is chosen from simulation.
 - Whether the raw signal is heard under the decoded speech: both reach the same
   amplifier
 - Turning the extra memory on and off
 - Weather alerts and APRS: the level of the chip's audio with the speaker off
+- Fox hunt: how much the two gain steps take away, and whether the signal
+  reading follows
+- Morse ID: whether a real repeater's tone is read, over its speech too
 - The processor's load and the battery use at 240 MHz
 - The console: whether the cable's and the Bluetooth module's pins, rates and
   pauses are as described by others, and how FM sounds on it
+- Satellites: whether the squelch opens on a weak signal (the monitor key
+  helps), and the retune for Doppler every 500 Hz as heard
 - The broadcast receiver's antenna and audio path, sideband, and the GPS
 
 ## Transmitting
@@ -257,6 +312,43 @@ TimeSlot, RxSlot, NAC, Talkgroup and RadioID; `scripts/chlist.py --help` says
 what each takes. Without TX, FM, NFM, DMR and M17 rows may transmit and the
 others not; a row with Duplex off never does.
 
+#### Positions of channels
+
+A CSV file takes two more columns, `Latitude` and `Longitude`, in degrees,
+north and east positive (43.6426 and -79.3871); a row without both has no
+position. A text list takes `PLACE(latitude, longitude)` before the channels
+there, up to the next `PLACE`; `PLACE()` ends it. A list without positions
+makes the same bytes as before, and Super62 reads one with them and ignores
+them.
+
+#### Satellites
+
+    python3 scripts/rt950/mkbtf.py build_rt950/super950.bin \
+        super950.BTF --satellites amateur.txt
+
+puts the orbits of up to 24 satellites in the update file (with `--channels`
+too if wanted). The file holds two-line element sets, each a name line and the
+lines beginning 1 and 2, as celestrak.org gives them; `#` starts a comment.
+After a set, up to two lines `FM downlink_MHz [uplink_MHz [tone_Hz]]` say what
+to listen to ("-" for no downlink); without them
+`scripts/rt950/satellites.py` knows the usual FM satellites by their number.
+[`satellites_example.txt`](../../../scripts/rt950/satellites_example.txt) is a
+made-up example: its satellites do not exist. Orbits of 225 minutes or more
+are left out.
+
+The radio keeps the orbits in its flash, so a later update file without any
+still has them. They go stale: get new ones every week or two (the radio says
+how old they are, in amber after 14 days). It needs the time and a position,
+both from the GPS.
+
+The orbits are worked out by our own SGP4, after Spacetrack Report No. 3 as
+revised by Vallado et al. (2006). On a PC it agrees with that paper's
+published verification output for its near-earth cases to within 50 m, and
+for the made-up example at four places over two days its passes agree with
+Python's skyfield within 1.5 s at rise and set and 0.2 degrees of highest
+elevation. That says nothing about how old elements or the radio's clock are
+off.
+
 What is different on this radio:
 
 - Only FM is transmitted. A digital channel's transmit settings are kept for
@@ -297,7 +389,9 @@ They take about three seconds to start. The knob tunes 100 Hz, up and down 1 kHz
 - `openrtx/src/ui/default/ui_tall.c`: the main screen, menus, pickers, shortcuts
   and spectrum as laid out for this screen, in its own pixels
 
-In the radio's flash, only 0x0C8000 to 0x0DFFFF is written. The calibration
+In the radio's flash, only 0x0C8000 to 0x0DFFFF is written, and, once a call
+or picture is saved, 0x160000 to 0x1FFFFF, where Ferrite keeps its pictures
+(saving writes over them). The calibration
 (0x00F000), the bootloader's fonts and the update area are left alone.
 
 ## Sources and licence

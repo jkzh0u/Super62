@@ -11,6 +11,9 @@
 #include "core/threads.h"
 #include "core/tx_band.h"
 #include "core/airband.h"
+#ifdef CONFIG_ACARS
+#include "core/fm_data.h"
+#endif
 #include "core/graphics.h"
 #include "interfaces/platform.h"
 #include "interfaces/delays.h"
@@ -147,6 +150,9 @@ void *ui_threadFunc(void *arg)
         pthread_mutex_unlock(&state_mutex); // Unlock r/w access to radio state
 
         vp_tick();                           // continue playing voice prompts in progress if any.
+#ifdef CONFIG_REPLAY_SAVED
+        ui_saveStep(); // A call or picture being saved, unlocked
+#endif
 
 #if defined(C62_REMOTE) || defined(C62_PCLINK_DEBUG)
         // The remote control or the debug console changed the channel
@@ -221,8 +227,27 @@ void *ui_threadFunc(void *arg)
                 rtx_cfg.opMode = OPMODE_FM;
                 rtx_cfg.bandwidth = BW_25;
                 rtx_cfg.am = false;
+#ifdef CONFIG_ACARS
+                /* Aircraft send in AM */
+                rtx_cfg.am = fmData_wantsAm();
+#endif
                 rtx_cfg.txDisable = true;
             }
+#endif
+#ifdef CONFIG_FOX_HUNT
+            if (state.fox != 0) {
+                // Never sends. Once tuned, as the watch block above does:
+                // the channel's own width and demodulator
+                rtx_cfg.txDisable = true;
+                if (state.watchHz != 0) {
+                    rtx_cfg.am = airBand_watchAm(state.watchHz,
+                                                 state.channel.rx_frequency,
+                                                 state.channel.am);
+                    rtx_cfg.bandwidth = rtx_cfg.am ? BW_25
+                                                   : state.channel.bandwidth;
+                }
+            }
+            rtx_cfg.fox = state.fox;
 #endif
 #endif
 

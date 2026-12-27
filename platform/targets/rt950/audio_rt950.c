@@ -503,6 +503,9 @@ static int dacStart(const uint8_t instance, const void *config,
         || ctx->sampleRate * OUT_UP != 48000)
         return -EINVAL;
     platform_beepStop();
+    /* Nor into speech, as into a beep */
+    if (adcOn && !rxOn && fmData_running())
+        radio_disableAfOutput();
     ctx->running = 1;
     play.ctx = ctx;
     play.pos = 0;
@@ -552,6 +555,8 @@ static void dacStop(struct streamCtx *ctx)
     ctx->running = 0;
     speechOn = false;
     amplifier();
+    if (adcOn && !rxOn && fmData_running())
+        radio_enableAfOutput();
 }
 
 const struct audioDriver dacDriver = {

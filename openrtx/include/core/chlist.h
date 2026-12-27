@@ -100,6 +100,19 @@ extern "C" {
  *     keyringProto), u8 algorithm (enum keyringAlg), u8 key ID, u8 0, 5 bytes
  *     of key (normalised as in core/keyring.h), u8 0
  *
+ * Positions of channels (PLACE(lat, lon) in a list) follow the zones, at
+ * their end rounded up to 4; a list with places has the DMR, talkgroup
+ * filter, keys and zones extensions before them, empty if need be:
+ *
+ *   places header, 16 bytes:
+ *     0  magic "PLAC"
+ *     4  u16 version (1), u16 entries
+ *     8  u32 size, header included
+ *    12  u32 CRC-32 (IEEE) of the bytes after the header
+ *   then the entries, 12 bytes each, by channel: u16 channel (index, 0 the
+ *     first), u16 0, i32 latitude, i32 longitude (millionths of a degree,
+ *     north and east positive)
+ *
  * Filter masks: bit n for filter n, bit 0 for an alarm talkgroup, bit 31
  * unused. Priorities: 0 none, 1 (lowest) to 15. A range's
  * name format has exactly one %u (with optional flags and width), given
@@ -519,6 +532,23 @@ size_t chlist_zoneSize(size_t z);
 /** \brief The index of a zone's i-th channel in the list, -1 if none. */
 int chlist_zoneChannel(size_t z, size_t i);
 
+
+#ifdef CONFIG_CHLIST_PLACES
+/**
+ * Where a channel is (PLACE(lat, lon)).
+ *
+ * @param channel: its index, 0 the first.
+ * @param lat, lon: millionths of a degree.
+ * @return false if the list does not say.
+ */
+bool chlist_place(size_t channel, int32_t *lat, int32_t *lon);
+
+/** @return the number of channels with a place. */
+size_t chlist_placeCount(void);
+
+/** The i-th of them, in channel order: false past the last. */
+bool chlist_placeAt(size_t i, size_t *channel, int32_t *lat, int32_t *lon);
+#endif
 
 /*
  * Raw access for the channel list editor (core/chlist_edit.h): what it
