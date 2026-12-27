@@ -11,12 +11,22 @@
 
 #include <stdint.h>
 #include "fonts/adafruit/gfxfont.h"
+#ifdef FONT_UBUNTU_REGULAR
+extern const GFXfont gfxTextFonts[];
+#define UbuntuRegular6pt7b gfxTextFonts[1]
+#define UbuntuRegular8pt7b gfxTextFonts[2]
+#define UbuntuRegular9pt7b gfxTextFonts[3]
+#define UbuntuRegular10pt7b gfxTextFonts[4]
+#define UbuntuRegular12pt7b gfxTextFonts[5]
+#define UbuntuRegular16pt7b gfxTextFonts[6]
+#else
 #include "fonts/adafruit/UbuntuRegular6pt7b.h"
 #include "fonts/adafruit/UbuntuRegular8pt7b.h"
 #include "fonts/adafruit/UbuntuRegular9pt7b.h"
 #include "fonts/adafruit/UbuntuRegular10pt7b.h"
 #include "fonts/adafruit/UbuntuRegular12pt7b.h"
 #include "fonts/adafruit/UbuntuRegular16pt7b.h"
+#endif
 #include "fonts/adafruit/UbuntuRegular18pt7b.h"
 #include "fonts/adafruit/UbuntuRegular24pt7b.h"
 

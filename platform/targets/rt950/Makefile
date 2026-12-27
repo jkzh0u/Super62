@@ -121,7 +121,8 @@ CXXFLAGS := $(FLAGS) -std=gnu++17 -fno-exceptions -fno-rtti -fno-threadsafe-stat
 # (newlib-nano: its printf has no %lld and no %f)
 LDFLAGS := $(CPU) -T$(ROOT)/platform/targets/rt950/rt950.ld -nostartfiles \
     --specs=nano.specs --specs=nosys.specs -Wl,--gc-sections \
-    -Wl,-Map=$(OUT)/super950.map -Wl,--no-warn-rwx-segments
+    -Wl,-Map=$(OUT)/super950.map -Wl,--no-warn-rwx-segments \
+    -Wl,--wrap=strstr,--wrap=sin,--wrap=cos
 
 OBJ := $(addprefix $(OUT)/, $(addsuffix .o, $(SRC))) \
     $(addprefix $(TETRA_DIR)/, $(addsuffix .o, $(TETRA_LIB)))
