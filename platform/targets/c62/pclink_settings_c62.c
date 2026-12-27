@@ -246,8 +246,10 @@ static const struct item items[] = {
 #endif
     /* Accessibility */
     { "latch", ON, 0, 1, 0 },
+#ifndef CONFIG_NO_VOICE /* Key beep, above, is what is left without it */
     { "vp", NUMBER, vpNone, vpHigh, 0 },
     { "phon", ON, 0, 1, 0 },
+#endif
 };
 
 #define ITEMS (sizeof(items) / sizeof(items[0]))

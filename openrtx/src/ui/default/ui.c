@@ -899,7 +899,9 @@ static const uint8_t rgSound[] = {
 #ifdef CONFIG_MORSE_ID
     R_MORSE_ID,
 #endif
+#ifndef CONFIG_NO_VOICE /* Key beep, above, is what is left without it */
     R_VOICE, R_PHONETIC,
+#endif
 };
 static const uint8_t rgKeys[] = {
     R_KEY_MAP,

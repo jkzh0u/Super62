@@ -12,11 +12,13 @@
 .global _vpdata_end
 
 _vpdata_start:
+#if !defined(CONFIG_NO_VOICE) /* else nothing: no spoken menus */
 #ifdef CONFIG_VP_SPEEX
     .incbin "../voiceprompts_speex.vpc"
 #else
     .incbin "../voiceprompts.vpc"
 #endif
 
+#endif
 .set _vpdata_end, .
 #endif
