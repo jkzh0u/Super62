@@ -3587,6 +3587,7 @@ static struct {
     bool noteZone; /* The zone memory mode is in: its own colour */
     bool lock;     /* A privacy key applies: a padlock by the mode */
     const char *mode;
+    bool bare; /* A picture screen: no line for its name */
     bool keysSet;
     const char *green;
     const char *red;
@@ -3684,9 +3685,21 @@ void _ui_frameKeyed(void)
     frame.lock = true;
 }
 
+void _ui_frameBare(void)
+{
+#ifdef CONFIG_UI_TALL
+    gfxFull_shift(0);
+#endif
+    frame.bare = true;
+}
+
 void _ui_frameMode(const char *name)
 {
     frame.mode = name;
+#ifdef CONFIG_UI_TALL
+    /* What the screen draws from here on goes below its name */
+    gfxFull_shift((name != NULL) ? TALL_NAME_H : 0);
+#endif
 }
 
 void _ui_frameKeys(const char *green, const char *red)
@@ -3939,6 +3952,7 @@ void _ui_drawStatusBar(ui_state_t *ui_state)
     static const char *const pillText[] = { "IDLE", "RX", "CALL", "SCAN",
                                             "TX", "NO TX", "BUSY" };
 #ifdef CONFIG_UI_TALL
+    gfxFull_shift(0);
     {
         static const color_t held = { 255, 80, 170, 255 };
         /* The main screens have the mode by the frequency. TETRA, which is
@@ -3957,8 +3971,8 @@ void _ui_drawStatusBar(ui_state_t *ui_state)
             .tag = pillText[frame.pill],
             .tagBg = pillBg[frame.pill],
             .tagText = (frame.pill >= UI_PILL_TX) ? color_white : color_black,
-            .mode = frame.mode,
-            .time = main ? now : NULL,
+            .mode = frame.bare ? NULL : frame.mode,
+            .time = now,
             /* The main screens show their notes by the frequency, or as
              * icons */
             .note = main ? NULL : frame.note,

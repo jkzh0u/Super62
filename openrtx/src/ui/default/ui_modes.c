@@ -1136,7 +1136,7 @@ static void _ui_weatherAlert(const struct sameAlert *a)
         gfxFull_text(TALL_LEFT + i % 3 * 76, 222 + i / 3 * 18, FULL_9PT,
                      TEXT_ALIGN_LEFT, color_white, t);
     }
-    gfxFull_text(TALL_LEFT, 286, FULL_8PT, TEXT_ALIGN_LEFT, mdMuted,
+    gfxFull_text(TALL_LEFT, TALL_FOOT_Y - 10, FULL_8PT, TEXT_ALIGN_LEFT, mdMuted,
                  "*  Clear it");
 }
 
@@ -1426,7 +1426,7 @@ void _ui_drawPagerDetail(ui_state_t *ui_state)
                      p.kind == POCSAG_NUMBER ? "Number" : "Message");
         tall_wrap(159, FULL_10PT, 20, color_white, p.text);
         if (p.cut)
-            gfxFull_text(TALL_LEFT, 285, FULL_8PT, TEXT_ALIGN_LEFT, mdMuted,
+            gfxFull_text(TALL_LEFT, TALL_FOOT_Y - 11, FULL_8PT, TEXT_ALIGN_LEFT, mdMuted,
                          "Parts of it were not received.");
     }
     _ui_frameDraw(ui_state);
@@ -1716,6 +1716,7 @@ void _ui_drawSavedPictures(ui_state_t *ui_state)
     gfx_clearScreen();
     if (view && pictures_info(on, &info)) {
         _ui_frameMode(info.mode);
+        _ui_frameBare();
         viewSlot = info.slot;
         viewRows = info.rows;
         gfxFull_paint(PICTURE_Y, info.rows, _ui_paintSaved);
@@ -1768,6 +1769,7 @@ void _ui_drawSendPicture(ui_state_t *ui_state, const char *why)
     viewMode = mode;
     gfx_clearScreen();
     _ui_frameMode("Send picture");
+    _ui_frameBare();
     snprintf(t, sizeof(t), "%lu.%04lu MHz", (unsigned long)(hz / 1000000),
              (unsigned long)(hz % 1000000 / 100));
     gfxFull_text(TALL_LEFT, 48, FULL_10PT, TEXT_ALIGN_LEFT,
@@ -1818,6 +1820,7 @@ void _ui_drawPictures(ui_state_t *ui_state)
 
     gfx_clearScreen();
     _ui_frameMode("Pictures");
+    _ui_frameBare();
     snprintf(t, sizeof(t), "%lu.%04lu", (unsigned long)(hz / 1000000),
              (unsigned long)(hz % 1000000 / 100));
     gfxFull_text(TALL_LEFT, 48, FULL_10PT, TEXT_ALIGN_LEFT, color_white, t);
@@ -3757,14 +3760,14 @@ static void _ui_drawSpectrumTall(ui_state_t *ui_state,
         gfxFull_text(TALL_RIGHT, 256, FULL_8PT, TEXT_ALIGN_RIGHT,
                      heard ? mdVoice : color_white, text);
     }
-    gfxFull_text(TALL_LEFT, 280, FULL_8PT, TEXT_ALIGN_LEFT, mdMuted,
+    gfxFull_text(TALL_LEFT, 272, FULL_8PT, TEXT_ALIGN_LEFT, mdMuted,
                  "Strongest");
     if (peak >= 0) {
         _ui_mdFreq(width, sizeof(width),
                    spectrum_binHz(s->center, s->step, peak));
-        gfxFull_text(86, 280, FULL_8PT, TEXT_ALIGN_LEFT, mdMuted, width);
+        gfxFull_text(86, 272, FULL_8PT, TEXT_ALIGN_LEFT, mdMuted, width);
         snprintf(text, sizeof(text), "%d", (int)s->rssi[peak]);
-        gfxFull_text(TALL_RIGHT, 280, FULL_8PT, TEXT_ALIGN_RIGHT, mdMuted,
+        gfxFull_text(TALL_RIGHT, 272, FULL_8PT, TEXT_ALIGN_RIGHT, mdMuted,
                      text);
     }
 
@@ -4063,11 +4066,9 @@ void _ui_drawBcast(ui_state_t *ui_state)
                      here ? mdVoice
                      : saved ? color_white : mdMuted, t);
     }
-    gfxFull_text(TALL_LEFT, 266, FULL_8PT, TEXT_ALIGN_LEFT, mdMuted,
+    gfxFull_text(TALL_LEFT, 262, FULL_8PT, TEXT_ALIGN_LEFT, mdMuted,
                  ssb ? "Knob 100 Hz, up, down 1 kHz"
-                     : "Knob tunes, left and right seek");
-    gfxFull_text(TALL_LEFT, 284, FULL_8PT, TEXT_ALIGN_LEFT, mdMuted,
-                 "* and # go through the saved");
+                     : "Left, right seek. *, # saved");
     _ui_frameDraw(ui_state);
 }
 #else

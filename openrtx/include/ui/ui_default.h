@@ -1589,6 +1589,9 @@ const char *_ui_frameModeName(uint8_t mode);
 
 /** The mode name, in place of the channel's mode */
 void _ui_frameMode(const char *name);
+
+/** After it: the screen needs the line its name would take */
+void _ui_frameBare(void);
 /** A privacy key applies to the channel: a padlock by the mode */
 void _ui_frameKeyed(void);
 /** What the last main screen showed, for the PC link: a privacy key applies

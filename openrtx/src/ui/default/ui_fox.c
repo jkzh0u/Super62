@@ -38,7 +38,7 @@
 #define BLOCK_Y 29
 #define BLOCK_H 150
 #define GRAPH_Y 229
-#define GRAPH_H 60
+#define GRAPH_H 40
 
 /* dBm + 160, the last one at the end. In the RAM of lists only the UI fills
  * in and reads at once */

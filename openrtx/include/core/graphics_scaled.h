@@ -106,6 +106,12 @@ enum fullFont {
     FULL_18PT_BOLD,
 };
 
+/** Draw what follows this much lower: below a screen's name */
+void gfxFull_shift(int dy);
+
+/** @return what was set with it */
+int gfxFull_shifted(void);
+
 /** A filled rectangle */
 void gfxFull_rect(int x, int y, int w, int h, color_t colour);
 

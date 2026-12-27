@@ -233,12 +233,8 @@ void tall_status(const struct tallStatus *s)
 
     int right = battery(TALL_W - 4);
     int x = w + 9;
-    if (s->mode != NULL) {
-        gfxFull_text(x, 18, FULL_8PT, TEXT_ALIGN_LEFT, color_white, s->mode);
-        x += gfxFull_width(FULL_8PT, s->mode) + 7;
-    }
     const bool noted = s->note != NULL && s->note[0] != '\0';
-    if (s->time != NULL && !noted)
+    if (s->time != NULL)
         gfxFull_text(x, 18, FULL_8PT, TEXT_ALIGN_LEFT, barText, s->time);
     /* The icons, from the battery leftwards: those that matter most first,
      * so that they are the ones that fit */
@@ -255,7 +251,7 @@ void tall_status(const struct tallStatus *s)
         { s->monitor, iconMon, color_white },
         { s->gps, iconGps, s->gpsFix ? color_white : tallMuted },
     };
-    int used = x + (s->time != NULL && !noted
+    int used = x + (s->time != NULL
                         ? gfxFull_width(FULL_8PT, s->time) + 4
                         : 0);
     for (size_t i = 0; i < sizeof(icons) / sizeof(icons[0]); i++) {
@@ -265,11 +261,19 @@ void tall_status(const struct tallStatus *s)
         icon(right, icons[i].rows, icons[i].colour);
         right -= 2;
     }
-    if (noted && right - x > 16) {
-        char note[24];
-        snprintf(note, sizeof(note), "%s", s->note);
-        tall_fit(note, FULL_8PT, right - x);
-        gfxFull_text(x, 18, FULL_8PT, TEXT_ALIGN_LEFT, s->noteColour, note);
+    if (s->mode != NULL) {
+        /* A tool screen's name, on its own line, and its note after it */
+        const int base = TALL_BAR_H + 15;
+        gfxFull_rect(0, TALL_BAR_H, TALL_W, TALL_NAME_H, tallBack);
+        tall_bold(8, base, FULL_8PT, color_white, s->mode);
+        if (noted) {
+            char note[24];
+            snprintf(note, sizeof(note), "%s", s->note);
+            tall_fit(note, FULL_8PT,
+                     TALL_W - 24 - gfxFull_width(FULL_8PT, s->mode));
+            gfxFull_text(TALL_W - 8, base, FULL_8PT, TEXT_ALIGN_RIGHT,
+                         s->noteColour, note);
+        }
     }
 }
 

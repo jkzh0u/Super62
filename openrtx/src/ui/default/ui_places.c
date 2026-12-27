@@ -741,6 +741,7 @@ void _ui_drawSatellite(ui_state_t *ui_state)
 
     gfx_clearScreen();
     _ui_frameMode("Satellite");
+    _ui_frameBare(); /* Its name heads it */
     _ui_frameKeys(ch->downHz == 0 ? NULL : s->listening ? "Stop" : "Listen",
                   "Back");
 
