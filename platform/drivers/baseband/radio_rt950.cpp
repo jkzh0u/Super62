@@ -43,15 +43,32 @@
 #define SDA (1u << 11)
 #define SDA_PIN 11
 
-/* About 50 ns: the BK4829 takes up to 8 MHz */
-static inline void busWait(void)
+/*
+ * Half a clock period, in microseconds. The chips answer slowly on this board:
+ * a read's bit reaches the pin about 2.25 us after the clock edge, measured on
+ * three radios by the Ferrite project, and a write needs about 1 us. Radtel's
+ * firmware uses 5 us for both.
+ */
+#define BUS_WRITE_US 2
+#define BUS_READ_US 3
+
+/* Which clock edge a read's first bit follows: found at start-up */
+static bool readAfterFall;
+
+/** One bit of the line, after half a period with the clock low */
+static inline uint32_t busSample(void)
 {
-    __asm__ volatile("nop\n nop\n nop\n nop\n nop\n nop");
-#if CPU_HZ > 120000000
-    __asm__ volatile("nop\n nop\n nop\n nop\n nop\n nop");
-#endif
+    BUS->scr = SCK << 16;
+    delayUs(BUS_READ_US);
+    return (BUS->idt & SDA) ? 1 : 0;
 }
 
+/*
+ * Bytes out leave the clock high, so that a read that follows can take its
+ * first bit before the next falling edge: the chip holds it either there or
+ * one edge later, and readAfterFall says which. A read is always the whole of
+ * a register, straight after its address.
+ */
 static int busTransfer(const struct spiDevice *dev, const void *txBuf,
                        void *rxBuf, const size_t size)
 {
@@ -59,24 +76,36 @@ static int busTransfer(const struct spiDevice *dev, const void *txBuf,
     const uint8_t *tx = static_cast<const uint8_t *>(txBuf);
     uint8_t *rx = static_cast<uint8_t *>(rxBuf);
 
-    if (tx == nullptr)
-        gpioDev_setMode(&GpioE, SDA_PIN, INPUT_PULL_UP);
-    for (size_t i = 0; i < size; i++) {
-        uint8_t in = 0;
-        for (int bit = 7; bit >= 0; bit--) {
-            if (tx != nullptr)
-                BUS->scr = (tx[i] >> bit & 1) ? SDA : SDA << 16;
-            busWait();
-            BUS->scr = SCK;
-            busWait();
-            in = (uint8_t)(in << 1 | ((BUS->idt & SDA) ? 1 : 0));
-            BUS->scr = SCK << 16;
-        }
-        if (rx != nullptr)
-            rx[i] = in;
-    }
-    if (tx == nullptr)
+    if (tx != nullptr) {
         gpioDev_setMode(&GpioE, SDA_PIN, OUTPUT);
+        for (size_t i = 0; i < size; i++) {
+            for (int bit = 7; bit >= 0; bit--) {
+                BUS->scr = SCK << 16;
+                BUS->scr = (tx[i] >> bit & 1) ? SDA : SDA << 16;
+                delayUs(BUS_WRITE_US);
+                BUS->scr = SCK;
+                delayUs(BUS_WRITE_US);
+            }
+        }
+        return 0;
+    }
+
+    gpioDev_setMode(&GpioE, SDA_PIN, INPUT_PULL_UP);
+    delayUs(BUS_READ_US);
+    uint32_t bits = (BUS->idt & SDA) ? 1 : 0;
+    for (size_t k = 1; k <= size * 8; k++) {
+        if (k == 1)
+            delayUs(BUS_READ_US);
+        bits = bits << 1 | busSample();
+        if (k < size * 8) {
+            BUS->scr = SCK;
+            delayUs(BUS_READ_US);
+        }
+    }
+    if (!readAfterFall)
+        bits >>= 1;
+    for (size_t i = 0; i < size && rx != nullptr; i++)
+        rx[i] = (uint8_t)(bits >> (8 * (size - 1 - i)));
     return 0;
 }
 
@@ -1287,6 +1316,18 @@ void radio_fastCopyStop()
 }
 #endif
 
+/* Register 0 holds the chip's number: read it with each edge in turn */
+static void findReadEdge(void)
+{
+    for (int after = 0; after < 2; after++) {
+        readAfterFall = after != 0;
+        if (BK4819_readReg(&rt950_vhf, 0x00) == 0x4829
+            || BK4819_readReg(&rt950_uhf, 0x00) == 0x4829)
+            return;
+    }
+    readAfterFall = false;
+}
+
 extern "C" void rt950_radioInit(void)
 {
     pthread_mutex_init(&busMutex, nullptr);
@@ -1300,5 +1341,6 @@ extern "C" void rt950_radioInit(void)
     gpioPin_setMode(&rt950_uhf.scn, OUTPUT);
     chipInit(&rt950_vhf);
     chipInit(&rt950_uhf);
+    findReadEdge();
     trim = txCal_trim(calRead);
 }

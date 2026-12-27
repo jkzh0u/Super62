@@ -22,15 +22,25 @@
 #define RST (1u << 2)
 #define DC (1u << 3)
 
+/* Turns of wait()'s loop, about 4 cycles each: about 100 and 170 ns */
+#define SHORT_WAIT (CPU_HZ / 40000000u)
+#define LONG_WAIT (CPU_HZ / 24000000u)
+
+static inline void wait(uint32_t turns)
+{
+    while (turns-- > 0)
+        __asm__ volatile("nop");
+}
+
 static inline void put(uint32_t byte)
 {
     /* The byte, with WR low; the panel reads it as WR goes high */
     PORT->scr = (byte << 8) | ((~byte & 0xff) << 24) | (WR << 16);
-#if CPU_HZ > 120000000
-    /* Each level at least 15 ns, both together 66 */
-    __asm__ volatile("nop\n nop\n nop\n nop");
-#endif
+    /* The panel's sheet allows 66 ns a byte, which has not been tried on
+     * this board; this is about the pace Radtel's firmware writes at */
+    wait(SHORT_WAIT);
     PORT->scr = WR;
+    wait(LONG_WAIT);
 }
 
 static void command(uint8_t cmd, const uint8_t *args, size_t n)

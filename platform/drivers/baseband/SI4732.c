@@ -40,33 +40,46 @@ static void half(void)
     delayUs(halfUs);
 }
 
+/*
+ * The data line: driven low, or let go with the MCU's own pull-up, as the
+ * Ferrite project's driver has it on this board. Open drain has no pull-up
+ * here, and nothing says the board has one. The clock is the MCU's alone and
+ * is driven both ways.
+ */
+static void data(const struct SI4732 *d, bool high)
+{
+    if (high) {
+        gpioPin_setMode(&d->sda, INPUT_PULL_UP);
+    } else {
+        gpioPin_clear(&d->sda);
+        gpioPin_setMode(&d->sda, OUTPUT);
+    }
+}
+
 static void start(const struct SI4732 *d)
 {
-    gpioPin_set(&d->sda);
+    data(d, true);
     gpioPin_set(&d->scl);
     half();
-    gpioPin_clear(&d->sda);
+    data(d, false);
     half();
     gpioPin_clear(&d->scl);
 }
 
 static void stop(const struct SI4732 *d)
 {
-    gpioPin_clear(&d->sda);
+    data(d, false);
     half();
     gpioPin_set(&d->scl);
     half();
-    gpioPin_set(&d->sda);
+    data(d, true);
     half();
 }
 
 /** One bit each way */
 static bool bit(const struct SI4732 *d, bool out)
 {
-    if (out)
-        gpioPin_set(&d->sda);
-    else
-        gpioPin_clear(&d->sda);
+    data(d, out);
     half();
     gpioPin_set(&d->scl);
     half();
@@ -171,9 +184,8 @@ bool SI4732_start(const struct SI4732 *dev, enum si4732Mode mode,
                            0x05 };
 
     gpioPin_set(&dev->scl);
-    gpioPin_set(&dev->sda);
-    gpioPin_setMode(&dev->scl, OPEN_DRAIN);
-    gpioPin_setMode(&dev->sda, OPEN_DRAIN);
+    gpioPin_setMode(&dev->scl, OUTPUT);
+    data(dev, true);
     gpioPin_clear(&dev->reset);
     sleepFor(0, 10);
     gpioPin_set(&dev->reset);

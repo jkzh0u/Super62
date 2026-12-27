@@ -45,7 +45,8 @@ void kbd_terminate()
 static uint8_t columns(void)
 {
     uint8_t low = 0;
-    delayUs(3);
+    /* The pull-ups are weak: 3 us left a key in the row driven before */
+    delayUs(20);
     for (uint8_t c = 0; c < 4; c++)
         low |= gpioDev_read(&GpioD, 7 - c) ? 0 : (1u << c);
     return low;
