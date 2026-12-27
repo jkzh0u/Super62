@@ -38,7 +38,7 @@
 #define ALERT_FRAMES 30     /* Three beeps of 150 ms, 150 ms apart */
 #define ALERT_LEVEL 6000    /* Peak of the alert tone */
 #ifdef CONFIG_STATIC_STACKS
-#define THREAD_STACK 2560 /* 1.1 KB used, measured in simulation */
+#define THREAD_STACK 2560 /* 1.7 KB used, measured in simulation */
 #else
 #define THREAD_STACK 4096
 #endif
