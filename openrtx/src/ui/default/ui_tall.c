@@ -187,14 +187,16 @@ static int battery(int right)
         style = BATTERY_ICON_PERCENT;
     if (style == BATTERY_PERCENT_IN_ICON) {
         static const color_t level = { 96, 96, 96, 255 };
-        int x = right - 40;
-        tall_box(x, 4, 38, 18, 3, color_white);
-        tall_box(x + 1, 5, 36, 16, 2, bar);
-        gfxFull_rect(x + 38, 9, 2, 8, color_white);
-        gfxFull_rect(x + 2, 6, (34 * charge + 50) / 100, 14,
+        /* 34 x 14 with the cap, and 2 wider for the three digits of full */
+        const int w = charge == 100 ? 36 : 34;
+        int x = right - w;
+        tall_box(x, 6, w - 2, 14, 3, color_white);
+        tall_box(x + 1, 7, w - 4, 12, 2, bar);
+        gfxFull_rect(x + w - 2, 11, 2, 4, color_white);
+        gfxFull_rect(x + 2, 8, ((w - 6) * charge + 50) / 100, 10,
                      charge <= 15 ? red : level);
-        gfxFull_text(x + 19, 18, FULL_8PT, TEXT_ALIGN_CENTER, color_white,
-                     text);
+        gfxFull_text(x + w / 2 - 1, middle(6, 14, FULL_6PT), FULL_6PT,
+                     TEXT_ALIGN_CENTER, color_white, text);
         return x - 5;
     }
     if (style != BATTERY_ICON) {
