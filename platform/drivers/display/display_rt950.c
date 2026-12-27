@@ -22,15 +22,25 @@
 #define RST (1u << 2)
 #define DC (1u << 3)
 
+/* Turns of wait()'s loop, about 4 cycles each: about 100 and 170 ns */
+#define SHORT_WAIT (CPU_HZ / 40000000u)
+#define LONG_WAIT (CPU_HZ / 24000000u)
+
+static inline void wait(uint32_t turns)
+{
+    while (turns-- > 0)
+        __asm__ volatile("nop");
+}
+
 static inline void put(uint32_t byte)
 {
     /* The byte, with WR low; the panel reads it as WR goes high */
     PORT->scr = (byte << 8) | ((~byte & 0xff) << 24) | (WR << 16);
-#if CPU_HZ > 120000000
-    /* Each level at least 15 ns, both together 66 */
-    __asm__ volatile("nop\n nop\n nop\n nop");
-#endif
+    /* The panel's sheet allows 66 ns a byte, which has not been tried on
+     * this board; this is about the pace Radtel's firmware writes at */
+    wait(SHORT_WAIT);
     PORT->scr = WR;
+    wait(LONG_WAIT);
 }
 
 static void command(uint8_t cmd, const uint8_t *args, size_t n)
@@ -67,6 +77,34 @@ void display_sendBand(uint16_t y, uint16_t rows, const uint16_t *pixels)
     PORT->scr = CS;
 }
 
+/*
+ * The panel's start-up as Radtel's firmware V0.30 sends it: command, number of
+ * bytes, bytes. Sleep out; porches, gate and supply voltages; the two gamma
+ * curves; which way is up (0x36), 16 bits a pixel, inverted colours. A radio
+ * stayed dark without the voltage and gamma settings.
+ */
+static const uint8_t startup[] = {
+    0x11, 0,
+    0xB2, 5, 0x05, 0x05, 0x00, 0x33, 0x33,
+    0xB7, 1, 0x35,
+    0xC0, 1, 0x2C,
+    0xC2, 1, 0x01,
+    0xC3, 1, 0x0F,
+    0xC4, 1, 0x20,
+    0xC6, 1, 0x11,
+    0xD0, 2, 0xA4, 0xA1,
+    0xE8, 1, 0x03,
+    0xE9, 3, 0x09, 0x09, 0x08,
+    0xBB, 1, 0x3F,
+    0xE0, 14, 0xD0, 0x05, 0x09, 0x09, 0x08, 0x14, 0x28, 0x33, 0x3F, 0x07,
+              0x13, 0x14, 0x28, 0x30,
+    0xE1, 14, 0xD0, 0x05, 0x09, 0x09, 0x08, 0x03, 0x24, 0x32, 0x32, 0x3B,
+              0x14, 0x13, 0x28, 0x2F,
+    0x36, 1, 0xC0,
+    0x3A, 1, 0x05,
+    0x21, 0,
+};
+
 void display_init()
 {
     /* Dark until the first frame is there */
@@ -98,14 +136,13 @@ void display_init()
     delayMs(10);
     PORT->scr = RST;
     delayMs(120);
-    command(0x01, NULL, 0); /* Software reset */
-    delayMs(150);
-    command(0x11, NULL, 0); /* Out of sleep */
-    delayMs(120);
-    command(0x3A, (const uint8_t[]){ 0x55 }, 1); /* 16 bits a pixel */
-    command(0x36, (const uint8_t[]){ 0xC0 }, 1); /* Which way is up */
-    command(0x21, NULL, 0); /* Inverted, as this panel needs */
-    command(0x13, NULL, 0);
+    for (size_t i = 0; i < sizeof(startup);) {
+        const uint8_t cmd = startup[i++], n = startup[i++];
+        command(cmd, &startup[i], n);
+        i += n;
+        if (cmd == 0x11)
+            delayMs(120); /* Out of sleep */
+    }
 
     window(0, GFX_SCALED_HEIGHT);
     PORT->scr = (CS | DC) << 16;

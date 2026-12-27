@@ -184,6 +184,20 @@ Only a radio can show whether these work:
   helps), and the retune for Doppler every 500 Hz as heard
 - The broadcast receiver's antenna and audio path, sideband, and the GPS
 
+## Recording TETRA's raw input
+
+To find out why a real signal does not decode. It takes the place of saved SSTV pictures.
+
+1. On a computer with Python: `pip install pyserial`.
+2. Plug in the programming cable and close any other program that uses it. Run
+   `python scripts/rt950/get_tetra_rec.py COM5` (your cable's port).
+3. On the radio, in TETRA mode on the frequency, while there is a signal: Menu > Tools > TETRA test, press **1**.
+   Wait for "Saved, 2 sends it" (about 10 seconds).
+4. Press **2**. After about 30 seconds the computer has `tetra-recording.bin`: 3.4 seconds of raw samples, and the
+   receiver chip's REG_43, 47, 2B and 48.
+
+The file holds whatever was on the air: keep it private.
+
 ## Transmitting
 
 **Not yet tried on a radio.** The first time: Settings > FM > Power on Low, a

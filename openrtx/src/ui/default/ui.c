@@ -14852,6 +14852,13 @@ void ui_updateFSM(bool *sync_rtx)
                 {
                     tetraStatus_requestSearch();
                 }
+#ifdef CONFIG_TETRA_RECORD
+                else if(msg.keys & (KEY_1 | KEY_2))
+                {
+                    tetraRec_ask(msg.keys & KEY_1 ? 1 : 2);
+                    ui_state.menu_selected = 0;
+                }
+#endif
 
                 else if(msg.keys & KEY_ESC)
                 {

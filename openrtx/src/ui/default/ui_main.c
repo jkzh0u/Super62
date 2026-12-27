@@ -3270,6 +3270,16 @@ static void _ui_fieldTestFill(const struct tetraStatus *ts, rssi_t rssi,
 
     fieldTestRows = 0;
 
+#ifdef CONFIG_TETRA_RECORD
+    static const char *const rec[] = { "1 record, 2 send", "Erasing %u%%",
+                                       "Recording %u%%", "Saved, 2 sends it",
+                                       "Sending %u%%", "Sent",
+                                       "Nothing recorded", "Recording failed" };
+    uint8_t percent;
+    const enum tetraRecState r = tetraRec_state(&percent);
+    _ui_fieldTestRow(r == REC_IDLE ? tetraMuted : tetraWarn, rec[r], percent);
+#endif
+
     // Reception
     if (ts->sync)
         _ui_fieldTestRow(ts->phaseErr <= 10   ? tetraGood
@@ -3282,6 +3292,15 @@ static void _ui_fieldTestFill(const struct tetraStatus *ts, rssi_t rssi,
     _ui_fieldTestRow(_ui_tetraTraffic(slevel, 7, 4), "Signal %ld dBm",
                      (long)rssi);
     _ui_fieldTestRow(color_white, "Offset %d Hz", ts->carrierHz);
+#ifdef CONFIG_TETRA_RESTORE
+    /* The RT-950's: how loud its audio reaches the converter */
+    struct tetraDiag diag;
+    tetra_getDiag(&diag);
+    _ui_fieldTestRow(diag.inClip != 0 ? tetraWarn : color_white,
+                     "Input %u%%, clip %u%%, DC %d%%", diag.inPeak,
+                     diag.inClip, diag.inMean);
+    _ui_fieldTestRow(color_white, "Audio level %u", rt950_tetraGain());
+#endif
     _ui_fieldTestRow(ts->overruns != 0 ? tetraWarn : color_white,
                      "Resyncs %u, lost %u", ts->resyncs,
                      ts->overruns);

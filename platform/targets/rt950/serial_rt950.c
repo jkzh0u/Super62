@@ -59,6 +59,8 @@ static struct {
     size_t packetLen;
 } tx;
 
+static volatile bool cableLent; /* Another sends on it: hands off */
+
 static uint8_t nextCharacter(void)
 {
     const size_t at = tx.sent;
@@ -194,6 +196,8 @@ void rt950_serialReset(void)
 
 void rt950_serialWake(void)
 {
+    if (cableLent)
+        return;
     /* If the handler turns it off meanwhile, it only runs once more */
     hw[SERIAL_CABLE].uart->ctrl1 |= CTRL_TDBEIEN;
 }
@@ -216,4 +220,18 @@ bool rt950_serialBusy(void)
 bool rt950_serialIdle(enum rt950Serial port)
 {
     return tx.sent >= tx.stop && (hw[port].uart->sts & STS_TDC) != 0;
+}
+
+void rt950_cableLend(bool lent)
+{
+    struct usart *u = hw[SERIAL_CABLE].uart;
+    cableLent = lent;
+    if (lent) {
+        /* No interrupts from it: the borrower polls */
+        u->ctrl1 = 0;
+    } else if (CRM_APB1EN & (1u << 19)) {
+        u->baudr = (APB_HZ + CABLE_BAUD / 2) / CABLE_BAUD;
+        u->ctrl1 = CTRL_RECEIVE;
+        rt950_serialWake(); /* What was held back */
+    }
 }

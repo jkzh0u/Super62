@@ -76,7 +76,6 @@ extern void _ui_toneName(char *buf, size_t len, uint8_t index, bool dcs,
                          bool inv);
 
 #define ACTIVE_MS 6000
-#define CABLE_BAUD 115200
 #define BT_SLOW 9600
 #define BT_FAST 115200
 /* Without a command at a new rate, back to the old one */
