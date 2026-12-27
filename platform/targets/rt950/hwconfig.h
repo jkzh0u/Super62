@@ -23,8 +23,7 @@
 #define CONFIG_PIX_FMT_RGB565
 #define CONFIG_GFX_SCALED
 #define CONFIG_GFX_DISPLAY_LIST
-/* The start screen, the longest, takes 3.2 KB */
-#define GFX_DL_MAX 5120
+#define GFX_DL_MAX 4096
 
 #define CONFIG_SCREEN_BRIGHTNESS
 
@@ -36,6 +35,8 @@
 #define CONFIG_BATTERY_PERCENT_ICON
 #define CONFIG_VOLUME_NOT_READ
 #define CONFIG_SPLASH_NUMBER "950"
+/* The start screen: a transit map with a split-flap sign */
+#define CONFIG_BOOT_SPLASH_MAP
 /* Screens laid out for the panel itself (ui/ui_tall.h) */
 #define CONFIG_UI_TALL
 /* Three levels of power, each radio's as its factory set them, not watts */

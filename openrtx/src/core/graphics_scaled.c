@@ -316,7 +316,13 @@ static uint32_t hash(const uint16_t *p, size_t n)
 
 void gfxScaled_render(const uint8_t *list, size_t len)
 {
-    for (int b = 0; b < BANDS; b++) {
+    gfxScaled_renderRows(list, len, 0, H);
+}
+
+void gfxScaled_renderRows(const uint8_t *list, size_t len, int top, int end)
+{
+    for (int b = top / GFX_BAND_ROWS; b < BANDS && b * GFX_BAND_ROWS < end;
+         b++) {
         bandTop = (int16_t)(b * GFX_BAND_ROWS);
         bandEnd = (int16_t)(bandTop + GFX_BAND_ROWS);
         if (bandEnd > H)
@@ -507,6 +513,11 @@ void gfxFull_paint(int y, int h, void (*paint)(void))
     if (p == NULL)
         return;
     memcpy(put16(put16(put16(p, 0), y), h), &paint, sizeof(paint));
+}
+
+int gfxFull_bandTop(void)
+{
+    return bandTop;
 }
 
 void gfxFull_fill(int x, int y, int w, int h, color_t colour)

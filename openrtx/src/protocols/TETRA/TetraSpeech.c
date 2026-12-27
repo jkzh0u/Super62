@@ -38,7 +38,7 @@
 #define ALERT_FRAMES 30     /* Three beeps of 150 ms, 150 ms apart */
 #define ALERT_LEVEL 6000    /* Peak of the alert tone */
 #ifdef CONFIG_STATIC_STACKS
-#define THREAD_STACK 2560 /* 1.1 KB used, measured in simulation */
+#define THREAD_STACK 2560 /* 1.7 KB used, measured in simulation */
 #else
 #define THREAD_STACK 4096
 #endif
@@ -68,16 +68,25 @@ static volatile uint32_t playNoStream; /* Output stream did not start */
 static volatile uint32_t playNoBuffer; /* No output buffer: burst cut */
 static uint8_t followTn;               /* rtx thread only, 0 = none */
 static long long followLast;           /* rtx thread only, ms */
-#ifdef CONFIG_VP_ACELP
+#ifdef CONFIG_VP_SPEEX
 /*
- * The voice prompts' words are coded for this decoder: they are spoken by
- * this thread, in any mode, over what is received.
+ * The voice prompts are spoken by this thread, in any mode, over what is
+ * received.
  */
 static volatile bool promptAsked;
 static volatile bool promptBusy; /* Until the thread is done with it */
 static pathId promptPath;
 #endif
+#ifdef CONFIG_VP_SPEEX
+/* Playback thread only: speech, or a voice prompt */
+static union {
+    oa_dec_t speech;
+    uint64_t prompt[VP_DECODER_SIZE / 8];
+} decoders;
+#define decoder decoders.speech
+#else
 static oa_dec_t decoder;               /* Playback thread only */
+#endif
 static stream_sample_t pcm[2 * OA_FRAME_SAMPLES];
 
 static pthread_t thread;
@@ -232,7 +241,7 @@ static void playBurst(void)
 
     unsigned silence = 0;
     while (!stopRequest && silence < SILENCE_FRAMES
-#ifdef CONFIG_VP_ACELP
+#ifdef CONFIG_VP_SPEEX
            && !promptAsked
 #endif
            && audioPath_getStatus(path) == PATH_OPEN) {
@@ -267,7 +276,7 @@ static void playBurst(void)
     platform_ledOff(GREEN);
 }
 
-#ifdef CONFIG_VP_ACELP
+#ifdef CONFIG_VP_SPEEX
 /** Let go of what is received, which waits for no one */
 static void letGo(void)
 {
@@ -278,15 +287,14 @@ static void letGo(void)
 
 static void playPrompt(void)
 {
-    uint8_t bits[OA_FRAME_BITS];
     memset(pcm, 0, sizeof(pcm));
     const streamId stream =
         audioPath_getStatus(promptPath) != PATH_OPEN ?
             -1 :
-            audioStream_start(promptPath, pcm, 2 * OA_FRAME_SAMPLES, 8000,
+            audioStream_start(promptPath, pcm, 2 * VP_FRAME_SAMPLES, 8000,
                               STREAM_OUTPUT | BUF_CIRC_DOUBLE);
     if (stream >= 0) {
-        oa_dec_init(&decoder, &oa_tables_tetra);
+        vp_startFrames(decoders.prompt);
         outputStream_sync(stream, false);
         /* Both halves of the buffer silent at the end: all of it is heard */
         unsigned after = 0;
@@ -296,10 +304,8 @@ static void playPrompt(void)
             if (out == NULL)
                 break;
             letGo();
-            if (after == 0 && vp_nextFrame(bits)) {
-                oa_dec_frame(&decoder, bits, 0, out);
-            } else {
-                memset(out, 0, OA_FRAME_SAMPLES * sizeof(*out));
+            if (after != 0 || !vp_nextFrame(out)) {
+                memset(out, 0, VP_FRAME_SAMPLES * sizeof(*out));
                 after++;
             }
             outputStream_sync(stream, true);
@@ -319,7 +325,7 @@ static void *playback(void *arg)
 {
     (void)arg;
     for (;;) {
-#ifdef CONFIG_VP_ACELP
+#ifdef CONFIG_VP_SPEEX
         if (promptBusy) {   /* Also when it was called off since */
             resting = true; /* Of what is received */
             playPrompt();
@@ -372,7 +378,7 @@ static bool createThread(void)
 }
 #endif
 
-#ifdef CONFIG_VP_ACELP
+#ifdef CONFIG_VP_SPEEX
 void tetraSpeech_prompt(pathId path)
 {
     if (!createThread())

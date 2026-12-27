@@ -2,10 +2,10 @@
 #
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
-# What the voice says on radios that speak with TETRA's decoder, for
-# scripts/rt950/mkprompts.py. First enum voicePrompt, then the strings of
-# stringsTable_t, both in their order: the names here are for people. Last the
-# words that other texts, such as the menus of the RT-950, are made of.
+# What the voice says on the RT-950, for scripts/rt950/mkprompts.py. First
+# enum voicePrompt, then the strings of stringsTable_t, both in their order: the names here are for people. Last the
+# words that other texts, such as the menus of the RT-950, are made of. Nothing
+# after the = is not stored: it is said word by word.
 [prompts]
 SILENCE =
 0 = zero
@@ -108,7 +108,7 @@ ALTITUDE = altitude
 SATELLITES = satellites
 COMPASS = compass
 DEGREES = degrees
-VP_UNAVAILABLE = Voice prompts will be unavailable during this operation
+VP_UNAVAILABLE =
 CHARACTER = character
 SPACE = space
 PERCENT = percent
@@ -142,14 +142,14 @@ LEFT_BRACE = left brace
 RIGHT_BRACE = right brace
 EDIT = edit
 CUSTOM1 = hotspot
-CUSTOM2 = clear node
-CUSTOM3 = shari node
-CUSTOM4 = micro hub
-CUSTOM5 = open spot
+CUSTOM2 =
+CUSTOM3 =
+CUSTOM4 =
+CUSTOM5 =
 CUSTOM6 = repeater
-CUSTOM7 = blind hams
-CUSTOM8 = all star
-CUSTOM9 = parrot
+CUSTOM7 =
+CUSTOM8 =
+CUSTOM9 =
 CUSTOM10 =
 [strings]
 languageName = english
@@ -166,9 +166,9 @@ about = about
 display = display
 timeAndDate = time and date
 fm = F M
-m17 = M seventeen
+m17 =
 dmr = D M R
-defaultSettings = default settings
+defaultSettings =
 brightness = brightness
 contrast = contrast
 timer = timer
@@ -181,34 +181,34 @@ phonetic = phonetic
 beep = beep
 backup = backup
 restore = restore
-batteryVoltage = battery voltage
-batteryCharge = battery charge
+batteryVoltage =
+batteryCharge =
 RSSI = signal strength
 model = model
 band = band
 VHF = V H F
 UHF = U H F
-LCDType = L C D type
-Niccolo = Niccolo
-Silvano = Silvano
-Federico = Federico
-Fred = Fred
-Joseph = Joseph
+LCDType =
+Niccolo =
+Silvano =
+Federico =
+Fred =
+Joseph =
 allChannels = all channels
 menu = menu
 gpsOff = G P S off
 noFix = no fix
 fixLost = fix lost
 error = error
-flashBackup = flash backup
-connectToRTXTool = connect to R T X tool
-toBackupFlashAnd = to backup flash and
-pressPTTToStart = press P T T to start
-flashRestore = flash restore
-toRestoreFlashAnd = to restore flash and
+flashBackup =
+connectToRTXTool =
+toBackupFlashAnd =
+pressPTTToStart =
+flashRestore =
+toRestoreFlashAnd =
 openRTX = super nine fifty
 gpsSettings = G P S settings
-m17settings = M seventeen settings
+m17settings =
 callsign = call sign
 resetToDefaults = reset to defaults
 toReset = to reset
@@ -217,15 +217,15 @@ macroMenu = macro menu
 forEmergencyUse = for emergency use
 pressAnyButton = press any button
 accessibility = accessibility
-usedHeap = used heap
+usedHeap =
 broadcast = all
-radioSettings = radio settings
+radioSettings =
 offset = offset
 macroLatching = macro latch
 noGps = no G P S
-batteryIcon = battery icon
-CTCSSTone = C T C S S tone
-CTCSSEn = C T C S S enable
+batteryIcon =
+CTCSSTone =
+CTCSSEn =
 Encode = encode
 Decode = decode
 Both = both
@@ -233,8 +233,8 @@ None = none
 direction = direction
 step = step
 radio = radio
-CAN = channel access number
-canRxCheck = channel access number receive check
+CAN =
+canRxCheck =
 metaText = meta text
 [words]
 about = about

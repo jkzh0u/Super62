@@ -12,8 +12,8 @@
 .global _vpdata_end
 
 _vpdata_start:
-#ifdef CONFIG_VP_ACELP
-    .incbin "../voiceprompts_acelp.vpc"
+#ifdef CONFIG_VP_SPEEX
+    .incbin "../voiceprompts_speex.vpc"
 #else
     .incbin "../voiceprompts.vpc"
 #endif

@@ -351,9 +351,8 @@ void gfx_terminate()
 void gfx_renderRows(uint8_t startRow, uint8_t endRow)
 {
 #ifdef CONFIG_GFX_SCALED
-    (void)startRow;
-    (void)endRow;
-    gfxScaled_render(dlBuild, dlLen);
+    gfxScaled_renderRows(dlBuild, dlLen, startRow * 3 / 2,
+                         (endRow * 3 + 1) / 2);
 #else
     display_renderRows(startRow, endRow, framebuffer);
 #endif

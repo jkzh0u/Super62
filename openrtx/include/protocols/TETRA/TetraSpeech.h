@@ -60,7 +60,7 @@ void tetraSpeech_follow(uint8_t tn);
  */
 void tetraSpeech_drop(void);
 
-#ifdef CONFIG_VP_ACELP
+#ifdef CONFIG_VP_SPEEX
 /**
  * Speak a voice prompt, in any mode (UI thread, core/voicePrompts.c): this
  * thread takes its frames from vp_nextFrame() until there are no more.

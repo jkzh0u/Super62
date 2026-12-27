@@ -296,7 +296,7 @@ void vp_announceError(const enum vpQueueFlags flags)
     playIfNeeded(flags);
 }
 
-#ifdef CONFIG_VP_ACELP
+#ifdef CONFIG_VP_SPEEX
 static const struct {
     const char *word;
     uint16_t prompt;
@@ -357,11 +357,11 @@ void vp_announceText(const char *text, const enum vpQueueFlags flags)
     // See if we have a prompt for this string.
     int offset = GetEnglishStringTableOffset(text);
 
-    if (offset != -1)
+    if (offset != -1 && vp_hasPrompt(NUM_VOICE_PROMPTS + (unsigned)offset))
         vp_queueStringTableEntry(
             (const char *const *)(&currentLanguage->languageName + offset));
     else // Just spell it out
-#ifdef CONFIG_VP_ACELP
+#ifdef CONFIG_VP_SPEEX
         queueWords(text);
 #else
         vp_queueString(text, vpAnnounceCommonSymbols);

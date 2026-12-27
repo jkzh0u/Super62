@@ -5,6 +5,7 @@
  */
 
 #include <errno.h>
+#include <string.h>
 #include "interfaces/audio.h"
 #include "interfaces/delays.h"
 #include "interfaces/platform.h"
@@ -433,22 +434,41 @@ void rt950_tapPoll(bool wanted)
 
 /*
  * The DAC's stream. A buffer of signed samples at 8 kHz, as decoders give
- * them; the DAC takes 12 bits about the middle, at 48 kHz so that what is
- * left of the 8 kHz steps is above hearing. DMA goes round a buffer of its
- * own, OUT_HALF samples a half, filled from the stream's as it goes.
+ * them; the DAC takes 12 bits about the middle, at 48 kHz, with a filter
+ * between the two: a straight line from sample to sample left the speech's
+ * mirror image above 4 kHz, which sounds metallic. DMA goes round a buffer of
+ * its own, OUT_HALF samples a half, filled from the stream's as it goes.
  */
 #define OUT_UP 6
+#define OUT_TAPS 16
 #define OUT_HALF 384 /* 8 ms */
 static uint16_t dacBuf[2 * OUT_HALF];
+/* A low-pass of 96 taps at 48 kHz, 3.7 kHz, Kaiser 6, in its OUT_UP phases:
+ * each adds up to 32768 */
+static const int16_t upsample[OUT_UP][OUT_TAPS] = {
+    { -17, 97, -292, 652, -1210, 1980, -3025, 5040,
+      29991, -60, -937, 985, -756, 469, -231, 82 },
+    { -14, 87, -286, 703, -1446, 2674, -4847, 11129,
+      27629, -3671, 934, -39, -225, 224, -136, 52 },
+    { -2, 42, -193, 572, -1348, 2816, -5861, 17478,
+      23247, -5579, 2241, -865, 249, -15, -36, 22 },
+    { 22, -36, -15, 249, -865, 2241, -5579, 23247,
+      17478, -5861, 2816, -1348, 572, -193, 42, -2 },
+    { 52, -136, 224, -225, -39, 934, -3671, 27629,
+      11129, -4847, 2674, -1446, 703, -286, 87, -14 },
+    { 82, -231, 469, -756, 985, -937, -60, 29991,
+      5040, -3025, 1980, -1210, 652, -292, 97, -17 },
+};
 static struct {
     struct streamCtx *ctx;
     size_t pos;    /* In the stream's buffer, in samples */
-    int32_t last;  /* The sample before, to go from in a line */
+    int16_t past[2 * OUT_TAPS]; /* The last OUT_TAPS samples, twice over */
+    unsigned at;   /* The oldest of them */
     int32_t gain;  /* Settings > Speaker boost, in halves */
 } play;
 
 /** Fill a half of the DAC's buffer. @return true past the stream's half. */
-static bool dacFill(uint16_t *to)
+__attribute__((optimize("O2"))) static bool dacFill(uint16_t *to)
 {
     const size_t half = play.ctx->bufSize / 2;
     const size_t before = play.pos / half;
@@ -460,11 +480,16 @@ static bool dacFill(uint16_t *to)
              : (next < INT16_MIN) ? INT16_MIN : next;
         if (++play.pos == play.ctx->bufSize)
             play.pos = 0;
-        for (int k = 1; k <= OUT_UP; k++) {
-            const int32_t v = play.last + (next - play.last) * k / OUT_UP;
-            *to++ = (uint16_t)(2048 + v / 16);
+        play.past[play.at] = play.past[play.at + OUT_TAPS] = (int16_t)next;
+        play.at = (play.at + 1) % OUT_TAPS;
+        const int16_t *newest = &play.past[play.at + OUT_TAPS - 1];
+        for (int k = 0; k < OUT_UP; k++) {
+            int32_t v = 1 << 18;
+            for (int t = 0; t < OUT_TAPS; t++)
+                v += upsample[k][t] * newest[-t];
+            v = 2048 + (v >> 19); /* 15 bits of the filter, 4 of the DAC */
+            *to++ = (uint16_t)(v < 0 ? 0 : v > 4095 ? 4095 : v);
         }
-        play.last = next;
     }
     return play.pos / half != before;
 }
@@ -481,7 +506,8 @@ static int dacStart(const uint8_t instance, const void *config,
     ctx->running = 1;
     play.ctx = ctx;
     play.pos = 0;
-    play.last = 0;
+    memset(play.past, 0, sizeof(play.past));
+    play.at = 0;
     play.gain = 2 + (state.settings.spkBoost % 3);
     dacFill(dacBuf);
     dacFill(dacBuf + OUT_HALF);

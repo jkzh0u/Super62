@@ -290,15 +290,30 @@ void vp_queueStringTableEntry(const char *const *stringTableStringPtr);
  */
 void vp_play();
 
-#ifdef CONFIG_VP_ACELP
 /**
- * The next frame of the prompts being played, for the thread that decodes
- * them (TetraSpeech.c).
+ * @return false if there is nothing to hear in a prompt: its text is said word
+ * by word instead.
+ */
+bool vp_hasPrompt(unsigned prompt);
+
+#ifdef CONFIG_VP_SPEEX
+#define VP_FRAME_SAMPLES 160 // 20 ms at 8 kHz
+#define VP_DECODER_SIZE 1552 // Bytes of memory that the decoder needs
+
+/**
+ * Before the first frame, by the thread that plays them (TetraSpeech.c).
  *
- * @param bits: destination, 137 of them.
+ * @param memory: VP_DECODER_SIZE bytes, until the last frame.
+ */
+void vp_startFrames(void *memory);
+
+/**
+ * The next frame of the prompts being played.
+ *
+ * @param samples: destination, VP_FRAME_SAMPLES of them.
  * @return false if there are no more.
  */
-bool vp_nextFrame(uint8_t *bits);
+bool vp_nextFrame(int16_t *samples);
 #endif
 
 /**

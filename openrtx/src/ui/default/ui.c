@@ -12347,13 +12347,41 @@ void ui_init()
 }
 
 
-#if __has_include("splash_image.h")
+#ifdef CONFIG_BOOT_SPLASH_MAP
+#ifdef CONFIG_UI_TALL
+#include "ui/boot_splash_tall.h"
+#else
+#include "ui/boot_splash.h"
+#endif
+
+bool ui_splashStep(void)
+{
+    bootSplash_step();
+    return false; /* Never stops the startup sound it runs beside */
+}
+
+void ui_splashFinish(void)
+{
+    while (!bootSplash_step())
+        sleepFor(0u, 5u);
+    sleepFor(0u, SPLASH_HOLD_MS);
+}
+#elif __has_include("splash_image.h")
 #include "splash_image.h"
 #define LOCAL_SPLASH
 #endif
 
 void ui_drawSplashScreen()
 {
+#ifdef CONFIG_BOOT_SPLASH_MAP
+#ifdef GIT_VERSION
+    bootSplash_draw(GIT_VERSION);
+#else
+    bootSplash_draw("");
+#endif
+    vp_announceSplashScreen();
+    return;
+#endif
 #ifdef LOCAL_SPLASH
     _ui_drawSplashImage();
     vp_announceSplashScreen();
