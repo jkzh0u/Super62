@@ -291,6 +291,32 @@ void vp_queueStringTableEntry(const char *const *stringTableStringPtr);
 void vp_play();
 
 /**
+ * @return false if there is nothing to hear in a prompt: its text is said word
+ * by word instead.
+ */
+bool vp_hasPrompt(unsigned prompt);
+
+#ifdef CONFIG_VP_SPEEX
+#define VP_FRAME_SAMPLES 160 // 20 ms at 8 kHz
+#define VP_DECODER_SIZE 1552 // Bytes of memory that the decoder needs
+
+/**
+ * Before the first frame, by the thread that plays them (TetraSpeech.c).
+ *
+ * @param memory: VP_DECODER_SIZE bytes, until the last frame.
+ */
+void vp_startFrames(void *memory);
+
+/**
+ * The next frame of the prompts being played.
+ *
+ * @param samples: destination, VP_FRAME_SAMPLES of them.
+ * @return false if there are no more.
+ */
+bool vp_nextFrame(int16_t *samples);
+#endif
+
+/**
  * Function handling vp data decoding, to be called periodically.
  */
 void vp_tick();
@@ -319,6 +345,14 @@ void vp_beep(uint16_t freq, uint16_t duration);
  * own (key beep).
  */
 void vp_alert(uint16_t freq, uint16_t duration);
+
+/**
+ * A low, soft beep: PTT is refused, the channel is busy (Busy lockout). Only
+ * with key beeps, or voice prompts at Beep or above. As every beep it is
+ * played on the speaker alone, and gives way to a call being heard; PTT held
+ * doesn't stop it.
+ */
+void vp_refused();
 
 /**
  * The warning that must be heard (transmit timeout, low battery): four loud

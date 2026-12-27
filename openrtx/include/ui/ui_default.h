@@ -16,6 +16,7 @@
 #include "hwconfig.h"
 #include "core/ui.h"
 #ifdef CONFIG_SCAN
+#include "core/scan_found.h"
 #include "core/scan_watch.h"
 #include "core/tone_scan.h"
 #endif
@@ -31,6 +32,12 @@
 
 // Maximum menu entry length
 #define MAX_ENTRY_LEN 21
+/* The menu of the saved channel slots (CONFIG_MEMCH_MENU) */
+#ifdef CONFIG_UI_TALL
+#define CHEDIT_NAME "Programming"
+#else
+#define CHEDIT_NAME "Channel edit"
+#endif
 // Frequency digits
 /* Digits of a typed frequency, from the 100 MHz one: 8 reach 10 Hz
  * (420.05625 MHz), 7 stop at 100 Hz */
@@ -61,6 +68,7 @@ enum uiScreen
     MENU_BACKUP,
     MENU_RESTORE,
     MENU_PROGRAM,     /* Menu > Programming: channels, zones, contacts */
+    MENU_TOOLS,       /* Menu > Tools: fast copy, scans, finder, tests */
 #if defined(CONFIG_VOX) && defined(CONFIG_MIC_TEST)
     MIC_TEST,         /* Menu > Mic test: the microphone level */
 #endif
@@ -75,6 +83,9 @@ enum uiScreen
     SETTINGS_FM,
     SETTINGS_ACCESSIBILITY,
     SETTINGS_RESET2DEFAULTS,
+#ifdef CONFIG_EXTRA_RAM
+    SETTINGS_EXTRA_RAM, /* Settings > Extra memory */
+#endif
     LOW_BAT,
     TETRA_RECENT,
     TETRA_RECENT_DETAIL,
@@ -82,6 +93,9 @@ enum uiScreen
     SETTINGS_TETRA,
     FAST_COPY,
     SETTINGS_MEMORY,
+#ifdef CONFIG_MEMZONE
+    SETTINGS_ZONES,
+#endif
     SPECTRUM,
     TONE_PICK,
     BCAST_FM,
@@ -104,7 +118,28 @@ enum uiScreen
     TETRA_HUNT_VIEW,  /* A hunt: what it is doing, then how it ended */
     TETRA_HISTORY_VIEW, /* The cells the hunts found, newest first */
     SETTINGS_CHLIST,  /* Menu > Channel list: the list edited on the radio */
-    TONE_SCAN         /* FM: the tone or code a station sends */
+    TONE_SCAN,        /* FM: the tone or code a station sends */
+    RANGE_SETUP,      /* Before a VFO scan or a fast copy: from where to
+                         where (struct rangeSetup) */
+    SCAN_FOUND,       /* VFO scan > Found: the frequencies it stopped on */
+    WEATHER,          /* The weather channels */
+    APRS_LIST,        /* APRS stations heard, and one of them */
+    APRS_DETAIL,
+    PAGER_LIST,       /* Pager messages heard, and one of them */
+    PAGER_DETAIL,
+#ifdef CONFIG_ACARS
+    ACARS_LIST,       /* Aircraft's messages heard, and one of them */
+    ACARS_DETAIL,
+#endif
+    PICTURES,         /* SSTV */
+    REPLAY_LIST,      /* Menu > Replay: the calls kept to hear again */
+    PICTURES_SAVED,   /* Pictures > Saved: a list, and one of them */
+    PICTURE_VIEW,
+    PICTURE_SEND,     /* Confirming, then sending it (CONFIG_SSTV_TX) */
+    FOX_HUNT          /* Menu > Tools > Fox hunt (ui_fox.c) */,
+    NEARBY,           /* Menu > Tools > Nearby: channels closest by */
+    SATELLITES,       /* Menu > Satellites: their passes, and one of them */
+    SATELLITE_VIEW
 };
 
 /*
@@ -122,6 +157,81 @@ enum radioGroup
 #endif
     RG_COUNT
 };
+
+/* Settings > Custom Keys: the keys by what is printed on them */
+#ifdef CONFIG_UI_TALL
+#define KEYROW_P1 "A/B/C"
+#define KEYROW_P1_LONG "A/B/C held"
+#define KEYROW_P2 "Side 2"
+#define KEYROW_P2_LONG "Side 2 held"
+#define KEYROW_RED "V/M"
+#define KEYROW_RED_LONG "V/M held"
+#else
+#define KEYROW_P1 "P1 short"
+#define KEYROW_P1_LONG "P1 long"
+#define KEYROW_P2 "P2 short"
+#define KEYROW_P2_LONG "P2 long"
+#define KEYROW_RED "Red short"
+#define KEYROW_RED_LONG "Red long"
+#endif
+
+/* Menu > Weather: 162.400 to 162.550 MHz, 25 kHz apart */
+#define WEATHER_CHANNELS 7
+static inline uint32_t weather_hz(uint8_t channel)
+{
+    return 162400000u + channel * 25000u;
+}
+
+/* Where radio amateurs' pagers are (DAPNET), all over the world */
+#define PAGER_HZ 439987500
+
+#ifdef CONFIG_ACARS
+/* Menu > Aircraft: where ACARS is sent (the frequencies of
+ * udxf.nl/Digital-aero.pdf), then the main screen's (settings.acarsAt) */
+#define ACARS_PRESETS 7
+#define ACARS_PLACES  (ACARS_PRESETS + 1)
+static inline uint32_t acars_hz(uint8_t at)
+{
+    static const uint32_t hz[ACARS_PRESETS] = {
+        131550000, 131725000, 131525000, 131825000,
+        130025000, 129125000, 131450000,
+    };
+    return hz[at < ACARS_PRESETS ? at : 0];
+}
+
+static inline const char *acars_where(uint8_t at)
+{
+    static const char *const where[ACARS_PLACES] = {
+        "World",  "Europe",     "Europe 2", "Europe 3",
+        "US, Canada", "US, Canada 2", "Japan", "Main frequency",
+    };
+    return where[at < ACARS_PLACES ? at : 0];
+}
+#endif
+
+/* Where pictures are looked for: the main screen's frequency, the space
+ * station's and Europe's */
+#define SSTV_PLACES 3
+
+/* APRS's frequency, by where in the world (settings.aprsArea) */
+#define APRS_AREAS 10
+static inline uint32_t aprs_hz(uint8_t area)
+{
+    static const uint32_t hz[APRS_AREAS] = {
+        144390000, 144800000, 144640000, 144660000, 144575000,
+        144930000, 145175000, 145570000, 145825000, 432500000,
+    };
+    return hz[area < APRS_AREAS ? area : 0];
+}
+
+/* What a screen fills in and reads within one go: with
+ * CONFIG_UI_SCRATCH_SECTION such buffers of different names lie over each
+ * other. On the UI thread only. */
+#ifdef CONFIG_UI_SCRATCH_SECTION
+#define UI_SCRATCH(name) CONFIG_UI_SCRATCH_SECTION(#name)
+#else
+#define UI_SCRATCH(name)
+#endif
 
 /* The call history (0 on the main screens): the calls saved on the radio,
  * a page a mode (protocols/TETRA/TetraCallStore.h) */
@@ -145,6 +255,14 @@ enum SetRxTx
     SET_TX
 };
 
+/* There is something to put in Menu > Tools */
+#if defined(CONFIG_FAST_COPY) || defined(CONFIG_SCAN)         \
+    || defined(CONFIG_SPECTRUM) || defined(CONFIG_TETRA)      \
+    || defined(CONFIG_SELFTEST)                               \
+    || (defined(CONFIG_VOX) && defined(CONFIG_MIC_TEST))
+#define UI_TOOLS
+#endif
+
 // This enum is needed to have item numbers that match
 // menu elements even if some elements may be missing (GPS)
 enum menuItems
@@ -156,6 +274,9 @@ enum menuItems
     M_CHANNEL,
 #ifdef CONFIG_MEMCH_MENU
     M_CHEDIT,
+#ifdef CONFIG_MEMZONE
+    M_ZONES,
+#endif
 #endif
 #ifdef CONFIG_CHLIST_EDIT
     M_PROGRAM,
@@ -164,25 +285,83 @@ enum menuItems
 #ifdef CONFIG_GPS
     M_GPS,
 #endif
+#ifdef CONFIG_REPLAY_COMPACT
+    M_REPLAY,
+#endif
 #ifdef CONFIG_BCAST_FM
     M_BCAST,
 #endif
+#ifdef CONFIG_WEATHER
+    M_WEATHER,
+#endif
+#ifdef CONFIG_FM_DATA
+    M_APRS,
+    M_PAGERS,
+#ifdef CONFIG_ACARS
+    M_AIRCRAFT,
+#endif
+#ifdef CONFIG_FM_SSTV
+    M_PICTURES,
+#endif
+#endif
+#ifdef CONFIG_SATELLITES
+    M_SATELLITES,
+#endif
+#ifdef UI_TOOLS
+    M_TOOLS,
+#endif
 #ifdef CONFIG_TETRA
-    M_FINDER,
     M_MESSAGES,
     M_ACTIVITY,
 #endif
-#ifdef CONFIG_SELFTEST
-    M_SELF_TEST,
-#endif
-#ifdef CONFIG_TETRA
-    M_FIELD_TEST,
-#endif
-#if defined(CONFIG_VOX) && defined(CONFIG_MIC_TEST)
-    M_MIC_TEST,
-#endif
     M_INFO,
     M_ABOUT
+};
+
+/* Menu > Tools, tools_items[] in this order */
+enum toolsItems
+{
+#ifdef CONFIG_FAST_COPY
+    TL_COPY_FM,
+#ifdef CONFIG_DMR_RX
+    TL_COPY_DMR,
+#endif
+#ifdef CONFIG_NXDN_RX
+    TL_COPY_NXDN,
+#endif
+#ifdef CONFIG_P25_RX
+    TL_COPY_P25,
+#endif
+#ifdef CONFIG_FAST_COPY_ALL
+    TL_COPY_DSTAR,
+    TL_COPY_YSF,
+    TL_COPY_DPMR,
+#endif
+    TL_TONE_SCAN,
+#endif
+#ifdef CONFIG_SCAN
+    TL_SCAN,
+#endif
+#ifdef CONFIG_FOX_HUNT
+    TL_FOX_HUNT,
+#endif
+#ifdef CONFIG_SPECTRUM
+    TL_SPECTRUM,
+#endif
+#ifdef CONFIG_NEARBY
+    TL_NEARBY,
+#endif
+#ifdef CONFIG_TETRA
+    TL_FINDER,
+    TL_FIELD_TEST,
+#endif
+#ifdef CONFIG_SELFTEST
+    TL_SELF_TEST,
+#endif
+#if defined(CONFIG_VOX) && defined(CONFIG_MIC_TEST)
+    TL_MIC_TEST,
+#endif
+    TL_NUM
 };
 
 enum settingsItems
@@ -221,6 +400,9 @@ enum settingsItems
     S_DPMR,
 #endif
     S_ACCESSIBILITY,
+#ifdef CONFIG_EXTRA_RAM
+    S_EXTRA_RAM,
+#endif
     S_RESET2DEFAULTS,
 };
 
@@ -243,6 +425,10 @@ enum displayItems
     D_DIM_LEVEL,
     D_BATTERY,
     D_KEYPAD,
+#ifdef CONFIG_UI_TALL
+    D_KEY_GUIDE,
+    D_GUIDE_ROWS,
+#endif
 };
 
 #ifdef CONFIG_GPS
@@ -309,7 +495,7 @@ enum settingsRadioItems
 #ifdef CONFIG_SPK_BOOST
     R_SPK_BOOST,
 #endif
-#ifdef CONFIG_TORCH
+#ifdef CONFIG_P1_KEY
     R_P1_KEY,      // What P1 does (settings.p1Key)
 #endif
 #ifdef CONFIG_ROGER_BEEP
@@ -326,6 +512,9 @@ enum settingsRadioItems
 #ifdef CONFIG_FM_VSC
     R_FM_VSC,       // FM voice squelch (settings.fmVsc)
 #endif
+#ifdef CONFIG_MORSE_ID
+    R_MORSE_ID,     // Call signs read from Morse (settings.morseIdOff)
+#endif
 #ifdef CONFIG_SCAN
     R_SCAN_RESUME,
     R_SCAN_MODES,
@@ -334,6 +523,9 @@ enum settingsRadioItems
     R_SCAN_STEP,   // ... in steps of
     R_DW,          // Dual-Watch on or off
     R_DW_FREQ,     // Dual-Watch frequency
+#ifdef CONFIG_TRIPLE_WATCH
+    R_TW_FREQ,     // Triple-Watch's
+#endif
 #endif
     /* Modes on or off (settings.modesOff) */
 #ifdef CONFIG_M17
@@ -370,14 +562,14 @@ enum settingsRadioItems
     R_VOICE,       // Voice prompts (was Accessibility)
     R_PHONETIC,    // ... spelled phonetically
     R_KEY_MAP,     // Opens the key map
-#ifdef CONFIG_REPLAY
+#ifdef CONFIG_PROG_KEYS
     R_P2_KEY,      // What P2 does (settings.p2Key)
 #endif
     R_MACRO_LATCH, // Shortcut mode latched (was Accessibility)
     R_AUTO_LOCK,   // Keys lock after this idle, s
     R_TX_TIMEOUT,  // Transmit stops after
-#ifdef CONFIG_REPLAY
-#ifdef CONFIG_TORCH
+#ifdef CONFIG_PROG_KEYS
+#ifdef CONFIG_P1_KEY
     R_P1_LONG,     // P1 held (settings.p1Long)
 #endif
     R_P2_LONG,     // P2 held (settings.p2Long)
@@ -386,7 +578,8 @@ enum settingsRadioItems
 #endif
     R_TX_OFF,      // Transmit on or off, every mode (settings.txOff)
     R_KEEP_FREQ,   // Mode change: keep the VFO frequency or not
-    R_MIC_GAIN,    // Digital modes' microphone (settings.micGain)
+    R_MIC_GAIN,    // Microphone, every mode (settings.micGain)
+    R_BUSY_LOCKOUT, // No transmitting on a busy channel (busyLockout)
 #ifdef CONFIG_DV_TX
     R_DSTAR_RPT,   // D-STAR repeater (settings.dstarRpt)
     R_DSTAR_UR,    // D-STAR station called (settings.dstarUr)
@@ -436,6 +629,8 @@ enum memFormRows
     MF_RX_ONLY,
     MF_SAVE,
     MF_RATE,      // NXDN: NXDN48 or NXDN96
+    MF_ZONES,     // Opens the zones to pick (CONFIG_MEMZONE)
+    MF_PLACE,     // Set position here, from the GPS (CONFIG_PLACES)
     MF_NUM
 };
 
@@ -447,6 +642,34 @@ enum memFormRows
  * @return how many.
  */
 uint8_t _ui_memFormRows(const channel_t *ch, uint8_t *out);
+
+#ifdef CONFIG_MEMZONE
+#include "core/memzone.h"
+
+/* Menu > Zones, and the zones of a channel's form */
+enum zonePages
+{
+    ZP_LIST = 0, // The zones, then New zone
+    ZP_ACTIONS,  // What to do with one
+    ZP_CHANNELS, // All saved channels, whether they are in it
+    ZP_OF_SLOT,  // From the form: the zones, whether the channel is in them
+    ZP_NAME,     // Its name being typed
+};
+
+enum zoneActions
+{
+    ZA_GO = 0,
+    ZA_CHANNELS,
+    ZA_RENAME,
+    ZA_DELETE, // After a second green
+    ZA_NUM
+};
+#endif
+#endif
+
+/* The number after "Super", on the start screen and in About */
+#ifndef CONFIG_SPLASH_NUMBER
+#define CONFIG_SPLASH_NUMBER "62"
 #endif
 
 #ifdef CONFIG_CHLIST_EDIT
@@ -596,6 +819,46 @@ int _ui_chlViewAt(uint8_t page, uint16_t arg, size_t pos);
 
 /** @return the place of a channel in the view, or -1 if it is not in it. */
 int _ui_chlViewPos(uint8_t page, uint16_t arg, size_t channel);
+#endif
+
+#ifdef CONFIG_SCAN
+/** The rows of the RANGE_SETUP screen */
+enum rangeSetupRows
+{
+    RS_START = 0, /**< Scan, or search, From to To */
+    RS_FROM,
+    RS_TO,
+    RS_STEP,      /**< Scan only */
+    RS_ALL,       /**< Everywhere */
+    RS_CHANNELS,  /**< Scan only, as the rest: the memory channels */
+    RS_MODE,      /**< The mode the VFO scan is in */
+    RS_RESUME,    /**< What it does after a signal (settings.scanResume) */
+    RS_FOUND,     /**< The frequencies found (SCAN_FOUND) */
+    RS_ROWS
+};
+
+/** "412.0", "446.00625": MHz with the decimals it has, one at least */
+void _ui_shortMhz(char *buf, size_t len, uint32_t hz);
+
+/** The RANGE_SETUP screen: worked out in ui.c on each key, only drawn from */
+struct rangeSetup
+{
+    bool copy;           /**< For fast copy, else for the VFO scan */
+    bool sweeps;         /**< Fast copy that looks through the range (DMR,
+                              P25), else the counter, which reads anywhere */
+    uint8_t row;         /**< Selected, enum rangeSetupRows */
+    uint8_t typing;      /**< The row being changed, 0 for none */
+    char digits[10];     /**< ... typed so far, MHz digits first */
+    freq_t lo, hi;       /**< In effect, Hz */
+    uint32_t step;       /**< In effect, Hz */
+    bool vfoStep;        /**< The step is the VFO's own */
+    uint8_t mode;        /**< Scan: OPMODE_x, set when it starts */
+    bool memory;         /**< Scan: opened from a memory channel */
+    const char *zone;    /**< ... in this zone, else NULL */
+    uint32_t ms, allMs;  /**< A pass takes about this long, 0 not said */
+    const char *wrong;   /**< Why it cannot start, or NULL */
+    const char *refused; /**< Why what was typed was not taken, or NULL */
+};
 #endif
 
 enum settingsFMItems
@@ -798,6 +1061,18 @@ typedef struct ui_state_t
     struct memchCodes mem_codes;
     uint8_t mem_typing;
     char mem_digits[10];
+#ifdef CONFIG_MEMZONE
+    // Menu > Zones: the page (enum zonePages), its zone and rows, whether a
+    // name is a new zone's, the channels being picked; the form's zones
+    struct {
+        uint8_t page, back;
+        uint8_t zone, action, channel;
+        bool fresh, armed, changed;
+        const char *status;
+        struct memzoneSlots in;
+        uint32_t ofSlot;
+    } zones;
+#endif
 #endif
 #ifdef CONFIG_CHLIST_EDIT
     // Menu > Programming: the page (enum chlistPages), the
@@ -867,6 +1142,8 @@ typedef struct ui_state_t
     const char *tone_scan_why;
     bool tone_scan_choose;
     uint8_t tone_scan_sel;
+    char tone_scan_digits[10];   // A frequency being typed, MHz digits first
+    const char *tone_scan_note;  // Why what was typed was not taken, or NULL
 #endif
 #ifdef CONFIG_TETRA
     // Messages: the one selected or shown, 0 the newest
@@ -886,11 +1163,9 @@ typedef struct ui_state_t
     uint32_t selftest_keys_last;
     bool selftest_keys_long;
 #endif
-#ifdef CONFIG_TETRA_CALLREC
+#ifdef CONFIG_TETRA
     // A saved call's delete waiting for a second long press
     bool saved_delete_armed;
-#endif
-#ifdef CONFIG_TETRA
     // The calls list was opened from the menu (Menu > Saved calls), not
     // with 0 on the main screen: red goes back there
     bool calls_from_menu;
@@ -910,16 +1185,50 @@ typedef struct ui_state_t
     bool scan_switched;    // The last hop changed the mode: longer settle
     int16_t scan_from_index; // Where it started: memory channel, or ...
     channel_t scan_from;     // ... the VFO channel
+    bool scan_looking;       // The rtx thread looks at a batch of channels
+    bool scan_hit;           // It found this one (core/scan_look.h)
+    long long scan_carrier;  // ... with a carrier seen there last
     struct dualWatch dw;     // Dual-Watch (core/scan_watch.h)
+    freq_t scan_lo, scan_hi; // VFO scan: the range it goes through
+    struct scanFound found;  // ... and where it stopped, newest first
+    struct rangeSetup range; // The screen before it, or a fast copy
 #endif
 #ifdef CONFIG_BCAST_FM
     // Broadcast FM screen: digits of a frequency being typed, a number or
     // arrow key waiting for its release (its long press does more), and a
     // short message ("saved P3") with when it was shown
-    char bcast_digits[5];
+    char bcast_digits[6];
     uint32_t bcast_pending;
     const char *bcast_note;
     long long bcast_note_tick;
+#endif
+#ifdef CONFIG_WEATHER
+    uint8_t weather_ch;       /* The channel on, 0 to 6 */
+    bool weather_finding;     /* Measuring them, for the strongest */
+    long long weather_tick;   /* When it went to this one */
+    int16_t weather_rssi[WEATHER_CHANNELS]; /* Heard on each, 0 not yet */
+#endif
+#ifdef CONFIG_FM_DATA
+    bool weather_quiet;  /* Silent until an alert */
+    bool aprs_sound;     /* APRS's packets heard too */
+    char aprs_call[10];  /* The station chosen, empty for the last one */
+    bool pager_sound;    /* What pagers are sent heard too */
+    bool pager_here;     /* On the main screen's frequency, not PAGER_HZ */
+    uint16_t pager_id;   /* The message chosen, 0 for the last one */
+    uint8_t sstv_at;     /* Where pictures are looked for (_ui_sstvHz()) */
+    bool sstv_sound;     /* Their tones heard too */
+    uint8_t sstv_save;   /* The picture is to be saved (ui_saveStep()) */
+    bool sstv_star;      /* * pressed here: holding it may delete */
+    uint8_t sstv_mode;   /* To send in (enum sstvTxMode) */
+    uint32_t data_news;  /* fmData_news() when last looked at */
+#ifdef CONFIG_ACARS
+    bool acars_sound;    /* The bursts heard too */
+    bool acars_scan;     /* Through the frequencies, one after another */
+    uint8_t acars_at;    /* The frequency listened to: acars_hz() */
+    uint8_t acars_line;  /* The first line of the text shown */
+    uint16_t acars_id;   /* The message chosen, 0 for the last one */
+    uint32_t acars_hop;  /* When the scan went to this one, ms */
+#endif
 #endif
 #ifdef CONFIG_SPECTRUM
     // Spectrum view: the frequency in the middle and the zoom
@@ -927,12 +1236,41 @@ typedef struct ui_state_t
     uint8_t spec_zoom;
     // A frequency being typed on the keypad, MHz digits then the rest
     char spec_digits[9];
+#ifdef CONFIG_EXTRA_RAM
+    // Settings > Extra memory: the number typed to go on, and what kept it
+    char extra_digits[4];
+    bool extra_failed;
+#endif
+#ifdef CONFIG_UI_TALL
+    // The marker's point of the view, and listening on it
+    uint8_t spec_marker;
+    bool spec_listen;
+#endif
 #endif
 #if defined(CONFIG_UI_NO_KEYBOARD)
     uint8_t macro_menu_selected;
 #endif // UI_NO_KEYBOARD
 }
 ui_state_t;
+
+#ifdef CONFIG_SCAN
+/** @return how many frequencies are watched: 1 none besides the channel. */
+uint8_t _ui_dwSides(const state_t *s);
+
+/** @return the frequency of side B (1) or C (2), Hz; 0 for the channel. */
+uint32_t _ui_dwFreq(const state_t *s, uint8_t side);
+
+#ifdef CONFIG_FOX_HUNT
+/* Menu > Tools > Fox hunt (ui_fox.c) */
+void _ui_foxOpen(void);
+/** The frequency it listens on, offset and all */
+uint32_t _ui_foxHz(void);
+/** On each turn of the UI, whatever the screen. @return true to draw */
+bool _ui_foxTick(long long now, bool *sync_rtx);
+void _ui_foxKey(const ui_state_t *ui_state, uint32_t keys);
+void _ui_drawFox(ui_state_t *ui_state);
+#endif
+#endif
 
 #ifdef CONFIG_SPECTRUM
 /* Spectrum view zooms (ui_modes.c): the first is the narrowest */
@@ -943,6 +1281,14 @@ struct spectrumSweep;
 
 /** @return the distance between the points at a zoom, Hz. */
 uint32_t _ui_spectrumStep(uint8_t zoom);
+
+#ifdef CONFIG_UI_TALL
+/** @return the marker's frequency, Hz. */
+uint32_t _ui_spectrumMarkerHz(const ui_state_t *ui_state);
+#endif
+
+/** The spectrum view opens: an empty waterfall. */
+void _ui_specWfClear(void);
 
 /** @return the strongest point of a sweep, or -1 before the first. */
 int _ui_spectrumPeak(const struct spectrumSweep *s);
@@ -1045,20 +1391,20 @@ uint16_t _ui_listFirst(uint16_t sel, uint16_t rows, uint16_t count);
 extern layout_t layout;
 extern state_t last_state;
 extern bool    macro_latched;
-extern const char *menu_items[];
-extern const char *settings_items[];
-extern const char *display_items[];
-extern const char *settings_gps_items[];
-extern const char *settings_radio_items[];
-extern const char *settings_m17_items[];
-extern const char *settings_fm_items[];
+extern const char *const menu_items[];
+extern const char *const settings_items[];
+extern const char *const display_items[];
+extern const char *const settings_gps_items[];
+extern const char *const settings_radio_items[];
+extern const char *const settings_m17_items[];
+extern const char *const settings_fm_items[];
 #ifdef CONFIG_MEMCH
-extern const char *settings_memory_items[];
+extern const char *const settings_memory_items[];
 extern const uint8_t settings_memory_num;
 #endif
-extern const char * settings_accessibility_items[];
+extern const char *const settings_accessibility_items[];
 #ifdef CONFIG_TETRA
-extern const char *settings_tetra_items[];
+extern const char *const settings_tetra_items[];
 extern const uint8_t settings_tetra_num;
 #endif
 /**
@@ -1071,13 +1417,13 @@ extern const uint8_t settings_tetra_num;
  */
 uint8_t _ui_settingsItemAt(uint8_t row, uint8_t mode);
 #ifdef CONFIG_DMR_RX
-extern const char *settings_dmr_items[];
+extern const char *const settings_dmr_items[];
 extern const uint8_t settings_dmr_num;
 extern const uint8_t settings_nxdn_num;
 extern const uint8_t settings_dpmr_num;
 extern const uint8_t settings_p25_num;
 #endif
-extern const char *backup_restore_items[];
+extern const char *const backup_restore_items[];
 
 /**
  * A channel's FM tone as text: a CTCSS tone, e.g. 88.5, or a DCS code,
@@ -1136,8 +1482,8 @@ int _ui_tonePickFind(uint8_t kind, const char *digits);
 
 /** Draw the picker. */
 void _ui_drawTonePick(ui_state_t *ui_state);
-extern const char *info_items[];
-extern const char *authors[];
+extern const char *const info_items[];
+extern const char *const authors[];
 extern const uint8_t menu_num;
 extern const uint8_t settings_num;
 extern const uint8_t display_num;
@@ -1170,12 +1516,17 @@ uint8_t _ui_radioItemMode(uint8_t item);
 
 /** @return false for a mode turned off in Settings > Radio (never FM) */
 bool _ui_modeOn(uint8_t mode);
+#ifdef CONFIG_EXTRA_RAM
+/** The number to type in Settings > Extra memory */
+#define EXTRA_RAM_CODE "950"
+void _ui_drawExtraRam(ui_state_t *ui_state);
+#endif
 extern const uint8_t settings_m17_num;
 extern const uint8_t settings_fm_num;
 extern const uint8_t settings_accessibility_num;
 extern const uint8_t backup_restore_num;
 #ifdef CONFIG_CHLIST_EDIT
-extern const char *programming_items[];
+extern const char *const programming_items[];
 extern const uint8_t programming_num;
 #endif
 extern const uint8_t info_num;
@@ -1207,6 +1558,7 @@ enum uiPill {
     UI_PILL_SCAN,     /* Scanning or searching */
     UI_PILL_TX,       /* Transmitting */
     UI_PILL_NOTX,     /* PTT held where the radio may not transmit */
+    UI_PILL_BUSY,     /* PTT held, refused by Transmit > Busy lockout */
 };
 
 /** How well the signal decodes: the colour of the bars */
@@ -1232,9 +1584,14 @@ bool _ui_frameCentreFits(const char *text, const char *green,
 
 /** A short note after the mode (a filter, a held talkgroup, VOX) */
 void _ui_frameNote(const char *text, bool active);
+/** A mode's name on the status bar (ui_main.c) */
+const char *_ui_frameModeName(uint8_t mode);
 
 /** The mode name, in place of the channel's mode */
 void _ui_frameMode(const char *name);
+
+/** After it: the screen needs the line its name would take */
+void _ui_frameBare(void);
 /** A privacy key applies to the channel: a padlock by the mode */
 void _ui_frameKeyed(void);
 /** What the last main screen showed, for the PC link: a privacy key applies
@@ -1277,13 +1634,28 @@ struct uiCallCard {
     const char *name;   /* Its name from the list, or NULL */
     const char *src;    /* The talker, or NULL: unknown */
     const char *place;  /* LA 1  392.51250, NAC 293  Phase 1 */
-    const char *where;  /* A saved call: 462.70000  Home Channel, or NULL */
-    const char *info;   /* A small line under who talks (DMR: Tier II), or NULL */
+    const char *where;  /* 462.70000  Home Channel, or NULL */
+    const char *info;   /* A line below the talker, or NULL (tall screens) */
     bool plain;         /* Grey and green in white (the red alarm screen) */
+    bool said;          /* The label is a text sent with the call */
     bool noMast;        /* The place line is not a place (a saved call) */
 };
 
 void _ui_drawCallCard(const struct uiCallCard *c);
+#ifdef CONFIG_UI_TALL
+/**
+ * The same on a main screen (ui/ui_tall.h), with the frequency and its signal.
+ * @param named: under the channel's name, else who is called is large.
+ * @return the top of what is below it.
+ */
+int _ui_tallCallSide(const struct uiCallCard *c, bool named, uint32_t hz,
+                     float rssi, bool active);
+#endif
+
+#ifdef UI_TOOLS
+/* The rows of Menu > Tools (ui.c) */
+extern const char *const tools_items[TL_NUM];
+#endif
 
 /** A mode's header under the status bar: mode, filter, zone (ui_modes.c) */
 void _ui_mdHeader(const char *mode, const char *filter);
@@ -1298,6 +1670,8 @@ extern bool ui_headerShown;
 bool _ui_heldText(char *buf, size_t len);
 /* The idle screen shows the held talkgroup: not on the status bar too */
 void _ui_frameDropHeld(void);
+/** The zone a side (0 A, 1 B, 2 C) is in, NULL if there are none */
+const char *_ui_zoneText(uint8_t side);
 /* The splash's badge (ui_main.c), its top left at x, y */
 void _ui_drawBadge(uint16_t x, uint16_t y, uint16_t scale);
 /* The header's filter is a held talkgroup: pink */
@@ -1348,5 +1722,11 @@ void ui_drawTypingCursorLine(const ui_state_t *ui_state, fontSize_t font,
 void ui_drawTypingCursorBox(const ui_state_t *ui_state, fontSize_t font,
                             const char *buf, point_t start, uint16_t max_x,
                             int16_t clip_top, int16_t clip_bot);
+
+/**
+ * A transmit power for the screen: watts, or with CONFIG_POWER_LEVELS the name
+ * of the level it stands for (1, 2.5 and 5 W).
+ */
+void _ui_powerText(char *buf, size_t len, uint32_t mW, const char *unit);
 
 #endif /* UI_DEFAULT_H */

@@ -12,9 +12,11 @@
 #include "core/voicePromptUtils.h"
 
 #include "core/state.h"
+#include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include "core/utils.h"
 #include <inttypes.h>
 #include "ui/ui_default.h"
@@ -294,6 +296,57 @@ void vp_announceError(const enum vpQueueFlags flags)
     playIfNeeded(flags);
 }
 
+#ifdef CONFIG_VP_SPEEX
+static const struct {
+    const char *word;
+    uint16_t prompt;
+} spokenWords[] = {
+#include "core/voicePromptWords.h"
+};
+
+/**
+ * \internal
+ * Say a text word by word, and spell the words that there is no prompt for.
+ */
+static void queueWords(const char *text)
+{
+    while (*text != '\0') {
+        const char *end = text;
+        while (isalpha((unsigned char)*end))
+            end++;
+        // A word with digits in it, such as P25, is spelled as a whole
+        const bool plain = (end != text) && !isdigit((unsigned char)*end);
+        if (!plain) {
+            while (*end != '\0' && *end != ' ')
+                end++;
+        }
+
+        char word[24];
+        const size_t length = (size_t)(end - text);
+        if (length > 0 && length < sizeof(word)) {
+            memcpy(word, text, length);
+            word[length] = '\0';
+            size_t i = plain ? 0 : ARRAY_SIZE(spokenWords);
+            while (i < ARRAY_SIZE(spokenWords)
+                   && strcasecmp(spokenWords[i].word, word) != 0)
+                i++;
+            if (i < ARRAY_SIZE(spokenWords))
+                vp_queuePrompt(spokenWords[i].prompt);
+            else
+                vp_queueString(word, plain ? 0 : vpAnnounceCommonSymbols);
+        }
+
+        text = end;
+        // What stands between two words isn't said
+        while (*text != '\0' && !isalnum((unsigned char)*text)
+               && strchr("+-%#*", *text) == NULL)
+            text++;
+        if (*text == '-' && isalpha((unsigned char)text[1]))
+            text++;
+    }
+}
+#endif
+
 void vp_announceText(const char *text, const enum vpQueueFlags flags)
 {
     if ((text == NULL) || (*text == '\0'))
@@ -304,11 +357,15 @@ void vp_announceText(const char *text, const enum vpQueueFlags flags)
     // See if we have a prompt for this string.
     int offset = GetEnglishStringTableOffset(text);
 
-    if (offset != -1)
+    if (offset != -1 && vp_hasPrompt(NUM_VOICE_PROMPTS + (unsigned)offset))
         vp_queueStringTableEntry(
             (const char *const *)(&currentLanguage->languageName + offset));
     else // Just spell it out
+#ifdef CONFIG_VP_SPEEX
+        queueWords(text);
+#else
         vp_queueString(text, vpAnnounceCommonSymbols);
+#endif
 
     playIfNeeded(flags);
 }

@@ -7,6 +7,7 @@
 #ifndef UI_H
 #define UI_H
 
+#include "hwconfig.h"
 #include <stdbool.h>
 #include <stdint.h>
 
@@ -25,6 +26,19 @@ void ui_init();
  * centered in the screen space.
  */
 void ui_drawSplashScreen();
+
+#ifdef CONFIG_BOOT_SPLASH_MAP
+/**
+ * Show the next frame of the splash, by the clock: for a wait that goes on
+ * while it shows (the startup sound).
+ *
+ * @return false, so that it can be a "stop?" callback that never stops.
+ */
+bool ui_splashStep(void);
+
+/** Play the rest of the splash and hold it a moment. */
+void ui_splashFinish(void);
+#endif
 
 /**
  * This function updates the local copy of the radio state
@@ -84,9 +98,21 @@ uint8_t ui_modesBuiltIn(uint8_t *modes, uint8_t max);
 void ui_settingsChanged(void);
 
 /**
+ * \brief Whether VOX may key the transmitter: on a main screen, not while
+ * scanning nor while a menu is open.
+ */
+bool ui_voxAllowed(void);
+
+/**
  * This function terminates the User Interface.
  */
 void ui_terminate();
+
+#ifdef CONFIG_REPLAY_SAVED
+/** Write more of what is being saved (ui.c), from the UI's loop */
+void ui_saveStep(void);
+
+#endif
 
 #ifdef __cplusplus
 }

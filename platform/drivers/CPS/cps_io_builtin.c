@@ -23,6 +23,7 @@
  */
 
 #include <string.h>
+#include "hwconfig.h"
 #include "interfaces/cps_io.h"
 #include "rtx/rtx.h"
 
@@ -107,6 +108,18 @@ int cps_readChannel(channel_t *channel, uint16_t pos)
         return -1;
 
     memset(channel, 0, sizeof(*channel));
+    bool none = c.mode == OPMODE_NONE || c.mode > OPMODE_DPMR;
+#ifndef CONFIG_M17
+    none = none || c.mode == OPMODE_M17;
+#endif
+    if (none) {
+        /*
+         * A mode this firmware hasn't, of another's list. Not -1, which ends
+         * the list: a channel without a frequency, which is never selected
+         */
+        strncpy(channel->name, c.name, sizeof(channel->name) - 1);
+        return 0;
+    }
     channel->mode = c.mode;
     channel->bandwidth = c.bandwidth & 1;
     channel->rx_only = chlist_rxOnly(c.mode, c.flags) ? 1 : 0;

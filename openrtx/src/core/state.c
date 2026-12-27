@@ -16,6 +16,7 @@
 #include <stdlib.h>
 #include "core/event.h"
 #include "core/state.h"
+#include "core/freq_step.h"
 #include "core/battery.h"
 #include "hwconfig.h"
 #ifdef CONFIG_CHLIST
@@ -38,14 +39,17 @@ static long long int lastUpdate = 0;
 
 // Commonly used frequency steps, expressed in Hz. Settings.scanRangeStep
 // stores an index into this table: new steps go at the end (3.125 kHz, the
-// NXDN raster).
+// NXDN raster; 8333 is 8.33 kHz, the air band's raster: core/freq_step.h).
 const uint32_t freq_steps[] = { 1000,  5000,  6250,  7500,  10000, 12500,
-                                15000, 20000, 25000, 50000, 100000, 3125 };
+                                15000, 20000, 25000, 50000, 100000, 3125,
+                                FREQ_STEP_8K33 };
 const size_t n_freq_steps = sizeof(freq_steps) / sizeof(freq_steps[0]);
 
 void freq_stepKhz(char *buf, size_t len, uint32_t st)
 {
-    if (st % 1000 == 0)
+    if (st == FREQ_STEP_8K33)
+        snprintf(buf, len, "8.33");
+    else if (st % 1000 == 0)
         snprintf(buf, len, "%lu", (unsigned long)(st / 1000));
     else if (st % 10 == 0)
         snprintf(buf, len, "%lu.%02lu", (unsigned long)(st / 1000),
@@ -108,6 +112,14 @@ static void state_sanitiseSettings(void)
         s->p1Key = P1_TORCH;
     if (s->p2Key >= P2_KEYS)
         s->p2Key = P2_REPLAY;
+#if !defined(CONFIG_REPLAY) || defined(CONFIG_REPLAY_COMPACT)
+    if (!settings_keyActExists(s->p2Key))
+        s->p2Key = P2_MONITOR;
+    if (s->p1Short != 0 && !settings_keyActExists((uint8_t)(s->p1Short - 1)))
+        s->p1Short = 0;
+    if (s->p1Long != 0 && !settings_keyActExists((uint8_t)(s->p1Long - 1)))
+        s->p1Long = 0;
+#endif
     if (s->bootSound >= 6)
         s->bootSound = 0;
     if (s->txTimeout > 5)
@@ -133,7 +145,8 @@ static void state_sanitiseSettings(void)
         s->redLong = 0;
     if (s->scanRangeStep > n_freq_steps)
         s->scanRangeStep = 0;
-    s->dwEnabled = (s->dwEnabled != 0);
+    if (s->dwEnabled > DW_MAX)
+        s->dwEnabled = 1;
 
     s->callsign[sizeof(s->callsign) - 1] = '\0';
     s->m17_dest[sizeof(s->m17_dest) - 1] = '\0';
@@ -152,6 +165,7 @@ void state_init()
     if (nvm_readSettings(&state.settings) < 0) {
         state.settings = default_settings;
         settings_defaultKeys(&state.settings);
+        settings_defaultTx(&state.settings);
     }
 
 #ifdef CONFIG_P25_TX
@@ -204,7 +218,11 @@ void state_init()
     state.emergency = false;
     state.txDisable = false;
     state.txTimedOut = false;
-    state.dwOnB = false;
+    state.txBusy = false;
+    state.dwSide = 0;
+#ifdef CONFIG_SIDES
+    state.sideSecond = SIDE_NONE;
+#endif
     state.step_index = 5; // Default frequency step 12.5kHz
 
     state_sanitiseSettings();
@@ -422,5 +440,6 @@ void state_resetSettingsAndVfo()
 {
     state.settings = default_settings;
     settings_defaultKeys(&state.settings);
+    settings_defaultTx(&state.settings);
     state.channel = cps_getDefaultChannel();
 }

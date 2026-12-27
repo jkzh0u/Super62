@@ -6,6 +6,7 @@
 
 #include <interfaces/platform.h>
 #include <interfaces/delays.h>
+#include <interfaces/display.h>
 #include <interfaces/nvmem.h>
 #include <hwconfig.h>
 #include <zephyr/devicetree.h>
@@ -209,6 +210,9 @@ void platform_init_csk6()
         printk("DSP start failed, no audio: %d\n", ret);
 }
 
+/** The CSK6's own reboot (csk/soc/arm/csk6/soc.c), see che_restart() */
+extern void sys_arch_reboot(int type);
+
 void platform_terminate()
 {
 #ifdef CONFIG_LOG_STORE
@@ -216,10 +220,22 @@ void platform_terminate()
     logStore_flush();
 #endif
     /*
-     * C62 does not have a proper power on/off mechanism and the MCU is
-     * always powered. Thus, for turn off, perform a system reset.
+     * On the battery the knob cuts the supply and the radio is off by now.
+     * With a charger the MCU stays powered: everything that shows or sends
+     * goes off, then a reset, after which platform_init_csk6() waits in the
+     * dark for the knob.
+     *
+     * A bare NVIC_SystemReset() only resets the core: with the flash left in
+     * 4-byte addressing the chip did not start again, and the display and
+     * keypad stayed lit until the charger was unplugged (GitHub issue 11).
      */
-    NVIC_SystemReset();
+    display_setBacklightLevel(0);
+    /* The UI thread may be drawing its last frame */
+    sleepFor(0, 60);
+    display_setBacklightLevel(0);
+    gpio_pin_set_dt(&led_white, 0);
+    gpio_pin_set_dt(&led_green, 0);
+    sys_arch_reboot(0);
     while (1)
         ;
 }

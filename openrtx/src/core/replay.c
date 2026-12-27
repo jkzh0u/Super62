@@ -7,7 +7,7 @@
 #include "hwconfig.h"
 #include "core/replay.h"
 
-#ifdef CONFIG_REPLAY
+#if defined(CONFIG_REPLAY) && !defined(CONFIG_REPLAY_COMPACT)
 
 #include <pthread.h>
 #include <stdlib.h>

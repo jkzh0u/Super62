@@ -42,7 +42,8 @@ void codec_terminate();
 bool codec_startEncode(const pathId path);
 
 /**
- * The microphone's level when encoding (M17).
+ * The microphone's level when encoding (M17): what its automatic gain brings
+ * the speech to, and the most that gain can be (core/mic_agc.h).
  *
  * @param steps: of 3 dB, -4 to 4; 0 the usual level.
  */

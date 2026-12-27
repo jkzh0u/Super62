@@ -10,6 +10,10 @@
 #include "core/state.h"
 #include "core/threads.h"
 #include "core/tx_band.h"
+#include "core/airband.h"
+#ifdef CONFIG_ACARS
+#include "core/fm_data.h"
+#endif
 #include "core/graphics.h"
 #include "interfaces/platform.h"
 #include "interfaces/delays.h"
@@ -54,6 +58,42 @@ static uint16_t toneConfig(uint8_t index, bool dcs, bool inverted)
     return ctcss_tone[index % CTCSS_FREQ_NUM];
 }
 
+#ifdef CONFIG_SIDES
+/** Dual-Watch: B or C tuned, with all of its own settings, and what the
+ * second receiver is on. Locked by the caller. */
+static void sidesConfig(rtxStatus_t *cfg)
+{
+    cfg->second.hz = 0;
+    if (state.channel.mode != OPMODE_FM || state.weather)
+        return;
+    const channel_t *ch =
+        (state.sideTuned != 0) ? &ui_sides.ch[state.sideTuned - 1] : NULL;
+    if (ch != NULL && state.watchHz == ch->rx_frequency) {
+        cfg->bandwidth = ch->bandwidth;
+        cfg->am = ch->am;
+        cfg->txPower = ch->power;
+        cfg->txFrequency = ch->tx_frequency;
+        cfg->rxToneEn = ch->fm.rxToneEn && !ch->am;
+        cfg->rxTone = toneConfig(ch->fm.rxTone, ch->rxDcs, ch->rxDcsInv);
+        cfg->txToneEn = ch->fm.txToneEn && !ch->am;
+        cfg->txTone = toneConfig(ch->fm.txTone, ch->txDcs, ch->txDcsInv);
+        cfg->txDisable = ch->rx_only || ch->am || state.txDisable
+                      || state.txTimedOut || state.settings.txOff
+                      || !state.watchTxOk || !txBand_rated(ch->tx_frequency);
+    }
+    if (state.sideSecond == SIDE_NONE)
+        return;
+    ch = (state.sideSecond != 0) ? &ui_sides.ch[state.sideSecond - 1]
+                                 : &state.channel;
+    cfg->second.hz = ch->rx_frequency;
+    cfg->second.bandwidth = ch->bandwidth;
+    cfg->second.am = ch->am;
+    cfg->second.sqlLevel = state.secondSql;
+    cfg->second.rxToneEn = ch->fm.rxToneEn && !ch->am;
+    cfg->second.rxTone = toneConfig(ch->fm.rxTone, ch->rxDcs, ch->rxDcsInv);
+}
+#endif
+
 void *ui_threadFunc(void *arg)
 {
     (void) arg;
@@ -63,12 +103,19 @@ void *ui_threadFunc(void *arg)
     bool        sync_rtx = true;
     long long   time     = 0;
 
+    #ifdef CONFIG_BOOT_SPLASH_MAP
+    // The rest of the splash animation, before the first screen is drawn over it
+    ui_splashFinish();
+    #endif
+
     // Load initial state and update the UI
     ui_saveState();
     ui_updateGUI();
 
     // Keep the splash screen for one second  before rendering the new UI screen
+    #ifndef CONFIG_BOOT_SPLASH_MAP
     sleepFor(1u, 0u);
+    #endif
     gfx_render();
 
     while(state.devStatus != SHUTDOWN)
@@ -98,6 +145,9 @@ void *ui_threadFunc(void *arg)
         pthread_mutex_unlock(&state_mutex); // Unlock r/w access to radio state
 
         vp_tick();                           // continue playing voice prompts in progress if any.
+#ifdef CONFIG_REPLAY_SAVED
+        ui_saveStep(); // A call or picture being saved, unlocked
+#endif
 
 #if defined(C62_REMOTE) || defined(C62_PCLINK_DEBUG)
         // The remote control or the debug console changed the channel
@@ -132,6 +182,7 @@ void *ui_threadFunc(void *arg)
             rtx_cfg.am = (state.channel.mode == OPMODE_FM)
                          && state.channel.am;
             if (rtx_cfg.am) {
+                rtx_cfg.bandwidth = BW_25;
                 rtx_cfg.rxToneEn = false;
                 rtx_cfg.txToneEn = false;
             }
@@ -141,6 +192,10 @@ void *ui_threadFunc(void *arg)
                                 || state.txTimedOut || state.settings.txOff
                                 || !txBand_rated(state.channel.tx_frequency)
                                 || rtx_cfg.am;
+#ifdef CONFIG_FM_TX_ONLY
+            if (state.channel.mode != OPMODE_FM)
+                rtx_cfg.txDisable = true;
+#endif
 
 #ifdef CONFIG_SCAN
             // Dual-Watch looking at, or stopped on, its frequency
@@ -149,9 +204,46 @@ void *ui_threadFunc(void *arg)
                 rtx_cfg.txFrequency = state.watchHz;
                 rtx_cfg.rxToneEn = false;
                 rtx_cfg.txToneEn = false;
-                if (!state.watchTxOk || !txBand_rated(state.watchHz))
+                // B has no mode of its own: AM in the air band
+                rtx_cfg.am = airBand_watchAm(state.watchHz,
+                                             state.channel.rx_frequency,
+                                             state.channel.am);
+                rtx_cfg.bandwidth = rtx_cfg.am ? BW_25
+                                               : state.channel.bandwidth;
+                if (!state.watchTxOk || !txBand_rated(state.watchHz)
+                    || rtx_cfg.am)
                     rtx_cfg.txDisable = true;
             }
+#ifdef CONFIG_SIDES
+            sidesConfig(&rtx_cfg);
+#endif
+#ifdef CONFIG_WEATHER
+            if (state.weather) {
+                rtx_cfg.opMode = OPMODE_FM;
+                rtx_cfg.bandwidth = BW_25;
+                rtx_cfg.am = false;
+#ifdef CONFIG_ACARS
+                /* Aircraft send in AM */
+                rtx_cfg.am = fmData_wantsAm();
+#endif
+                rtx_cfg.txDisable = true;
+            }
+#endif
+#ifdef CONFIG_FOX_HUNT
+            if (state.fox != 0) {
+                // Never sends. Once tuned, as the watch block above does:
+                // the channel's own width and demodulator
+                rtx_cfg.txDisable = true;
+                if (state.watchHz != 0) {
+                    rtx_cfg.am = airBand_watchAm(state.watchHz,
+                                                 state.channel.rx_frequency,
+                                                 state.channel.am);
+                    rtx_cfg.bandwidth = rtx_cfg.am ? BW_25
+                                                   : state.channel.bandwidth;
+                }
+            }
+            rtx_cfg.fox = state.fox;
+#endif
 #endif
 
             // Copy new M17 CAN, source and destination addresses
@@ -259,7 +351,15 @@ void create_threads()
     pthread_attr_t rtx_attr;
     pthread_attr_init(&rtx_attr);
 
-    #ifndef __ZEPHYR__
+    #if defined(CONFIG_STATIC_STACKS)
+    static uint8_t rtx_thread_stack[RTX_THREAD_STKSIZE]
+        __attribute__((aligned(8)));
+    pthread_attr_setstack(&rtx_attr, rtx_thread_stack, RTX_THREAD_STKSIZE);
+    // Second of the kernel's priorities, after decoded speech (0); the UI
+    // keeps the default, the last
+    struct sched_param rtx_param = { .sched_priority = 1 };
+    pthread_attr_setschedparam(&rtx_attr, &rtx_param);
+    #elif !defined(__ZEPHYR__)
     pthread_attr_setstacksize(&rtx_attr, RTX_THREAD_STKSIZE);
     #else
     void *rtx_thread_stack = malloc(RTX_THREAD_STKSIZE * sizeof(uint8_t));
@@ -280,7 +380,11 @@ void create_threads()
     pthread_attr_t ui_attr;
     pthread_attr_init(&ui_attr);
 
-    #ifndef __ZEPHYR__
+    #if defined(CONFIG_STATIC_STACKS)
+    static uint8_t ui_thread_stack[UI_THREAD_STKSIZE]
+        __attribute__((aligned(8)));
+    pthread_attr_setstack(&ui_attr, ui_thread_stack, UI_THREAD_STKSIZE);
+    #elif !defined(__ZEPHYR__)
     pthread_attr_setstacksize(&ui_attr, UI_THREAD_STKSIZE);
     #elif defined(CONFIG_UI_STACK_SECTION)
     // In that section (on the C62, PSRAM), out of the heap that Codec2 and

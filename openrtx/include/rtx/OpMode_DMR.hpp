@@ -61,6 +61,8 @@ private:
     void reset();
     void startSampling();
     void stopSampling();
+    void follow(rtxStatus_t *const status);
+    void retune(rtxStatus_t *const status);
 
     bool startRx;
     bool startTx;        // A transmission to begin (C62_DMR_TX)

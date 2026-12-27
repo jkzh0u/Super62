@@ -145,6 +145,22 @@ uint32_t dmrStatus_hold(void);
  */
 bool dmrStatus_stopCall(long long now);
 
+/** @return how many calls dmrStatus_stopCall() has stopped */
+uint32_t dmrStatus_stops(void);
+
+/*
+ * Tier III following (DmrTrunk.h). While a granted call is followed, only
+ * its timeslot passes, whatever the timeslot and colour code filters say
+ * (the system picks both); the talkgroup held still applies. 0 ends it.
+ */
+void dmrStatus_setTrunkSlot(uint8_t slot);
+
+/** After a retune within a trunked system: still one */
+void dmrStatus_setTier3(void);
+
+/** End the calls shown (they go to the recent calls) */
+void dmrStatus_endCalls(long long now);
+
 #ifdef __cplusplus
 }
 #endif

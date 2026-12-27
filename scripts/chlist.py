@@ -23,10 +23,15 @@ openrtx/include/protocols/TETRA/TetraIds.h:
     DMR_CHANNEL("Name", frequency_hz, "key")       # "" for no key; then
                                                    # CC(n) for its colour
                                                    # code, TS(n) its TX
-                                                   # timeslot, RX_ONLY to not
-                                                   # transmit
+                                                   # timeslot, TX(hz) for a
+                                                   # repeater's input, RX_ONLY
+                                                   # to not transmit
+                                                   # CC / TRUNK, LCN(n): a
+                                                   # Tier III system's
     NXDN_CHANNEL("Name", frequency_hz)             # NXDN48, receive only;
-                                                   # then TX to transmit, or
+                                                   # then TX to transmit,
+                                                   # TX(hz) for a repeater's
+                                                   # input, or
                                                    # CC / TRUNK: a trunked
                                                    # control / traffic channel;
                                                    # NXDN96 for a 9600 bit/s
@@ -50,6 +55,10 @@ openrtx/include/protocols/TETRA/TetraIds.h:
                                                    # receive only; then TX
                                                    # to transmit, or TX(hz)
                                                    # for a repeater's input
+    M17_CHANNEL("Name", frequency_hz)              # M17, transmits too; then
+                                                   # TX(hz) for a repeater's
+                                                   # input, or RX_ONLY to
+                                                   # inhibit transmit
     DPMR_CHANNEL("Name", frequency_hz)             # dPMR, receive only; then
                                                    # CC(n) for its channel
                                                    # code, TX to transmit or
@@ -70,7 +79,11 @@ openrtx/include/protocols/TETRA/TetraIds.h:
                                                    # 10, 32 or 64 hex digits
     KEY(DPMR, SCRAMBLER, 0, key, "Name")           # dPMR's voice scrambler
 
-with C comments. CPS_CHANNEL channels are receive only, 25 kHz, without
+with C comments. PLACE(latitude, longitude), in degrees, north and east
+positive (PLACE(43.6426, -79.3871)), says where the channels after it are, up
+to the next PLACE; PLACE() ends it. The radios that have it show the nearest
+channels (Super950's Menu > Tools > Nearby); firmware without it ignores it.
+CPS_CHANNEL channels are receive only, 25 kHz, without
 tones. FM_CHANNEL is an FM channel with all its settings: tx_hz the
 transmit frequency (0: receive only), width_hz 12500 or 25000, and the
 tones: CTCSS in tenths of Hz (885 for 88.5 Hz), a DCS code as D023N
@@ -88,7 +101,10 @@ makes it receive only. CC(n), 0 to 15, after the key gives it a colour
 code: received only (and sent) on it, in place of Settings > DMR's.
 TS(n), 1 or 2, sets the timeslot sent on it (Settings > DMR > TX timeslot,
 used with C62_DMR_TX_TDMA_DIRECT). RS(n), 1, 2 or BOTH, the timeslot heard
-on it (Settings > DMR > Slot). NXDN_CHANNEL is an NXDN48 channel, 12.5 kHz filter,
+on it (Settings > DMR > Slot). CC or TRUNK after the key marks a DMR Tier III
+system's control channel or one of its traffic channels (both receive only),
+and LCN(n), 1 to 4094, beside either, its logical channel number: D mode
+follows the system's grants to it. NXDN_CHANNEL is an NXDN48 channel, 12.5 kHz filter,
 for N mode, receive only unless TX follows the frequency. CC after the
 frequency marks a trunked system's control channel, TRUNK one of its
 traffic channels (both receive only): N mode roams between the control
@@ -142,13 +158,42 @@ from the firmware, so one firmware serves everyone:
 
     python3 scripts/chlist.py my_channels.h -o channels.bin
     python3 scripts/chlist.py --show channels.bin
+
+Both radios' firmware reads the same lists and images. One without M17
+(Super950) passes its M17 channels over.
+
+A .csv file of CHIRP's is taken too, a row for each channel, with its
+Frequency, Duplex and Offset. Mode: FM, NFM, AM, NAM (with their tones), DMR,
+P25, NXDN, DV (D-STAR, RPT1CALL its repeater), DN (Yaesu System Fusion), and,
+which CHIRP does not have, NXDN96, dPMR, M17 and TETRA. Other columns, none of
+them CHIRP's, all optional:
+
+    Zone        the zone the channel is in
+    Latitude    where the channel is, degrees north, with Longitude, degrees
+    Longitude   east (negative: south, west)
+    TX          yes or no, whether it transmits. Empty: FM, NFM, DMR and M17
+                do, as their entries in a text list; P25, NXDN, D-STAR, Yaesu
+                and dPMR do not. AM and TETRA never, nor a row with Duplex off
+    ColorCode   DMR's colour code, 0 to 15; dPMR's channel code, 0 to 63
+    TimeSlot    DMR: the timeslot sent on, 1 or 2
+    RxSlot      DMR: the timeslot heard, 1, 2 or Both
+    NAC         P25, hex: 293
+    Talkgroup   P25: the talkgroup sent to, with RadioID; dPMR: the ID called
+    RadioID     P25: the radio ID sent, with Talkgroup
+
+Talkgroup, RadioID and RPT1CALL count only on a row that transmits. The names
+of talkgroups and radio IDs, privacy keys and trunked systems need a text list.
 """
 
 import argparse
 import ast
+import csv
+import io
+import math
 import re
 import struct
 import sys
+import unicodedata
 import zlib
 
 VERSION = 2
@@ -201,11 +246,12 @@ TF_EVERY = 0x7FFFFFFE
 MACROS = ("CPS_CHANNEL", "FM_CHANNEL", "TETRA_FILTER", "TETRA_ID",
           "TETRA_LA", "TETRA_ID_RANGE", "DMR_ID", "DMR_CHANNEL",
           "NXDN_CHANNEL", "NXDN_ID", "P25_CHANNEL", "P25_TG", "KEY",
-          "DSTAR_CHANNEL", "YSF_CHANNEL", "DPMR_CHANNEL", "ZONE")
+          "DSTAR_CHANNEL", "YSF_CHANNEL", "M17_CHANNEL", "DPMR_CHANNEL",
+          "ZONE", "PLACE")
 # Channel-making entries, one channel each, in list order (zones count them)
 CHANNEL_MACROS = ("CPS_CHANNEL", "FM_CHANNEL", "DMR_CHANNEL", "NXDN_CHANNEL",
                   "P25_CHANNEL", "DSTAR_CHANNEL", "YSF_CHANNEL",
-                  "DPMR_CHANNEL")
+                  "M17_CHANNEL", "DPMR_CHANNEL")
 # NXDN names sit with the DMR ones, marked in the ID's top byte
 NXDN_NAME_FLAG = 1 << 24
 # P25 talkgroups too: bit 25, then their flags above (core/chlist.h)
@@ -231,6 +277,10 @@ ZONE_MAGIC = b"ZONE"
 ZONE_VERSION = 1
 ZONE_HEADER_SIZE = 16
 MAX_ZONES = 64
+# Places: an extension after the zones (core/chlist.h)
+PLACE_MAGIC = b"PLAC"
+PLACE_VERSION = 1
+PLACE_HEADER_SIZE = 16
 # enum keyringProto and enum keyringAlg (core/keyring.h)
 KEY_PROTOS = {"DMR": 0, "NXDN": 1, "P25": 2, "TETRA": 3, "DPMR": 4}
 KEY_PROTO_MODES = {"DMR": OPMODES["OPMODE_DMR"],
@@ -376,7 +426,8 @@ def number(arg, line, filters=None):
                  TF_SAVE=TF_SAVE, TF_ISSI=TF_ISSI)
     expr = re.sub(r"\b(\d+|0[xX][0-9a-fA-F]+)[uUlL]*\b", r"\1", expr)
     try:
-        tree = ast.parse(expr, mode="eval")
+        # Python would take what follows a # for a comment of its own
+        tree = ast.parse(expr.replace("#", "?"), mode="eval")
     except SyntaxError:
         raise ListError(f"line {line}: cannot read {arg}")
 
@@ -519,7 +570,7 @@ def dpmr_id_text(ident):
 
 def parse(text):
     channels, filters, ids, las, ranges, dmr = [], {}, [], [], [], {}
-    keys = []  # (channel index, key bytes)
+    keys = []  # (channel index, key ID, key bytes)
     tgf = {}  # NXDN and P25 talkgroup filter masks, by key
     filter_names = []
     items = list(entries(text))
@@ -539,13 +590,13 @@ def parse(text):
         raise ListError(f"{len(filters)} filters: at most {MAX_FILTERS}")
 
     for line, name, args in items:
-        if name in ("KEY", "ZONE"):
+        if name in ("KEY", "ZONE", "PLACE"):
             continue
         want = {"CPS_CHANNEL": 3, "FM_CHANNEL": 6, "TETRA_FILTER": 2,
                 "TETRA_ID": 3, "TETRA_LA": 2, "TETRA_ID_RANGE": 5,
                 "DMR_ID": 2, "DMR_CHANNEL": 3, "NXDN_CHANNEL": 2,
                 "NXDN_ID": 2, "P25_CHANNEL": 2, "P25_TG": 2,
-                "DSTAR_CHANNEL": 2, "YSF_CHANNEL": 2,
+                "DSTAR_CHANNEL": 2, "YSF_CHANNEL": 2, "M17_CHANNEL": 2,
                 "DPMR_CHANNEL": 2}[name]
         # DMR and NXDN channels: TX or RX_ONLY may follow
         tx_word = None
@@ -565,13 +616,29 @@ def parse(text):
         dmr_cc = None
         dmr_ts = 0
         dmr_rs = 0
+        dmr_kid = None
+        dmr_lcn = 0
         if name == "DMR_CHANNEL":
             rest = []
             for a in args[want:]:
                 m = re.fullmatch(r"CC\((.+)\)", a.strip())
                 t = re.fullmatch(r"TS\((.+)\)", a.strip())
                 r = re.fullmatch(r"RS\((.+)\)", a.strip())
-                if r:
+                k = re.fullmatch(r"KID\((.+)\)", a.strip())
+                n = re.fullmatch(r"LCN\((.+)\)", a.strip())
+                if n:
+                    # A Tier III logical channel number
+                    dmr_lcn = number(n.group(1), line)
+                    if not 1 <= dmr_lcn <= 4094:
+                        raise ListError(f"line {line}: logical channel "
+                                        f"{dmr_lcn}: 1 to 4094")
+                elif k:
+                    # The number of the channel's own key
+                    dmr_kid = number(k.group(1), line)
+                    if not 0 <= dmr_kid <= 255:
+                        raise ListError(f"line {line}: key ID {dmr_kid}: "
+                                        "0 to 255")
+                elif r:
                     # The slot heard: 1, 2 or BOTH; kept in rxTone's bits 5-6
                     v = r.group(1).strip().upper()
                     if v not in ("1", "2", "BOTH"):
@@ -629,7 +696,8 @@ def parse(text):
         p25_nac = None
         p25_txhz = 0
         dstar_rpt = 0
-        if name in ("P25_CHANNEL", "DSTAR_CHANNEL", "YSF_CHANNEL"):
+        if name in ("P25_CHANNEL", "DSTAR_CHANNEL", "YSF_CHANNEL",
+                    "M17_CHANNEL", "DMR_CHANNEL", "NXDN_CHANNEL"):
             # NAC(0x293) (P25), RPT("...") (D-STAR) and TX(hz) may come anywhere
             # after the frequency
             rest = []
@@ -674,10 +742,11 @@ def parse(text):
             p25_tx = (p25_tg, p25_id)
             args = args[:want]
         if name in ("DMR_CHANNEL", "NXDN_CHANNEL", "DSTAR_CHANNEL",
-                    "YSF_CHANNEL") and len(args) == want + 1:
+                    "YSF_CHANNEL", "M17_CHANNEL") and len(args) == want + 1:
             tx_word = args[-1].strip()
             words = ("TX", "RX_ONLY", "CC", "TRUNK") \
-                if name == "NXDN_CHANNEL" else ("TX", "RX_ONLY")
+                if name in ("DMR_CHANNEL", "NXDN_CHANNEL") \
+                else ("TX", "RX_ONLY")
             if tx_word not in words:
                 raise ListError(f"line {line}: {tx_word!r}: "
                                 + ", ".join(words[:-1]) + " or " + words[-1])
@@ -743,15 +812,24 @@ def parse(text):
                 if not re.fullmatch(r"[0-9A-Fa-f]{1,10}", key):
                     raise ListError(f"line {line}: key {key!r}: 1 to 10 hex "
                                     "digits")
-                keys.append((len(channels), int(key, 16).to_bytes(5, "big")))
+                keys.append((len(channels),
+                             DMR_KEY_ID if dmr_kid is None else dmr_kid,
+                             int(key, 16).to_bytes(5, "big")))
+            elif dmr_kid is not None:
+                raise ListError(f"line {line}: KID(n) needs a key")
             # The colour code + 1 in rxTone, the timeslot sent in txTone; 0
             # for none (Settings > DMR's)
-            channels.append((freq, freq, string(args[0], line),
-                             OPMODES["OPMODE_DMR"], BW_12_5,
-                             RX_ONLY if tx_word == "RX_ONLY" else 0,
+            # A trunked system's channels never transmit; the logical
+            # channel number in the 2 spare bytes
+            flags = {"RX_ONLY": RX_ONLY, "CC": RX_ONLY | CONTROL,
+                     "TRUNK": RX_ONLY | TRAFFIC}.get(tx_word, 0)
+            if dmr_lcn and not flags & (CONTROL | TRAFFIC):
+                raise ListError(f"line {line}: LCN(n) needs CC or TRUNK")
+            channels.append((freq, p25_txhz or freq, string(args[0], line),
+                             OPMODES["OPMODE_DMR"], BW_12_5, flags,
                              (0 if dmr_cc is None else dmr_cc + 1)
                              | dmr_rs << 5, dmr_ts,
-                             0, 0))
+                             0, dmr_lcn))
         elif name == "NXDN_CHANNEL":
             freq = number(args[1], line)
             if not 1 <= freq < 1 << 32:
@@ -762,7 +840,7 @@ def parse(text):
                 flags |= NXDN96
                 if tx_word == "TX":
                     flags |= RX_ONLY | NXDN96_TX
-            channels.append((freq, freq, string(args[0], line),
+            channels.append((freq, p25_txhz or freq, string(args[0], line),
                              OPMODES["OPMODE_NXDN"], BW_12_5, flags,
                              0, 0, 0, 0))
         elif name == "DPMR_CHANNEL":
@@ -777,16 +855,20 @@ def parse(text):
                              OPMODES["OPMODE_DPMR"], BW_12_5,
                              RX_ONLY | (DPMR_TX if "TX" in dpmr else 0),
                              dpmr.get("CC", -1) + 1, 0, to & 0xFF, to >> 8))
-        elif name in ("P25_CHANNEL", "DSTAR_CHANNEL", "YSF_CHANNEL"):
+        elif name in ("P25_CHANNEL", "DSTAR_CHANNEL", "YSF_CHANNEL",
+                      "M17_CHANNEL"):
             freq = number(args[1], line)
             if not 1 <= freq < 1 << 32:
                 raise ListError(f"line {line}: bad frequency {args[1]}")
             mode = {"P25_CHANNEL": "OPMODE_P25", "DSTAR_CHANNEL": "OPMODE_DSTAR",
-                    "YSF_CHANNEL": "OPMODE_YSF"}[name]
+                    "YSF_CHANNEL": "OPMODE_YSF",
+                    "M17_CHANNEL": "OPMODE_M17"}[name]
             flags = 0 if (name != "P25_CHANNEL" and tx_word == "TX") \
                 else RX_ONLY
+            if name == "M17_CHANNEL" and tx_word != "RX_ONLY":
+                flags = 0  # Transmits unless inhibited
             rxt = txt = tflags = ext = 0
-            bw = BW_12_5
+            bw = BW_25 if name == "M17_CHANNEL" else BW_12_5
             if name == "P25_CHANNEL" and p25_nac is not None:
                 # NAC + 1 (0: none) in the bandwidth byte's bits 1-7 and
                 # the flags' bits 3-7
@@ -839,8 +921,38 @@ def parse(text):
 
     pkeys = privacy_keys([i for i in items if i[1] == "KEY"], channels)
     zones = parse_zones(items, len(channels))
+    places = parse_places(items)
     return (channels, filter_names, ids, las, ranges,
-            (dmr, keys, tgf, pkeys, zones))
+            (dmr, keys, tgf, pkeys, zones, places))
+
+
+def degrees(arg, line, limit):
+    """A latitude or longitude in degrees, as millionths."""
+    a = arg.strip()
+    if not re.fullmatch(r"[+-]?([0-9]+(\.[0-9]*)?|\.[0-9]+)", a) \
+            or abs(float(a)) > limit:
+        raise ListError(f"line {line}: {arg}: degrees, -{limit} to {limit}")
+    return math.floor(float(a) * 1e6 + 0.5)
+
+
+def parse_places(items):
+    """PLACE(lat, lon) says where the channels after it are, up to the next
+    PLACE; PLACE() ends it. Returns [(channel index, lat, lon)]."""
+    out, current, at = [], None, 0
+    for line, name, args in items:
+        if name == "PLACE":
+            if len(args) == 0 or (len(args) == 1 and args[0].strip() == ""):
+                current = None
+            elif len(args) == 2:
+                current = (degrees(args[0], line, 90),
+                           degrees(args[1], line, 180))
+            else:
+                raise ListError(f"line {line}: PLACE(latitude, longitude)")
+        elif name in CHANNEL_MACROS:
+            if current is not None:
+                out.append((at, *current))
+            at += 1
+    return out
 
 
 def parse_zones(items, count):
@@ -997,8 +1109,8 @@ def build_dmr(dmr, keys, force=False):
             offsets[name] = len(strings)
             strings.extend(name + b"\0")
         body += struct.pack("<II", ident, offsets[name])
-    for channel, key in keys:
-        body += struct.pack("<HB5s", channel, DMR_KEY_ID, key)
+    for channel, key_id, key in keys:
+        body += struct.pack("<HB5s", channel, key_id, key)
     if not strings:
         strings += b"\0"
     rest = bytes(body) + bytes(strings)
@@ -1030,9 +1142,10 @@ def build_keys(pkeys, force=False):
                        zlib.crc32(body) & 0xFFFFFFFF) + body
 
 
-def build_zones(zones):
-    """The zones extension; empty without any."""
-    if not zones:
+def build_zones(zones, force=False):
+    """The zones extension; empty without any, unless forced (places follow
+    it)."""
+    if not zones and not force:
         return b""
     strings, recs, idx = bytearray(), bytearray(), bytearray()
     for name, chans in zones:
@@ -1045,9 +1158,20 @@ def build_zones(zones):
                        zlib.crc32(body) & 0xFFFFFFFF) + body
 
 
+def build_places(places):
+    """The places extension; empty without any."""
+    if not places:
+        return b""
+    body = b"".join(struct.pack("<HHii", c, 0, lat, lon)
+                    for c, lat, lon in places)
+    return struct.pack("<4sHHII", PLACE_MAGIC, PLACE_VERSION, len(places),
+                       PLACE_HEADER_SIZE + len(body),
+                       zlib.crc32(body) & 0xFFFFFFFF) + body
+
+
 def build(lists):
     channels, filter_names, ids, las, ranges, \
-        (dmr, keys, tgf, pkeys, zones) = lists
+        (dmr, keys, tgf, pkeys, zones, places) = lists
     strings, offsets = bytearray(), {}
 
     def ref(s):
@@ -1080,7 +1204,8 @@ def build(lists):
                          len(filter_names), len(ids), len(las), len(ranges),
                          0, str_at)
     image = header + rest
-    zone_ext = build_zones(zones)
+    place_ext = build_places(places)
+    zone_ext = build_zones(zones, force=bool(place_ext))
     keys_ext = build_keys(pkeys, force=bool(zone_ext))
     # The zones follow the keys, which follow the talkgroup filters, which
     # follow the DMR extension: with a later one, the earlier ones are
@@ -1097,6 +1222,8 @@ def build(lists):
                 image += b"\0" * (-len(image) % 4) + keys_ext
                 if zone_ext:
                     image += b"\0" * (-len(image) % 4) + zone_ext
+                    if place_ext:
+                        image += b"\0" * (-len(image) % 4) + place_ext
     return image
 
 
@@ -1147,7 +1274,8 @@ def show(data):
                 extra += f" TX {tx / 1e6:.5f}"
         elif mode in (OPMODES["OPMODE_DMR"], OPMODES["OPMODE_NXDN"],
                       OPMODES["OPMODE_P25"], OPMODES["OPMODE_DSTAR"],
-                      OPMODES["OPMODE_YSF"], OPMODES["OPMODE_DPMR"]):
+                      OPMODES["OPMODE_YSF"], OPMODES["OPMODE_M17"],
+                      OPMODES["OPMODE_DPMR"]):
             nxdn96 = mode == OPMODES["OPMODE_NXDN"] and flags & NXDN96
             rx_only = not flags & NXDN96_TX if nxdn96 else flags & RX_ONLY
             if mode == OPMODES["OPMODE_DPMR"]:
@@ -1157,6 +1285,8 @@ def show(data):
                 extra += " control"
             if flags & TRAFFIC:
                 extra += " traffic"
+            if mode == OPMODES["OPMODE_DMR"] and ext:
+                extra += f" LCN{ext}"
             if nxdn96:
                 extra += " NXDN96"
             if mode == OPMODES["OPMODE_DMR"] and rxt & 0x1f:
@@ -1185,7 +1315,8 @@ def show(data):
                 w = rxt | txt << 8 | tflags << 16 | ext << 24
                 if w >> 3:
                     extra += f" RPT {dstar_text(w)}"
-            if mode in (OPMODES["OPMODE_YSF"], OPMODES["OPMODE_DSTAR"]) \
+            if mode in (OPMODES["OPMODE_YSF"], OPMODES["OPMODE_DSTAR"],
+                        OPMODES["OPMODE_M17"]) \
                     and tx != rx:
                 extra += f" TX {tx / 1e6:.5f}"
         print(f"  {i + 1:3}. {s(name):16} {rx / 1e6:11.5f} "
@@ -1319,6 +1450,224 @@ def show_zones(data, at, channel_names):
                  for j in range(count)]
         print(f"    {body[names_at + ref:end].decode()}: " + ", ".join(
             f"{c + 1} {channel_names.get(c, '?')}" for c in chans))
+    pat = at + zsize + (-zsize % 4)
+    if data[pat:pat + 4] == PLACE_MAGIC:
+        show_places(data, pat, channel_names)
+
+
+def show_places(data, at, channel_names):
+    _, ver, n, psize, pcrc = struct.unpack_from("<4sHHII", data, at)
+    body = data[at + PLACE_HEADER_SIZE:at + psize]
+    if ver != PLACE_VERSION or zlib.crc32(body) & 0xFFFFFFFF != pcrc:
+        print("  places: damaged, not used")
+        return
+    print(f"  places: {n}")
+    for i in range(n):
+        c, _, lat, lon = struct.unpack_from("<HHii", body, 12 * i)
+        print(f"    {c + 1} {channel_names.get(c, '?')}: {lat / 1e6:.6f}, "
+              f"{lon / 1e6:.6f}")
+
+
+class Left(Exception):
+    """A CSV row that can't be taken, and why."""
+
+
+# Mode values of a CSV row. CHIRP's own: FM, NFM, AM, NAM, DMR, P25, NXDN,
+# DV (D-STAR) and DN (Yaesu System Fusion); the others it does not have
+CSV_MODES = ("FM", "NFM", "AM", "NAM", "DMR", "P25", "NXDN", "NXDN96", "DV",
+             "DN", "DPMR", "M17", "TETRA")
+# The modes that transmit unless told not to, as their text entries do
+CSV_SENDS = ("FM", "NFM", "DMR", "M17")
+
+
+def csv_number(r, column, low, high, base=10):
+    """An optional column's number, None if it is empty."""
+    v = r.get(column, "")
+    if not v:
+        return None
+    digits = "[0-9A-Fa-f]" if base == 16 else "[0-9]"
+    if base == 16:
+        v = re.sub(r"^0[xX]", "", v)
+    if not re.fullmatch(digits + "{1,9}", v) \
+            or not low <= int(v, base) <= high:
+        span = f"{low:03X} to {high:03X}" if base == 16 else f"{low} to {high}"
+        raise Left(f"{column} is {span}")
+    return int(v, base)
+
+
+def csv_digital(r, name, mode, rx, tx, send, notes):
+    """The text entry of a digital mode's CSV row."""
+    words = []
+    if mode == "DMR":
+        cc = csv_number(r, "ColorCode", 0, 15)
+        ts = csv_number(r, "TimeSlot", 1, 2)
+        rs = r.get("RxSlot", "").upper()
+        if rs not in ("", "1", "2", "BOTH"):
+            raise Left("RxSlot is 1, 2 or Both")
+        words += [f"CC({cc})"] if cc is not None else []
+        words += [f"TS({ts})"] if ts is not None else []
+        words += [f"RS({rs})"] if rs else []
+    elif mode == "P25":
+        nac = csv_number(r, "NAC", 0, 0xFFE, 16)
+        words += [f"NAC({nac})"] if nac is not None else []
+    elif mode == "NXDN96":
+        words.append("NXDN96")
+    elif mode == "DPMR":
+        cc = csv_number(r, "ColorCode", 0, 63)
+        words += [f"CC({cc})"] if cc is not None else []
+    if r.get("Talkgroup") and mode not in ("P25", "DPMR"):
+        notes.append(f"{name}: Talkgroup is only for P25 and dPMR")
+
+    if send:
+        words.append(f"TX({tx})" if tx != rx else "TX")
+        if mode == "P25":
+            tg = csv_number(r, "Talkgroup", 1, 65535)
+            ident = csv_number(r, "RadioID", 1, 0xFFFFFF)
+            if (tg is None) != (ident is None):
+                raise Left("P25 takes Talkgroup and RadioID together")
+            words += [str(tg), str(ident)] if tg is not None else []
+        elif mode == "DV" and r.get("RPT1CALL"):
+            rpt = r["RPT1CALL"].upper()
+            try:
+                dstar_word(rpt, 0)
+            except (ListError, ValueError):
+                raise Left("RPT1CALL is a callsign, a space and the module, "
+                           "A to H")
+            words.append(f'RPT("{rpt}")')
+        elif mode == "DPMR" and r.get("Talkgroup"):
+            try:
+                dpmr_id(r["Talkgroup"], 0)
+            except ListError:
+                raise Left("Talkgroup is not a dPMR ID")
+            words.append(f'TO("{r["Talkgroup"]}")')
+    elif mode in ("DMR", "M17"):
+        words.append("RX_ONLY")
+
+    tail = "".join(", " + w for w in words)
+    if mode == "TETRA":
+        return f'CPS_CHANNEL("{name}", {rx}, OPMODE_TETRA)'
+    if mode == "DMR":
+        return f'DMR_CHANNEL("{name}", {rx}, ""{tail})'
+    macro = {"NXDN96": "NXDN", "DV": "DSTAR", "DN": "YSF"}.get(mode, mode)
+    return f'{macro}_CHANNEL("{name}", {rx}{tail})'
+
+
+def csv_entries(text):
+    """The entries for a CSV file of CHIRP's, what was left out of it and
+    what was not taken of the rows that were: [why, for each]."""
+    def tenths(v):
+        return str(round(float(v or 88.5) * 10))
+
+    def dcs(code, polarity):
+        code = f"{int(code or 23):03d}"
+        return f"D{code}{'I' if polarity == 'R' else 'N'}"
+
+    out, zone, left, notes = [], "", [], []
+    place = ()
+    rows = csv.DictReader(io.StringIO(text.lstrip("\ufeff")))
+    if not {"Name", "Frequency"} <= set(rows.fieldnames or ()):
+        raise ListError("not a CSV file of CHIRP's: no Name and Frequency")
+    for row in rows:
+        r = {k: (v or "").strip() for k, v in row.items()
+             if k and isinstance(v, str)}
+        if not r.get("Frequency"):
+            continue
+        name = unicodedata.normalize("NFKD", r["Name"])
+        name = "".join(c for c in name if " " <= c <= "~" and c not in '"\\')
+        name = name.strip()[:16].strip() or r["Frequency"].rstrip("0")
+        mode = r.get("Mode", "FM").upper() or "FM"
+        try:
+            if mode not in CSV_MODES:
+                raise KeyError(mode)
+            rx = round(float(r["Frequency"]) * 1e6)
+            offset = round(float(r.get("Offset") or 0) * 1e6)
+            tx = {"": rx, "+": rx + offset, "-": rx - offset,
+                  "split": offset, "off": 0}[r.get("Duplex", "")]
+            if not 1 <= rx < 1 << 32 or not 0 <= tx < 1 << 32:
+                raise ValueError
+            # Whether it transmits: TX yes or no, else as the mode's entry
+            word = r.get("TX", "").lower()
+            if word not in ("", "yes", "no"):
+                raise Left("TX is yes or no")
+            send = word == "yes" or (not word and mode in CSV_SENDS)
+            if word == "yes" and mode in ("AM", "NAM", "TETRA"):
+                raise Left(f"{mode} is receive only")
+            if word == "yes" and not tx:
+                raise Left("TX yes with Duplex off")
+            send = send and tx != 0
+            if mode in ("FM", "NFM", "AM", "NAM"):
+                # What it sends, and what it opens to
+                sends, hears = {
+                    "": ("", ""), "Tone": ("Tone", ""),
+                    "TSQL": ("TSQL", "Tone"), "DTCS": ("DTCS", "Same"),
+                    "Cross": tuple((r.get("CrossMode") or "->").split("->")),
+                }[r.get("Tone", "")]
+                polarity = r.get("DtcsPolarity") or "NN"
+                tx_tone = {"": lambda: "0",
+                           "Tone": lambda: tenths(r.get("rToneFreq")),
+                           "TSQL": lambda: tenths(r.get("cToneFreq")),
+                           "DTCS": lambda: dcs(r.get("DtcsCode"), polarity[0]),
+                           }[sends]()
+                rx_tone = {"": lambda: "0",
+                           "Tone": lambda: tenths(r.get("cToneFreq")),
+                           "DTCS": lambda: dcs(r.get("RxDtcsCode"),
+                                               polarity[1]),
+                           "Same": lambda: dcs(r.get("DtcsCode"), polarity[1]),
+                           }[hears]()
+                for t in (tx_tone, rx_tone):
+                    tone(t, 0)
+                width = {"FM": "25000", "NFM": "12500"}.get(mode, "AM")
+                if width == "AM":
+                    tx_tone, rx_tone = "0", "0"
+                entry = (f'FM_CHANNEL("{name}", {rx}, {tx if send else 0}, '
+                         f'{width}, {rx_tone}, {tx_tone})')
+            else:
+                entry = csv_digital(r, name, mode, rx, tx, send, notes)
+        except Left as e:
+            left.append(f"{name}: {e}")
+            continue
+        except KeyError as e:
+            left.append(f"{name}: {e.args[0]} is not taken")
+            continue
+        except (ValueError, OverflowError, ListError):
+            left.append(f"{name}: a number or tone in it is not taken")
+            continue
+        into = "".join(c for c in r.get("Zone", "")
+                       if " " <= c <= "~" and c not in '"\\')[:15].strip()
+        if into != zone:
+            zone = into
+            out.append(f'ZONE("{zone}")' if zone else "ZONE()")
+        here = ()
+        lat, lon = r.get("Latitude", ""), r.get("Longitude", "")
+        if lat or lon:
+            try:
+                degrees(lat, 0, 90), degrees(lon, 0, 180)
+                here = (lat, lon)
+            except ListError:
+                notes.append(f"{name}: Latitude and Longitude are degrees, "
+                             "both of them")
+        if here != place:
+            place = here
+            out.append(f"PLACE({', '.join(here)})")
+        out.append(entry)
+    return "\n".join(out) + "\n", left, notes
+
+
+def load(path):
+    """The image of a list: a text file of entries, a CSV file of CHIRP's, or
+    an image already."""
+    with open(path, "rb") as f:
+        data = f.read()
+    if data[:4] == b"OCHL":
+        return data
+    text = data.decode("utf-8", "replace").lstrip("\ufeff")
+    if path.lower().endswith(".csv"):
+        text, left, notes = csv_entries(text)
+        for why in left:
+            print(f"left out: {why}", file=sys.stderr)
+        for what in notes:
+            print(f"not taken: {what}", file=sys.stderr)
+    return build(parse(text))
 
 
 def main():
@@ -1340,8 +1689,7 @@ def main():
             return
         if not args.list or not args.output:
             ap.error("give a list and -o IMAGE, or --show IMAGE")
-        with open(args.list, encoding="utf-8") as f:
-            image = build(parse(f.read()))
+        image = load(args.list)
         if len(image) > args.max_size:
             raise ListError(f"image of {len(image)} bytes: at most "
                             f"{args.max_size}")

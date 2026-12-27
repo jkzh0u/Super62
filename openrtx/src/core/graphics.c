@@ -12,6 +12,9 @@
 #include "interfaces/display.h"
 #include "hwconfig.h"
 #include "core/graphics.h"
+#ifdef CONFIG_GFX_SCALED
+#include "core/graphics_scaled.h"
+#endif
 #include <string.h>
 #include <stdlib.h>
 #include <stdarg.h>
@@ -54,7 +57,13 @@
 /**
  * Fonts, ordered by the fontSize_t enum.
  */
+#if defined(CONFIG_GFX_SCALED) && defined(FONT_UBUNTU_REGULAR)
+/* graphics_scaled.c draws with these too: one copy of their pictures */
+#define fonts gfxTextFonts
+const GFXfont gfxTextFonts[] = {
+#else
 static const GFXfont fonts[] = {
+#endif
     TomThumb,       // 5pt
 #if defined FONT_FREE_SANS
     FreeSans6pt7b,  // 6pt
@@ -97,6 +106,7 @@ typedef struct {
     uint16_t r : 5;
 } rgb565_t;
 
+#ifndef CONFIG_GFX_SCALED
 static rgb565_t _true2highColor(color_t true_color)
 {
     rgb565_t high_color;
@@ -106,6 +116,7 @@ static rgb565_t _true2highColor(color_t true_color)
 
     return high_color;
 }
+#endif
 
 #elif defined CONFIG_PIX_FMT_BW
 
@@ -135,7 +146,12 @@ static bw_t _color2bw(color_t true_color)
 #error Please define a pixel format type into hwconfig.h or meson.build
 #endif
 
-#if defined(PLATFORM_LINUX)
+#if defined(CONFIG_GFX_SCALED)
+/* No framebuffer: the drawing calls are the frame (graphics_scaled.c) */
+#ifndef CONFIG_GFX_DISPLAY_LIST
+#error CONFIG_GFX_SCALED needs CONFIG_GFX_DISPLAY_LIST
+#endif
+#elif defined(PLATFORM_LINUX)
 static PIXEL_T framebuffer[FB_SIZE];
 #else
 static PIXEL_T __attribute__((section(".bss.fb"))) framebuffer[FB_SIZE];
@@ -176,15 +192,25 @@ static volatile uint32_t fbSeq;
 #define DL_STORE
 #endif
 static uint8_t dlBuild[GFX_DL_MAX] DL_STORE;
+static size_t dlLen;
+static bool dlFull;
+#ifndef CONFIG_GFX_SCALED
 static uint8_t dlPub[GFX_DL_MAX] DL_STORE;
-static size_t dlLen, dlPubLen;
-static bool dlFull, dlPubFull;
+static size_t dlPubLen;
+static bool dlPubFull;
 static volatile uint32_t dlPubSeq;     /* Odd while being published */
+#endif
 static uint8_t dlDepth;                /* Inside a recorded call */
 static size_t dlLastPixels = SIZE_MAX; /* Offset of the last pixel run */
 
 static uint8_t *dlItem(uint8_t type, size_t n)
 {
+#ifdef CONFIG_GFX_SCALED
+    /* Drawn over the last frame without clearing it, again and again: drop
+     * what can't be seen any more */
+    if (!dlFull && dlLen + 1 + n > GFX_DL_MAX)
+        dlLen = gfxScaled_compact(dlBuild, dlLen);
+#endif
     if (dlFull || dlLen + 1 + n > GFX_DL_MAX) {
         dlFull = true;
         return NULL;
@@ -219,6 +245,7 @@ static void dlReset(void)
     dlLastPixels = SIZE_MAX;
 }
 
+#ifndef CONFIG_GFX_SCALED
 static void dlPublish(void)
 {
     dlPubSeq++;
@@ -227,6 +254,15 @@ static void dlPublish(void)
     dlPubFull = dlFull;
     dlPubSeq++;
 }
+#endif
+
+#ifdef CONFIG_GFX_SCALED
+uint8_t *gfxScaled_item(uint8_t type, size_t n)
+{
+    dlLastPixels = SIZE_MAX;
+    return dlItem(type, n);
+}
+#endif
 
 static void dlPixel(point_t pos, color_t c)
 {
@@ -242,7 +278,6 @@ static void dlPixel(point_t pos, color_t c)
             return;
         }
     }
-    size_t at = dlLen;
     uint8_t *p = dlItem(GFX_DL_PIXELS, 10);
     if (p == NULL)
         return;
@@ -250,9 +285,10 @@ static void dlPixel(point_t pos, color_t c)
     p = dlPut16(p, pos.y);
     p = dlPut16(p, 1);
     dlColour(p, c);
-    dlLastPixels = at;
+    dlLastPixels = dlLen - 11;
 }
 
+#ifndef CONFIG_GFX_SCALED
 int gfx_displayList(uint8_t *buf, size_t cap, uint32_t *seq)
 {
     for (int tries = 0; tries < 3; tries++) {
@@ -269,12 +305,20 @@ int gfx_displayList(uint8_t *buf, size_t cap, uint32_t *seq)
     }
     return GFX_DL_BUSY;
 }
+#endif
 
 #define DL_ENTER() ((void)dlDepth++)
 #define DL_LEAVE() ((void)dlDepth--)
 #else
 #define DL_ENTER() ((void)0)
 #define DL_LEAVE() ((void)0)
+#endif
+
+/* The drawing calls are only recorded, for graphics_scaled.c to draw */
+#ifdef CONFIG_GFX_SCALED
+#define GFX_LIST_ONLY true
+#else
+#define GFX_LIST_ONLY false
 #endif
 
 static char text[32];
@@ -294,16 +338,25 @@ void gfx_terminate()
 
 void gfx_renderRows(uint8_t startRow, uint8_t endRow)
 {
+#ifdef CONFIG_GFX_SCALED
+    gfxScaled_renderRows(dlBuild, dlLen, startRow * 3 / 2,
+                         (endRow * 3 + 1) / 2);
+#else
     display_renderRows(startRow, endRow, framebuffer);
+#endif
     FB_DONE();
 }
 
 static volatile uint32_t renders;
 void gfx_render()
 {
+#ifdef CONFIG_GFX_SCALED
+    gfxScaled_render(dlBuild, dlLen);
+#else
     display_render(framebuffer);
+#endif
     renders++;
-#ifdef CONFIG_GFX_DISPLAY_LIST
+#if defined(CONFIG_GFX_DISPLAY_LIST) && !defined(CONFIG_GFX_SCALED)
     dlPublish();
 #endif
     FB_DONE();
@@ -316,7 +369,7 @@ uint32_t gfx_frameSeq(void)
 
 const uint16_t *gfx_framebufferRgb565(void)
 {
-#ifdef CONFIG_PIX_FMT_RGB565
+#if defined(CONFIG_PIX_FMT_RGB565) && !defined(CONFIG_GFX_SCALED)
     return (const uint16_t *)framebuffer;
 #else
     return NULL;
@@ -333,6 +386,11 @@ void gfx_clearRows(uint8_t startRow, uint8_t endRow)
     if (endRow < startRow)
         return;
 
+#ifdef CONFIG_GFX_SCALED
+    static const color_t black = { 0, 0, 0, 255 };
+    point_t first = { 0, startRow };
+    gfx_drawRect(first, CONFIG_SCREEN_WIDTH, endRow - startRow, black, true);
+#else
     uint16_t start = startRow * CONFIG_SCREEN_WIDTH * sizeof(PIXEL_T);
     uint16_t height = endRow - startRow * CONFIG_SCREEN_WIDTH * sizeof(PIXEL_T);
     FB_TOUCH();
@@ -341,6 +399,7 @@ void gfx_clearRows(uint8_t startRow, uint8_t endRow)
 #endif
     // Set the specified rows to 0x00 = make the screen black
     memset(framebuffer + start, 0x00, height);
+#endif
 }
 
 void gfx_clearScreen()
@@ -349,12 +408,38 @@ void gfx_clearScreen()
 #ifdef CONFIG_GFX_DISPLAY_LIST
     dlReset();
 #endif
+#if defined(CONFIG_GFX_SCALED)
+#elif defined(CONFIG_UI_STATUS_BAR) && defined(CONFIG_PIX_FMT_RGB565)
+    // Near black, what the default UI's blocks are drawn on (ui/ui_small.h)
+    const color_t back = { 8, 8, 8, 255 };
+    const rgb565_t pixel = _true2highColor(back);
+    for (size_t i = 0; i < FB_SIZE; i++)
+        framebuffer[i] = pixel;
+#ifdef CONFIG_GFX_DISPLAY_LIST
+    uint8_t *p = dlItem(GFX_DL_RECT, 13);
+    if (p != NULL) {
+        p = dlPut16(p, 0);
+        p = dlPut16(p, 0);
+        p = dlPut16(p, CONFIG_SCREEN_WIDTH);
+        p = dlPut16(p, CONFIG_SCREEN_HEIGHT);
+        *p++ = 1;
+        dlColour(p, back);
+    }
+#endif
+#else
     // Set the whole framebuffer to 0x00 = make the screen black
     memset(framebuffer, 0x00, FB_SIZE * sizeof(PIXEL_T));
+#endif
 }
 
 void gfx_fillScreen(color_t color)
 {
+#ifdef CONFIG_GFX_SCALED
+    point_t origin = { 0, 0 };
+    gfx_drawRect(origin, CONFIG_SCREEN_WIDTH, CONFIG_SCREEN_HEIGHT, color,
+                 true);
+    return;
+#endif
     for (int16_t y = 0; y < CONFIG_SCREEN_HEIGHT; y++) {
         for (int16_t x = 0; x < CONFIG_SCREEN_WIDTH; x++) {
             point_t pos = { x, y };
@@ -374,7 +459,9 @@ inline void gfx_setPixel(point_t pos, color_t color)
         dlPixel(pos, color);
 #endif
 
-#ifdef CONFIG_PIX_FMT_RGB565
+#if defined(CONFIG_GFX_SCALED)
+    // Recorded above
+#elif defined CONFIG_PIX_FMT_RGB565
     // Blend old pixel value and new one
     if (color.alpha < 255) {
         uint8_t alpha = color.alpha;
@@ -414,6 +501,8 @@ void gfx_drawLine(point_t start, point_t end, color_t color)
         }
     }
 #endif
+    if (GFX_LIST_ONLY)
+        return;
     DL_ENTER();
     int16_t steep = abs(end.y - start.y) > abs(end.x - start.x);
 
@@ -496,6 +585,8 @@ void gfx_drawRect(point_t start, uint16_t width, uint16_t height, color_t color,
         }
     }
 #endif
+    if (GFX_LIST_ONLY)
+        return;
     DL_ENTER();
     for (int16_t y = start.y; y <= y_max; y++) {
         for (int16_t x = start.x; x <= x_max; x++) {
@@ -526,6 +617,8 @@ void gfx_drawCircle(point_t start, uint16_t r, color_t color)
         }
     }
 #endif
+    if (GFX_LIST_ONLY)
+        return;
     DL_ENTER();
     int16_t f = 1 - r;
     int16_t ddF_x = 1;
@@ -836,7 +929,7 @@ point_t gfx_printBufferClipped(point_t start, fontSize_t size,
 #endif
 
         /* Draw pixels, suppressing those outside the clip window. */
-        for (yy = 0; yy < h; yy++) {
+        for (yy = 0; yy < h && !GFX_LIST_ONLY; yy++) {
             for (xx = 0; xx < w; xx++) {
                 if (!(bit++ & 7))
                     bits = bitmap[bo++];

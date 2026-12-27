@@ -17,7 +17,8 @@ options together.
 
 PATENT NOTICE: executables built from this code may be covered by patents;
 see legal/patents.md. OpenRTX builds it only on request (the C62's
-C62_DMR_VOICE option, off by default), and its release binaries leave it out.
+C62_DMR_VOICE option, off by default) and for the RT-950 Pro, and its
+release binaries leave it out.
 
 Changes for OpenRTX, marked "OpenRTX" in the sources:
 - src/internal/mbe_compiler.h: no thread-local storage with MBE_OPENRTX
@@ -32,6 +33,10 @@ Changes for OpenRTX, marked "OpenRTX" in the sources:
   each source: allocations from a pool of their own in PSRAM (not the HAL's
   private heap, csk_malloc, whose set-up at boot the radio did not survive);
   64 kB with the encoder (MBE_OPENRTX_ENCODER), else 16 kB.
+  A target may name another section and size (MBE_OPENRTX_SECTION,
+  MBE_OPENRTX_POOL: the RT-950 Pro's Makefile).
+- src/imbe/imbe7200x4400.c: with MBE_OPENRTX_IMBE_SECTION, its DCT cache in
+  that section, and mbe_openrtxResetImbe() (new) to mark it empty.
 - src/ambe/ambe3600x2450_enc.c: with MBE_OPENRTX, no tone frames (DTMF,
   call progress): the tone detector, in double precision, kept the encoder
   behind real time on the C62. Every frame is coded as speech.

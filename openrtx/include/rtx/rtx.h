@@ -41,6 +41,22 @@ typedef struct
 
     bool     toneEn;
 
+#ifdef CONFIG_SIDES
+    /** FM: what the second receiver is on, 0 Hz for nothing */
+    struct {
+        freq_t  hz;
+        uint8_t bandwidth;
+        uint8_t sqlLevel;
+        bool    am;
+        uint16_t rxToneEn : 1,
+                 rxTone   : 15;
+    } second;
+#endif
+
+#ifdef CONFIG_FOX_HUNT
+    uint8_t fox; /**< Fox hunt: see state_t */
+#endif
+
     uint8_t  can      : 4,  /**< M17 Channel Access Number     */
              canRxEn  : 1,  /**< M17 Check CAN on RX           */
              _unused  : 3;
@@ -94,6 +110,14 @@ enum opstatus
 };
 
 
+/** Whether a mode needs the extra memory where there
+ * is one (CONFIG_EXTRA_RAM, platform_extraRam()) */
+static inline bool rtx_needsExtraRam(uint8_t mode)
+{
+    return mode == OPMODE_NXDN || mode == OPMODE_P25 || mode == OPMODE_DSTAR
+        || mode == OPMODE_YSF || mode == OPMODE_DPMR;
+}
+
 /**
  * Initialise rtx stage.
  * @param m: pointer to the mutex protecting the shared configuration data
@@ -132,6 +156,18 @@ rtxStatus_t rtx_getCurrentStatus();
 bool rtx_txBlocked(bool transmitting);
 
 /**
+ * \brief Transmit > Busy lockout (core/busy_lockout.h), called by the modes
+ * that transmit on every pass in which they are not blocked otherwise. Sets
+ * state.txBusy while PTT is refused.
+ *
+ * @param keyed: PTT or VOX asks for a transmission allowed here.
+ * @param transmitting: the mode is transmitting now.
+ * @param busy: the channel is in use.
+ * @return true if the mode must not transmit.
+ */
+bool rtx_busyLockout(bool keyed, bool transmitting, bool busy);
+
+/**
  * High-level code is in charge of calling this function periodically, since it
  * contains all the RTX management functionalities.
  */
@@ -149,6 +185,15 @@ rssi_t rtx_getRssi();
  * @return true if RX squelch is open.
  */
 bool rtx_rxSquelchOpen();
+
+#ifdef CONFIG_SIDES
+/**
+ * The second receiver.
+ * @param rssi: its RSSI, dBm; may be NULL.
+ * @return true if its squelch is open.
+ */
+bool rtx_secondOpen(rssi_t *rssi);
+#endif
 
 #ifdef __cplusplus
 }

@@ -12,13 +12,21 @@
 #include "core/roger_beep.h"
 #include "core/fast_copy.h"
 #include "core/spectrum.h"
+#include "core/scan_look.h"
 #include "core/vox.h"
+#include "core/ui.h"
 #include "core/bcast.h"
 #include "core/dtmf.h"
+#ifdef CONFIG_FM_DATA
+#include "core/fm_data.h"
+#endif
 #ifdef CONFIG_REMOTE_AUDIO
 #include "interfaces/remote_audio.h"
 #endif
 #include "core/replay.h"
+#ifdef CONFIG_SSTV_TX
+#include "core/sstv_tx.h"
+#endif
 #include "interfaces/audio.h"
 #include "core/audio_path.h"
 #include "core/audio_stream.h"
@@ -82,8 +90,41 @@ static bool remoteTx; // This transmission is the computer's
 /* The DTMF key being sent, 0 for none */
 static char dtmfSending;
 #endif
+#ifdef CONFIG_SSTV_TX
+static bool sstvOnAir; // This transmission is a picture
+#endif
 /* The transceiver's own audio on (the path turns it on when opened) */
 static bool afOn;
+
+#ifdef CONFIG_SIDES
+/* The second receiver (radio_secondRssi()) */
+static bool secondRf;   // Its signal is above the squelch
+static bool secondOpen; // It is heard
+static rssi_t secondLevel = -127;
+
+static void secondUpdate(const rtxStatus_t *status)
+{
+    const rssi_t squelch = -127 + (status->second.sqlLevel * 66) / 15;
+    rssi_t rssi;
+    if((status->opStatus != RX) || !radio_secondRssi(&rssi))
+    {
+        secondRf = secondOpen = false;
+        secondLevel = -127;
+        return;
+    }
+    secondLevel = (rssi * 3 + secondLevel) / 4;
+    if(!secondRf && (secondLevel > (squelch + 1))) secondRf = true;
+    if(secondRf && (secondLevel < (squelch - 1))) secondRf = false;
+    secondOpen = status->second.rxToneEn ? radio_secondTone() : secondRf;
+}
+
+bool rtx_secondOpen(rssi_t *rssi)
+{
+    if(rssi != nullptr)
+        *rssi = secondLevel;
+    return secondOpen;
+}
+#endif
 
 #ifdef CONFIG_VOX
 static bool voxKeyed;       // VOX has the transmitter keyed
@@ -121,7 +162,17 @@ static bool voxUpdate(const rtxStatus_t *status, bool sqlOpen)
     if(sqlOpen)
         lastRxOpen = now;
 
+    #ifdef CONFIG_VOX_TAP
+    // Only from the main screen: not while something is being set
+    if(!voxKeyed && (!ui_voxAllowed() || status->am || platform_getPttStatus()))
+        return false;
+    const int8_t heardMic = platform_voxLoud(level, voxKeyed);
+    if(heardMic < 0 && !voxKeyed)
+        return false; // Not known now: after the speaker was on
+    bool loud = heardMic > 0;
+    #else
     bool loud = platform_getMicLevel() >= vox_threshold(level);
+    #endif
     if(voxKeyed)
     {
         if(loud)
@@ -154,6 +205,20 @@ static bool voxUpdate(const rtxStatus_t *status, bool sqlOpen)
 }
 #endif
 
+/* The squelch the busy lockout goes by when it is open (level 0, also while
+ * Monitor is held): level 4, the default, as for the tone scan */
+#define LOCKOUT_SQL 4
+/* After tuning, until the signal strength is believed: two readings */
+#define LOCKOUT_SETTLE_MS 60
+
+/** For the busy lockout: a carrier over the squelch, tones not looked at */
+static bool carrierBusy(const rtxStatus_t *status)
+{
+    uint8_t level = (status->sqlLevel != 0) ? status->sqlLevel : LOCKOUT_SQL;
+    return (status->opStatus == RX)
+        && (rtx_getRssi() > -127 + (level * 66) / 15 + 1);
+}
+
 void OpMode_FM::disable()
 {
     // Clean shutdown.
@@ -162,23 +227,39 @@ void OpMode_FM::disable()
     #ifdef CONFIG_FAST_COPY
     fastCopy_halt();
     #endif
+    #ifdef CONFIG_FM_DATA
+    fmData_stop();
+    #endif
     audioPath_release(rxAudioPath);
     audioPath_release(txAudioPath);
     audioOpen = false;
     afOn      = false;
     #ifdef CONFIG_REPLAY
+    #ifdef CONFIG_REPLAY_COMPACT
+    fmData_record(false);
+    #else
     audio_setRxRecord(false);
+    #endif
     #endif
     #ifdef CONFIG_BCAST_FM
     bcast_halt();
     #endif
-    #ifdef CONFIG_FM_VSC
+    #if defined(CONFIG_FM_VSC_TAP)
+    fmData_speech(false);
+    #elif defined(CONFIG_FM_VSC)
     audio_setVsc(false);
     #endif
     #ifdef CONFIG_FM_SCRAMBLER
     radio_setScrambler(0);
     #endif
     radio_disableRtx();
+    #ifdef CONFIG_SSTV_TX
+    sstvTx_stop("Stopped");
+    sstvOnAir = false;
+    #endif
+    #ifdef CONFIG_SIDES
+    secondRf = secondOpen = false;
+    #endif
     rfSqlOpen = false;
     sqlOpen   = false;
     enterRx   = false;
@@ -205,10 +286,9 @@ static void playTalkPermit(uint8_t style)
 
 void OpMode_FM::update(rtxStatus_t *const status, const bool newCfg)
 {
-    (void) newCfg;
-
-    #if defined(CONFIG_FAST_COPY) || defined(CONFIG_SPECTRUM)
-    // Fast copy or the spectrum view has the radio: no reception, no
+    #if defined(CONFIG_FAST_COPY) || defined(CONFIG_SPECTRUM) \
+        || defined(CONFIG_SCAN_LOOK)
+    // Fast copy, the spectrum view or the scan has the radio: no reception, no
     // transmission
     static bool borrowed;
     bool borrow = false;
@@ -219,13 +299,29 @@ void OpMode_FM::update(rtxStatus_t *const status, const bool newCfg)
     if(!borrow)
         borrow = spectrum_run();
     #endif
+    bool look = false;
+    static bool looked; // Borrowed last by the scan
+    #ifdef CONFIG_SCAN_LOOK
+    if(!borrow && (status->opStatus != TX))
+        borrow = look = scanLook_run();
+    #endif
     if(borrow)
     {
+        #ifdef CONFIG_FM_DATA
+        fmData_run(true);
+        #endif
         if(audioOpen)
         {
             audioPath_release(rxAudioPath);
             audioOpen = false;
             afOn = false;
+            #ifdef CONFIG_REPLAY
+            #ifdef CONFIG_REPLAY_COMPACT
+            fmData_record(false);
+            #else
+            audio_setRxRecord(false);
+            #endif
+            #endif
         }
         sqlOpen = false;
         if(!borrowed)
@@ -235,7 +331,9 @@ void OpMode_FM::update(rtxStatus_t *const status, const bool newCfg)
             platform_ledOff(RED);
         }
         borrowed = true;
-        sleepFor(0u, 10u);
+        looked = look;
+        if(!look) // It has slept
+            sleepFor(0u, 10u);
         return;
     }
     if(borrowed)
@@ -245,6 +343,17 @@ void OpMode_FM::update(rtxStatus_t *const status, const bool newCfg)
         radio_disableRtx();
         status->opStatus = OFF;
         enterRx = true;
+        if(looked)
+        {
+            // The RSSI is read before anything goes by it (the squelch, the
+            // busy lockout)
+            rfSqlOpen = false;
+            radio_enableRx();
+            status->opStatus = RX;
+            enterRx = false;
+            sleepFor(0u, 30u);
+            return;
+        }
     }
     #endif
 
@@ -257,7 +366,7 @@ void OpMode_FM::update(rtxStatus_t *const status, const bool newCfg)
     // The voice scrambler's code, for receiving and transmitting
     radio_setScrambler(state.settings.fmScrambler);
     #endif
-    #ifdef CONFIG_FM_VSC
+    #if defined(CONFIG_FM_VSC) && !defined(CONFIG_FM_VSC_TAP)
     // Voice squelch: the audio of an open squelch is heard only while it
     // sounds like speech. Off (or not receiving FM): all of it as before
     audio_setVsc((state.settings.fmVsc != 0) && (status->opStatus == RX)
@@ -266,6 +375,7 @@ void OpMode_FM::update(rtxStatus_t *const status, const bool newCfg)
 
     // RX logic
     bool chanOpen = false;
+    bool retuned = (status->opStatus != RX);
     if(status->opStatus == RX)
     {
         // RF squelch mechanism
@@ -292,17 +402,49 @@ void OpMode_FM::update(rtxStatus_t *const status, const bool newCfg)
         enterRx = false;
     }
 
+    bool heard = chanOpen; // On either receiver
+    #ifdef CONFIG_SIDES
+    secondUpdate(status);
+    heard = heard || secondOpen;
+    #endif
+
     // The broadcast radio, muted while the channel is heard or keyed
     bool bcastPlay = false;
     #ifdef CONFIG_BCAST_FM
-    bcastPlay = bcast_update(chanOpen, status->opStatus == TX, getTick())
+    bcastPlay = bcast_update(heard, status->opStatus == TX, getTick())
              && (status->opStatus == RX);
+    #endif
+
+    #ifdef CONFIG_FM_VSC_TAP
+    // Voice squelch: the speaker stays off until speech is heard. Not with
+    // the second receiver, whose audio is in the same place
+    bool judged = (state.settings.fmVsc != 0) && chanOpen
+                  && (status->opStatus == RX) && (status->am == 0);
+    #ifdef CONFIG_SIDES
+    judged = judged && !secondOpen;
+    #endif
+    #ifdef CONFIG_FOX_HUNT
+    // A hidden transmitter need not talk
+    judged = judged && (status->fox == 0);
+    #endif
+    const bool noSpeech = !fmData_speech(judged);
     #endif
 
     // Audio control
     if(status->opStatus == RX)
     {
-        bool want = chanOpen || bcastPlay;
+        bool silent = false;
+        #ifdef CONFIG_FM_DATA
+        // Alerts and packets are received without the speaker too
+        silent = fmData_silent();
+        #endif
+        #ifdef CONFIG_FM_VSC_TAP
+        silent = silent || noSpeech;
+        #endif
+        #ifdef CONFIG_FOX_HUNT
+        silent = silent || (status->fox & 0x80) != 0;
+        #endif
+        bool want = (heard && !silent) || bcastPlay;
         if(!audioOpen && want)
         {
             rxAudioPath = audioPath_request(SOURCE_RTX, SINK_SPK, PRIO_RX);
@@ -320,9 +462,9 @@ void OpMode_FM::update(rtxStatus_t *const status, const bool newCfg)
             afOn = false;
         }
 
-        #ifdef CONFIG_BCAST_FM
+        #if defined(CONFIG_BCAST_FM) || defined(CONFIG_SIDES)
         // The transceiver's audio only for the channel: the broadcast radio
-        // alone is heard through the same path. Without it the path is only
+        // or the second receiver alone is heard through the same path. Without it the path is only
         // open for the channel, and the audio driver turns that audio on.
         if(audioOpen && (afOn != chanOpen))
         {
@@ -333,13 +475,29 @@ void OpMode_FM::update(rtxStatus_t *const status, const bool newCfg)
             afOn = chanOpen;
         }
         #endif
+        #ifdef CONFIG_SIDES
+        // Both heard: together
+        radio_secondAudio(audioOpen && secondOpen);
+        #endif
 
-        sqlOpen = chanOpen && audioOpen;
+        sqlOpen = chanOpen && (audioOpen || silent);
     }
 
     #ifdef CONFIG_REPLAY
     // Instant replay keeps what is heard of the channel
+    #ifdef CONFIG_REPLAY_COMPACT
+    // From the audio itself: not while the speaker has the replay
+    struct replayStatus replay;
+    replay_get(&replay);
+    fmData_record(sqlOpen && (status->opStatus == RX) && !replay.playing
+                  && !fmData_waitsForSpeech() && replay_possible()
+    #ifdef CONFIG_FOX_HUNT
+                  && (status->fox == 0) // Not off its frequency, nor tones
+    #endif
+                  );
+    #else
     audio_setRxRecord(sqlOpen && (status->opStatus == RX));
+    #endif
     /* What it is, for the call history: the channel or the frequency */
     static bool tagged;
     if(sqlOpen && (status->opStatus == RX) && !tagged)
@@ -358,15 +516,54 @@ void OpMode_FM::update(rtxStatus_t *const status, const bool newCfg)
     // TX logic: PTT, or VOX (not while something is heard: the speaker
     // would key it)
     bool ptt   = platform_getPttStatus();
-    bool keyed = ptt;
+    bool sstv  = false;
+    #ifdef CONFIG_SSTV_TX
+    // A picture keys the transmitter as PTT does; PTT stops it
+    ptt = sstvTx_ptt(ptt);
+    sstvTx_pump();
+    sstv = sstvTx_sending();
+    // Never a picture's carrier with voice after it, or the reverse
+    if((status->opStatus == TX) && (sstv != sstvOnAir))
+        sstv = false;
+    #endif
+    bool keyed = ptt || sstv;
     #ifdef CONFIG_VOX
-    keyed = voxUpdate(status, sqlOpen || bcastPlay) || ptt;
+    keyed = voxUpdate(status, sqlOpen || heard || bcastPlay) || ptt || sstv;
     #endif
 
     // Transmit Off or the TX timeout, read here too: a missed RTX sync
     // must not leave FM transmitting
     bool txBlocked = (status->txDisable != 0)
                      || rtx_txBlocked(status->opStatus == TX);
+    // Busy lockout: a carrier over the squelch, whatever its tone. Just
+    // tuned here (a scan or Dual-Watch ended by PTT), the signal strength is
+    // the last frequency's: wait for this one's
+    static long long tunedAt;
+    if(newCfg || retuned)
+        tunedAt = getTick();
+    if(state.settings.busyLockout && (status->opStatus == RX)
+       && (getTick() - tunedAt < LOCKOUT_SETTLE_MS))
+        keyed = false;
+    else if(rtx_busyLockout(keyed && !txBlocked, status->opStatus == TX,
+                       carrierBusy(status)))
+        txBlocked = true;
+    #ifdef CONFIG_SSTV_TX
+    // Refused or stopped by any of that: the picture is over, and is not
+    // started again by itself
+    if(sstv && txBlocked)
+    {
+        const char *why = nullptr;
+        #ifdef CONFIG_TX_GUARD
+        why = radio_txWhy();
+        #endif
+        sstvTx_stop((why != nullptr)     ? why
+                    : state.txBusy       ? "Channel busy"
+                    : state.txTimedOut   ? "Time limit"
+                                         : "Can't send here");
+        sstv = keyed = false;
+    }
+    #endif
+
     #ifdef CONFIG_VOX
     // Stopped by the TX timeout: not again until it is quiet
     if(txBlocked && voxKeyed)
@@ -382,6 +579,10 @@ void OpMode_FM::update(rtxStatus_t *const status, const bool newCfg)
         audioOpen = false;
         afOn = false;
         sqlOpen = false;
+        #ifdef CONFIG_FM_DATA
+        // Ended now: ending it later would mute the transmitter's chip
+        fmData_run(true);
+        #endif
         radio_disableRtx();
 
         #ifdef CONFIG_ROGER_BEEP
@@ -403,7 +604,28 @@ void OpMode_FM::update(rtxStatus_t *const status, const bool newCfg)
         txAudioPath = audioPath_request(SOURCE_MIC, SINK_RTX, PRIO_TX);
         radio_enableTx();
 
+        #ifdef CONFIG_TX_GUARD
+        if(radio_getStatus() != TX)
+        {
+            // The radio refused, or did not do as told: as after a timeout,
+            // not again until PTT is let go
+            state.txTimedOut = true;
+            #ifdef CONFIG_SSTV_TX
+            sstvTx_stop(radio_txWhy() != nullptr ? radio_txWhy()
+                                                 : "Can't send here");
+            #endif
+            audioPath_release(txAudioPath);
+            enterRx = true;
+            status->opStatus = OFF;
+            return;
+        }
+        #endif
         status->opStatus = TX;
+        #ifdef CONFIG_SSTV_TX
+        sstvOnAir = sstv;
+        if(sstv)
+            radio_sstvStart();
+        #endif
         #ifdef CONFIG_DTMF
         dtmf_clear();
         dtmfSending = 0;
@@ -414,6 +636,10 @@ void OpMode_FM::update(rtxStatus_t *const status, const bool newCfg)
     // A keypad key held while transmitting: its DTMF tones
     // or 1750 Hz (DTMF_KEY_1750)
     char sending = dtmf_current();
+    #ifdef CONFIG_SSTV_TX
+    if(sstvOnAir)
+        sending = 0; // The generator has the picture
+    #endif
     if(keyed && (status->opStatus == TX) && (sending != dtmfSending))
     {
         uint16_t low = 0, high = 0;
@@ -437,7 +663,15 @@ void OpMode_FM::update(rtxStatus_t *const status, const bool newCfg)
         #endif
 
         #ifdef CONFIG_ROGER_BEEP
-        rogerBeep_play(state.settings.rogerBeep, radio_setTxTone);
+        bool beep = true;
+        #ifdef CONFIG_SSTV_TX
+        beep = !sstvOnAir;
+        #endif
+        if(beep)
+            rogerBeep_play(state.settings.rogerBeep, radio_setTxTone);
+        #endif
+        #ifdef CONFIG_SSTV_TX
+        sstvOnAir = false;
         #endif
 
         #ifdef CONFIG_REMOTE_AUDIO
@@ -464,7 +698,7 @@ void OpMode_FM::update(rtxStatus_t *const status, const bool newCfg)
                 platform_ledOn(GREEN);  // Red + green LEDs ("orange"): tone squelch open
                 platform_ledOn(RED);
             }
-            else if(rfSqlOpen)
+            else if(rfSqlOpen || heard)
             {
                 platform_ledOn(GREEN);  // Green LED only: RF squelch open
                 platform_ledOff(RED);
@@ -487,6 +721,27 @@ void OpMode_FM::update(rtxStatus_t *const status, const bool newCfg)
             platform_ledOff(RED);
             break;
     }
+
+    #ifdef CONFIG_MORSE_ID
+    // The call sign a repeater sends, in what is heard of the channel (the
+    // second receiver's audio is in the same place)
+    bool morse = sqlOpen && (status->opStatus == RX) && (status->am == 0)
+                 && !state.settings.morseIdOff;
+    #ifdef CONFIG_SIDES
+    morse = morse && !secondOpen;
+    #endif
+    #ifdef CONFIG_FOX_HUNT
+    // Listening would turn the chip's audio on, into the fox hunt's tone
+    morse = morse && ((status->fox & 0x80) == 0);
+    #endif
+    fmData_morse(morse, status->rxFrequency);
+    #endif
+
+    #ifdef CONFIG_FM_DATA
+    // The receiver's audio for data; with it the update rate is the same
+    if(fmData_run((status->opStatus != RX) || bcastPlay))
+        return;
+    #endif
 
     // Sleep thread for 30ms for 33Hz update rate
     sleepFor(0u, 30u);

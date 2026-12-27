@@ -266,7 +266,10 @@ static uint8_t activityWhat(enum tetra_call_what what)
 static void onCall(const struct tetra_call *c)
 {
     long long now = getTick();
-    bool alarm = tetraIds_isAlarm(c->dst_ssi) || tetraIds_isAlarm(c->src_ssi);
+    /* The call's own priority: any talkgroup can have an emergency */
+    bool emergency = c->priority >= TETRA_PRIORITY_EMERGENCY;
+    bool alarm = emergency || tetraIds_isAlarm(c->dst_ssi)
+              || tetraIds_isAlarm(c->src_ssi);
 
     /* Uplink requests say nothing of what is heard */
     if (c->what != TETRA_CALL_TX_DEMAND)
@@ -279,7 +282,7 @@ static void onCall(const struct tetra_call *c)
             status.call = false;
             status.talker = 0;
             status.lastTalker = 0;
-            status.callAlarm = false;
+            status.callAlarm = status.callEmergency = false;
         }
         return;
     }
@@ -305,7 +308,7 @@ static void onCall(const struct tetra_call *c)
         status.talker = 0;
         status.lastTalker = 0;
         status.callEncrypted = false;
-        status.callAlarm = false;
+        status.callAlarm = status.callEmergency = false;
     }
 
     if (c->what == TETRA_CALL_TX_CEASED)
@@ -321,6 +324,7 @@ static void onCall(const struct tetra_call *c)
         status.callKindKnown |= c->group || c->what == TETRA_CALL_SETUP;
     }
     status.callEncrypted |= c->encrypted;
+    status.callEmergency |= emergency;
     lastCall = now;
 
     /* An alarm: sound the alert once per call */
@@ -380,7 +384,7 @@ static bool onTraffic(const struct tetra_traffic *t)
         status.talker = 0;
         status.lastTalker = 0;
         status.callEncrypted = false;
-        status.callAlarm = false;
+        status.callAlarm = status.callEmergency = false;
         status.callId = id;
         if (tetraActivity_openDst(&activity, id, &dst, &group)) {
             status.callDst = dst;
@@ -547,7 +551,7 @@ void tetraStatus_endCall(void)
     status.call = false;
     status.talker = 0;
     status.lastTalker = 0;
-    status.callAlarm = false;
+    status.callAlarm = status.callEmergency = false;
     pthread_mutex_unlock(&statusMutex);
 }
 

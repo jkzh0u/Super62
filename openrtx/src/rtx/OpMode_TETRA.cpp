@@ -22,6 +22,7 @@
 #include "protocols/TETRA/TetraIds.h"
 #include "protocols/TETRA/TetraLog.h"
 #include "protocols/TETRA/TetraLogEvents.h"
+#include "protocols/TETRA/TetraRestore.h"
 #include "protocols/TETRA/TetraRoam.h"
 #include "protocols/TETRA/TetraHunt.h"
 #include "protocols/TETRA/TetraSpeech.h"
@@ -30,12 +31,16 @@
 #if TETRA_ENABLE_CRYPTO
 #include "core/keyring.h"
 #endif
-#ifdef CONFIG_TETRA_AFC
+#if defined(CONFIG_TETRA_AFC) || defined(CONFIG_TETRA_RESTORE)
 #include "core/state.h"
 #endif
 
 /* 30 ms per half buffer: room for libtetra's per-slot decoding */
+#ifdef CONFIG_TETRA_HALF_SAMPLES
+#define HALF_SAMPLES CONFIG_TETRA_HALF_SAMPLES
+#else
 #define HALF_SAMPLES 1440
+#endif
 
 /* On another carrier to read its signal strength: settling, then readings
  * this far apart, ms */
@@ -66,14 +71,26 @@
     } while (0)
 #endif
 
-/* Samples dropped after starting or retuning: 0.5 s */
+/* Samples dropped after starting or retuning: 0.5 s; most of it goes to
+ * measuring the resting level where that is needed (TetraRestore.h) */
+#ifdef CONFIG_TETRA_RESTORE
+#define SETTLE_SAMPLES (TETRA_DEMOD_IN_RATE / 20)
+#else
 #define SETTLE_SAMPLES (TETRA_DEMOD_IN_RATE / 2)
+#endif
 
-/* Large state: static, there is only one TETRA mode */
-static int16_t baseband[2 * HALF_SAMPLES];
-static int8_t soft[TETRA_BURST_SOFT_MAX(HALF_SAMPLES)];
-static struct tetraDemod demod;
-static struct tetra_tmo_rx tmo;
+/* Large state: static, there is only one TETRA mode. With
+ * CONFIG_MODE_SECTION in the same RAM as another mode's: reset() sets it up
+ * at every start */
+#ifdef CONFIG_MODE_SECTION
+#define MODE_RAM CONFIG_MODE_SECTION("tetra")
+#else
+#define MODE_RAM
+#endif
+static int16_t baseband[2 * HALF_SAMPLES] MODE_RAM;
+static int8_t soft[TETRA_BURST_SOFT_MAX(HALF_SAMPLES)] MODE_RAM;
+static struct tetraDemod demod MODE_RAM;
+static struct tetra_tmo_rx tmo MODE_RAM;
 #if TETRA_ENABLE_CRYPTO
 /*
  * The base key for a cell, from the descrambler keyring (C62_KEYS). Known
@@ -130,12 +147,49 @@ static bool tetraKeyProvider(void *user,
  */
 #ifdef PLATFORM_C62
 #define DMO_SECTION __attribute__((section(".psram_section")))
+#elif defined(CONFIG_TETRA_DMO_EXTRA)
+#define DMO_SECTION CONFIG_TETRA_DMO_EXTRA /* The RT-950 Pro's extra memory */
 #else
 #define DMO_SECTION
 #endif
+#ifndef CONFIG_TETRA_NO_DMO
 static struct tetraBurst burst DMO_SECTION;
 static struct tetra_dmo_rx dmo DMO_SECTION;
+#ifdef CONFIG_TETRA_RESTORE
+/* Clear bursts before, and when there were some more */
+static uint32_t burstsSeen DMO_SECTION;
+static long long burstsAt DMO_SECTION;
+#endif
+#endif
 
+/** @return true if there is the memory for direct mode */
+static bool dmoPossible()
+{
+#ifdef CONFIG_TETRA_NO_DMO
+    return false;
+#elif defined(CONFIG_TETRA_DMO_EXTRA)
+    return platform_extraRam();
+#else
+    return true;
+#endif
+}
+
+/** @return true while a direct mode signal decodes. */
+static bool dmoLocked()
+{
+#ifdef CONFIG_TETRA_NO_DMO
+    return false;
+#else
+    return dmoPossible() && tetra_dmo_locked(&dmo);
+#endif
+}
+
+#ifdef CONFIG_TETRA_RESTORE
+#define CONFIG_TETRA_BURST_GAIN TETRA_RESTORE_BURST_GAIN
+/* Phase error of direct mode's bursts, %, when they are one */
+#define DMO_ERROR_MIN 4
+#define DMO_ERROR_MAX 38
+#endif
 #ifndef CONFIG_TETRA_BURST_GAIN
 #define CONFIG_TETRA_BURST_GAIN 1.9e-5f
 #endif
@@ -189,6 +243,13 @@ static unsigned restartsSilent; // Watchdog restarts since the last CRC
 #define CLIP_LEVEL 32000
 static int32_t inPeak;
 static uint32_t inClipped, inSamples;
+#ifdef CONFIG_TETRA_RESTORE
+/* The same over each second, for the test screen */
+static int32_t secPeak, secSum;
+static uint32_t secClipped, secSamples;
+static uint8_t lastPeak, lastClip;
+static int8_t lastMean;
+#endif
 static bool cellMoved; // Cell tracking moved: restart the receiver
 /* A hunt tuned a carrier to try, or went back: the demodulator from
  * scratch too. It ran on the sweep's retunes, and once (2026-12-19) sat
@@ -1138,7 +1199,7 @@ static uint8_t callPriority(uint32_t dst, uint32_t src, uint8_t netPriority)
 
     if (q > p)
         p = q;
-    if (netPriority >= 15)
+    if (netPriority >= TETRA_PRIORITY_EMERGENCY)
         p = 15;
     return p;
 }
@@ -1289,7 +1350,16 @@ static uint32_t lastCrc; /* CRC passes the demodulator was told of */
  * of the band where the C62 decodes (above 30%), the offset reading can
  * have the wrong sign, and at 25 to 30% it is noisy on a weak signal
  */
+#ifdef CONFIG_TETRA_RESTORE
+/*
+ * The restored audio's phase error is higher for the same signal, up to a
+ * third at the levels where the readings still point the right way (host
+ * simulation)
+ */
+#define AFC_ERROR_MAX 30
+#else
 #define AFC_ERROR_MAX 25
+#endif
 /*
  * Readings are taken only this many symbols after the demodulator
  * (re)acquired: it restarts its phase error average from zero, which then
@@ -1459,6 +1529,9 @@ OpMode_TETRA::~OpMode_TETRA()
 void OpMode_TETRA::initDemod()
 {
     tetraDemod_init(&demod);
+#if TETRA_DEMOD_CTX_SIZE < 1024
+    tetraDemodParams.ctxSpan = 1;
+#endif
 #ifdef CONFIG_TETRA_EQ_INIT
     static const float eqInit[TETRA_DEMOD_EQ_TAPS] = CONFIG_TETRA_EQ_INIT;
     if (eqSeed)
@@ -1470,6 +1543,14 @@ void OpMode_TETRA::initDemod()
 /* The direct mode receiver from scratch */
 void OpMode_TETRA::resetDmo()
 {
+    dmoLastCrc = getTick() - MODE_HOLD_MS;
+    if (!dmoPossible())
+        return;
+#ifndef CONFIG_TETRA_NO_DMO
+#ifdef CONFIG_TETRA_RESTORE
+    burstsSeen = 0;
+    burstsAt = 0;
+#endif
     memset(&burst, 0, sizeof(burst));
     memset(&dmo, 0, sizeof(dmo));
 #ifdef CONFIG_TETRA_EQ_INIT
@@ -1486,12 +1567,15 @@ void OpMode_TETRA::resetDmo()
     cfg.promiscuous = true;
     tetra_dmo_init(&dmo, &cfg);
     dmoCrc = 0;
-    dmoLastCrc = getTick() - MODE_HOLD_MS;
+#endif
 }
 
 void OpMode_TETRA::reset()
 {
     settle = SETTLE_SAMPLES;
+#ifdef CONFIG_TETRA_RESTORE
+    tetraRestore_start();
+#endif
     initDemod();
     tmoRuns = dmoRuns = true;
     resetDmo();
@@ -1584,6 +1668,10 @@ void OpMode_TETRA::enable()
     startSearch = true;
 #endif
     platform_ledOff(GREEN); /* Lit only while speech plays (TetraSpeech.c) */
+#ifdef CONFIG_TETRA_RESTORE
+    if (!tetraRestore_found() && state.settings.tetraRxFilter != 0)
+        tetraRestore_setFilter((uint8_t)(state.settings.tetraRxFilter - 1));
+#endif
 #ifdef CONFIG_TETRA_AFC
     /* The stored correction, once per power on */
     if (!afcLoaded) {
@@ -1611,6 +1699,9 @@ void OpMode_TETRA::disable()
     stopSampling();
     tetraSpeech_stop();
     platform_ledOff(GREEN);
+#ifdef CONFIG_TETRA_RECORD
+    tetraRec_cancel();
+#endif
 #ifdef CONFIG_TETRA_AFC
     afcApply(0); /* The other modes tune where they are told */
 #endif
@@ -1637,6 +1728,43 @@ void OpMode_TETRA::stopSampling()
     basebandPath = -1;
 }
 
+#ifdef CONFIG_TETRA_RESTORE
+/*
+ * The next correction of the receiver's highs, or the one that decodes kept
+ * for the next start.
+ */
+void OpMode_TETRA::restoreSteer(size_t len, bool decoded)
+{
+    uint8_t error = tetraDemod_phaseError(&demod);
+#ifndef CONFIG_TETRA_NO_DMO
+    /* Direct mode's clear bursts are a signal in sight too */
+    if (dmoPossible()) {
+        const uint8_t bursts = tetraBurst_phaseError(&burst);
+        if (burst.goodBursts >= burstsSeen + 4) {
+            burstsSeen = burst.goodBursts;
+            burstsAt = getTick();
+        }
+        if (burstsAt != 0 && getTick() - burstsAt < 400
+            && bursts >= DMO_ERROR_MIN && bursts < DMO_ERROR_MAX)
+            error = bursts;
+    }
+#endif
+    if (tetraRestore_steer(len, decoded, error)) {
+        resetDmo(); /* Its equalizer is another filter's */
+        initDemod();
+        if (!tetraFollow_target(&follower).away)
+            resync(false);
+        return;
+    }
+    const uint8_t keep = (uint8_t)(tetraRestore_filter() + 1);
+    if (decoded && state.settings.tetraRxFilter != keep) {
+        pthread_mutex_lock(&state_mutex);
+        state.settings.tetraRxFilter = keep;
+        pthread_mutex_unlock(&state_mutex);
+    }
+}
+#endif
+
 /*
  * Trunked mode: the continuous downlink.
  */
@@ -1662,6 +1790,9 @@ void OpMode_TETRA::receiveTmo(const int16_t *samples, size_t len)
 
     /* Blocks decode: the demodulator keeps its lock */
     uint32_t crc = crcBase + tetra_tmo_crc_ok(&tmo);
+#ifdef CONFIG_TETRA_RESTORE
+    restoreSteer(len, crc != lastCrc);
+#endif
     if (crc != lastCrc) {
         lastCrc = crc;
         lastGoodBlock = getTick();
@@ -1742,7 +1873,24 @@ void OpMode_TETRA::update(rtxStatus_t *const rtx, const bool newCfg)
      * late and samples were lost: the symbol stream jumped, so resync, and
      * do not lose more by sleeping (unless the stream keeps failing).
      */
+#ifdef CONFIG_TETRA_RECORD
+    /* Erasing and sending take the loop: samples are lost meanwhile */
+    if (tetraRec_step(rtxCfg->rxFrequency, rtx_getRssi())) {
+        demodRestart = true;
+        sleepFor(0, 1);
+        return;
+    }
+#endif
     dataBlock_t block = inputStream_getData(basebandId);
+#ifdef CONFIG_TETRA_RECORD
+    /* Recording has no time left over for decoding */
+    if (tetraRec_add(block.data, block.len)) {
+        demodRestart = true;
+        if (block.data == NULL)
+            sleepFor(0, 1);
+        return;
+    }
+#endif
     if (block.data == NULL) {
         if (dataErrors++ == 0) {
             resync(true);
@@ -1761,9 +1909,33 @@ void OpMode_TETRA::update(rtxStatus_t *const rtx, const bool newCfg)
                 lo = block.data[i];
             if (block.data[i] > hi)
                 hi = block.data[i];
-            if (block.data[i] >= CLIP_LEVEL || block.data[i] <= -CLIP_LEVEL)
+            if (block.data[i] >= CLIP_LEVEL || block.data[i] <= -CLIP_LEVEL) {
                 inClipped++;
+#ifdef CONFIG_TETRA_RESTORE
+                secClipped++;
+#endif
+            }
+#ifdef CONFIG_TETRA_RESTORE
+            secSum += block.data[i];
+#endif
         }
+#ifdef CONFIG_TETRA_RESTORE
+        secSamples += block.len;
+        secPeak = secPeak > hi ? secPeak : hi;
+        secPeak = secPeak > -(int32_t)lo ? secPeak : -(int32_t)lo;
+        if (secSamples >= TETRA_DEMOD_IN_RATE) {
+            lastPeak = (uint8_t)(secPeak * 100 / 32768);
+            lastClip = (uint8_t)((uint64_t)secClipped * 100 / secSamples);
+            lastMean = (int8_t)(secSum / (int32_t)secSamples * 100 / 32768);
+            /* 1% clipped with a signal there (noise alone is loud too):
+             * turn the radio down and start again */
+            if (lastClip >= 1 && radio_getRssi() > -100
+                && rt950_tetraQuieter())
+                demodRestart = true;
+            secPeak = secSum = 0;
+            secClipped = secSamples = 0;
+        }
+#endif
         inSamples += block.len;
         if (-(int32_t)lo > inPeak)
             inPeak = -(int32_t)lo;
@@ -1817,11 +1989,16 @@ void OpMode_TETRA::update(rtxStatus_t *const rtx, const bool newCfg)
     }
 
     long long blockStart = getTick();
+#ifdef CONFIG_TETRA_RESTORE
+    if (!tetraRestore_process(block.data, block.len))
+        return;
+#endif
     /* On a followed call's carrier: trunked only */
     bool away = tetraFollow_target(&follower).away;
-    bool runTmo = away || !tetra_dmo_locked(&dmo)
+    bool runTmo = away || !dmoLocked()
                || blockStart - dmoLastCrc >= MODE_HOLD_MS;
     bool runDmo = !away
+               && dmoPossible()
                && (!tetra_tmo_locked(&tmo)
                    || blockStart - tmoLastCrc >= MODE_HOLD_MS);
 
@@ -1834,7 +2011,13 @@ void OpMode_TETRA::update(rtxStatus_t *const rtx, const bool newCfg)
     }
     tmoRuns = runTmo;
 
+#ifdef CONFIG_TETRA_NO_DMO
+    (void)runDmo;
+#else
     if (runDmo) {
+#ifdef CONFIG_TETRA_RESTORE
+        tetraRestore_forBursts(block.data, block.len);
+#endif
         size_t n = tetraBurst_process(&burst, block.data, block.len, soft);
         tetra_dmo_push_soft(&dmo, soft, n);
         if (tetra_dmo_crc_ok(&dmo) != dmoCrc) {
@@ -1849,13 +2032,14 @@ void OpMode_TETRA::update(rtxStatus_t *const rtx, const bool newCfg)
         resetDmo();
     }
     dmoRuns = runDmo;
+#endif
 
     uint32_t took = (uint32_t)(getTick() - blockStart);
     if (took > updateMax)
         updateMax = took;
 
 #ifdef CONFIG_TETRA_AFC
-    if (tetra_dmo_locked(&dmo)) {
+    if (dmoLocked()) {
         /* The stored correction (the radio's own) stays in DMO */
         lastCrcTick = blockStart;
         afcSum = 0;
@@ -1966,6 +2150,9 @@ void OpMode_TETRA::update(rtxStatus_t *const rtx, const bool newCfg)
     }
     if (demodRestart) {
         demodRestart = false;
+#ifdef CONFIG_TETRA_RESTORE
+        tetraRestore_start();
+#endif
         initDemod();
         settle = SETTLE_SAMPLES;
     }
@@ -1998,10 +2185,12 @@ void OpMode_TETRA::update(rtxStatus_t *const rtx, const bool newCfg)
     }
 #endif
 
-    if (tetra_dmo_locked(&dmo))
+#ifndef CONFIG_TETRA_NO_DMO
+    if (dmoLocked())
         tetraStatus_setDemod(tetraBurst_phaseError(&burst),
                              tetraBurst_carrierOffset(&burst));
     else
+#endif
         tetraStatus_setDemod(tetraDemod_phaseError(&demod),
                              tetraDemod_carrierOffset(&demod));
 
@@ -2022,15 +2211,29 @@ void tetra_getDiag(struct tetraDiag *out)
     out->phaseErr = tetraDemod_phaseError(&demod);
     out->carrierHz = tetraDemod_carrierOffset(&demod);
     out->clockPpm = tetraDemod_clockOffset(&demod);
-    out->dmoLocked = tetra_dmo_locked(&dmo);
-    out->dmoBursts = burst.bursts;
-    out->dmoGood = burst.goodBursts;
+    out->dmoLocked = dmoLocked();
+#ifdef CONFIG_TETRA_NO_DMO
+    out->dmoBursts = 0;
+    out->dmoGood = 0;
+#else
+    out->dmoBursts = dmoPossible() ? burst.bursts : 0;
+    out->dmoGood = dmoPossible() ? burst.goodBursts : 0;
     if (out->dmoLocked) {
         out->phaseErr = tetraBurst_phaseError(&burst);
         out->carrierHz = tetraBurst_carrierOffset(&burst);
     }
+#endif
     out->updateMax = updateMax;
     out->eqSeed = eqSeed;
+#ifdef CONFIG_TETRA_RESTORE
+    out->inPeak = lastPeak;
+    out->inClip = lastClip;
+    out->inMean = lastMean;
+#else
+    out->inPeak = 0;
+    out->inClip = 0;
+    out->inMean = 0;
+#endif
     memcpy(out->eq, demod.eq, sizeof(out->eq));
 }
 

@@ -35,6 +35,8 @@ static volatile bool requested;
 static volatile uint8_t session;
 static volatile uint8_t forMode;
 static volatile uint32_t forHz; /* DMR, P25: where a sweep starts, 0: none */
+static volatile uint32_t forLo, forHi; /* Where to look; 0, 0: not said */
+static volatile bool forAll;
 static volatile uint32_t toneHz; /* A tone scan there, 0: a fast copy */
 static volatile uint8_t toneSql;
 
@@ -52,6 +54,11 @@ static bool dwell;    /* The sweep first listens where the radio is tuned */
 static uint32_t lastFound; /* The last DMR search's result, read first next */
 static long long lastLog;
 static struct fcSweep sweep;
+/* All frequencies: the pieces, the one searched, and times through them all */
+static struct fcSpan spans[FCSWEEP_SPANS];
+static uint8_t nSpans, span;
+static uint16_t spanPass;
+static bool spanBegun; /* The known frequencies are read */
 
 /* Tone scan: the time the scanner needs for a reading (the UV-K5 waits 210
  * ms between two), and to give the signal strength; none in the last: again
@@ -75,6 +82,13 @@ void fastCopy_startAt(uint8_t mode, uint32_t hz)
     uint8_t s = (uint8_t)(session + 1);
     session = (s == 0) ? 1 : s;
     requested = true;
+}
+
+void fastCopy_setRange(uint32_t lo, uint32_t hi, bool all)
+{
+    forLo = lo;
+    forHi = hi;
+    forAll = all;
 }
 
 void fastCopy_startTone(uint32_t hz, uint8_t sqlLevel)
@@ -113,6 +127,56 @@ void fastCopy_get(struct fastCopyResult *out)
         out->state = FAST_COPY_OFF;
 }
 
+/** All frequencies: the piece `span` next. It follows the known frequencies,
+ * wherever they are, then each piece the one before */
+static void spanStart(long long now)
+{
+    if (nSpans == 0)
+        return;
+    fcSweep_initPass(&sweep, forHz, spans[span].lo, spans[span].hi, spanPass,
+                     now);
+    FCLOG("fastcopy: %lu to %lu Hz", (unsigned long)spans[span].lo,
+          (unsigned long)spans[span].hi);
+}
+
+/** After a call of the sweep: on to the next piece when one is over */
+static void spanNext(long long now)
+{
+    if (nSpans == 0 || sweep.phase == FCSWEEP_DONE)
+        return;
+    if (!spanBegun) {
+        spanBegun = (sweep.phase == FCSWEEP_COARSE);
+        if (spanBegun)
+            spanStart(now);
+        return;
+    }
+    if (sweep.passes == spanPass)
+        return;
+    if (++span == nSpans) {
+        span = 0;
+        spanPass++;
+    }
+    spanStart(now);
+}
+
+/** How far a search has got, percent */
+static uint8_t donePercent(void)
+{
+    uint8_t p = fcSweep_percent(&sweep);
+    if (nSpans == 0 || (sweep.phase == FCSWEEP_LIST && !sweep.hot))
+        return p;
+    uint32_t done = 0, all = 0;
+    for (uint8_t k = 0; k < nSpans; k++) {
+        uint32_t khz = (spans[k].hi - spans[k].lo) / 1000u;
+        all += khz;
+        if (k < span)
+            done += khz;
+        else if (k == span)
+            done += khz / 100u * p;
+    }
+    return (uint8_t)(done / (all / 100u + 1u));
+}
+
 /** Search by signal strength, in the band of forHz, from it on */
 static void sweepStart(long long now)
 {
@@ -123,14 +187,35 @@ static void sweepStart(long long now)
         lo = (uint32_t)hw->vhf_minFreq * 1000000u;
         hi = (uint32_t)hw->vhf_maxFreq * 1000000u;
     }
+    nSpans = 0;
+    if (forHi != 0) {
+        lo = forLo;
+        hi = forHi;
+    }
+    if (forAll && forHi != 0) {
+        const struct fcSpan bands[2] = {
+            { (uint32_t)hw->vhf_minFreq * 1000000u,
+              (uint32_t)hw->vhf_maxFreq * 1000000u },
+            { (uint32_t)hw->uhf_minFreq * 1000000u,
+              (uint32_t)hw->uhf_maxFreq * 1000000u },
+        };
+        nSpans = fcSpans_all(spans, forHz, lo, hi, bands);
+        span = 0;
+        spanPass = 0;
+    }
     sweeping = true;
-    dwell = true;
+    /* Tuned outside the range: its edge is no place to listen first, a radio
+     * close by is heard there too, far off its frequency */
+    dwell = (forHz >= lo) && (forHz <= hi);
+    radio_sweepPriority(true);
     lastLog = now;
     fcSweep_init(&sweep, forHz, lo, hi, now);
     /* The frequencies a radio near this one is most likely on: the last
      * one found, the list's DMR channels, then its other channels */
     if (lastFound != 0)
         fcSweep_addKnown(&sweep, lastFound);
+    if (dwell)
+        fcSweep_addKnown(&sweep, forHz);
 #ifdef CONFIG_CHLIST
     for (int pass = 0; pass < 2; pass++) {
         size_t n = chlist_channelCount();
@@ -143,9 +228,14 @@ static void sweepStart(long long now)
         }
     }
 #endif
+    spanBegun = (sweep.nList == 0);
+    if (spanBegun)
+        spanStart(now);
     fcSweep_startList(&sweep, now);
     FCLOG("fastcopy: %u known frequencies first", (unsigned)sweep.nList);
     result.sweepHz = sweep.start;
+    result.lo = lo;
+    result.hi = hi;
     result.timedOut = false;
     FCLOG("fastcopy: sweep %lu to %lu from %lu Hz", (unsigned long)lo,
           (unsigned long)hi, (unsigned long)sweep.start);
@@ -237,6 +327,7 @@ void fastCopy_halt(void)
     if (running == 0)
         return;
     radio_fastCopyStop();
+    radio_sweepPriority(false);
     running = 0;
     result.state = FAST_COPY_OFF;
 }
@@ -245,6 +336,7 @@ void fastCopy_halt(void)
 static void toneRun(long long now)
 {
     if (running != session) {
+        radio_sweepPriority(false);
         toneScan_init(&tones, toneSql, now);
         radio_toneScanStart(toneHz);
         armedAt = now;
@@ -285,6 +377,7 @@ bool fastCopy_run(long long now)
     if (!requested) {
         if (running != 0) {
             radio_fastCopyStop();
+            radio_sweepPriority(false);
             running = 0;
             result.state = FAST_COPY_OFF;
         }
@@ -305,6 +398,7 @@ bool fastCopy_run(long long now)
         hits = 0;
         lastHz = 0;
         since = now;
+        radio_sweepPriority(false);
         radio_fastCopyStart();
         sweeping = false;
         /* DMR: the sweep at once; P25 after the counter (below) */
@@ -405,7 +499,14 @@ bool fastCopy_run(long long now)
                         }
                     }
                     enum fcSweepPhase was = sweep.phase;
+                    uint32_t stayed = sweep.hz[0];
+                    rssi_t heard = sweep.max[0];
                     done = fcSweep_endCall(&sweep, now);
+                    spanNext(now);
+                    if (was == FCSWEEP_VERIFY || was == FCSWEEP_FINE)
+                        FCLOG("fastcopy: stayed on %lu Hz: %d dBm%s",
+                              (unsigned long)stayed, (int)heard,
+                              (was == FCSWEEP_FINE) ? " (narrow)" : "");
                     if (was != FCSWEEP_FINE && sweep.phase == FCSWEEP_FINE)
                         FCLOG("fastcopy: closer look at %lu Hz (strongest "
                               "%d dBm at %lu Hz, floor %d)",
@@ -434,24 +535,35 @@ bool fastCopy_run(long long now)
                           (unsigned)sweep.passes, (unsigned)sweep.groupN,
                           (unsigned)sweep.nProbed);
                 }
-                result.timedOut = sweep.passes > 0;
-                if (sweep.n > 0)
+                result.timedOut = (nSpans != 0) ? spanPass > 0 :
+                                                  sweep.passes > 0;
+                if (sweep.n > 0 && !sweep.hot)
                     result.sweepHz = sweep.hz[0];
                 result.fine = (sweep.phase == FCSWEEP_FINE)
                            || (sweep.phase == FCSWEEP_DONE);
-                result.known = (sweep.phase == FCSWEEP_LIST);
+                result.known = (sweep.phase == FCSWEEP_LIST) && !sweep.hot;
                 if (sweep.best > result.bestRssi || result.bestHz == 0) {
                     result.bestRssi = sweep.best;
                     result.bestHz = sweep.bestHz;
                 }
-                result.percent = fcSweep_percent(&sweep);
+                result.percent = donePercent();
                 if (done) {
-                    FCLOG("fastcopy: found %lu Hz", (unsigned long)sweep.found);
+                    FCLOG("fastcopy: found %lu Hz after %d ms, pass %u",
+                          (unsigned long)sweep.found, (int)(now - since),
+                          (unsigned)sweep.passes);
+#ifdef CONFIG_TETRA_LOG
+                    rssi_t up[FAST_COPY_SETTLE_N];
+                    radio_fastCopySettle(sweep.found, up);
+                    FCLOG("fastcopy: settles %d %d %d %d %d dBm (300 us "
+                          "apart)", (int)up[0], (int)up[1], (int)up[2],
+                          (int)up[3], (int)up[4]);
+#endif
                     lastFound = sweep.found;
                     result.hz = sweep.found;
                     result.sweepHz = 0;
                     result.state = FAST_COPY_FOUND;
                     radio_fastCopyStop();
+                    radio_sweepPriority(false);
                 }
                 break;
             }
@@ -463,6 +575,16 @@ bool fastCopy_run(long long now)
             }
             if (!radio_fastCopyFreq(&hz)) {
                 result.timedOut = (now - since) > FAST_COPY_FREQ_TIMEOUT_MS;
+                break;
+            }
+            /* Not where it is looked for: another transmitter (4FSK is read
+             * up to 2 kHz off) */
+            if (forHi != 0 && (hz + FCSWEEP_SLACK_HZ < forLo
+                               || hz > forHi + FCSWEEP_SLACK_HZ)) {
+                result.timedOut = (now - since) > FAST_COPY_FREQ_TIMEOUT_MS;
+                hits = 0;
+                lastHz = 0;
+                radio_fastCopyStart();
                 break;
             }
             /* The same frequency several times in a row: not noise. The

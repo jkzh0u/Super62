@@ -1,0 +1,41 @@
+# SPDX-FileCopyrightText: Copyright 2020-2026 OpenRTX Contributors
+#
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# Super950, for the Radtel RT-950 Pro: see platform/targets/rt950/README.md
+
+name: "Build RT-950 Pro"
+
+on:
+  push:
+    paths-ignore:
+      - '**.md'
+  pull_request:
+    paths-ignore:
+      - '**.md'
+
+concurrency:
+  group: rt950-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-rt950:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install the compiler
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gcc-arm-none-eabi \
+              libnewlib-arm-none-eabi libstdc++-arm-none-eabi-newlib
+      - name: Build
+        run: make -C platform/targets/rt950 -j4
+      - uses: actions/upload-artifact@v4
+        with:
+          name: super950
+          path: |
+            build_rt950/super950.BTF
+            build_rt950/super950.bin

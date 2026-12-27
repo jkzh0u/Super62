@@ -439,6 +439,8 @@ target_sources(app PRIVATE ${OPENRTX_ROOT}/openrtx/src/core/chedits.c)
 target_compile_definitions(app PRIVATE CONFIG_CHEDITS)
 # Channels the scan passes over (core/scan_skip.h)
 target_sources(app PRIVATE ${OPENRTX_ROOT}/openrtx/src/core/scan_skip.c)
+# The scan's quick look at many channels (core/scan_look.h)
+target_sources(app PRIVATE ${OPENRTX_ROOT}/openrtx/src/core/scan_look.c)
 
 # FM fast copy (CONFIG_FAST_COPY in hwconfig.h)
 target_sources(app PRIVATE ${OPENRTX_ROOT}/openrtx/src/core/fast_copy.c)
@@ -460,6 +462,7 @@ if(C62_DMR)
     ${OPENRTX_ROOT}/openrtx/src/protocols/DMR/DmrVoice.c
     ${OPENRTX_ROOT}/openrtx/src/protocols/DMR/DmrSpeech.c
     ${OPENRTX_ROOT}/openrtx/src/protocols/DMR/DmrCrypt.c
+    ${OPENRTX_ROOT}/openrtx/src/protocols/DMR/DmrTrunk.c
     ${OPENRTX_ROOT}/openrtx/src/protocols/NXDN/NxdnCrypt.c
     ${OPENRTX_ROOT}/openrtx/src/core/keyring.c
     ${OPENRTX_ROOT}/openrtx/src/rtx/OpMode_DMR.cpp)

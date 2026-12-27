@@ -1,0 +1,13 @@
+Location,Name,Frequency,Duplex,Offset,Tone,rToneFreq,cToneFreq,Mode,RPT1CALL,Zone,TX,ColorCode,TimeSlot,NAC,Talkgroup,RadioID
+1,2m Calling,146.520000,,0,,,,FM,,Town,,,,,,
+2,Town Rptr,443.150000,+,5.000000,TSQL,100.0,100.0,NFM,,Town,,,,,,
+3,Town DMR,438.500000,-,7.600000,,,,DMR,,Town,,1,2,,,
+4,DMR Listen,438.600000,off,0,,,,DMR,,Town,,3,,,,
+5,Town P25,444.100000,+,5.000000,,,,P25,,Town,yes,,,293,200,1234001
+6,Town NXDN,444.200000,+,5.000000,,,,NXDN,,Town,yes,,,,,
+7,Hill DStar,439.100000,-,7.600000,,,,DV,N0CALL B,Hills,yes,,,,,
+8,Hill Fusion,439.200000,,0,,,,DN,,Hills,yes,,,,,
+9,Hill dPMR,446.103125,,0,,,,dPMR,,Hills,,12,,,,
+10,Hill M17,433.475000,,0,,,,M17,,Hills,,,,,,
+11,Hill TETRA,425.000000,,0,,,,TETRA,,Hills,,,,,,
+12,Weather,162.550000,off,0,,,,FM,,,,,,,,

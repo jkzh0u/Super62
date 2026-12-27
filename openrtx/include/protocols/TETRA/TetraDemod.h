@@ -39,7 +39,10 @@ extern "C" {
 #define TETRA_DEMOD_INTERP 12     /* FIR taps per polyphase branch */
 #define TETRA_DEMOD_EQ_TAPS 9
 #define TETRA_DEMOD_CTX_LEN 5     /* Symbols in a context: 2 each side */
-#define TETRA_DEMOD_CTX_SIZE 1024 /* 4 values per symbol, 5 symbols */
+#ifndef TETRA_DEMOD_CTX_SIZE
+#define TETRA_DEMOD_CTX_SIZE 1024 /* 4 values per symbol, 5 symbols; 64 is
+                                   * enough with ctxSpan 1 */
+#endif
 
 /*
  * Loop constants, shared by every demodulator instance. The defaults are the

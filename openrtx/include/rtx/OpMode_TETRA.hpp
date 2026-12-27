@@ -50,6 +50,9 @@ private:
     void initDemod();
     void resetDmo();
     void receiveTmo(const int16_t *samples, size_t len);
+#ifdef CONFIG_TETRA_RESTORE
+    void restoreSteer(size_t len, bool decoded);
+#endif
     void resync(bool overrun);
     void startSampling();
     void stopSampling();

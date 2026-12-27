@@ -45,6 +45,7 @@ openrtx_src = ['openrtx/src/core/state.c',
                'openrtx/src/core/chan.c',
                'openrtx/src/core/gps.c',
                'openrtx/src/core/dsp.cpp',
+               'openrtx/src/core/mic_agc.c',
                'openrtx/src/core/cps.c',
                'openrtx/src/core/crc.c',
                'openrtx/src/core/datetime.c',
@@ -82,6 +83,8 @@ ui_src_default = ['openrtx/src/ui/default/ui.c',
                   'openrtx/src/ui/default/ui_main.c',
                   'openrtx/src/ui/default/ui_menu.c',
                   'openrtx/src/ui/default/ui_modes.c',
+                  'openrtx/src/ui/default/ui_small.c',
+                  'openrtx/src/core/heard.c',
                   'openrtx/src/ui/default/ui_strings.c']
 
 ##
@@ -361,6 +364,15 @@ dsp_fir_test = executable('dsp_fir_test',
                           sources : unit_test_src + ['tests/unit/dsp_fir.cpp'],
                           kwargs  : unit_test_opts)
 
+mic_agc_test = executable('mic_agc_test',
+                          sources : ['openrtx/src/core/mic_agc.c',
+                                     'tests/unit/mic_agc.cpp'],
+                          kwargs  : unit_test_opts)
+
+heard_test = executable('heard_test',
+                         sources : ['tests/unit/heard.cpp', 'openrtx/src/core/heard.c'],
+                         kwargs  : unit_test_opts)
+
 gfx_text_test = executable('gfx_text_test',
                             sources : unit_test_src + ['tests/unit/gfx_text.cpp'],
                             kwargs  : unit_test_opts)
@@ -454,12 +466,52 @@ cps_builtin_image_test = executable('cps_builtin_image_test',
                                         'c_args'   : chlist_c_args,
                                         'cpp_args' : cps_image_args})
 
+# Where channels are (PLACE), and passes of satellites (core/satpass.h)
+places_image = custom_target('places_image',
+                             input   : 'tests/unit/places_list.h',
+                             output  : 'places_list.bin',
+                             command : [chlist_py, '@INPUT@', '-o', '@OUTPUT@'])
+places_test = executable('places_test',
+                         sources : ['openrtx/src/core/chlist.c',
+                                    'openrtx/src/core/satpass.c',
+                                    'openrtx/src/core/sgp4.c',
+                                    'tests/unit/places.cpp'],
+                         kwargs  : unit_test_opts + {
+                             'c_args'   : chlist_c_args
+                                        + ['-DCONFIG_CHLIST_PLACES'],
+                             'cpp_args' : linux_cpp_args + ['-DCONFIG_CHLIST',
+                                 '-DCONFIG_CHLIST_PLACES',
+                                 '-DCHLIST_IMAGE="' + places_image.full_path() + '"']})
+
+sats_py = find_program('scripts/rt950/satellites.py')
+sats_image = custom_target('sats_image',
+                           input   : 'scripts/rt950/satellites_example.txt',
+                           output  : 'satellites_example.bin',
+                           command : [sats_py, '@INPUT@', '@OUTPUT@'])
+satpass_test = executable('satpass_test',
+                          sources : ['openrtx/src/core/chlist.c',
+                                     'openrtx/src/core/satpass.c',
+                                     'openrtx/src/core/sgp4.c',
+                                     'tests/unit/satpass.cpp'],
+                          kwargs  : unit_test_opts + {
+                              'c_args'   : chlist_c_args,
+                              'cpp_args' : linux_cpp_args + [
+                                  '-DSATS_IMAGE="' + sats_image.full_path() + '"']})
+
 # TETRA demodulators on flat audio: no hang, and locked afterwards
 tetra_demod_test = executable('tetra_demod_test',
                               sources : ['openrtx/src/protocols/TETRA/TetraDemod.c',
                                          'openrtx/src/protocols/TETRA/TetraBurst.c',
                                          'tests/unit/tetra_demod.cpp'],
                               kwargs  : unit_test_opts)
+
+sstv_tx_test = executable('sstv_tx_test',
+                          sources : ['openrtx/src/core/sstv_tx.c',
+                                     'openrtx/src/protocols/SSTV/Sstv.c',
+                                     'tests/unit/sstv_tx.cpp'],
+                          kwargs  : unit_test_opts + {
+                              'c_args'   : linux_c_args + ['-DCONFIG_SSTV_TX'],
+                              'cpp_args' : linux_cpp_args})
 
 tetra_calls_test = executable('tetra_calls_test',
                               sources : ['openrtx/src/protocols/TETRA/TetraCalls.c',
@@ -511,6 +563,13 @@ dmr_rx_test = executable('dmr_rx_test',
                                     'tests/unit/dmr_hold.cpp',
                                     'tests/unit/dmr_rx.cpp'],
                          kwargs  : unit_test_opts)
+
+# DMR Tier III: the CSBKs and the follower
+dmr_trunk_test = executable('dmr_trunk_test',
+                            sources : ['openrtx/src/protocols/DMR/DmrFec.c',
+                                       'openrtx/src/protocols/DMR/DmrTrunk.c',
+                                       'tests/unit/dmr_trunk.cpp'],
+                            kwargs  : unit_test_opts)
 
 # NXDN receiver: coding, physical and link layers, with a simulated
 # transmitter
@@ -604,6 +663,11 @@ pa_curve_test = executable('pa_curve_test',
                           sources : ['tests/unit/pa_curve.cpp'],
                           kwargs  : unit_test_opts)
 
+tx_cal_rt950_test = executable('tx_cal_rt950_test',
+                              sources : ['platform/drivers/baseband/tx_cal_rt950.c',
+                                         'tests/unit/tx_cal_rt950.cpp'],
+                              kwargs  : unit_test_opts)
+
 bk4819_ctcss_test = executable('bk4819_ctcss_test',
                                sources : ['openrtx/src/core/cps.c',
                                           'platform/drivers/baseband/BK4819.c',
@@ -613,7 +677,7 @@ bk4819_ctcss_test = executable('bk4819_ctcss_test',
 # The C62's radio driver, included by its test
 radio_c62_args = linux_cpp_args + ['-DCONFIG_DMR_TX', '-DCONFIG_NXDN_TX',
                                    '-DCONFIG_P25_TX', '-DCONFIG_DV_TX',
-                                   '-DCONFIG_DPMR_TX']
+                                   '-DCONFIG_DPMR_TX', '-DCONFIG_SCAN_LOOK']
 radio_c62_test = executable('radio_c62_test',
                             sources : ['openrtx/src/core/cps.c',
                                        'platform/drivers/baseband/BK4819.c',
@@ -675,6 +739,19 @@ chlist_ysftx_test = executable('chlist_ysftx_test',
                                   'c_args'   : chlist_c_args,
                                   'cpp_args' : linux_cpp_args + ['-DCONFIG_CHLIST',
                                       '-DCHLIST_IMAGE="' + chlist_ysftx_image.full_path() + '"']})
+
+# A CSV file's rows of the digital modes
+chlist_csv_image = custom_target('chlist_csv_image',
+                                input   : 'tests/unit/chlist_csv_list.csv',
+                                output  : 'chlist_csv_list.bin',
+                                command : [chlist_py, '@INPUT@', '-o', '@OUTPUT@'])
+chlist_csv_test = executable('chlist_csv_test',
+                            sources : ['openrtx/src/core/chlist.c',
+                                       'tests/unit/chlist_csv.cpp'],
+                            kwargs  : unit_test_opts + {
+                                'c_args'   : chlist_c_args,
+                                'cpp_args' : linux_cpp_args + ['-DCONFIG_CHLIST',
+                                    '-DCHLIST_IMAGE="' + chlist_csv_image.full_path() + '"']})
 
 # NXDN channels with their rate, NXDN96
 chlist_nxdn96_image = custom_target('chlist_nxdn96_image',
@@ -820,6 +897,39 @@ dpmr_rx_test = executable('dpmr_rx_test',
                                      'tests/unit/dpmr_rx.cpp'],
                           kwargs  : unit_test_opts)
 
+# Weather alerts (SAME) and APRS: made-up audio with noise and damage
+afsk_test = executable('afsk_test',
+                       sources : ['openrtx/src/protocols/AFSK/Afsk.c',
+                                  'openrtx/src/protocols/AFSK/Aprs.c',
+                                  'openrtx/src/protocols/AFSK/Same.c',
+                                  'tests/unit/afsk.cpp'],
+                       kwargs  : unit_test_opts)
+
+# Pager messages (POCSAG): made-up transmissions with noise and damage
+pocsag_test = executable('pocsag_test',
+                         sources : ['openrtx/src/protocols/POCSAG/Pocsag.c',
+                                    'tests/unit/pocsag.cpp'],
+                         kwargs  : unit_test_opts)
+
+# Aircraft messages (ACARS): made-up blocks with noise and damage
+acars_test = executable('acars_test',
+                        sources : ['openrtx/src/protocols/ACARS/Acars.c',
+                                   'openrtx/src/protocols/ACARS/AcarsList.c',
+                                   'tests/unit/acars.cpp'],
+                        kwargs  : unit_test_opts)
+
+# Call signs in Morse: made-up audio
+morse_test = executable('morse_test',
+                        sources : ['openrtx/src/protocols/Morse/Morse.c',
+                                   'tests/unit/morse.cpp'],
+                        kwargs  : unit_test_opts)
+
+# Pictures (SSTV): one sent in each mode with noise and by a clock that is off
+sstv_test = executable('sstv_test',
+                       sources : ['openrtx/src/protocols/SSTV/Sstv.c',
+                                  'tests/unit/sstv.cpp'],
+                       kwargs  : unit_test_opts)
+
 # dPMR transmit: frames against another encoder's, and through the NXDN48
 # modulator into the receiver
 dpmr_tx_test = executable('dpmr_tx_test',
@@ -865,10 +975,54 @@ scan_skip_test = executable('scan_skip_test',
                                        'tests/unit/scan_skip.cpp'],
                             kwargs  : unit_test_opts)
 
+# The scan's quick look at many channels
+scan_look_test = executable('scan_look_test',
+                            sources : ['openrtx/src/core/scan_look.c',
+                                       'tests/unit/scan_look.cpp'],
+                            kwargs  : unit_test_opts + {
+                              'c_args' : linux_c_args + ['-DCONFIG_SCAN_LOOK'],
+                              'cpp_args' : linux_cpp_args
+                                           + ['-DCONFIG_SCAN_LOOK']})
+
+# The VFO scan's range and its sweep, on a simulated band
+scan_sweep_test = executable('scan_sweep_test',
+                             sources : ['openrtx/src/core/scan_look.c',
+                                        'tests/unit/scan_sweep.cpp'],
+                             kwargs  : unit_test_opts + {
+                               'c_args' : linux_c_args + ['-DCONFIG_SCAN_LOOK'],
+                               'cpp_args' : linux_cpp_args
+                                            + ['-DCONFIG_SCAN_LOOK']})
+
 # Range scan and Dual-Watch
 scan_watch_test = executable('scan_watch_test',
                              sources : ['tests/unit/scan_watch.cpp'],
                              kwargs  : unit_test_opts)
+
+# Tuning steps, the 8.33 kHz raster, AM in the air band
+freq_step_test = executable('freq_step_test',
+                            sources : ['tests/unit/freq_step.cpp'],
+                            kwargs  : unit_test_opts)
+
+# Transmit > Busy lockout
+busy_lockout_test = executable('busy_lockout_test',
+                               sources : ['tests/unit/busy_lockout.cpp'],
+                               kwargs  : unit_test_opts)
+
+# The memory scan across modes, zones
+scan_found_test = executable('scan_found_test',
+                            sources : ['tests/unit/scan_found.cpp'],
+                            kwargs  : unit_test_opts)
+scan_zone_test = executable('scan_zone_test',
+                            sources : ['tests/unit/scan_zone.cpp'],
+                            kwargs  : unit_test_opts)
+
+# A list channel's edits
+chedits_am_test = executable('chedits_am_test',
+                             sources : ['openrtx/src/core/chedits.c',
+                                        'tests/unit/chedits_am.cpp'],
+                             kwargs  : unit_test_opts + {
+                                 'c_args' : unit_test_opts['c_args']
+                                            + ['-DCONFIG_CHEDITS']})
 
 tetra_focus_test = executable('tetra_focus_test',
                               sources : ['openrtx/src/protocols/TETRA/TetraFocus.c',
@@ -909,7 +1063,9 @@ test('UI Check Standby Test', ui_check_standby_test)
 test('M17 Packet Frame Test', m17_packet_test)
 test('DSP Oversampling Test', dsp_oversampling_test)
 test('DSP FIR Decimator Test', dsp_fir_test)
+test('Microphone Gain Test', mic_agc_test)
 test('GFX Text Test',        gfx_text_test)
+test('Heard Test',           heard_test)
 test('TETRA Follow Test',    tetra_follow_test)
 test('CPS Builtin Test',     cps_builtin_test)
 test('TETRA IDs Test',       tetra_ids_test)
@@ -921,7 +1077,10 @@ test('TETRA Filter Image Test', tetra_filter_image_test,
      depends : tetra_ids_image)
 test('CPS Builtin Image Test', cps_builtin_image_test,
      depends : cps_builtin_image)
+test('Channel List Places Test', places_test, depends : places_image)
+test('Satellite Pass Test', satpass_test, depends : sats_image)
 test('TETRA Demodulator Test', tetra_demod_test, timeout : 120)
+test('SSTV Send Test',       sstv_tx_test)
 test('TETRA Calls Test',     tetra_calls_test)
 test('TETRA Activity Test',  tetra_activity_test)
 test('TETRA Roam Test',      tetra_roam_test)
@@ -931,6 +1090,7 @@ test('Startup Sound Test',   startup_sound_test)
 test('TETRA Log Test',       tetra_log_test)
 test('TETRA Focus Test',     tetra_focus_test)
 test('DMR Receive Test',     dmr_rx_test)
+test('DMR Trunk Test',      dmr_trunk_test)
 test('NXDN Receive Test',    nxdn_rx_test)
 test('P25 Receive Test',     p25_rx_test)
 test('P25 Transmit Test',    p25_tx_test)
@@ -942,11 +1102,23 @@ test('Fast Copy CC Test',   fast_copy_cc_test)
 test('Tone Scan Test',      tone_scan_test)
 test('Scan Skip', scan_skip_test)
 test('Scan Watch Test', scan_watch_test)
+test('Scan Look Test', scan_look_test)
+test('Scan Sweep Test', scan_sweep_test)
+test('Frequency Step Test', freq_step_test)
+test('Busy Lockout Test', busy_lockout_test)
+test('Scan Found Test', scan_found_test)
+test('Scan Zone Test', scan_zone_test)
+test('Channel Edits AM Test', chedits_am_test)
 test('DMR Talker Alias Test', dmr_alias_test)
 test('D-STAR Receiver Test', dstar_rx_test)
 test('YSF Receiver Test',    ysf_rx_test)
 test('dPMR Receive Test',    dpmr_rx_test, timeout : 120) # ~40 s in Docker
 test('dPMR Transmit Test',   dpmr_tx_test)
+test('Weather Alerts and APRS Test', afsk_test)
+test('Pager Messages Test',          pocsag_test)
+test('Aircraft Messages Test',       acars_test)
+test('Morse Call Sign Test',         morse_test)
+test('Pictures Test',                sstv_test, timeout : 300)
 test('D-STAR and YSF Transmit Test', dv_tx_test)
 test('D-STAR Reference Test', dstar_ref_test)
 test('NXDN Scrambler Test',  nxdn_crypt_test)
@@ -959,6 +1131,7 @@ test('Channel List Hytera BP Test', chlist_hbp_test, depends : chlist_hbp_image)
 test('Channel List YSF TX Test', chlist_ysftx_test, depends : chlist_ysftx_image)
 test('Channel List NXDN96 Test', chlist_nxdn96_test, depends : chlist_nxdn96_image)
 test('Channel List dPMR Test', chlist_dpmr_test, depends : chlist_dpmr_image)
+test('Channel List CSV Test', chlist_csv_test, depends : chlist_csv_image)
 test('Channel List Editor Test', chlist_edit_test,
      depends : [che_images['example'], che_images['ttc'], che_images['gmrs'],
                 che_images['cps'], che_images['ids'], che_images['contacts_a'],
@@ -969,6 +1142,7 @@ test('Crypt TX Test', crypt_tx_test)
 test('Voice Squelch Test', vsc_test)
 test('Codec2 Pool Test', codec2_pool_test)
 test('C62 PA Curve Test', pa_curve_test)
+test('RT-950 Transmit Calibration Test', tx_cal_rt950_test)
 test('BK4819 CTCSS Test', bk4819_ctcss_test)
 test('C62 Radio Test',    radio_c62_test)
 test('M17 Baseband Replay Test', m17_replay_test, timeout : 120) # ~40 s in CI with coverage

@@ -31,7 +31,9 @@ extern "C" {
  * list takes effect on the next voice frame without a restart.
  */
 
+#ifndef KEYRING_MAX_ENTRIES
 #define KEYRING_MAX_ENTRIES 32
+#endif
 #define KEYRING_KEY_BYTES 32 /**< The longest key (AES-256) */
 #define KEYRING_TEA_BYTES 10 /**< TETRA TEA, 80 bits */
 #define KEYRING_EP_BYTES 5   /**< DMR Enhanced Privacy, 40 bits */

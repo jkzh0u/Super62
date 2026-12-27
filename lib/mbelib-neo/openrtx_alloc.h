@@ -41,6 +41,9 @@ void mbe_openrtx_free(void *p);
 
 /* Large state: in PSRAM, not initialised at boot; mbe_openrtxReset() before
  * decoding (src/ambe/ambe3600x2450.c) */
-#define MBE_OPENRTX_LARGE __attribute__((section(".psram_section")))
+#ifndef MBE_OPENRTX_SECTION /* A target may name its own */
+#define MBE_OPENRTX_SECTION ".psram_section"
+#endif
+#define MBE_OPENRTX_LARGE __attribute__((section(MBE_OPENRTX_SECTION)))
 
 #endif /* MBELIB_NEO_OPENRTX_ALLOC_H */

@@ -7,6 +7,7 @@
 #ifndef RADIO_H
 #define RADIO_H
 
+#include "hwconfig.h"
 #include <stdbool.h>
 #include <stdint.h>
 #include "rtx/rtx.h"
@@ -197,6 +198,19 @@ void radio_fastCopyStop();
  * @return the signal strength, dBm.
  */
 rssi_t radio_fastCopySweepRssi(uint32_t hz, bool wide);
+
+/** Readings of radio_fastCopySettle() */
+#define FAST_COPY_SETTLE_N 5
+
+/**
+ * How fast the signal strength comes up after a retune, on a radio just found
+ * (for the log: how short the sweep's settling time could be).
+ *
+ * @param hz: its frequency, Hz.
+ * @param out: dBm read 300, 600, 900, 1200 and 1500 us after the retune, each
+ * the strongest of several (DMR is sent in bursts).
+ */
+void radio_fastCopySettle(uint32_t hz, rssi_t out[FAST_COPY_SETTLE_N]);
 #endif
 
 #ifdef CONFIG_BCAST_FM
@@ -211,6 +225,15 @@ void radio_bcastPower(uint32_t hz);
 
 /** @param hz: frequency to tune, Hz. */
 void radio_bcastTune(uint32_t hz);
+
+#ifdef CONFIG_BCAST_SSB
+/** Can it receive a single sideband? */
+bool radio_bcastSsb(void);
+
+/** What the next radio_bcastPower() and radio_bcastTune() are for.
+ * @param side: -1 the lower sideband, 1 the upper one, 0 neither. */
+void radio_bcastSide(int8_t side);
+#endif
 
 /** @param mute: true to mute the broadcast receiver's audio. */
 void radio_bcastMute(bool mute);
@@ -256,6 +279,48 @@ rssi_t radio_spectrumRssi(uint32_t hz);
 void radio_spectrumStop();
 #endif
 
+#if defined(CONFIG_FAST_COPY) || defined(CONFIG_SCAN_LOOK)
+/**
+ * While a sweep runs, the thread that calls this (rtx) before the others:
+ * all of them have the lowest priority with no time slicing, so each settling
+ * would else last until a screen redraw is over. The sweep sleeps most of the
+ * time, and the UI draws then.
+ *
+ * @param raise: true to go first, false to be as before.
+ */
+void radio_sweepPriority(bool raise);
+#endif
+
+#ifdef CONFIG_SCAN_LOOK
+/** Channel scan's quick look (core/scan_look.h): get ready to tune around. */
+void radio_scanLookStart();
+
+/**
+ * Tune to a frequency to read its signal strength with radio_getRssi(),
+ * which needs SCAN_LOOK_SETTLE_US to be right.
+ *
+ * @param hz: frequency, Hz.
+ * @param wide: 25 kHz channel filter, else 12.5 kHz.
+ */
+void radio_scanLookTune(uint32_t hz, bool wide);
+
+/**
+ * The same for the VFO scan's sweep (core/scan_sweep.h).
+ *
+ * @param hz: frequency, Hz.
+ * @param coarse: through the widest filter, for several steps at once; else
+ * the 12.5 kHz one.
+ */
+void radio_scanSweepTune(uint32_t hz, bool coarse);
+
+/** Done, the receiver about to be set up by someone else: only what that
+ * would leave as the look had it is put back. */
+void radio_scanLookDrop();
+
+/** Done: receive again as configured. */
+void radio_scanLookStop();
+#endif
+
 #ifdef CONFIG_FM_SCRAMBLER
 /**
  * The voice scrambler (frequency inversion) of FM, transmitting and
@@ -278,12 +343,55 @@ void radio_setScrambler(uint8_t code);
 void radio_setTxTone(uint16_t hz);
 #endif
 
+#ifdef CONFIG_TX_GUARD
+/**
+ * Bounds of the radio's own on transmitting: how hot it may have become, its
+ * battery. To be called on every pass, transmitting or not (rtx_txBlocked()).
+ *
+ * @return true if it may not transmit now, or must stop.
+ */
+bool radio_txMustStop();
+
+/** Why it did not transmit the last time, or stopped, for the screen; NULL if
+ * the radio had no part in it. */
+const char *radio_txWhy();
+#endif
+
+#ifdef CONFIG_SIDES
+/**
+ * Whether two frequencies can be received at the same time, each on a
+ * receiver of its own.
+ */
+bool radio_together(uint32_t a, uint32_t b);
+
+/**
+ * The second receiver, on rtxStatus_t's second while the first receives FM.
+ * Set by radio_enableRx().
+ *
+ * @param rssi: its RSSI, dBm.
+ * @return false if it is off.
+ */
+bool radio_secondRssi(rssi_t *rssi);
+
+/** @return true if it hears its tone or code */
+bool radio_secondTone();
+
+/** Its audio, heard together with the first's */
+void radio_secondAudio(bool on);
+#endif
+
 /**
  * Get the current operating status of the radio module.
  *
  * @return current operating status.
  */
 enum opstatus radio_getStatus();
+
+#ifdef CONFIG_SSTV_TX
+/** While transmitting in FM: a picture's tones (core/sstv_tx.h) in place of
+ * the microphone, until the transmitter stops */
+void radio_sstvStart(void);
+#endif
 
 #ifdef __cplusplus
 }

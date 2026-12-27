@@ -6,6 +6,10 @@
 
 #include <string.h>
 #include "core/chlist.h"
+#include "hwconfig.h"
+#ifdef CONFIG_MEMZONE
+#include "core/memzone.h"
+#endif
 
 #define CHANNEL_SIZE 20
 #define FILTER_SIZE 4
@@ -47,6 +51,12 @@ static uint16_t nKeys;
 static uint8_t keysRec;        /* KEYS_SIZE, or KEYS_V1_SIZE for a v1 list */
 static const uint8_t *zoneImg; /* The zones, NULL if none */
 static uint16_t nZones, nZoneIdx;
+#ifdef CONFIG_CHLIST_PLACES
+#define PLACE_HEADER_SIZE 16
+#define PLACE_SIZE 12
+static const uint8_t *placeImg; /* The places, NULL if none */
+static uint16_t nPlaces;
+#endif
 
 static uint16_t rd16(const uint8_t *p)
 {
@@ -238,6 +248,35 @@ static void openZones(const uint8_t *ext, size_t room)
     nZoneIdx = (uint16_t)total;
 }
 
+#ifdef CONFIG_CHLIST_PLACES
+/** Use the places after the zones extension at ext, if valid ones are there */
+static void openPlaces(const uint8_t *ext, size_t room)
+{
+    placeImg = NULL;
+    nPlaces = 0;
+    /* Past the zones extension, which may hold no zone */
+    if (room < ZONE_HEADER_SIZE || memcmp(ext, "ZONE", 4) != 0)
+        return;
+    uint32_t at = rd32(ext + 8);
+    if (at < ZONE_HEADER_SIZE || at > room - 3)
+        return;
+    at = (at + 3u) & ~3u;
+    ext += at;
+    room -= at;
+    if (room < PLACE_HEADER_SIZE || memcmp(ext, "PLAC", 4) != 0
+        || rd16(ext + 4) != 1)
+        return;
+    uint16_t n = rd16(ext + 6);
+    uint32_t size = rd32(ext + 8);
+    if (size > room || size != PLACE_HEADER_SIZE + (uint32_t)n * PLACE_SIZE
+        || chlist_crc32(ext + PLACE_HEADER_SIZE, size - PLACE_HEADER_SIZE)
+               != rd32(ext + 12))
+        return;
+    placeImg = ext;
+    nPlaces = n;
+}
+#endif
+
 int chlist_open(const void *image, size_t maxSize)
 {
     const uint8_t *p = image;
@@ -322,8 +361,12 @@ int chlist_open(const void *image, size_t maxSize)
             if (keysImg != NULL) {
                 /* The zones follow the keys */
                 uint32_t zoneAt = keysAt + ((rd32(keysImg + 8) + 3u) & ~3u);
-                if (zoneAt < maxSize)
+                if (zoneAt < maxSize) {
                     openZones(p + zoneAt, maxSize - zoneAt);
+#ifdef CONFIG_CHLIST_PLACES
+                    openPlaces(p + zoneAt, maxSize - zoneAt);
+#endif
+                }
             }
         }
     }
@@ -334,6 +377,10 @@ int chlist_open(const void *image, size_t maxSize)
 void chlist_close(void)
 {
     img = NULL;
+#ifdef CONFIG_CHLIST_PLACES
+    placeImg = NULL;
+    nPlaces = 0;
+#endif
     nChannels = nFilters = nIds = nLas = nRanges = 0;
     dmrImg = NULL;
     nDmr = nDmrKeys = 0;
@@ -763,34 +810,182 @@ int chlist_find(const char *name, size_t nameSize, uint8_t mode)
     return -1;
 }
 
-size_t chlist_zoneCount(void)
+/* A channel of a zone: its index, of the z-th zone of the image */
+static uint16_t zoneMember(size_t z, size_t i)
 {
-    return (img != NULL && zoneImg != NULL) ? nZones : 0;
+    uint16_t first = rd16(zoneImg + ZONE_HEADER_SIZE + z * ZONE_SIZE + 4);
+    return rd16(zoneImg + ZONE_HEADER_SIZE + (uint32_t)nZones * ZONE_SIZE
+                + 2u * (first + i));
 }
 
-const char *chlist_zoneName(size_t z)
+static size_t zoneMembers(size_t z)
 {
-    if (z >= chlist_zoneCount())
+    return rd16(zoneImg + ZONE_HEADER_SIZE + z * ZONE_SIZE + 6);
+}
+
+#ifdef CONFIG_M17
+static bool zoneShows(size_t z, size_t i)
+{
+    (void)z;
+    (void)i;
+    return true;
+}
+#else
+/* Without M17 its channels are passed over in zones, and a zone of nothing
+ * else is not there */
+#define M17_MODE 3 /* OPMODE_M17 in rtx.h */
+
+static bool zoneShows(size_t z, size_t i)
+{
+    uint16_t c = zoneMember(z, i);
+    return c >= nChannels
+        || img[channelsAt + (uint32_t)c * CHANNEL_SIZE + 12] != M17_MODE;
+}
+#endif
+
+static size_t shownIn(size_t z)
+{
+    size_t n = 0;
+    for (size_t i = 0; i < zoneMembers(z); i++)
+        n += zoneShows(z, i) ? 1 : 0;
+    return n;
+}
+
+/* The image's zone that is shown as the z-th, -1 past the last */
+static int imageZone(size_t z)
+{
+    if (img == NULL || zoneImg == NULL)
+        return -1;
+    for (size_t i = 0; i < nZones; i++)
+        if (shownIn(i) != 0 && z-- == 0)
+            return (int)i;
+    return -1;
+}
+
+/* The list's zones */
+static size_t imageZones(void)
+{
+    size_t n = 0;
+    while (imageZone(n) >= 0)
+        n++;
+    return n;
+}
+
+static const char *imageZoneName(size_t z)
+{
+    const int at = imageZone(z);
+    if (at < 0)
         return NULL;
     uint32_t namesAt = ZONE_HEADER_SIZE + (uint32_t)nZones * ZONE_SIZE
                      + 2u * nZoneIdx;
     return (const char *)zoneImg + namesAt
-           + rd32(zoneImg + ZONE_HEADER_SIZE + z * ZONE_SIZE);
+           + rd32(zoneImg + ZONE_HEADER_SIZE + (size_t)at * ZONE_SIZE);
+}
+
+static size_t imageZoneSize(size_t z)
+{
+    const int at = imageZone(z);
+    return (at < 0) ? 0 : shownIn((size_t)at);
+}
+
+static int imageZoneChannel(size_t z, size_t i)
+{
+    const int at = imageZone(z);
+    if (at < 0)
+        return -1;
+    for (size_t k = 0; k < zoneMembers((size_t)at); k++) {
+        if (zoneShows((size_t)at, k) && i-- == 0) {
+            uint16_t c = zoneMember((size_t)at, k);
+            return (c < nChannels) ? c : -1;
+        }
+    }
+    return -1;
+}
+
+/* Before them the radio's own (core/memzone.h), of its saved channels, which
+ * come after the list's channels */
+static size_t ownZones(void)
+{
+#ifdef CONFIG_MEMZONE
+    return memzone_count();
+#else
+    return 0;
+#endif
+}
+
+size_t chlist_zoneCount(void)
+{
+    return ownZones() + imageZones();
+}
+
+const char *chlist_zoneName(size_t z)
+{
+    const size_t own = ownZones();
+#ifdef CONFIG_MEMZONE
+    if (z < own)
+        return memzone_name((uint8_t)z);
+#endif
+    return imageZoneName(z - own);
 }
 
 size_t chlist_zoneSize(size_t z)
 {
-    if (z >= chlist_zoneCount())
-        return 0;
-    return rd16(zoneImg + ZONE_HEADER_SIZE + z * ZONE_SIZE + 6);
+    const size_t own = ownZones();
+#ifdef CONFIG_MEMZONE
+    if (z < own)
+        return memzone_size((uint8_t)z);
+#endif
+    return imageZoneSize(z - own);
 }
 
 int chlist_zoneChannel(size_t z, size_t i)
 {
-    if (i >= chlist_zoneSize(z))
-        return -1;
-    uint16_t first = rd16(zoneImg + ZONE_HEADER_SIZE + z * ZONE_SIZE + 4);
-    uint16_t c = rd16(zoneImg + ZONE_HEADER_SIZE + (uint32_t)nZones * ZONE_SIZE
-                      + 2u * (first + i));
-    return (c < nChannels) ? c : -1;
+    const size_t own = ownZones();
+#ifdef CONFIG_MEMZONE
+    if (z < own) {
+        const int slot = (i < MEMCH_SLOTS) ? memzone_slot((uint8_t)z,
+                                                          (uint16_t)i) : -1;
+        if (slot < 0)
+            return -1;
+        int at = (int)chlist_channelCount();
+        for (int s = 0; s < slot; s++)
+            at += memch_used((uint16_t)s) ? 1 : 0;
+        return at;
+    }
+#endif
+    return imageZoneChannel(z - own, i);
 }
+
+#ifdef CONFIG_CHLIST_PLACES
+size_t chlist_placeCount(void)
+{
+    return nPlaces;
+}
+
+bool chlist_placeAt(size_t i, size_t *channel, int32_t *lat, int32_t *lon)
+{
+    if (i >= nPlaces)
+        return false;
+    const uint8_t *r = placeImg + PLACE_HEADER_SIZE + i * PLACE_SIZE;
+    *channel = rd16(r);
+    *lat = (int32_t)rd32(r + 4);
+    *lon = (int32_t)rd32(r + 8);
+    return *channel < nChannels;
+}
+
+bool chlist_place(size_t channel, int32_t *lat, int32_t *lon)
+{
+    size_t lo = 0, hi = nPlaces;
+    while (lo < hi) {
+        const size_t mid = (lo + hi) / 2;
+        size_t c;
+        chlist_placeAt(mid, &c, lat, lon);
+        if (c < channel)
+            lo = mid + 1;
+        else
+            hi = mid;
+    }
+    size_t c;
+    return chlist_placeAt(lo, &c, lat, lon) && c == channel;
+}
+#endif

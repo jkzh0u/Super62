@@ -13,6 +13,8 @@ static struct dmrStatus status;
 static volatile uint8_t slotFilter;
 static volatile uint8_t ccFilter;
 static volatile uint32_t holdTg; /* Talkgroup held, 0 for none */
+static volatile uint8_t trunkSlot; /* Of the trunked call followed, or 0 */
+static volatile uint32_t stopCount;
 
 void dmrStatus_setHold(uint32_t tg)
 {
@@ -84,10 +86,41 @@ void dmrStatus_setFilter(uint8_t slots, uint8_t colourCode)
     ccFilter = (colourCode <= 16) ? colourCode : 0;
 }
 
+/** The timeslot let through: a followed call's, else the filter's */
+static uint8_t slotsNow(void)
+{
+    uint8_t ts = trunkSlot;
+
+    return (ts != 0) ? ts : slotFilter;
+}
+
+/** The colour code filter, none on a followed call's channel */
+static uint8_t ccNow(void)
+{
+    return (trunkSlot != 0) ? 0 : ccFilter;
+}
+
+void dmrStatus_setTrunkSlot(uint8_t slot)
+{
+    trunkSlot = (slot <= 2) ? slot : 0;
+}
+
+uint32_t dmrStatus_stops(void)
+{
+    return stopCount;
+}
+
+void dmrStatus_setTier3(void)
+{
+    pthread_mutex_lock(&statusMutex);
+    status.tier3 = true;
+    pthread_mutex_unlock(&statusMutex);
+}
+
 bool dmrStatus_wanted(const struct dmrCall *c)
 {
-    uint8_t slots = slotFilter;
-    uint8_t cc = ccFilter;
+    uint8_t slots = slotsNow();
+    uint8_t cc = ccNow();
 
     /* A single transmitter has no timeslot to filter on */
     if (slots != DMR_SLOTS_BOTH && c->slot != 0 && c->slot != slots)
@@ -148,8 +181,25 @@ bool dmrStatus_stopCall(long long now)
         status.recentStopped = true;
         best = 0;
     }
+    if (best >= 0)
+        stopCount++;
     pthread_mutex_unlock(&statusMutex);
     return best >= 0;
+}
+
+void dmrStatus_endCalls(long long now)
+{
+    pthread_mutex_lock(&statusMutex);
+    for (int i = 0; i < 3; i++) {
+        struct dmrStatusCall *s = &status.slot[i];
+        stopped[i] = false;
+        if (!s->active)
+            continue;
+        s->last = now;
+        s->active = false;
+        addRecent(s);
+    }
+    pthread_mutex_unlock(&statusMutex);
 }
 
 bool dmrStatus_onEvent(const struct dmrEvent *ev, long long now)
@@ -234,8 +284,8 @@ bool dmrStatus_onEvent(const struct dmrEvent *ev, long long now)
         case DMR_EV_VOICE: {
             /* Played if its call would be shown: an unknown colour code
              * is the one heard last */
-            uint8_t slots = slotFilter;
-            uint8_t cc = ccFilter;
+            uint8_t slots = slotsNow();
+            uint8_t cc = ccNow();
             uint8_t slot = ev->u.voice.slot;
             uint8_t vcc = ev->u.voice.colourCode;
             if (vcc == 0xff && status.ccKnown)

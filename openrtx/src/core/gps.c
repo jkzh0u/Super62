@@ -9,6 +9,7 @@
 #include <minmea.h>
 #include <stdio.h>
 #include "core/state.h"
+#include "interfaces/delays.h"
 #include <string.h>
 #include <stdbool.h>
 
@@ -18,6 +19,9 @@ static bool gpsEnabled = false;
 
 #ifdef CONFIG_RTC
 static bool rtcSyncDone = false;
+#ifdef CONFIG_GPS_CLOCK
+#define CLOCK_WAIT (5 * 60 * 1000) // Not for longer than this, in ms
+#endif
 static void syncRtc(datetime_t timestamp)
 {
     if(state.settings.gpsSetTime == false) {
@@ -43,9 +47,16 @@ void gps_task(const struct gpsDevice *dev)
         return;
 
     // Handle GPS turn on/off
-    if(state.settings.gps_enabled != gpsEnabled)
+    bool wanted = state.settings.gps_enabled;
+#ifdef CONFIG_GPS_CLOCK
+    // The radio does not keep the time: after it starts, on until it is known
+    if(state.settings.gpsSetTime && (rtcSyncDone == false)
+       && (getTick() < CLOCK_WAIT))
+        wanted = true;
+#endif
+    if(wanted != gpsEnabled)
     {
-        gpsEnabled = state.settings.gps_enabled;
+        gpsEnabled = wanted;
 
         if(gpsEnabled)
             gps_enable(dev);

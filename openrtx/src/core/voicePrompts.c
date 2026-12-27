@@ -19,15 +19,28 @@
 #include <stdlib.h>
 #include <string.h>
 #include "core/beeps.h"
+#ifdef CONFIG_VP_SPEEX
+#include <speex/speex.h>
+#include "protocols/TETRA/TetraSpeech.h"
+#endif
 #include <errno.h>
 
 static const uint32_t VOICE_PROMPTS_DATA_MAGIC = 0x5056;   //'VP'
+#ifdef CONFIG_VP_SPEEX
+// Coded with Speex: see scripts/rt950/mkprompts.c
+static const uint32_t VOICE_PROMPTS_DATA_VERSION = 0x3000;
+#else
 static const uint32_t VOICE_PROMPTS_DATA_VERSION = 0x1000; // v1000 OpenRTX
+#endif
 
+#ifdef CONFIG_VP_SPEEX
+#define VOICE_PROMPTS_TOC_SIZE 600
+#else
 #define VOICE_PROMPTS_TOC_SIZE 350
+#endif
 #define CODEC2_HEADER_SIZE 7
 #define VP_SEQUENCE_BUF_SIZE 128
-#define BEEP_SEQ_BUF_SIZE 256
+#define BEEP_SEQ_BUF_SIZE 32
 
 typedef struct {
     uint32_t magic;
@@ -75,7 +88,9 @@ static vpSequence_t vpCurrentSequence = {
     .c2DataLength = 0,
 };
 
+#ifdef VP_USE_FILESYSTEM
 static uint32_t tableOfContents[VOICE_PROMPTS_TOC_SIZE];
+#endif
 static bool vpDataLoaded = false;
 static bool voicePromptActive = false;
 
@@ -115,6 +130,23 @@ static void loadVpHeader(vpHeader_t *header)
 
 /**
  * \internal
+ * Where a prompt's data starts, from the table of contents: read where it is
+ * when the prompts are in flash.
+ */
+static uint32_t promptStart(unsigned prompt)
+{
+#ifdef VP_USE_FILESYSTEM
+    return tableOfContents[prompt];
+#else
+    uint32_t start;
+    memcpy(&start, vpData + sizeof(vpHeader_t) + prompt * sizeof(start),
+           sizeof(start));
+    return start;
+#endif
+}
+
+/**
+ * \internal
  * Load voice prompts' table of contents.
  */
 static void loadVpToC()
@@ -126,12 +158,82 @@ static void loadVpToC()
     if (vpDataOffset == (sizeof(vpHeader_t) + sizeof(tableOfContents)))
         vpDataLoaded = true;
 #else
-    uint8_t *tocPtr = vpData + sizeof(vpHeader_t);
-    memcpy(&tableOfContents, tocPtr, sizeof(tableOfContents));
     vpDataLoaded = true;
 #endif
 }
 
+bool vp_hasPrompt(unsigned prompt)
+{
+#ifdef CONFIG_VP_SPEEX
+    return prompt + 1 < VOICE_PROMPTS_TOC_SIZE
+        && promptStart(prompt + 1) > promptStart(prompt);
+#else
+    (void)prompt;
+    return true;
+#endif
+}
+
+#ifdef CONFIG_VP_SPEEX
+extern const SpeexMode speex_nb_mode;
+
+static struct {
+    void *memory; // Of the decoder, VP_DECODER_SIZE bytes
+    void *state;  // NULL between two words
+    SpeexBits bits;
+    uint8_t pause; // Frames left of it
+} decoder;
+
+void *vp_speexMemory(int size)
+{
+    if (size > VP_DECODER_SIZE)
+        return NULL;
+    memset(decoder.memory, 0, (size_t)size);
+    return decoder.memory;
+}
+
+void vp_startFrames(void *memory)
+{
+    decoder.memory = memory;
+    decoder.state = NULL;
+    decoder.pause = 0;
+}
+
+bool vp_nextFrame(int16_t *samples)
+{
+    uint8_t *const data = vpData + sizeof(vpHeader_t)
+                        + VOICE_PROMPTS_TOC_SIZE * sizeof(uint32_t);
+
+    while (voicePromptActive) {
+        if (decoder.pause > 0) {
+            decoder.pause--;
+            memset(samples, 0, VP_FRAME_SAMPLES * sizeof(int16_t));
+            return true;
+        }
+        if (decoder.state != NULL) {
+            if (speex_decode_int(decoder.state, &decoder.bits, samples) == 0)
+                return true;
+            // The end of the word
+            decoder.state = NULL;
+            decoder.pause = 2;
+            vpCurrentSequence.pos++;
+            continue;
+        }
+        if (vpCurrentSequence.pos >= vpCurrentSequence.length)
+            return false;
+
+        const unsigned prompt = vpCurrentSequence.buffer[vpCurrentSequence.pos];
+        if (vp_hasPrompt(prompt)) {
+            const uint32_t start = promptStart(prompt);
+            const uint32_t size = promptStart(prompt + 1) - start;
+            speex_bits_set_bit_buffer(&decoder.bits, data + start, (int)size);
+            decoder.state = speex_decoder_init(&speex_nb_mode);
+        }
+        if (decoder.state == NULL)
+            vpCurrentSequence.pos++;
+    }
+    return false;
+}
+#else
 /**
  * \internal
  * Load Codec2 data for a voice prompt.
@@ -154,7 +256,8 @@ static void fetchCodec2Data(uint8_t *data, const size_t offset)
     fseek(vpFile, start + offset, SEEK_SET);
     fread(data, 8, 1, vpFile);
 #else
-    uint8_t *dataPtr = vpData + sizeof(vpHeader_t) + sizeof(tableOfContents)
+    uint8_t *dataPtr = vpData + sizeof(vpHeader_t)
+                     + VOICE_PROMPTS_TOC_SIZE * sizeof(uint32_t)
                      + CODEC2_HEADER_SIZE;
 
     if ((dataPtr + 8) >= &_vpdata_end) {
@@ -165,6 +268,8 @@ static void fetchCodec2Data(uint8_t *data, const size_t offset)
     memcpy(data, dataPtr + offset, 8);
 #endif
 }
+
+#endif
 
 /**
  * \internal
@@ -194,7 +299,8 @@ static uint16_t userDictLookup(const char *ptr, int *advanceBy)
 
     for (uint32_t index = 0; userDictionary[index].userWord != 0; index++) {
         int len = strlen(userDictionary[index].userWord);
-        if (strncasecmp(userDictionary[index].userWord, ptr, len) == 0) {
+        if (strncasecmp(userDictionary[index].userWord, ptr, len) == 0
+            && vp_hasPrompt(userDictionary[index].vp)) {
             *advanceBy = len;
             return userDictionary[index].vp;
         }
@@ -338,8 +444,14 @@ void vp_init()
     if (vpFile == NULL)
         return;
 #else
-    if (&_vpdata_start == &_vpdata_end)
+    if (&_vpdata_start == &_vpdata_end) {
+#ifdef CONFIG_NO_VOICE
+        /* Beeps are all there is */
+        if (state.settings.vpLevel > vpBeep)
+            state.settings.vpLevel = vpBeep;
+#endif
         return;
+    }
 #endif
 
     // Read header
@@ -380,7 +492,11 @@ void vp_terminate()
 void vp_stop()
 {
     voicePromptActive = false;
+#ifdef CONFIG_VP_SPEEX
+    tetraSpeech_promptStop();
+#else
     codec_stop(vpAudioPath);
+#endif
     disableSpkOutput();
 
     // Clear voice prompt sequence data
@@ -545,12 +661,22 @@ void vp_tick()
         vpStartTime = 0;
         voicePromptActive = true;
         enableSpkOutput();
+#ifdef CONFIG_VP_SPEEX
+        tetraSpeech_prompt(vpAudioPath);
+#else
         codec_startDecode(vpAudioPath);
+#endif
     }
 
     if (voicePromptActive == false)
         return;
 
+#ifdef CONFIG_VP_SPEEX
+    // The speech thread takes the frames, by vp_nextFrame()
+    if (tetraSpeech_prompting())
+        return;
+    vpCurrentSequence.pos = vpCurrentSequence.length;
+#else
     while (vpCurrentSequence.pos < vpCurrentSequence.length) {
         // get the codec2 data for the current prompt if needed.
         if (vpCurrentSequence.c2DataLength == 0) {
@@ -558,10 +684,10 @@ void vp_tick()
             int promptNumber = vpCurrentSequence.buffer[vpCurrentSequence.pos];
 
             vpCurrentSequence.c2DataIndex = 0;
-            vpCurrentSequence.c2DataStart = tableOfContents[promptNumber];
-            vpCurrentSequence.c2DataLength = ((tableOfContents[promptNumber + 1]
-                                               - tableOfContents[promptNumber])
-                                              / 8 * 8);
+            vpCurrentSequence.c2DataStart = promptStart(promptNumber);
+            vpCurrentSequence.c2DataLength =
+                ((promptStart(promptNumber + 1) - promptStart(promptNumber)) / 8
+                 * 8);
         }
 
         while (vpCurrentSequence.c2DataIndex < vpCurrentSequence.c2DataLength) {
@@ -585,6 +711,7 @@ void vp_tick()
         vpCurrentSequence.c2DataLength = 0; // flag that we need more data.
         vpCurrentSequence.c2DataIndex = 0;
     }
+#endif
 
     // see if we've finished.
     if (vpCurrentSequence.pos == vpCurrentSequence.length) {
@@ -592,7 +719,9 @@ void vp_tick()
         vpCurrentSequence.pos = 0;
         vpCurrentSequence.c2DataIndex = 0;
         vpCurrentSequence.c2DataLength = 0;
+#ifndef CONFIG_VP_SPEEX
         codec_stop(vpAudioPath);
+#endif
         disableSpkOutput();
     }
 }
@@ -637,6 +766,16 @@ void vp_alert(uint16_t freq, uint16_t duration)
     beepSpkOutput();
 }
 
+void vp_refused()
+{
+    if (currentBeepDuration != 0 || voicePromptActive)
+        return;
+    if (state.settings.vpLevel < vpBeep && !state.settings.keyBeep)
+        return;
+    vp_alert(BEEP_REFUSED, LONG_BEEP);
+    beepPttHeld = true;
+}
+
 void vp_alarm()
 {
     // Where a small speaker is loudest; ticks of 25 ms
@@ -669,8 +808,13 @@ void vp_beepSeries(const uint16_t *beepSeries)
     if (beepSeries == NULL)
         return;
 
-    memcpy(beepSeriesBuffer, beepSeries,
-           BEEP_SEQ_BUF_SIZE * sizeof(beepData_t));
+    // Up to its end, a duration of 0
+    for (unsigned i = 0; i < BEEP_SEQ_BUF_SIZE; i++) {
+        beepSeriesBuffer[i].freq = beepSeries[2 * i];
+        beepSeriesBuffer[i].duration = beepSeries[2 * i + 1];
+        if (beepSeries[2 * i + 1] == 0)
+            break;
+    }
     // Always ensure that the array is terminated!
     beepSeriesBuffer[BEEP_SEQ_BUF_SIZE - 1].freq = 0;
     beepSeriesBuffer[BEEP_SEQ_BUF_SIZE - 1].duration = 0;

@@ -179,6 +179,34 @@ void platform_vibrateOn();
 void platform_vibrateOff();
 #endif
 
+#ifdef CONFIG_EXTRA_RAM
+/** Below this the memory setting is not touched: it must not be cut short */
+#define EXTRA_RAM_MIN_MV 7400
+
+enum extraRamBlock {
+    EXTRA_RAM_FREE,    /**< It can be changed */
+    EXTRA_RAM_BATTERY, /**< Not with so little left in the battery */
+    EXTRA_RAM_LOCKED,  /**< Part of the flash is locked: never */
+};
+
+/**
+ * Whether the radio started with the extra memory, which what is in
+ * CONFIG_DMR_SECTION needs. Touching that without it is a fault.
+ */
+bool platform_extraRam(void);
+
+/** What keeps platform_setExtraRam() from working now */
+enum extraRamBlock platform_extraRamBlock(void);
+
+/**
+ * Turn the extra memory on or off, for good, and restart the radio. Only ever
+ * for an answer the user gave to a warning.
+ *
+ * @return only if nothing was changed: true if it already was so.
+ */
+bool platform_setExtraRam(bool on);
+#endif
+
 #ifdef __cplusplus
 }
 #endif

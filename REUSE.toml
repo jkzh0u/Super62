@@ -17,6 +17,7 @@ path = [
     "meta/**/*",
     ".vscode/**/*",
     "voiceprompts.vpc",
+    "voiceprompts_speex.vpc",
     "osx.txt",
     "tests/unit/assets/**/*",
     "README.md",
@@ -88,3 +89,18 @@ SPDX-FileCopyrightText = "Kosma Moczek <kosma@cloudyourcar.com>"
 path = "lib/QRCode/**/*"
 SPDX-License-Identifier = "MIT"
 SPDX-FileCopyrightText = "Richard Moore"
+
+# Speex 1.2.1, narrowband only: what the voice prompts need (config.h is ours)
+[[annotations]]
+path = "lib/speex/**/*"
+SPDX-License-Identifier = "BSD-3-Clause"
+SPDX-FileCopyrightText = [
+    "2002-2008 Xiph.org Foundation",
+    "2002-2008 Jean-Marc Valin",
+    "2005-2007 Analog Devices Inc.",
+    "2005-2008 Commonwealth Scientific and Industrial Research Organisation (CSIRO)",
+    "1993, 2002, 2006 David Rowe",
+    "2003 EpicGames",
+    "1992-1994 Jutta Degener, Carsten Bormann",
+]
+precedence = "override"

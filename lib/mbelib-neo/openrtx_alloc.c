@@ -28,12 +28,14 @@
 #define POOL_DV 0
 #endif
 #define POOL_BYTES ((64 + POOL_P25 + POOL_DV) * 1024)
+#elif defined(MBE_OPENRTX_POOL)
+#define POOL_BYTES MBE_OPENRTX_POOL
 #else
 #define POOL_BYTES (16 * 1024)
 #endif
 #define ALIGN 16
 
-static uint8_t pool[POOL_BYTES] __attribute__((section(".psram_section"),
+static uint8_t pool[POOL_BYTES] __attribute__((section(MBE_OPENRTX_SECTION),
                                                aligned(ALIGN)));
 static size_t used;
 

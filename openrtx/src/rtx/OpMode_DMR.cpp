@@ -47,8 +47,12 @@
 #include "protocols/DMR/DmrCrypt.h"
 #include "protocols/DMR/DmrSpeech.h"
 #include "protocols/DMR/DmrStatus.h"
+#include "protocols/DMR/DmrTrunk.h"
 #include "core/state.h"
 #include "core/replay.h"
+#ifdef CONFIG_DMR_RESTORE
+#include "core/lows_restore.h"
+#endif
 #ifdef CONFIG_CHLIST
 #include "core/chlist.h"
 #include "core/keyring.h"
@@ -69,6 +73,8 @@
 
 /* Samples dropped after starting: the receiver and audio path settle */
 #define SETTLE_SAMPLES (DMR_DEMOD_IN_RATE / 10)
+/* After a retune within a trunked system */
+#define RETUNE_SETTLE_SAMPLES (DMR_DEMOD_IN_RATE / 25)
 
 /* Signal summary in the log this often, ms */
 #define LOG_SIGNAL_MS 10000
@@ -89,12 +95,42 @@
  * Large state: static, there is only one DMR mode. The sample buffer is
  * also NXDN's (OpMode_NXDN.cpp): one mode runs at a time, and RAM is short
  */
+#ifdef CONFIG_MODE_SECTION
+int16_t dmrBaseband[2 * HALF_SAMPLES] CONFIG_MODE_SECTION("samples");
+#else
 int16_t dmrBaseband[2 * HALF_SAMPLES];
+#endif
 #define baseband dmrBaseband
-#ifdef CONFIG_DMR_SECTION
+/* Tier III following (DmrTrunk.h) */
+#ifdef CONFIG_MODE_SECTION
+static struct dmrTrunk trunk CONFIG_MODE_SECTION("dmr");
+#elif defined(CONFIG_DMR_SECTION)
+static struct dmrTrunk trunk __attribute__((section(CONFIG_DMR_SECTION)));
+#else
+static struct dmrTrunk trunk;
+#endif
+/* Set by the receiver's events, acted on in update() (not while the
+ * receiver is in the middle of a burst) */
+static enum dmrTrunkAction trunkPending;
+static uint32_t trunkStops; /* dmrStatus_stops() last seen */
+static uint16_t loggedLcn;  /* Unknown logical channel last logged */
+
+static void trunkDo(enum dmrTrunkAction a)
+{
+    if (a != DMR_TRUNK_STAY)
+        trunkPending = a;
+}
+
+#ifdef CONFIG_MODE_SECTION
+/* In the same RAM as another mode's: set up at every start */
+static struct dmrLink receiver CONFIG_MODE_SECTION("dmr");
+#elif defined(CONFIG_DMR_SECTION)
 static struct dmrLink receiver __attribute__((section(CONFIG_DMR_SECTION)));
 #else
 static struct dmrLink receiver;
+#endif
+#ifdef CONFIG_DMR_RESTORE
+static struct lowsRestore lows;
 #endif
 #ifdef CONFIG_DMR_TX
 /*
@@ -393,6 +429,59 @@ static void logPrivacy(const struct dmrEvent *ev, bool keyed)
                  "no key on this channel");
 }
 
+/**
+ * @return true if a voice burst is clear, or one of the channel's keys
+ * decrypts it, as the voice handler below does.
+ */
+static bool voicePlayable(const struct dmrEvent *ev)
+{
+    if (!ev->u.voice.encrypted)
+        return true;
+
+    uint8_t key[DMR_CRYPT_HBP_MAX_BYTES], keyId;
+    bool keyed = channelKey(key, &keyId);
+    /* A PI header: Enhanced Privacy, RC4 only */
+    if (ev->u.voice.miKnown)
+        return keyed && (ev->u.voice.alg & 0x07) == 0x01;
+    /* Joined late, its PI header may still come */
+    if (keyed || channelBpKey() != 0)
+        return true;
+    return ev->u.voice.fid == DMR_CRYPT_HBP_FID && channelHbpKey(key) != 0;
+}
+
+/**
+ * A base station's CSBK or MBC block for the Tier III follower. Not while
+ * fast copy reads: it tunes by itself.
+ */
+static void trunkData(const struct dmrEvent *ev)
+{
+    struct dmrTrunkMsg m;
+    long long now = getTick();
+
+    if (receiver.demod.family != DMR_SYNC_BS || trunkPending != DMR_TRUNK_STAY)
+        return;
+#ifdef CONFIG_FAST_COPY
+    if (fastCopy_requested())
+        return;
+#endif
+    if (!dmrTrunk_burst(&trunk, ev->u.data.slot, ev->u.data.dataType,
+                        ev->u.data.info, now, &m))
+        return;
+    trunk.unknownLcn = 0;
+    enum dmrTrunkAction a = dmrTrunk_message(&trunk, &m, ev->u.data.slot,
+                                             dmrStatus_hold(), now);
+    /* An absolute grant says its colour code, a logical one does not: the
+     * control channel's is shown until the call is named */
+    if (a == DMR_TRUNK_FOLLOW && trunk.cc < 0)
+        trunk.cc = (int8_t)ev->u.data.colourCode;
+    if (trunk.unknownLcn != 0 && trunk.unknownLcn != loggedLcn) {
+        loggedLcn = trunk.unknownLcn;
+        DLOG("dmr trunk: no frequency for logical channel %u (TG %lu)",
+             trunk.unknownLcn, (unsigned long)m.dst);
+    }
+    trunkDo(a);
+}
+
 static void onEvent(void *user, const struct dmrEvent *ev)
 {
     (void)user;
@@ -417,6 +506,11 @@ static void onEvent(void *user, const struct dmrEvent *ev)
             }
             break;
         case DMR_EV_CALL:
+            if (trunkPending == DMR_TRUNK_STAY && ev->u.call.call.ids
+                && ev->u.call.what != DMR_CALL_END)
+                trunkDo(dmrTrunk_call(&trunk, ev->u.call.call.slot,
+                                      ev->u.call.call.group,
+                                      ev->u.call.call.dst, getTick()));
             if (ev->u.call.what != DMR_CALL_UPDATE
                 && ev->u.call.call.slot <= 2) {
                 privacyLogged[ev->u.call.call.slot] = false;
@@ -430,6 +524,10 @@ static void onEvent(void *user, const struct dmrEvent *ev)
         case DMR_EV_VOICE: {
             if (!wanted)
                 break;
+            /* A followed call: kept while it can be played */
+            if (trunk.away && trunkPending == DMR_TRUNK_STAY)
+                trunkDo(dmrTrunk_voice(&trunk, ev->u.voice.slot,
+                                       voicePlayable(ev), getTick()));
             /* A call with a PI header and a known MI is Enhanced Privacy
              * (RC4/AES); Basic Privacy never carries one. */
             bool enhanced = ev->u.voice.miKnown;
@@ -485,6 +583,7 @@ static void onEvent(void *user, const struct dmrEvent *ev)
             if (ev->u.data.dataType == DMR_DT_CSBK && ev->u.data.crcOk)
                 DLOG("dmr TS%u CC%u CSBK opcode %u", ev->u.data.slot,
                      ev->u.data.colourCode, ev->u.data.csbko);
+            trunkData(ev);
             break;
     }
 }
@@ -508,8 +607,27 @@ OpMode_DMR::~OpMode_DMR()
 void OpMode_DMR::reset()
 {
     settle = SETTLE_SAMPLES;
+#ifdef CONFIG_DMR_RESTORE
+    lows = {};
+#endif
     dmrLink_reset(&receiver);
+    dmrStatus_setTrunkSlot(0);
     dmrStatus_reset(freq);
+
+    /* A new frequency, not a granted one: no call followed, and the
+     * list's trunked DMR channels read again */
+    dmrTrunk_init(&trunk, freq);
+    trunkPending = DMR_TRUNK_STAY;
+    trunkStops = dmrStatus_stops();
+    loggedLcn = 0;
+#ifdef CONFIG_CHLIST
+    struct chlistChannel c;
+    for (size_t i = 0; freq != 0 && chlist_channel(i, &c); i++)
+        if (c.mode == OPMODE_DMR
+            && (c.flags & (CHLIST_CONTROL | CHLIST_TRAFFIC)) != 0)
+            dmrTrunk_addChannel(&trunk, c.rxHz, c.spare,
+                                (c.flags & CHLIST_CONTROL) != 0);
+#endif
 #ifdef CONFIG_TETRA_LOG
     if (freq != 0)
         DLOG("dmr start on %lu.%05lu", (unsigned long)(freq / 1000000),
@@ -524,13 +642,16 @@ void OpMode_DMR::enable()
 
     if (!initialised) {
         dmrLink_init(&receiver, onEvent, NULL);
+        dmrTrunk_clear(&trunk); /* PSRAM: not zeroed at boot */
 #ifdef CONFIG_FAST_COPY
         receiver.demod.onBurst = fastCopyBurst;
 #endif
 #ifdef PLATFORM_C62
         keyring_loadText(c62KeysText);
 #endif
+#ifndef CONFIG_MODE_SECTION
         initialised = true;
+#endif
     }
     freq = 0;
     reset();
@@ -576,6 +697,7 @@ void OpMode_DMR::disable()
     radio_disableRtx();
     platform_ledOff(GREEN);
     dmrLink_reset(&receiver);
+    dmrStatus_setTrunkSlot(0);
     dmrStatus_reset(0);
 }
 
@@ -657,6 +779,23 @@ static bool voxUpdate(const rtxStatus_t *rtx, bool busy)
 #endif
 
 /**
+ * For the busy lockout: a call is on in the timeslot sent in (either one if
+ * this build sends in none, or for a radio heard directly). A repeater that
+ * only idles, as after an over, is not busy: one can answer.
+ */
+static bool slotBusy(void)
+{
+    uint8_t ours = dmrTx_slot(state.settings.dmrTxSlot ? 2 : 1);
+    for (unsigned i = 0; i < 2; i++) {
+        const struct dmrLinkSlot *s = &receiver.slot[i];
+        if (s->active
+            && (ours == 0 || s->call.slot == 0 || s->call.slot == ours))
+            return true;
+    }
+    return false;
+}
+
+/**
  * @param rtx: the rtx status.
  * @return true while PTT or VOX keys the transmitter.
  */
@@ -669,11 +808,27 @@ static bool txKeyed(const rtxStatus_t *rtx)
 #endif
         return false;
     }
+    /* Never on a trunked system: its channel, or one of its frequencies */
+    if (dmrTrunk_txRefused(&trunk, rtx->txFrequency)
+        || dmrTrunk_txRefused(&trunk, rtx->rxFrequency)) {
+#ifdef CONFIG_VOX
+        dmrTxVoxBlocked();
+#endif
+        return false;
+    }
     bool ptt = platform_getPttStatus();
     bool vox = false;
 #ifdef CONFIG_VOX
     vox = voxUpdate(rtx, receiver.locked);
 #endif
+    /* Busy lockout: decided as it is keyed, held until let go */
+    if (rtx_busyLockout((ptt || vox) && !rtx->txDisable, rtx->opStatus == TX,
+                        slotBusy())) {
+#ifdef CONFIG_VOX
+        dmrTxVoxBlocked();
+#endif
+        return false;
+    }
     if ((rtx->opStatus != TX) && (ptt || vox))
         txByPtt = ptt;
     return ptt || vox;
@@ -1092,6 +1247,75 @@ static bool txNext(const rtxStatus_t *rtx)
 }
 #endif
 
+/**
+ * Listen where the follower says: a granted channel and timeslot, the call
+ * shown from its grant, or back on the control channel.
+ */
+void OpMode_DMR::retune(rtxStatus_t *const rtx)
+{
+    uint32_t hz = dmrTrunk_target(&trunk);
+    if (hz == 0)
+        return;
+
+    /* A grant may be on the control channel's other timeslot: then the
+     * receiver stays as it is */
+    if (hz != freq)
+        dmrLink_reset(&receiver);
+    long long now = getTick();
+    dmrStatus_endCalls(now);
+    if (hz != freq) {
+        rtx->rxFrequency = hz;
+        radio_updateConfiguration();
+        freq = hz;
+        rxHz = hz;
+        settle = RETUNE_SETTLE_SAMPLES;
+        dmrStatus_reset(hz);
+        dmrStatus_setTier3();
+    }
+    dmrStatus_setTrunkSlot(trunk.away ? trunk.slot : 0);
+
+    if (!trunk.away) {
+        DLOG("dmr trunk: back to %lu.%05lu, %s", (unsigned long)(hz / 1000000),
+             (unsigned long)(hz % 1000000 / 10), trunk.why);
+        return;
+    }
+
+    DLOG("dmr trunk: %s %lu from %lu on channel %u, %lu.%05lu TS%u",
+         trunk.group ? "TG" : "to", (unsigned long)trunk.dst,
+         (unsigned long)trunk.src, trunk.lcn, (unsigned long)(hz / 1000000),
+         (unsigned long)(hz % 1000000 / 10), trunk.slot);
+    struct dmrEvent ev;
+    memset(&ev, 0, sizeof(ev));
+    ev.type = DMR_EV_CALL;
+    ev.u.call.what = DMR_CALL_START;
+    ev.u.call.call.slot = trunk.slot;
+    ev.u.call.call.colourCode = (uint8_t)trunk.cc;
+    ev.u.call.call.ids = true;
+    ev.u.call.call.group = trunk.group;
+    ev.u.call.call.dst = trunk.dst;
+    ev.u.call.call.src = trunk.src;
+    if (dmrStatus_onEvent(&ev, now))
+        callSeen(&ev);
+}
+
+/** The follower, once per block of samples */
+void OpMode_DMR::follow(rtxStatus_t *const rtx)
+{
+    if (trunkPending == DMR_TRUNK_STAY) {
+        uint32_t stops = dmrStatus_stops();
+        if (stops != trunkStops)
+            trunkDo(dmrTrunk_leave(&trunk, getTick()));
+        else
+            trunkDo(dmrTrunk_tick(&trunk, dmrStatus_hold(), getTick()));
+    }
+    trunkStops = dmrStatus_stops();
+    if (trunkPending == DMR_TRUNK_STAY)
+        return;
+    /* Pending while retuning: the events from it are of the old channel */
+    retune(rtx);
+    trunkPending = DMR_TRUNK_STAY;
+}
+
 void OpMode_DMR::update(rtxStatus_t *const rtx, const bool newCfg)
 {
     switch (rtx->opStatus) {
@@ -1194,6 +1418,11 @@ void OpMode_DMR::update(rtxStatus_t *const rtx, const bool newCfg)
         return;
     }
 
+#ifdef CONFIG_DMR_RESTORE
+    if (!lowsRestore_block(&lows, block.data, block.len))
+        return;
+#endif
+
 #if defined(__ZEPHYR__) && defined(CONFIG_TETRA_LOG)
     uint32_t start = k_cycle_get_32();
 #endif
@@ -1216,6 +1445,7 @@ void OpMode_DMR::update(rtxStatus_t *const rtx, const bool newCfg)
 #endif
     dmrStatus_setDemod(receiver.error, dmrLink_inverted(&receiver),
                        receiver.goodBursts, receiver.badBursts);
+    follow(rtx);
 
 #ifdef CONFIG_TETRA_LOG
     /* Each second of a lock: what changes when the speech goes bad */
