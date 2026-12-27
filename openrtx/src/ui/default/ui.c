@@ -379,6 +379,9 @@ const char *const settings_radio_items[] =
 #ifdef CONFIG_FM_VSC
     "Voice squelch",
 #endif
+#ifdef CONFIG_MORSE_ID
+    "Morse ID",
+#endif
 #ifdef CONFIG_SCAN
     "Scan resume",
     "Scan",
@@ -623,6 +626,9 @@ const char *const tools_items[TL_NUM] =
 #ifdef CONFIG_SCAN
     "Scan",
 #endif
+#ifdef CONFIG_FOX_HUNT
+    "Fox hunt",
+#endif
 #ifdef CONFIG_SPECTRUM
     "Spectrum",
 #endif
@@ -857,6 +863,9 @@ static const uint8_t rgSound[] = {
 #endif
 #ifdef CONFIG_FM_VSC
     R_FM_VSC,
+#endif
+#ifdef CONFIG_MORSE_ID
+    R_MORSE_ID,
 #endif
     R_VOICE, R_PHONETIC,
 };
@@ -3576,6 +3585,11 @@ static void _ui_changeRadioSetting(uint8_t item, int step)
             state.settings.fmVsc = !state.settings.fmVsc;
             break;
 #endif
+#ifdef CONFIG_MORSE_ID
+        case R_MORSE_ID:
+            state.settings.morseIdOff = !state.settings.morseIdOff;
+            break;
+#endif
 #ifdef CONFIG_VOX
         case R_VOX:
             state.settings.voxLevel =
@@ -6000,6 +6014,11 @@ static void _ui_weatherTick(long long now, bool *sync_rtx)
     const bool pager = state.ui_screen == PAGER_LIST
                     || state.ui_screen == PAGER_DETAIL;
     const bool sstv = state.ui_screen == PICTURES;
+#ifdef CONFIG_FOX_HUNT
+    const bool fox = state.ui_screen == FOX_HUNT;
+#else
+    const bool fox = false;
+#endif
     fmData_want(aprs                           ? FM_DATA_APRS
                 : pager                        ? FM_DATA_PAGER
                 : sstv                         ? FM_DATA_SSTV
@@ -6016,10 +6035,14 @@ static void _ui_weatherTick(long long now, bool *sync_rtx)
         if (state.ui_screen == WEATHER)
             _ui_exitStandby(now);
     }
-    if (aprs || pager || sstv) {
+#ifndef CONFIG_FOX_HUNT
+#define _ui_foxHz() 0u
+#endif
+    if (aprs || pager || sstv || fox) {
         const uint32_t on = aprs    ? aprs_hz(state.settings.aprsArea)
                             : pager ? _ui_pagerHz(&ui_state)
-                                    : _ui_sstvHz(&ui_state);
+                                    : sstv  ? _ui_sstvHz(&ui_state)
+                                    : _ui_foxHz();
         if (!state.weather || state.watchHz != on || state.watchTxOk) {
             state.weather = true;
             state.watchHz = on;
@@ -6444,6 +6467,9 @@ static void _ui_sidesTick(long long now, bool *sync_rtx)
           || state.ui_screen == APRS_DETAIL || state.ui_screen == PAGER_LIST
           || state.ui_screen == PAGER_DETAIL || state.ui_screen == PICTURES;
 #endif
+#ifdef CONFIG_FOX_HUNT
+    others = others || state.ui_screen == FOX_HUNT;
+#endif
     if (others)
         also = SIDE_NONE;
     if (state.sideSecond != also) {
@@ -6619,6 +6645,10 @@ static void _ui_dualWatchTick(long long now, bool *sync_rtx)
        || state.ui_screen == APRS_DETAIL || state.ui_screen == PAGER_LIST
        || state.ui_screen == PAGER_DETAIL || state.ui_screen == PICTURES)
         return; /* _ui_weatherTick() has it */
+#endif
+#ifdef CONFIG_FOX_HUNT
+    if(state.ui_screen == FOX_HUNT)
+        return;
 #endif
     if((want != state.watchHz) || (txOk != state.watchTxOk))
     {
@@ -12441,7 +12471,12 @@ void ui_saveState()
     heard_update(1, open && also != SIDE_NONE, ch->rx_frequency,
                  (also == 0 && !channel) ? "" : ch->name, rssi, getTick());
 #endif
-    heard_update(0, rtx_rxSquelchOpen(),
+    heard_update(0, rtx_rxSquelchOpen()
+#ifdef CONFIG_FOX_HUNT
+                        /* Not by its offset frequencies */
+                        && state.ui_screen != FOX_HUNT
+#endif
+                 ,
                  watch ? state.watchHz : state.channel.rx_frequency, name,
                  state.rssi, getTick());
 #endif
@@ -12527,6 +12562,9 @@ static bool _ui_repeatScreen()
         case MENU_PROGRAM:
         case MENU_TOOLS:
         case MENU_INFO:
+#ifdef CONFIG_FOX_HUNT
+        case FOX_HUNT:
+#endif
         case SETTINGS_TIMEDATE:
         case SETTINGS_DISPLAY:
         case SETTINGS_GPS:
@@ -13356,6 +13394,14 @@ static void _ui_toolOpen(uint8_t item, bool *sync_rtx)
             _ui_rangeOpen(false);
             break;
 #endif
+#ifdef CONFIG_FOX_HUNT
+        case TL_FOX_HUNT:
+            state.ui_screen = ui_state.last_main_state;
+            _ui_scanStop();
+            _ui_foxOpen();
+            *sync_rtx = true;
+            break;
+#endif
 #ifdef CONFIG_SPECTRUM
         case TL_SPECTRUM:
             if(_ui_toolMode(OPMODE_FM, "No spectrum view in zone", true,
@@ -13431,6 +13477,11 @@ void ui_updateFSM(bool *sync_rtx)
 
 #ifdef CONFIG_SCAN_LOOK
     _ui_scanLookTick(sync_rtx);
+#endif
+#ifdef CONFIG_FOX_HUNT
+    // Its own pace: faster than the status' events
+    if(_ui_foxTick(getTick(), sync_rtx) && !standby)
+        redraw_needed = true;
 #endif
 
     // Check for events
@@ -13537,6 +13588,10 @@ void ui_updateFSM(bool *sync_rtx)
     #endif
     #ifdef CONFIG_SELFTEST
     onMain = onMain || (state.ui_screen == SELF_TEST);
+    #endif
+    #ifdef CONFIG_FOX_HUNT
+    // The fox hunt stays: nothing is sent by a PTT pressed while walking
+    onMain = onMain || (state.ui_screen == FOX_HUNT);
     #endif
     if(txOngoing && !onMain && (state.ui_screen != LOW_BAT))
     {
@@ -14216,6 +14271,11 @@ void ui_updateFSM(bool *sync_rtx)
             #ifdef CONFIG_SPECTRUM
             case SPECTRUM:
                 _ui_spectrumKey(msg, sync_rtx);
+                break;
+            #endif
+            #ifdef CONFIG_FOX_HUNT
+            case FOX_HUNT:
+                _ui_foxKey(&ui_state, msg.value);
                 break;
             #endif
             #ifdef CONFIG_SCAN
@@ -15907,6 +15967,9 @@ void ui_updateFSM(bool *sync_rtx)
         // The spectrum view keeps the screen on
         watching = (state.ui_screen == SPECTRUM);
         #endif
+        #ifdef CONFIG_FOX_HUNT
+        watching = watching || (state.ui_screen == FOX_HUNT);
+        #endif
         #ifdef CONFIG_FAST_COPY
         // So does a tone scan, until it has a result
         watching = watching || ui_state.tone_scan_on;
@@ -15992,6 +16055,11 @@ bool ui_updateGUI()
         // GPS menu screen
         case MENU_GPS:
             _ui_drawMenuGPS();
+            break;
+#endif
+#ifdef CONFIG_FOX_HUNT
+        case FOX_HUNT:
+            _ui_drawFox(&ui_state);
             break;
 #endif
         // Settings menu screen

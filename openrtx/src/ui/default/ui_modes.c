@@ -1816,6 +1816,13 @@ static void _ui_drawFmTall(const ui_state_t *ui_state, bool memory, bool rx,
             _ui_tallScanText(ui_state, state, sizeof(state));
             s.stateColour = yellow_fab413;
         }
+#ifdef CONFIG_MORSE_ID
+        /* The call sign, where it says that it listens */
+        char id[MORSE_ID_MAX];
+        if (here && !sends && !ui_state->scan_on
+            && fmData_callSign(ch.rx_frequency, id))
+            snprintf(state, sizeof(state), "ID %s", id);
+#endif
         _ui_tallFmLines(&s, &texts, &ch, s.name != NULL, sides > 2);
         if (named) {
             s.zone = _ui_zoneText(side);

@@ -312,6 +312,9 @@ typedef struct
     uint16_t listChannels;        // How many the channel list had: the saved
                                   // channels come after them
 #endif
+#ifdef CONFIG_MORSE_ID
+    uint8_t  morseIdOff;          // 1: no call signs read from Morse
+#endif
 }
 __attribute__((packed)) settings_t;
 

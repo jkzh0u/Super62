@@ -413,6 +413,10 @@ void OpMode_FM::update(rtxStatus_t *const status, const bool newCfg)
     #ifdef CONFIG_SIDES
     judged = judged && !secondOpen;
     #endif
+    #ifdef CONFIG_FOX_HUNT
+    // A hidden transmitter need not talk
+    judged = judged && (status->fox == 0);
+    #endif
     const bool noSpeech = !fmData_speech(judged);
     #endif
 
@@ -426,6 +430,9 @@ void OpMode_FM::update(rtxStatus_t *const status, const bool newCfg)
         #endif
         #ifdef CONFIG_FM_VSC_TAP
         silent = silent || noSpeech;
+        #endif
+        #ifdef CONFIG_FOX_HUNT
+        silent = silent || (status->fox & 0x80) != 0;
         #endif
         bool want = (heard && !silent) || bcastPlay;
         if(!audioOpen && want)
@@ -473,7 +480,11 @@ void OpMode_FM::update(rtxStatus_t *const status, const bool newCfg)
     struct replayStatus replay;
     replay_get(&replay);
     fmData_record(sqlOpen && (status->opStatus == RX) && !replay.playing
-                  && !fmData_waitsForSpeech() && replay_possible());
+                  && !fmData_waitsForSpeech() && replay_possible()
+    #ifdef CONFIG_FOX_HUNT
+                  && (status->fox == 0) // Not off its frequency, nor tones
+    #endif
+                  );
     #else
     audio_setRxRecord(sqlOpen && (status->opStatus == RX));
     #endif
@@ -531,6 +542,10 @@ void OpMode_FM::update(rtxStatus_t *const status, const bool newCfg)
         audioOpen = false;
         afOn = false;
         sqlOpen = false;
+        #ifdef CONFIG_FM_DATA
+        // Ended now: ending it later would mute the transmitter's chip
+        fmData_run(true);
+        #endif
         radio_disableRtx();
 
         #ifdef CONFIG_ROGER_BEEP
@@ -648,6 +663,21 @@ void OpMode_FM::update(rtxStatus_t *const status, const bool newCfg)
             platform_ledOff(RED);
             break;
     }
+
+    #ifdef CONFIG_MORSE_ID
+    // The call sign a repeater sends, in what is heard of the channel (the
+    // second receiver's audio is in the same place)
+    bool morse = sqlOpen && (status->opStatus == RX) && (status->am == 0)
+                 && !state.settings.morseIdOff;
+    #ifdef CONFIG_SIDES
+    morse = morse && !secondOpen;
+    #endif
+    #ifdef CONFIG_FOX_HUNT
+    // Listening would turn the chip's audio on, into the fox hunt's tone
+    morse = morse && ((status->fox & 0x80) == 0);
+    #endif
+    fmData_morse(morse, status->rxFrequency);
+    #endif
 
     #ifdef CONFIG_FM_DATA
     // The receiver's audio for data; with it the update rate is the same

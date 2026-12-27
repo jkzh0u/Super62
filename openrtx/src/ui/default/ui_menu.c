@@ -889,6 +889,12 @@ int _ui_getRadioValueName(char *buf, uint8_t max_len, uint8_t index)
                       last_state.settings.fmVsc ? "On" : "Off");
             return 0;
 #endif
+#ifdef CONFIG_MORSE_ID
+        case R_MORSE_ID:
+            sniprintf(buf, max_len, "%s",
+                      last_state.settings.morseIdOff ? "Off" : "On");
+            return 0;
+#endif
         case R_TX_TIMEOUT:
             _ui_txTimeoutName(buf, max_len, last_state.settings.txTimeout);
             return 0;

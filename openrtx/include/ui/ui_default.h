@@ -128,7 +128,8 @@ enum uiScreen
     PAGER_LIST,       /* Pager messages heard, and one of them */
     PAGER_DETAIL,
     PICTURES,         /* SSTV */
-    REPLAY_LIST       /* Menu > Replay: the calls kept to hear again */
+    REPLAY_LIST,      /* Menu > Replay: the calls kept to hear again */
+    FOX_HUNT          /* Menu > Tools > Fox hunt (ui_fox.c) */
 };
 
 /*
@@ -301,6 +302,9 @@ enum toolsItems
 #ifdef CONFIG_SCAN
     TL_SCAN,
 #endif
+#ifdef CONFIG_FOX_HUNT
+    TL_FOX_HUNT,
+#endif
 #ifdef CONFIG_SPECTRUM
     TL_SPECTRUM,
 #endif
@@ -464,6 +468,9 @@ enum settingsRadioItems
 #endif
 #ifdef CONFIG_FM_VSC
     R_FM_VSC,       // FM voice squelch (settings.fmVsc)
+#endif
+#ifdef CONFIG_MORSE_ID
+    R_MORSE_ID,     // Call signs read from Morse (settings.morseIdOff)
 #endif
 #ifdef CONFIG_SCAN
     R_SCAN_RESUME,
@@ -1197,6 +1204,17 @@ uint8_t _ui_dwSides(const state_t *s);
 
 /** @return the frequency of side B (1) or C (2), Hz; 0 for the channel. */
 uint32_t _ui_dwFreq(const state_t *s, uint8_t side);
+
+#ifdef CONFIG_FOX_HUNT
+/* Menu > Tools > Fox hunt (ui_fox.c) */
+void _ui_foxOpen(void);
+/** The frequency it listens on, offset and all */
+uint32_t _ui_foxHz(void);
+/** On each turn of the UI, whatever the screen. @return true to draw */
+bool _ui_foxTick(long long now, bool *sync_rtx);
+void _ui_foxKey(const ui_state_t *ui_state, uint32_t keys);
+void _ui_drawFox(ui_state_t *ui_state);
+#endif
 #endif
 
 #ifdef CONFIG_SPECTRUM

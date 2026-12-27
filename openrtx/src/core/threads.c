@@ -219,6 +219,21 @@ void *ui_threadFunc(void *arg)
                 rtx_cfg.txDisable = true;
             }
 #endif
+#ifdef CONFIG_FOX_HUNT
+            if (state.fox != 0) {
+                // Never sends. Once tuned, as the watch block above does:
+                // the channel's own width and demodulator
+                rtx_cfg.txDisable = true;
+                if (state.watchHz != 0) {
+                    rtx_cfg.am = airBand_watchAm(state.watchHz,
+                                                 state.channel.rx_frequency,
+                                                 state.channel.am);
+                    rtx_cfg.bandwidth = rtx_cfg.am ? BW_25
+                                                   : state.channel.bandwidth;
+                }
+            }
+            rtx_cfg.fox = state.fox;
+#endif
 #endif
 
             // Copy new M17 CAN, source and destination addresses

@@ -53,6 +53,10 @@ typedef struct
     } second;
 #endif
 
+#ifdef CONFIG_FOX_HUNT
+    uint8_t fox; /**< Fox hunt: see state_t */
+#endif
+
     uint8_t  can      : 4,  /**< M17 Channel Access Number     */
              canRxEn  : 1,  /**< M17 Check CAN on RX           */
              _unused  : 3;

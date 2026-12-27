@@ -78,6 +78,16 @@ settings code, with drivers for this radio beside those of the C62.
 - Weather: the seven weather channels of the US and Canada; it opens on the
   strongest. Alerts (SAME) are shown with their areas and how long they hold;
   \# keeps the speaker off until one comes, \* clears it
+- Menu > Tools > Fox hunt: to find a transmitter on the main screen's
+  frequency. The signal as an S level and in dBm, the peak (MENU resets it) and
+  a graph of the last 28 seconds. \* gives the receiver less gain for when you
+  are close (two steps; how many dB is not known), \# a tone that rises with the
+  signal in place of the speaker, and up and down move 5 kHz to either side.
+  Nothing is transmitted from this screen, PTT included.
+- Morse ID: a repeater's call sign sent as Morse tones (400 to 1200 Hz, 10 to
+  30 words a minute) is read from the FM audio and shown for a minute on the
+  main screen and the fox hunt. It only shows what is shaped like a call sign,
+  or a word sent twice, and can be turned off (Settings > Sound > Morse ID).
 - APRS: the stations heard, where they are and how far, their messages and
   weather. Left and right pick the region's frequency, \# the speaker
 - Pagers: messages of POCSAG at 512, 1200 and 2400 baud, the last 24. Left and
@@ -123,6 +133,9 @@ Only a radio can show whether these work:
   amplifier
 - Turning the extra memory on and off
 - Weather alerts and APRS: the level of the chip's audio with the speaker off
+- Fox hunt: how much the two gain steps take away, and whether the signal
+  reading follows
+- Morse ID: whether a real repeater's tone is read, over its speech too
 - The processor's load and the battery use at 240 MHz
 - The broadcast receiver's antenna and audio path, sideband, and the GPS
 

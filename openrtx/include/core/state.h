@@ -76,6 +76,9 @@ typedef struct {
     bool weather; // watchHz is a weather channel or APRS's: FM, 25 kHz, in
                   // any mode
 #endif
+#ifdef CONFIG_FOX_HUNT
+    uint8_t fox; // Fox hunt: 0 off, else 1 + gain, + 0x80 with its tone
+#endif
 #endif
 #ifdef CONFIG_TETRA
     // T mode: main carrier of the cell received last, Hz, 0 if none since
