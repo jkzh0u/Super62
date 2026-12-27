@@ -3890,8 +3890,8 @@ void _ui_drawReplay(void)
 /** Length of a time as m:ss, or "now" */
 static void _ui_mdDuration(char *buf, size_t len, long long ms)
 {
-    long long s = ms / 1000;
-    snprintf(buf, len, "%lld:%02lld", s / 60, s % 60);
+    const long s = (long)(ms / 1000);
+    snprintf(buf, len, "%ld:%02ld", s / 60, s % 60);
 }
 
 #ifdef CONFIG_DMR_RX
@@ -3899,13 +3899,13 @@ static void _ui_mdDuration(char *buf, size_t len, long long ms)
 /** How long ago, short: 12s, 4m, 2h */
 static void _ui_mdAge(char *buf, size_t len, long long ms)
 {
-    long long s = ms / 1000;
+    const long s = (long)(ms / 1000);
     if (s < 60)
-        snprintf(buf, len, "%llds", s);
+        snprintf(buf, len, "%lds", s);
     else if (s < 3600)
-        snprintf(buf, len, "%lldm", s / 60);
+        snprintf(buf, len, "%ldm", s / 60);
     else
-        snprintf(buf, len, "%lldh", s / 3600);
+        snprintf(buf, len, "%ldh", s / 3600);
 }
 
 #if defined(CONFIG_UI_TALL) && defined(CONFIG_DMR_RX)

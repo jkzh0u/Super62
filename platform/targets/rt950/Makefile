@@ -115,8 +115,9 @@ FLAGS := $(CPU) -Os -g -ffunction-sections -fdata-sections -fno-common \
 CFLAGS := $(FLAGS) -std=gnu17
 CXXFLAGS := $(FLAGS) -std=gnu++17 -fno-exceptions -fno-rtti -fno-threadsafe-statics \
     -fno-use-cxa-atexit
+# (newlib-nano: its printf has no %lld and no %f)
 LDFLAGS := $(CPU) -T$(ROOT)/platform/targets/rt950/rt950.ld -nostartfiles \
-    --specs=nosys.specs -Wl,--gc-sections \
+    --specs=nano.specs --specs=nosys.specs -Wl,--gc-sections \
     -Wl,-Map=$(OUT)/super950.map -Wl,--no-warn-rwx-segments
 
 OBJ := $(addprefix $(OUT)/, $(addsuffix .o, $(SRC))) \

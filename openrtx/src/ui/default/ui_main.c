@@ -377,14 +377,14 @@ bool _ui_tetraClosePopup(void)
  */
 static void _ui_tetraAge(char *buf, size_t len, long long ms)
 {
-    long long s = ms / 1000;
+    const long s = (long)(ms / 1000);
 
     if (s < 60)
-        snprintf(buf, len, "%llds", s);
+        snprintf(buf, len, "%lds", s);
     else if (s < 3600)
-        snprintf(buf, len, "%lldm", s / 60);
+        snprintf(buf, len, "%ldm", s / 60);
     else
-        snprintf(buf, len, "%lldh", s / 3600);
+        snprintf(buf, len, "%ldh", s / 3600);
 }
 
 #ifdef CONFIG_UI_STATUS_BAR
@@ -938,8 +938,8 @@ static void _ui_drawTetraInfo(bool memory)
             c.lock = true;
         } else if (ts.voice) {
             long long talk = (getTick() - ts.txStart) / 1000;
-            snprintf(state, sizeof(state), "%lld:%02lld", talk / 60,
-                     talk % 60);
+            snprintf(state, sizeof(state), "%ld:%02ld",
+                     (long)(talk / 60), (long)(talk % 60));
             c.state = state;
             c.stateColor = _ui_tetraColor(tetraTalk);
             c.speaker = true;
@@ -1039,8 +1039,8 @@ static void _ui_drawTetraInfo(bool memory)
             _ui_tetraDrawSpeaker(l4, layout.line4_font,
                                  _ui_tetraColor(tetraTalk));
             gfx_print(l4, layout.line4_font, TEXT_ALIGN_CENTER,
-                      _ui_tetraColor(tetraTalk), "%lld:%02lld",
-                      talk / 60, talk % 60);
+                      _ui_tetraColor(tetraTalk), "%ld:%02ld",
+                      (long)(talk / 60), (long)(talk % 60));
         } else {
             gfx_print(l4, layout.line4_font, TEXT_ALIGN_CENTER,
                       _ui_tetraColor(tetraMuted), "Idle");
@@ -1808,9 +1808,9 @@ static bool _ui_tetraSavedAge(char *buf, size_t len,
     if (s < 60)
         snprintf(buf, len, "just now");
     else if (s < 3600)
-        snprintf(buf, len, "%lld min ago", s / 60);
+        snprintf(buf, len, "%ld min ago", (long)(s / 60));
     else
-        snprintf(buf, len, "%lld h ago", s / 3600);
+        snprintf(buf, len, "%ld h ago", (long)(s / 3600));
     return true;
 }
 
