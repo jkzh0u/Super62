@@ -14,7 +14,7 @@ _Static_assert(FILTERS == TETRA_RESTORE_FILTERS, "as many as in the header");
 
 #define SETTLE 4800        /* Samples until the corrections have settled */
 #define TRY_SAMPLES 24000  /* A filter's turn, 0.5 s */
-#define WAIT_SAMPLES 240000 /* With a signal in sight, until it is given up */
+#define WAIT_SAMPLES 288000 /* With a signal in sight, until it is given up */
 /* Phase error, %: a signal is below GOOD; next to none is a demodulator
  * stuck on one point, not a perfect signal */
 #define FALSE_ERROR 4
@@ -38,6 +38,8 @@ static struct {
     uint32_t since; /* Samples in this state */
     uint8_t state;
     uint8_t filter;
+    bool inverted; /* The audio is upside down */
+    bool turned;   /* This signal has had its other way up */
     bool found;
     float gain;           /* The last block's */
     float quiet, quietWas; /* The least power of a window: now, before */
@@ -48,19 +50,24 @@ void tetraRestore_start(void)
 {
     const uint8_t filter = r.filter;
     const bool found = r.found;
+    const bool inverted = r.inverted;
     memset(&r, 0, sizeof(r));
+    r.inverted = inverted;
     r.filter = filter;
     r.found = found;
 }
 
 uint8_t tetraRestore_filter(void)
 {
-    return r.filter;
+    return (uint8_t)(r.filter + (r.inverted ? FILTERS : 0));
 }
 
 void tetraRestore_setFilter(uint8_t filter)
 {
-    r.filter = (filter < FILTERS) ? filter : 0;
+    if (filter >= 2 * FILTERS)
+        filter = 0;
+    r.filter = filter % FILTERS;
+    r.inverted = filter >= FILTERS;
 }
 
 bool tetraRestore_found(void)
@@ -94,7 +101,7 @@ bool tetraRestore_process(int16_t *samples, size_t n)
     for (size_t i = 0; i < n; i++) {
         const float v = correct(samples[i]);
         power += v * v;
-        samples[i] = lowsRestore_clip(v * gain);
+        samples[i] = lowsRestore_clip(r.inverted ? -v * gain : v * gain);
     }
     r.gain = gain;
     const float rms = sqrtf(power / (float)n);
@@ -148,6 +155,10 @@ bool tetraRestore_steer(size_t n, bool decoded, uint8_t phaseError)
     }
 
     const bool sight = (phaseError >= FALSE_ERROR) && (phaseError < GOOD_ERROR);
+    /* A signal in sight that decodes nothing may be upside down, which the
+     * phase error doesn't show and the demodulator finds only where the
+     * synchronisation bursts are many: the other way up, half way through
+     * its wait */
     switch (r.state) {
         case SEARCH:
             if (r.since < TRY_SAMPLES)
@@ -159,9 +170,15 @@ bool tetraRestore_steer(size_t n, bool decoded, uint8_t phaseError)
             break;
         case WAIT:
             if (r.since < WAIT_SAMPLES && phaseError >= FALSE_ERROR
-                && phaseError < GOOD_ERROR + 5)
-                return false;
+                && phaseError < GOOD_ERROR + 5) {
+                if (r.since < WAIT_SAMPLES / 2 || r.turned)
+                    return false;
+                r.inverted = !r.inverted;
+                r.turned = true;
+                return true;
+            }
             r.state = SEARCH;
+            r.turned = false;
             break;
         default:
             if (r.since < WAIT_SAMPLES)
