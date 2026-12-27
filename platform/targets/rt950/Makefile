@@ -20,7 +20,7 @@ TETRA ?= 1
 SRC := $(addprefix openrtx/src/core/, \
     audio_path.cpp audio_stream.c battery.c bcast.c chlist.c cps.c crc.c datetime.c dtmf.c \
     fast_copy.c fm_data.c vsc.c gps.c graphics.c graphics_scaled.c heard.c input.c mic_agc.c nvmem_access.c scan_look.c \
-    openrtx.c replay_compact.c roger_beep.c scan_skip.c spectrum.c \
+    openrtx.c pictures.c replay_compact.c roger_beep.c scan_skip.c spectrum.c \
     startup_sound.c state.c threads.c tone_scan.c utils.c voicePrompts.c \
     voicePromptUtils.c voicePromptData.S) \
   $(addprefix openrtx/src/rtx/, rtx.cpp OpMode_FM.cpp) \

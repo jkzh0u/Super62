@@ -36,6 +36,7 @@
 #include "core/dtmf.h"
 #include "core/tx_band.h"
 #include "core/replay.h"
+#include "core/pictures.h"
 #ifdef CONFIG_FAST_COPY
 #include "core/fast_copy.h"
 #include "core/fast_copy_ids.h"
@@ -1450,6 +1451,93 @@ static void _ui_paintPicture(void)
                        &s->picture[y * SSTV_WIDTH]);
 }
 
+#ifdef CONFIG_REPLAY_SAVED
+/** When something was saved, in local time */
+static void _ui_savedDate(char *t, size_t len, datetime_t when)
+{
+    if (when.month == 0) {
+        snprintf(t, len, "saved");
+        return;
+    }
+    const datetime_t w =
+        utcToLocalTime(when, last_state.settings.utc_timezone);
+    snprintf(t, len, "%d/%d %02d:%02d", w.month, w.date, w.hour, w.minute);
+}
+#endif
+
+#ifdef CONFIG_SAVED_PICTURES
+/* The one viewed */
+static uint8_t viewSlot, viewRows;
+
+static void _ui_paintSaved(void)
+{
+    uint16_t line[SSTV_WIDTH];
+    int y = gfxFull_bandTop() - PICTURE_Y;
+    for (int end = y + GFX_BAND_ROWS; y < end && y < viewRows; y++)
+        if (y >= 0 && pictures_row(viewSlot, y, line))
+            gfxFull_pixels(0, PICTURE_Y + y, SSTV_WIDTH, line);
+}
+
+/* What a key just did, or what was done (ui.c) */
+extern const char *keyNoteText;
+extern long long keyNoteUntil;
+
+/** What was just done, or else `text`, above the key hints */
+static void _ui_pictureNote(const char *text, int y)
+{
+    const bool note = keyNoteText != NULL && getTick() < keyNoteUntil;
+    gfxFull_text(TALL_LEFT, y, FULL_8PT, TEXT_ALIGN_LEFT,
+                 note ? yellow_fab413 : mdMuted, note ? keyNoteText : text);
+}
+
+/** Pictures > Saved: the newest first, or one of them */
+void _ui_drawSavedPictures(ui_state_t *ui_state)
+{
+    const uint8_t total = pictures_count();
+    if (ui_state->menu_selected >= total)
+        ui_state->menu_selected = (total > 0) ? total - 1 : 0;
+    const uint8_t on = ui_state->menu_selected;
+    const bool view = state.ui_screen == PICTURE_VIEW;
+    struct pictureInfo info;
+    char t[24];
+
+    gfx_clearScreen();
+    if (view && pictures_info(on, &info)) {
+        _ui_frameMode(info.mode);
+        viewSlot = info.slot;
+        viewRows = info.rows;
+        gfxFull_paint(PICTURE_Y, info.rows, _ui_paintSaved);
+        _ui_savedDate(t, sizeof(t), info.when);
+        _ui_pictureNote(t, 270);
+        snprintf(t, sizeof(t), "%u / %u", on + 1, total);
+        gfxFull_text(TALL_RIGHT, 270, FULL_8PT, TEXT_ALIGN_RIGHT, mdMuted, t);
+    } else {
+        _ui_frameMode("Saved");
+        if (total == 0)
+            tall_wrap(60, FULL_9PT, 20, mdMuted,
+                      "Pictures you save are kept here.");
+        int y = TALL_BAR_H + 6;
+        for (uint8_t i = 0; i < total && pictures_info(i, &info);
+             i++, y += TALL_ROW_H) {
+            _ui_savedDate(t, sizeof(t), info.when);
+            const struct tallRow row = {
+                .left = info.mode, .leftColour = color_white,
+                .right = t, .rightColour = mdMuted,
+                .sub = info.broken ? "Signal lost" : "Complete",
+                .subColour = mdMuted,
+            };
+            tall_row(y, i == on, &row);
+        }
+        snprintf(t, sizeof(t), "%u of %u used", total, PICTURES_MAX);
+        _ui_pictureNote(t, TALL_FOOT_Y - 6);
+    }
+    _ui_frameKeys((view || total == 0) ? NULL : "View", "Back");
+    if (total > 0)
+        _ui_frameCentre("Hold * Delete");
+    _ui_frameDraw(ui_state);
+}
+#endif
+
 void _ui_drawPictures(ui_state_t *ui_state)
 {
     static const char *const places[SSTV_PLACES] = { "Main frequency",
@@ -1461,12 +1549,20 @@ void _ui_drawPictures(ui_state_t *ui_state)
 
     gfx_clearScreen();
     _ui_frameMode("Pictures");
-    _ui_frameKeys(NULL, "Back");
     snprintf(t, sizeof(t), "%lu.%04lu", (unsigned long)(hz / 1000000),
              (unsigned long)(hz % 1000000 / 100));
     gfxFull_text(TALL_LEFT, 48, FULL_10PT, TEXT_ALIGN_LEFT, color_white, t);
     gfxFull_text(TALL_RIGHT, 48, FULL_8PT, TEXT_ALIGN_RIGHT, mdMuted,
                  ui_state->sstv_sound ? "#  Speaker on" : "#  Speaker off");
+
+#ifdef CONFIG_SAVED_PICTURES
+    const bool whole = s != NULL && s->name != NULL && s->row != 0
+                    && s->state != SSTV_RECEIVING;
+    _ui_frameKeys(whole ? "Save" : NULL, "Back");
+    _ui_frameCentre("* Saved");
+#else
+    _ui_frameKeys(NULL, "Back");
+#endif
 
     if (!platform_extraRam()) {
         tall_wrap(92, FULL_10PT, 20, mdMuted,
@@ -1502,7 +1598,11 @@ void _ui_drawPictures(ui_state_t *ui_state)
     gfxFull_text(TALL_RIGHT, 270, FULL_9PT, TEXT_ALIGN_RIGHT,
                  now ? mdVoice : mdMuted, t);
     snprintf(t, sizeof(t), "%s", places[ui_state->sstv_at % SSTV_PLACES]);
+#ifdef CONFIG_SAVED_PICTURES
+    _ui_pictureNote(t, 288);
+#else
     gfxFull_text(TALL_LEFT, 288, FULL_8PT, TEXT_ALIGN_LEFT, mdMuted, t);
+#endif
     _ui_frameDraw(ui_state);
 }
 #endif
@@ -6571,8 +6671,35 @@ void _ui_drawReplayList(ui_state_t *ui_state)
                   "change mode.");
 
     int y = TALL_BAR_H + 6;
-    for (unsigned i = _ui_listFirst(on, TALL_ROWS(y), total);
-         i < total && y + TALL_ROW_H <= TALL_FOOT_Y; i++, y += TALL_ROW_H) {
+    int end = TALL_FOOT_Y;
+#ifdef CONFIG_REPLAY_SAVED
+    /* Under the list: how much more can be saved, or what just happened */
+    const uint16_t busy = replay_saving();
+    const bool note = keyNoteText != NULL && now < keyNoteUntil;
+    if (note || (total > 0 && replay_possible())) {
+        char room[40];
+        const char *text = room;
+        const uint32_t s = replay_savedRoom();
+        if (note)
+            text = keyNoteText;
+        else if (busy != 0)
+            snprintf(room, sizeof(room), "Saving, %u s", busy - 1);
+        else if (s == 0)
+            text = "No room left to save";
+        else if (s >= 600)
+            snprintf(room, sizeof(room), "Room to save %lu min",
+                     (unsigned long)(s / 60));
+        else
+            snprintf(room, sizeof(room), "Room to save %lu s",
+                     (unsigned long)s);
+        end -= 18;
+        gfxFull_text(TALL_LEFT, TALL_FOOT_Y - 6, FULL_8PT, TEXT_ALIGN_LEFT,
+                     (note || busy != 0) ? yellow_fab413 : mdMuted, text);
+    }
+#endif
+    const unsigned rows = (unsigned)(end - y) / TALL_ROW_H;
+    for (unsigned i = _ui_listFirst(on, rows, total);
+         i < total && y + TALL_ROW_H <= end; i++, y += TALL_ROW_H) {
         const bool plays = playing == i;
         struct replayInfo info;
         char who[32], sub[72], t[16];
@@ -6592,14 +6719,8 @@ void _ui_drawReplayList(ui_state_t *ui_state)
         if (plays)
             snprintf(t, sizeof(t), "%u / %u s", r.played, r.length);
 #ifdef CONFIG_REPLAY_SAVED
-        else if (i >= r.count && saved.when.month == 0)
-            snprintf(t, sizeof(t), "saved");
-        else if (i >= r.count) {
-            const datetime_t w = utcToLocalTime(
-                saved.when, last_state.settings.utc_timezone);
-            snprintf(t, sizeof(t), "%d/%d %02d:%02d", w.month, w.date, w.hour,
-                     w.minute);
-        }
+        else if (i >= r.count)
+            _ui_savedDate(t, sizeof(t), saved.when);
 #endif
         else
             _ui_mdAge(t, sizeof(t), now - info.start);
@@ -6617,14 +6738,6 @@ void _ui_drawReplayList(ui_state_t *ui_state)
         };
         tall_row(y, i == on, &row);
     }
-#ifdef CONFIG_REPLAY_SAVED
-    if (keyNoteText != NULL && now < keyNoteUntil) {
-        const point_t at = { 0, TALL_FOOT_Y - 26 };
-        gfx_drawRect(at, CONFIG_SCREEN_WIDTH, 26, tallBlock, true);
-        gfxFull_text(TALL_LEFT, TALL_FOOT_Y - 8, FULL_9PT, TEXT_ALIGN_LEFT,
-                     yellow_fab413, keyNoteText);
-    }
-#endif
     _ui_frameDraw(ui_state);
 }
 #endif

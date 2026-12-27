@@ -15,6 +15,9 @@
 #include "interfaces/delays.h"
 #include "rtx/rtx.h"
 #include "kernel.h"
+#ifdef CONFIG_REPLAY_SAVED
+#include "interfaces/platform.h"
+#endif
 
 /*
  * What is kept is a ring of units of one size, which the mode sets: a block
@@ -66,6 +69,42 @@ static pthread_t player;
 static bool playerMade;           /* To be joined */
 static volatile bool playerAlive; /* It takes what is asked for */
 
+#ifdef CONFIG_REPLAY_SAVED
+#define SAVED_MAGIC 0x32435352u /* "RSC2" */
+#define SAVED_HEAD 128u
+#define SECTORS REPLAY_STORE_SECTORS
+#define SECTOR_UNITS(bytes) ((REPLAY_STORE_SECTOR - SAVED_HEAD) / (bytes))
+#define STEP_BYTES 1024 /* Written at a time: 40 kB a second */
+#define BAD_SECTORS 4   /* In one call, before the flash is given up */
+
+struct savedHead {
+    uint32_t magic;
+    uint32_t seq;   /* The call's: the newest has the highest */
+    uint16_t units; /* In this sector: all that fit, but for the last */
+    uint8_t part;   /* Of the call, from 0 */
+    uint8_t unitBytes;
+    uint8_t unitMs;
+    uint8_t mode;
+    datetime_t when;
+    struct replayTag tag;
+    uint16_t crc; /* Of all before it: the last */
+};
+_Static_assert(sizeof(struct savedHead) <= SAVED_HEAD, "header too long");
+
+/* The call being written (below) */
+static struct savedJob {
+    struct savedHead h; /* Of the sector at hand */
+    uint32_t next, to;  /* Units to write: from next, up to to */
+    uint32_t all;       /* Written */
+    uint16_t filled; /* Units in the sector: 496 of a voice coder's */
+    uint8_t sector, bad;
+    bool erased; /* h is for this sector, and it takes units */
+} job LARGE;
+static volatile bool saving;
+static bool jobOpen; /* The call is still heard: to is what there is */
+static uint8_t jobGen, keptGen; /* replay_setMode()s, then and now */
+#endif
+
 static bool isCoded(uint8_t mode)
 {
     return mode != OPMODE_FM && mode != OPMODE_TETRA;
@@ -115,6 +154,13 @@ static uint8_t *newUnit(void)
             written = from; /* A squelch tail, a click: written over */
         else if (++last == 2 * REPLAY_TRANSMISSIONS)
             last = REPLAY_TRANSMISSIONS;
+#ifdef CONFIG_REPLAY_SAVED
+        /* Also between replay_save()'s reading and its start */
+        if (jobOpen) {
+            jobOpen = false;
+            job.to = written;
+        }
+#endif
         const unsigned k = (last - 1) % REPLAY_TRANSMISSIONS;
         memset(&calls[k].tag, 0, sizeof(calls[k].tag));
         calls[k].tag.mode = ringMode;
@@ -201,6 +247,9 @@ void replay_setMode(uint8_t mode)
      * from now on, and wait for it */
     pthread_mutex_lock(&mutex);
     ring = NULL;
+#ifdef CONFIG_REPLAY_SAVED
+    keptGen++; /* What was not saved of a call is gone */
+#endif
     wantIndex = 0;
     wantSeq++;
     pthread_mutex_unlock(&mutex);
@@ -297,28 +346,22 @@ void replay_setTag(const struct replayTag *tag)
 /* ---- Saved calls ---- */
 
 /*
- * A call is in one sector or more, wherever there was room. Each starts with
- * a header, then as many whole units as fit. The first sector's is written
- * last: without it the others count as free, so a call is there whole or not.
+ * A ring of sectors. Each has a header, written once its units are: the call
+ * it is part of, and which part. A call is its parts from the first on, so
+ * power lost at any time leaves it cut short or not there, and a sector that
+ * can't be written is passed over. New calls go on after the newest one, so
+ * that the wear goes round. A call is written a little at a time, from the
+ * UI's loop (replay_saveStep()), and one still being heard as it goes on.
  */
-#define SAVED_MAGIC 0x31435352u /* "RSC1" */
-#define SAVED_HEAD 128u
-#define SECTOR_UNITS(bytes) ((REPLAY_STORE_SECTOR - SAVED_HEAD) / (bytes))
-
-struct savedHead {
-    uint32_t magic;
-    uint32_t seq;     /* The call's: the newest has the highest */
-    uint32_t units;   /* In all */
-    uint8_t part;     /* Of the call, from 0 */
-    uint8_t unitBytes;
-    uint8_t unitMs;
-    uint8_t mode;
-    uint8_t sectors[REPLAY_STORE_SECTORS]; /* Where the parts are */
-    datetime_t when;
-    struct replayTag tag;
-    uint16_t crc; /* Of all before it: the last */
+/* Which call and part each sector has, 0: none */
+struct savedIndex {
+    uint32_t seq[SECTORS];
+    uint8_t part[SECTORS];
 };
-_Static_assert(sizeof(struct savedHead) <= SAVED_HEAD, "header too long");
+
+/* The UI's, read again after a change: only with the extra memory */
+static struct savedIndex listed LARGE;
+static bool listedValid;
 
 static bool headRead(unsigned sector, struct savedHead *h)
 {
@@ -326,68 +369,96 @@ static bool headRead(unsigned sector, struct savedHead *h)
         && h->magic == SAVED_MAGIC
         && h->crc == crc_ccitt(h, offsetof(struct savedHead, crc))
         && h->unitBytes >= 8 && h->unitBytes <= sizeof(struct adpcmBlock)
-        && h->unitMs != 0
-        && h->units <= SECTOR_UNITS(h->unitBytes) * REPLAY_STORE_SECTORS;
+        && h->unitMs != 0 && h->part < SECTORS && h->units != 0
+        && h->units <= SECTOR_UNITS(h->unitBytes);
 }
 
-static unsigned savedParts(const struct savedHead *h)
+static void scan(struct savedIndex *x)
 {
-    const unsigned each = SECTOR_UNITS(h->unitBytes);
-    return (h->units + each - 1) / each;
+    struct savedHead h;
+    for (unsigned i = 0; i < SECTORS; i++) {
+        const bool ok = headRead(i, &h);
+        x->seq[i] = ok ? h.seq : 0;
+        x->part[i] = ok ? h.part : 0;
+    }
 }
 
-/** Saved call n, 0 the newest: its first header */
-static bool savedFind(uint8_t n, struct savedHead *h)
+/** @return the UI's index: the one kept, or read into `local` without the
+ * memory to keep it */
+static const struct savedIndex *uiIndex(struct savedIndex *local)
+{
+    if (!platform_extraRam()) {
+        scan(local);
+        return local;
+    }
+    if (!listedValid) {
+        scan(&listed);
+        listedValid = true;
+    }
+    return &listed;
+}
+
+static int sectorOf(const struct savedIndex *x, uint32_t seq, unsigned part)
+{
+    for (unsigned i = 0; i < SECTORS; i++)
+        if (x->seq[i] == seq && x->part[i] == part)
+            return (int)i;
+    return -1;
+}
+
+/** Parts a call has, from the first on: none without it */
+static unsigned partsOf(const struct savedIndex *x, uint32_t seq)
+{
+    unsigned n = 0;
+    while (n < SECTORS && sectorOf(x, seq, n) >= 0)
+        n++;
+    return n;
+}
+
+static bool isFree(const struct savedIndex *x, unsigned i)
+{
+    return x->seq[i] == 0 || x->part[i] >= partsOf(x, x->seq[i]);
+}
+
+/** Call n, 0 the newest. @return its number, 0 if there is none */
+static uint32_t callSeq(const struct savedIndex *x, unsigned n)
 {
     uint32_t below = UINT32_MAX;
     for (;;) {
         uint32_t best = 0;
-        unsigned at = 0;
-        for (unsigned i = 0; i < REPLAY_STORE_SECTORS; i++) {
-            if (headRead(i, h) && h->part == 0 && h->seq < below
-                && h->seq > best) {
-                best = h->seq;
-                at = i;
-            }
-        }
-        if (best == 0)
-            return false;
-        if (n-- == 0)
-            return headRead(at, h);
+        for (unsigned i = 0; i < SECTORS; i++)
+            if (x->part[i] == 0 && x->seq[i] < below && x->seq[i] > best)
+                best = x->seq[i];
+        if (best == 0 || n-- == 0)
+            return best;
         below = best;
     }
 }
 
-/** @return a bit for each sector in use; the highest number given so far */
-static uint32_t savedUse(uint32_t *seq)
+/** A call's first header, and the units it has in all */
+static bool callHead(const struct savedIndex *x, uint32_t seq,
+                     struct savedHead *h, uint32_t *units)
 {
-    struct savedHead h;
-    uint32_t used = 0;
-    *seq = 0;
-    for (unsigned i = 0; i < REPLAY_STORE_SECTORS; i++) {
-        if (!headRead(i, &h))
-            continue;
-        if (h.seq > *seq)
-            *seq = h.seq;
-        if (h.part != 0)
-            continue;
-        for (unsigned k = 0; k < savedParts(&h); k++)
-            if (h.sectors[k] < REPLAY_STORE_SECTORS)
-                used |= 1u << h.sectors[k];
-    }
-    return used;
+    const unsigned parts = partsOf(x, seq);
+    if (seq == 0 || parts == 0
+        || !headRead((unsigned)sectorOf(x, seq, parts - 1), h))
+        return false;
+    *units = (parts - 1) * SECTOR_UNITS(h->unitBytes) + h->units;
+    return parts == 1 || headRead((unsigned)sectorOf(x, seq, 0), h);
 }
 
 static bool savedPlayable(const struct savedHead *h)
 {
-    return ring != NULL && isCoded(h->mode) == isCoded(ringMode);
+    return ring != NULL && isCoded(h->mode) == isCoded(ringMode)
+        && (isCoded(h->mode) ? h->unitBytes <= 1 + REPLAY_FRAME_BYTES
+                             : h->unitBytes == sizeof(struct adpcmBlock));
 }
 
 /** One unit of a kept call, unless it was written over meanwhile */
-static bool keptUnit(uint32_t n, uint8_t mode, uint8_t *to)
+static bool keptUnit(uint32_t n, uint8_t *to)
 {
     pthread_mutex_lock(&mutex);
-    const bool ok = ring != NULL && ringMode == mode && written - n <= units
+    const bool ok = ring != NULL && keptGen == jobGen && written - n <= units
                  && n < written;
     if (ok)
         memcpy(to, unitAt(n), unitBytes);
@@ -397,103 +468,235 @@ static bool keptUnit(uint32_t n, uint8_t mode, uint8_t *to)
 
 enum replaySave replay_save(uint8_t index, const datetime_t *when)
 {
-    struct savedHead h;
     uint32_t from, to;
 
-    memset(&h, 0, sizeof(h));
+    if (saving)
+        return REPLAY_SAVE_BUSY;
+    if (ring == NULL) /* The job is in the extra memory */
+        return REPLAY_SAVE_FAILED;
+    memset(&job, 0, sizeof(job));
     pthread_mutex_lock(&mutex);
     const bool ok = span(index, &from, &to);
     if (ok) {
-        h.tag = calls[(last - index) % REPLAY_TRANSMISSIONS].tag;
-        h.units = to - from;
-        h.unitBytes = unitBytes;
-        h.unitMs = unitMs;
-        h.mode = ringMode;
+        job.h.tag = calls[(last - index) % REPLAY_TRANSMISSIONS].tag;
+        job.h.unitBytes = unitBytes;
+        job.h.unitMs = unitMs;
+        job.h.mode = ringMode;
+        job.next = from;
+        job.to = to;
+        jobGen = keptGen;
+        jobOpen = index == 1 && recording
+               && getTick() - lastTime <= REPLAY_GAP_MS;
     }
     pthread_mutex_unlock(&mutex);
     if (!ok)
         return REPLAY_SAVE_FAILED;
 
-    const uint32_t used = savedUse(&h.seq);
-    const unsigned each = SECTOR_UNITS(h.unitBytes);
-    unsigned room = 0;
-    for (unsigned i = 0; i < REPLAY_STORE_SECTORS; i++)
-        if (!(used & (1u << i)))
-            h.sectors[room++] = (uint8_t)i;
-    if (room == 0)
-        return REPLAY_SAVE_FULL;
-    const bool cut = savedParts(&h) > room;
-    if (cut)
-        h.units = room * each;
-    h.magic = SAVED_MAGIC;
-    h.seq++;
-    h.when = *when;
-
-    for (unsigned part = savedParts(&h); part-- > 0;) {
-        const uint32_t base = h.sectors[part] * REPLAY_STORE_SECTOR;
-        uint8_t unit[sizeof(struct adpcmBlock)];
-        if (!replayStore_erase(h.sectors[part]))
-            return REPLAY_SAVE_FAILED;
-        for (unsigned i = 0; i < each && part * each + i < h.units; i++) {
-            if (!keptUnit(from + part * each + i, h.mode, unit)
-                || !replayStore_write(base + SAVED_HEAD + i * h.unitBytes,
-                                      unit, h.unitBytes))
-                return REPLAY_SAVE_FAILED;
-        }
-        h.part = (uint8_t)part;
-        h.crc = crc_ccitt(&h, offsetof(struct savedHead, crc));
-        if (!replayStore_write(base, &h, sizeof(h)))
-            return REPLAY_SAVE_FAILED;
+    /* After the newest call */
+    struct savedIndex local;
+    const struct savedIndex *x = uiIndex(&local);
+    uint32_t newest = 0, seq = 0;
+    bool room = false;
+    for (unsigned i = 0; i < SECTORS; i++) {
+        if (x->seq[i] > seq)
+            seq = x->seq[i];
+        room = room || isFree(x, i);
     }
-    return cut ? REPLAY_SAVE_CUT : REPLAY_SAVE_DONE;
+    newest = callSeq(x, 0);
+    job.sector = SECTORS - 1;
+    if (newest != 0)
+        job.sector = (uint8_t)sectorOf(x, newest, partsOf(x, newest) - 1);
+    if (!room)
+        return REPLAY_SAVE_FULL;
+    job.h.magic = SAVED_MAGIC;
+    job.h.seq = seq + 1;
+    job.h.when = *when;
+    saving = true;
+    return REPLAY_SAVE_STARTED;
+}
+
+/** The header of the sector at hand, its units being written */
+static bool commit(void)
+{
+    struct savedHead check;
+    job.h.units = job.filled;
+    job.h.crc = crc_ccitt(&job.h, offsetof(struct savedHead, crc));
+    listedValid = false;
+    return replayStore_write(job.sector * REPLAY_STORE_SECTOR, &job.h,
+                             sizeof(job.h))
+        && headRead(job.sector, &check) && check.crc == job.h.crc;
+}
+
+static enum replaySave jobEnd(enum replaySave result)
+{
+    if (job.erased && job.filled != 0 && !commit()) {
+        job.all -= job.filled;
+        result = REPLAY_SAVE_CUT;
+    }
+    saving = false;
+    listedValid = false;
+    return (job.all != 0) ? result : REPLAY_SAVE_FAILED;
+}
+
+/** A sector that can't be written: the same units into another */
+static enum replaySave badSector(void)
+{
+    replayStore_erase(job.sector);
+    job.next -= job.filled;
+    job.all -= job.filled;
+    job.erased = false;
+    return (++job.bad < BAD_SECTORS) ? REPLAY_SAVE_STARTED
+                                     : jobEnd(REPLAY_SAVE_CUT);
+}
+
+enum replaySave replay_saveStep(void)
+{
+    uint8_t unit[sizeof(struct adpcmBlock)], back[sizeof(struct adpcmBlock)];
+
+    if (!saving)
+        return REPLAY_SAVE_STARTED;
+    pthread_mutex_lock(&mutex);
+    const bool there = ring != NULL && keptGen == jobGen;
+    if (jobOpen && (!there || getTick() - lastTime > REPLAY_GAP_MS)) {
+        jobOpen = false;
+        job.to = there ? written : job.next;
+    }
+    const uint32_t to = jobOpen ? written : job.to;
+    const bool lost = !there || written - job.next > units;
+    pthread_mutex_unlock(&mutex);
+
+    if ((int32_t)(to - job.next) <= 0)
+        return jobOpen ? REPLAY_SAVE_STARTED : jobEnd(REPLAY_SAVE_DONE);
+    if (lost)
+        return jobEnd(REPLAY_SAVE_CUT);
+
+    if (!job.erased) {
+        /* The next free one round the ring: one erase a step */
+        struct savedIndex local;
+        const struct savedIndex *x = uiIndex(&local);
+        unsigned i;
+        for (i = 1; i <= SECTORS; i++)
+            if (isFree(x, (job.sector + i) % SECTORS))
+                break;
+        if (i > SECTORS)
+            return jobEnd(REPLAY_SAVE_CUT);
+        job.sector = (uint8_t)((job.sector + i) % SECTORS);
+        job.h.part = (uint8_t)(job.all / SECTOR_UNITS(job.h.unitBytes));
+        job.filled = 0;
+        listedValid = false; /* What was in it is gone */
+        if (!replayStore_erase(job.sector))
+            return badSector();
+        job.erased = true;
+        return REPLAY_SAVE_STARTED;
+    }
+
+    const unsigned each = SECTOR_UNITS(job.h.unitBytes);
+    const uint32_t at = job.sector * REPLAY_STORE_SECTOR + SAVED_HEAD;
+    for (unsigned n = 0; n < STEP_BYTES / job.h.unitBytes && job.filled < each
+                         && (int32_t)(to - job.next) > 0;
+         n++) {
+        const uint32_t to_ = at + job.filled * job.h.unitBytes;
+        if (!keptUnit(job.next, unit))
+            return jobEnd(REPLAY_SAVE_CUT);
+        if (!replayStore_write(to_, unit, job.h.unitBytes)
+            || !replayStore_read(to_, back, job.h.unitBytes)
+            || memcmp(unit, back, job.h.unitBytes) != 0)
+            return badSector();
+        job.next++;
+        job.filled++;
+        job.all++;
+    }
+    if (job.filled == each) {
+        if (!commit())
+            return badSector();
+        job.erased = false;
+    }
+    return REPLAY_SAVE_STARTED;
+}
+
+uint16_t replay_saving(void)
+{
+    return saving ? (uint16_t)(job.all * job.h.unitMs / 1000 + 1) : 0;
 }
 
 uint8_t replay_savedCount(void)
 {
-    struct savedHead h;
+    struct savedIndex local;
+    const struct savedIndex *x = uiIndex(&local);
     uint8_t n = 0;
-    for (unsigned i = 0; i < REPLAY_STORE_SECTORS; i++)
-        n += headRead(i, &h) && h.part == 0;
+    for (unsigned i = 0; i < SECTORS; i++)
+        n += x->seq[i] != 0 && x->part[i] == 0;
     return n;
+}
+
+uint32_t replay_savedRoom(void)
+{
+    if (ring == NULL)
+        return 0;
+    struct savedIndex local;
+    const struct savedIndex *x = uiIndex(&local);
+    uint32_t n = 0;
+    for (unsigned i = 0; i < SECTORS; i++)
+        n += isFree(x, i);
+    return n * SECTOR_UNITS(unitBytes) * unitMs / 1000;
 }
 
 bool replay_savedInfo(uint8_t n, struct replaySaved *out)
 {
+    struct savedIndex local;
+    const struct savedIndex *x = uiIndex(&local);
     struct savedHead h;
-    if (!savedFind(n, &h))
+    uint32_t count;
+    if (!callHead(x, callSeq(x, n), &h, &count))
         return false;
     out->tag = h.tag;
     out->tag.mode = h.mode;
     out->when = h.when;
-    out->seconds = (uint16_t)((h.units * h.unitMs + 999) / 1000);
+    out->seconds = (uint16_t)((count * h.unitMs + 999) / 1000);
     out->playable = savedPlayable(&h);
     return true;
 }
 
 bool replay_savedDelete(uint8_t n)
 {
-    struct savedHead h;
-    return savedFind(n, &h) && replayStore_erase(h.sectors[0]);
+    struct savedIndex local;
+    const struct savedIndex *x = uiIndex(&local);
+    const uint32_t seq = callSeq(x, n);
+    if (seq == 0)
+        return false;
+    const unsigned first = (unsigned)sectorOf(x, seq, 0);
+    if (saving && job.h.seq == seq)
+        saving = false;
+    listedValid = false;
+    /* Its first header's magic cleared: no erase, and however far this gets,
+     * the call is there as it was or gone */
+    const uint32_t gone = 0;
+    return replayStore_write(first * REPLAY_STORE_SECTOR, &gone, sizeof(gone));
 }
 
-/* The one playing: its place, not its number, which another saved or deleted
+/* The one playing: its places, not its number, which another saved or deleted
  * would change */
 static struct {
+    struct savedIndex index;
     uint32_t units;
     uint8_t unitBytes, unitMs;
-    uint8_t sectors[REPLAY_STORE_SECTORS];
-} savedPlay PLAYER;
+    uint8_t sectors[SECTORS];
+} savedPlay LARGE;
 static bool playSaved;
 
 static bool savedBegin(uint8_t n)
 {
     struct savedHead h;
-    if (!savedFind(n, &h) || !savedPlayable(&h))
+    scan(&savedPlay.index);
+    const uint32_t seq = callSeq(&savedPlay.index, n);
+    if (!callHead(&savedPlay.index, seq, &h, &savedPlay.units)
+        || !savedPlayable(&h))
         return false;
-    savedPlay.units = h.units;
     savedPlay.unitBytes = h.unitBytes;
     savedPlay.unitMs = h.unitMs;
-    memcpy(savedPlay.sectors, h.sectors, sizeof(h.sectors));
+    const unsigned parts = partsOf(&savedPlay.index, seq);
+    for (unsigned k = 0; k < parts; k++)
+        savedPlay.sectors[k] = (uint8_t)sectorOf(&savedPlay.index, seq, k);
     return true;
 }
 
@@ -523,7 +726,10 @@ bool replay_begin(void)
 #ifdef CONFIG_REPLAY_SAVED
     playSaved = index >= REPLAY_SAVED(0);
     if (playSaved) {
+        /* The flash may be busy: not with the recording waiting on it */
+        pthread_mutex_unlock(&mutex);
         ok = ring != NULL && savedBegin(index - REPLAY_SAVED(0));
+        pthread_mutex_lock(&mutex);
         if (ok) {
             playPos = 0;
             playEnd = savedPlay.units;
@@ -538,7 +744,7 @@ bool replay_begin(void)
         status.length = (uint16_t)((playEnd - playPos) * ms / 1000);
         status.played = 0;
         status.playing = true;
-    } else {
+    } else if (wantSeq == playSeq) {
         wantIndex = 0;
     }
     pthread_mutex_unlock(&mutex);
@@ -551,12 +757,15 @@ static bool nextUnit(void *to)
     pthread_mutex_lock(&mutex);
 #ifdef CONFIG_REPLAY_SAVED
     if (playSaved) {
-        const bool more = ring != NULL && wantSeq == playSeq && wantIndex != 0
-                       && playPos < playEnd && savedUnit(playPos, to);
-        if (more)
-            status.played =
-                (uint16_t)(++playPos * savedPlay.unitMs / 1000);
+        bool more = ring != NULL && wantSeq == playSeq && wantIndex != 0
+                 && playPos < playEnd;
         pthread_mutex_unlock(&mutex);
+        more = more && savedUnit(playPos, to);
+        if (more) {
+            pthread_mutex_lock(&mutex);
+            status.played = (uint16_t)(++playPos * savedPlay.unitMs / 1000);
+            pthread_mutex_unlock(&mutex);
+        }
         return more;
     }
 #endif
@@ -604,7 +813,7 @@ static void playSamples(pathId path)
         stream_sample_t *out = outputStream_getIdleBuffer(stream);
         if (out == NULL)
             break;
-        struct adpcm a = { b.last, b.index };
+        struct adpcm a = { b.last, b.index <= 88 ? b.index : 88 };
         for (size_t i = 0; i < REPLAY_BLOCK; i += 2) {
             out[i] = adpcmStep(&a, b.codes[i / 2] & 15);
             out[i + 1] = adpcmStep(&a, b.codes[i / 2] >> 4);
@@ -613,7 +822,6 @@ static void playSamples(pathId path)
     }
     audioStream_stop(stream);
 }
-
 
 static void *playerMain(void *arg)
 {
@@ -632,7 +840,7 @@ static void *playerMain(void *arg)
         const pathId path =
             audioPath_request(SOURCE_MCU, SINK_SPK, PRIO_PROMPT);
         if (audioPath_getStatus(path) == PATH_OPEN) {
-                playSamples(path);
+            playSamples(path);
         }
         audioPath_release(path);
         replay_end();

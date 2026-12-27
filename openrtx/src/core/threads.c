@@ -142,6 +142,9 @@ void *ui_threadFunc(void *arg)
         pthread_mutex_unlock(&state_mutex); // Unlock r/w access to radio state
 
         vp_tick();                           // continue playing voice prompts in progress if any.
+#ifdef CONFIG_REPLAY_SAVED
+        ui_saveStep(); // A call or picture being saved, unlocked
+#endif
 
 #if defined(C62_REMOTE) || defined(C62_PCLINK_DEBUG)
         // The remote control or the debug console changed the channel
