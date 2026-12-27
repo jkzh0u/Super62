@@ -25,6 +25,9 @@
 #include "drivers/baseband/SI4732.h"
 #include "tx_cal_rt950.h"
 #include "rt950_flash.h"
+#ifdef CONFIG_SSTV_TX
+#include "core/sstv_tx.h"
+#endif
 #include "interfaces/platform.h"
 #include "core/state.h"
 #include "peripherals/spi.h"
@@ -645,9 +648,53 @@ static bool keyChip(const struct txCal &cal)
     return BK4819_readReg(chip, 0x36) == bias;
 }
 
+#ifdef CONFIG_SSTV_TX
+/*
+ * A picture's tones: TMR3 sets the generator's frequency every 50 us, where
+ * it changes. The bus is shared with the rest of the firmware: the interrupt
+ * stays off it while a chip is selected, and tries again next time.
+ */
+#define SSTV_TICK_US 50
+#define TMR3_IRQ 29
+#define CHIP_SELECTS ((1u << 8) | (1u << 15))
+
+static uint32_t sstvTicks;
+static uint16_t sstvWord;
+
+static void sstvHalt()
+{
+    TMR3->iden = 0;
+    TMR3->ctrl1 = 0;
+    NVIC_ICER(0) = 1u << TMR3_IRQ;
+}
+
+extern "C" void TMR3_Handler(void)
+{
+    TMR3->ists = 0;
+    const uint16_t hz = sstvTx_tone(++sstvTicks * SSTV_TICK_US);
+    if (hz == 0 || !driven) {
+        sstvHalt();
+        return;
+    }
+    const uint16_t word = bk4819_toneWord(hz);
+    if (word == sstvWord || (BUS->odt & CHIP_SELECTS) != CHIP_SELECTS)
+        return;
+    sstvWord = word;
+    const uint8_t data[3] = { 0x71, (uint8_t)(word >> 8), (uint8_t)word };
+    gpioPin_clear(&chip->scn);
+    delayUs(1);
+    busTransfer(nullptr, data, nullptr, sizeof(data));
+    delayUs(1);
+    gpioPin_set(&chip->scn);
+}
+#endif
+
 /** From transmitting, or a failed attempt at it, to neither */
 static void unkey()
 {
+#ifdef CONFIG_SSTV_TX
+    sstvHalt();
+#endif
     if (driven) {
         drive(0);
         sleepFor(0, 100); /* The amplifier's supply runs down */
@@ -758,6 +805,29 @@ static void sendTones(bool on)
     BK4819_writeReg(chip, REG(0x30), on ? POWER_TX_TONES : POWER_TX_MIC);
     BK4819_writeReg(chip, REG(0x47), 0x6142);
 }
+
+#ifdef CONFIG_SSTV_TX
+void radio_sstvStart(void)
+{
+    if (radioStatus != TX)
+        return;
+    sstvTicks = 0;
+    sstvWord = bk4819_toneWord(1900);
+    BK4819_writeReg(chip, REG(0x71), sstvWord);
+    sendTones(true);
+    BK4819_writeReg(chip, REG(0x70), 0x9700); /* The first generator alone */
+
+    CRM_APB1EN |= 1u << 1;
+    TMR3->ctrl1 = 0;
+    TMR3->div = TIMER_HZ / 1000000 - 1;
+    TMR3->pr = SSTV_TICK_US - 1;
+    TMR3->swevt = 1;
+    TMR3->ists = 0;
+    TMR3->iden = 1;
+    NVIC_ISER(0) = 1u << TMR3_IRQ;
+    TMR3->ctrl1 = 1;
+}
+#endif
 
 #ifdef CONFIG_ROGER_BEEP
 void radio_setTxTone(uint16_t hz)

@@ -113,6 +113,14 @@ settings code, with drivers for this radio beside those of the C62.
   views one, left and right go through them, hold * deletes. Each with its date
   and mode. Kept at 10 bits a pixel, so sharp edges of colour blur a little.
   Saving takes about a second
+- Sending a saved picture: green on one, then green again, in Robot 36 (37 s)
+  or Martin 1 (1 min 55 s), left and right pick. It goes out in FM on the main
+  screen's channel, with its shift, tone and power, as PTT would send: the same
+  refusals, the same time limit (a longer picture than it allows is not
+  started). PTT or red stops it, and PTT sends no voice from that screen. The
+  tones are the radio chip's generator, set by a timer every 50 us. In
+  simulation our own receiver gets the whole picture back from the tones sent;
+  how they sound off a real chip is not known
 - Custom keys: what A/B/C, the lower side key and V/M do, pressed and held
 - GPS: position, locator, height, speed, time and satellites
 - Menu > Tools > Nearby: with a position, the 32 channels closest by, with
@@ -142,12 +150,17 @@ Not there yet:
 - Transmitting in digital modes and APRS. Settings and
   menus this radio doesn't have yet are greyed out and marked "later".
 - Bluetooth
+- A crossband repeater. The board can feed a receiver's audio to the other
+  chip's microphone input, but that needs the input's receive path on while the
+  amplifier is driven, which the transmit code never does
 
 Only a radio can show whether these work:
 
 - **The scrambler and the voice squelch**: whether other radios' scramblers match,
   and whether real speech opens the squelch in time
 - **VOX**: whether its levels fit the microphone
+- **Sending pictures**: whether the generator's level and its steps from tone
+  to tone give a clean picture on another receiver
 - **Transmit**: power, deviation, the microphone's level, the tones, harmonics
   and heat
 - TETRA: whether the receiver chip's audio is clean enough to decode, and how

@@ -37,6 +37,9 @@
 #include "core/tx_band.h"
 #include "core/replay.h"
 #include "core/pictures.h"
+#ifdef CONFIG_SSTV_TX
+#include "core/sstv_tx.h"
+#endif
 #ifdef CONFIG_FAST_COPY
 #include "core/fast_copy.h"
 #include "core/fast_copy_ids.h"
@@ -1674,6 +1677,9 @@ static void _ui_savedDate(char *t, size_t len, datetime_t when)
 #ifdef CONFIG_SAVED_PICTURES
 /* The one viewed */
 static uint8_t viewSlot, viewRows;
+#ifdef CONFIG_SSTV_TX
+static uint8_t viewMode; /* Being sent */
+#endif
 
 static void _ui_paintSaved(void)
 {
@@ -1737,9 +1743,66 @@ void _ui_drawSavedPictures(ui_state_t *ui_state)
         snprintf(t, sizeof(t), "%u of %u used", total, PICTURES_MAX);
         _ui_pictureNote(t, TALL_FOOT_Y - 6);
     }
+#ifdef CONFIG_SSTV_TX
+    _ui_frameKeys(total == 0 ? NULL : view ? "Send" : "View", "Back");
+#else
     _ui_frameKeys((view || total == 0) ? NULL : "View", "Back");
+#endif
     if (total > 0)
         _ui_frameCentre("Hold * Delete");
+    _ui_frameDraw(ui_state);
+}
+#endif
+
+#ifdef CONFIG_SSTV_TX
+/** A saved picture on its way out, or about to be */
+void _ui_drawSendPicture(ui_state_t *ui_state, const char *why)
+{
+    const bool sending = sstvTx_sending();
+    const char *done = sstvTx_result();
+    const uint8_t mode = sending ? viewMode : ui_state->sstv_mode;
+    const uint32_t hz = last_state.channel.tx_frequency;
+    const uint32_t s = (sstvTx_ms(mode) + 500) / 1000;
+    char t[32];
+
+    viewMode = mode;
+    gfx_clearScreen();
+    _ui_frameMode("Send picture");
+    snprintf(t, sizeof(t), "%lu.%04lu MHz", (unsigned long)(hz / 1000000),
+             (unsigned long)(hz % 1000000 / 100));
+    gfxFull_text(TALL_LEFT, 48, FULL_10PT, TEXT_ALIGN_LEFT,
+                 sending ? mdTx : color_white, t);
+    gfxFull_text(TALL_RIGHT, 48, FULL_8PT, TEXT_ALIGN_RIGHT, mdMuted,
+                 "FM");
+    gfxFull_paint(PICTURE_Y, viewRows, _ui_paintSaved);
+
+    if (sending) {
+        const uint8_t p = sstvTx_percent();
+        snprintf(t, sizeof(t), "Sending %s", sstvTx_name(mode));
+        gfxFull_text(TALL_LEFT, 270, FULL_9PT, TEXT_ALIGN_LEFT, mdTx, t);
+        snprintf(t, sizeof(t), "%u%%", p);
+        gfxFull_text(TALL_RIGHT, 270, FULL_9PT, TEXT_ALIGN_RIGHT, mdMuted, t);
+        tall_box(TALL_LEFT, 282, TALL_W - 2 * TALL_LEFT, 4, 1, tallRule);
+        if (p != 0)
+            tall_box(TALL_LEFT, 282, (TALL_W - 2 * TALL_LEFT) * p / 100, 4, 1,
+                     mdTx);
+    } else {
+        snprintf(t, sizeof(t), "< %s >", sstvTx_name(mode));
+        gfxFull_text(TALL_LEFT, 270, FULL_9PT, TEXT_ALIGN_LEFT, color_white, t);
+        if (s < 60)
+            snprintf(t, sizeof(t), "%lu s", (unsigned long)s);
+        else
+            snprintf(t, sizeof(t), "%lu:%02lu min", (unsigned long)(s / 60),
+                     (unsigned long)(s % 60));
+        gfxFull_text(TALL_RIGHT, 270, FULL_9PT, TEXT_ALIGN_RIGHT, mdMuted, t);
+        gfxFull_text(TALL_LEFT, 288, FULL_8PT, TEXT_ALIGN_LEFT,
+                     why != NULL ? yellow_fab413 : mdMuted,
+                     why != NULL    ? why
+                     : done != NULL ? done
+                                    : "Needs a licence. PTT stops it.");
+    }
+    _ui_frameKeys((sending || why != NULL) ? NULL : "Send",
+                  sending ? "Stop" : "Back");
     _ui_frameDraw(ui_state);
 }
 #endif

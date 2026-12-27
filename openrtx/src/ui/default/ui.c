@@ -59,6 +59,9 @@
 #include "core/heard.h"
 #endif
 #include "core/tx_band.h"
+#ifdef CONFIG_SSTV_TX
+#include "core/sstv_tx.h"
+#endif
 #include "core/airband.h"
 #include "core/freq_step.h"
 #include "rtx/rtx.h"
@@ -236,6 +239,9 @@ extern uint8_t _ui_acarsLines(const ui_state_t *ui_state, uint8_t *shown);
 #endif
 extern void _ui_drawPictures(ui_state_t *ui_state);
 extern void _ui_drawSavedPictures(ui_state_t *ui_state);
+#ifdef CONFIG_SSTV_TX
+extern void _ui_drawSendPicture(ui_state_t *ui_state, const char *why);
+#endif
 extern uint32_t _ui_sstvHz(const ui_state_t *ui_state);
 static bool _ui_exitStandby(long long now);
 #endif
@@ -6436,6 +6442,13 @@ static void _ui_savedPicturesKey(kbd_msg_t msg)
         ui_state.sstv_star = true;
     if (msg.keys & KEY_ESC)
         state.ui_screen = view ? PICTURES_SAVED : PICTURES;
+#ifdef CONFIG_SSTV_TX
+    /* The first of two presses: nothing is sent yet */
+    else if ((msg.keys & KEY_ENTER) && view && total > 0) {
+        sstvTx_open();
+        state.ui_screen = PICTURE_SEND;
+    }
+#endif
     else if ((msg.keys & KEY_ENTER) && total > 0)
         state.ui_screen = PICTURE_VIEW;
     else if ((msg.keys & (KEY_UP | KEY_LEFT | KNOB_LEFT))
@@ -6444,6 +6457,83 @@ static void _ui_savedPicturesKey(kbd_msg_t msg)
     else if ((msg.keys & (KEY_DOWN | KEY_RIGHT | KNOB_RIGHT))
              && ui_state.menu_selected + 1 < total)
         ui_state.menu_selected++;
+}
+#endif
+
+#ifdef CONFIG_SSTV_TX
+/** Why the picture can't be sent as things are, NULL if it can. The radio's
+ * own checks come on top, as for PTT */
+static const char *_ui_sendWhyNot(void)
+{
+    const uint8_t n = state.settings.txTimeout;
+    if (state.channel.mode != OPMODE_FM)
+        return "Set the channel to FM first";
+    if (state.channel.am)
+        return "AM is receive only";
+    if (state.channel.rx_only)
+        return "Receive-only channel";
+    if (state.settings.txOff)
+        return "Transmit is turned off";
+    if (!txBand_rated(state.channel.tx_frequency))
+        return "No transmitting here";
+    if (n != 0 && n <= n_tx_timeouts
+        && tx_timeouts[n - 1] * 1000u <= sstvTx_ms(ui_state.sstv_mode) + 2000)
+        return "TX timeout is too short";
+    return NULL;
+}
+
+/** Left and right pick the mode, green sends, red stops or goes back */
+static void _ui_sendPictureKey(kbd_msg_t msg)
+{
+    struct pictureInfo info;
+    if (msg.long_press || msg.keys == 0)
+        return;
+    if (msg.keys & KEY_ESC) {
+        if (sstvTx_sending())
+            sstvTx_stop("Stopped");
+        else
+            state.ui_screen = PICTURE_VIEW;
+        return;
+    }
+    if (sstvTx_sending())
+        return;
+    if (msg.keys & (KEY_LEFT | KEY_RIGHT | KNOB_LEFT | KNOB_RIGHT))
+        ui_state.sstv_mode = !ui_state.sstv_mode;
+    else if ((msg.keys & KEY_ENTER) && !platform_getPttStatus()
+             && _ui_sendWhyNot() == NULL
+             && pictures_info(ui_state.menu_selected, &info))
+        sstvTx_start(info.slot, info.rows, ui_state.sstv_mode);
+}
+
+/** On each pass: a send ends with its screen, however it was left */
+static void _ui_sendPictureTick(bool *sync_rtx)
+{
+    static const char *result;
+    static uint8_t percent;
+    if (state.ui_screen != PICTURE_SEND) {
+        sstvTx_close();
+        return;
+    }
+    /* Menus turn transmitting off: this screen may */
+    if (state.txDisable && !macro_menu) {
+        state.txDisable = false;
+        *sync_rtx = true;
+    }
+    /* The main screen's channel, not the frequency pictures were received
+     * on: what PTT would send on */
+    if (!state.weather && state.watchHz != 0) {
+        state.watchHz = 0;
+        state.watchTxOk = false;
+        *sync_rtx = true;
+    }
+    const uint8_t at = sstvTx_sending() ? sstvTx_percent() : 0;
+    /* In steps: each redraw reads the whole picture again */
+    if (at < percent || at >= percent + 3 || sstvTx_result() != result) {
+        percent = at;
+        result = sstvTx_result();
+        if (!standby)
+            redraw_needed = true;
+    }
 }
 #endif
 #endif
@@ -6666,6 +6756,9 @@ static void _ui_sidesTick(long long now, bool *sync_rtx)
     others = others || state.ui_screen == WEATHER || state.ui_screen == APRS_LIST
           || state.ui_screen == APRS_DETAIL || state.ui_screen == PAGER_LIST
           || state.ui_screen == PAGER_DETAIL || _ui_onPictures();
+#ifdef CONFIG_SSTV_TX
+    others = others || state.ui_screen == PICTURE_SEND;
+#endif
 #ifdef CONFIG_SATELLITES
     others = others || state.ui_screen == SATELLITE_VIEW;
 #endif
@@ -13812,6 +13905,9 @@ void ui_updateFSM(bool *sync_rtx)
 #ifdef CONFIG_SCAN_LOOK
     _ui_scanLookTick(sync_rtx);
 #endif
+#ifdef CONFIG_SSTV_TX
+    _ui_sendPictureTick(sync_rtx);
+#endif
 #ifdef CONFIG_FOX_HUNT
     // Its own pace: faster than the status' events
     if(_ui_foxTick(getTick(), sync_rtx) && !standby)
@@ -13922,6 +14018,10 @@ void ui_updateFSM(bool *sync_rtx)
     #endif
     #ifdef CONFIG_SELFTEST
     onMain = onMain || (state.ui_screen == SELF_TEST);
+    #endif
+    #ifdef CONFIG_SSTV_TX
+    // PTT stops a picture being sent, and sends no voice from its screen
+    onMain = onMain || (state.ui_screen == PICTURE_SEND);
     #endif
     #ifdef CONFIG_FOX_HUNT
     // The fox hunt stays: nothing is sent by a PTT pressed while walking
@@ -15929,6 +16029,11 @@ void ui_updateFSM(bool *sync_rtx)
                 _ui_savedPicturesKey(msg);
                 break;
 #endif
+#ifdef CONFIG_SSTV_TX
+            case PICTURE_SEND:
+                _ui_sendPictureKey(msg);
+                break;
+#endif
 #endif
             #endif
             #endif
@@ -16218,6 +16323,10 @@ void ui_updateFSM(bool *sync_rtx)
         #ifdef CONFIG_BCAST_FM
         // The FM channel stays in use behind the broadcast radio
         inMemOrVfo = inMemOrVfo || (state.ui_screen == BCAST_FM);
+        #endif
+        #ifdef CONFIG_SSTV_TX
+        // A picture is sent from its own screen
+        inMemOrVfo = inMemOrVfo || (state.ui_screen == PICTURE_SEND);
         #endif
         if ((macro_menu == true) || ((inMemOrVfo == false) && (state.txDisable == false)))
         {
@@ -16634,6 +16743,11 @@ bool ui_updateGUI()
         case PICTURES_SAVED:
         case PICTURE_VIEW:
             _ui_drawSavedPictures(&ui_state);
+            break;
+#endif
+#ifdef CONFIG_SSTV_TX
+        case PICTURE_SEND:
+            _ui_drawSendPicture(&ui_state, _ui_sendWhyNot());
             break;
 #endif
 #endif

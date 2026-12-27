@@ -24,6 +24,9 @@
 #include "interfaces/remote_audio.h"
 #endif
 #include "core/replay.h"
+#ifdef CONFIG_SSTV_TX
+#include "core/sstv_tx.h"
+#endif
 #include "interfaces/audio.h"
 #include "core/audio_path.h"
 #include "core/audio_stream.h"
@@ -86,6 +89,9 @@ static bool remoteTx; // This transmission is the computer's
 #ifdef CONFIG_DTMF
 /* The DTMF key being sent, 0 for none */
 static char dtmfSending;
+#endif
+#ifdef CONFIG_SSTV_TX
+static bool sstvOnAir; // This transmission is a picture
 #endif
 /* The transceiver's own audio on (the path turns it on when opened) */
 static bool afOn;
@@ -247,6 +253,10 @@ void OpMode_FM::disable()
     radio_setScrambler(0);
     #endif
     radio_disableRtx();
+    #ifdef CONFIG_SSTV_TX
+    sstvTx_stop("Stopped");
+    sstvOnAir = false;
+    #endif
     #ifdef CONFIG_SIDES
     secondRf = secondOpen = false;
     #endif
@@ -506,9 +516,19 @@ void OpMode_FM::update(rtxStatus_t *const status, const bool newCfg)
     // TX logic: PTT, or VOX (not while something is heard: the speaker
     // would key it)
     bool ptt   = platform_getPttStatus();
-    bool keyed = ptt;
+    bool sstv  = false;
+    #ifdef CONFIG_SSTV_TX
+    // A picture keys the transmitter as PTT does; PTT stops it
+    ptt = sstvTx_ptt(ptt);
+    sstvTx_pump();
+    sstv = sstvTx_sending();
+    // Never a picture's carrier with voice after it, or the reverse
+    if((status->opStatus == TX) && (sstv != sstvOnAir))
+        sstv = false;
+    #endif
+    bool keyed = ptt || sstv;
     #ifdef CONFIG_VOX
-    keyed = voxUpdate(status, sqlOpen || heard || bcastPlay) || ptt;
+    keyed = voxUpdate(status, sqlOpen || heard || bcastPlay) || ptt || sstv;
     #endif
 
     // Transmit Off or the TX timeout, read here too: a missed RTX sync
@@ -527,6 +547,23 @@ void OpMode_FM::update(rtxStatus_t *const status, const bool newCfg)
     else if(rtx_busyLockout(keyed && !txBlocked, status->opStatus == TX,
                        carrierBusy(status)))
         txBlocked = true;
+    #ifdef CONFIG_SSTV_TX
+    // Refused or stopped by any of that: the picture is over, and is not
+    // started again by itself
+    if(sstv && txBlocked)
+    {
+        const char *why = nullptr;
+        #ifdef CONFIG_TX_GUARD
+        why = radio_txWhy();
+        #endif
+        sstvTx_stop((why != nullptr)     ? why
+                    : state.txBusy       ? "Channel busy"
+                    : state.txTimedOut   ? "Time limit"
+                                         : "Can't send here");
+        sstv = keyed = false;
+    }
+    #endif
+
     #ifdef CONFIG_VOX
     // Stopped by the TX timeout: not again until it is quiet
     if(txBlocked && voxKeyed)
@@ -573,6 +610,10 @@ void OpMode_FM::update(rtxStatus_t *const status, const bool newCfg)
             // The radio refused, or did not do as told: as after a timeout,
             // not again until PTT is let go
             state.txTimedOut = true;
+            #ifdef CONFIG_SSTV_TX
+            sstvTx_stop(radio_txWhy() != nullptr ? radio_txWhy()
+                                                 : "Can't send here");
+            #endif
             audioPath_release(txAudioPath);
             enterRx = true;
             status->opStatus = OFF;
@@ -580,6 +621,11 @@ void OpMode_FM::update(rtxStatus_t *const status, const bool newCfg)
         }
         #endif
         status->opStatus = TX;
+        #ifdef CONFIG_SSTV_TX
+        sstvOnAir = sstv;
+        if(sstv)
+            radio_sstvStart();
+        #endif
         #ifdef CONFIG_DTMF
         dtmf_clear();
         dtmfSending = 0;
@@ -590,6 +636,10 @@ void OpMode_FM::update(rtxStatus_t *const status, const bool newCfg)
     // A keypad key held while transmitting: its DTMF tones
     // or 1750 Hz (DTMF_KEY_1750)
     char sending = dtmf_current();
+    #ifdef CONFIG_SSTV_TX
+    if(sstvOnAir)
+        sending = 0; // The generator has the picture
+    #endif
     if(keyed && (status->opStatus == TX) && (sending != dtmfSending))
     {
         uint16_t low = 0, high = 0;
@@ -613,7 +663,15 @@ void OpMode_FM::update(rtxStatus_t *const status, const bool newCfg)
         #endif
 
         #ifdef CONFIG_ROGER_BEEP
-        rogerBeep_play(state.settings.rogerBeep, radio_setTxTone);
+        bool beep = true;
+        #ifdef CONFIG_SSTV_TX
+        beep = !sstvOnAir;
+        #endif
+        if(beep)
+            rogerBeep_play(state.settings.rogerBeep, radio_setTxTone);
+        #endif
+        #ifdef CONFIG_SSTV_TX
+        sstvOnAir = false;
         #endif
 
         #ifdef CONFIG_REMOTE_AUDIO

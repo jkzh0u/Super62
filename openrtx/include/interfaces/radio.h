@@ -387,6 +387,12 @@ void radio_secondAudio(bool on);
  */
 enum opstatus radio_getStatus();
 
+#ifdef CONFIG_SSTV_TX
+/** While transmitting in FM: a picture's tones (core/sstv_tx.h) in place of
+ * the microphone, until the transmitter stops */
+void radio_sstvStart(void);
+#endif
+
 #ifdef __cplusplus
 }
 #endif

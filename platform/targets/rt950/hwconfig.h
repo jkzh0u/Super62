@@ -94,6 +94,8 @@
 #define CONFIG_ACARS
 /* Its pictures saved in the media area, if the user asks */
 #define CONFIG_SAVED_PICTURES
+/* ... and sent again in FM (core/sstv_tx.h) */
+#define CONFIG_SSTV_TX
 
 /* Settings > Custom Keys: A/B/C (P1), the lower side key (P2) and V/M */
 #define CONFIG_PROG_KEYS

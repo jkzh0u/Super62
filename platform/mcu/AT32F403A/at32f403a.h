@@ -110,6 +110,7 @@ struct timer {
     volatile uint32_t brk;
 };
 #define TMR2 ((struct timer *)0x40000000)
+#define TMR3 ((struct timer *)0x40000400)
 #define TMR4 ((struct timer *)0x40000800)
 #define TMR6 ((struct timer *)0x40001000)
 #define TMR8 ((struct timer *)0x40013400)
@@ -127,6 +128,7 @@ struct timer {
 #define SCB_AIRCR REG32(0xE000ED0C)
 #define SCB_SHPR3 REG32(0xE000ED20)
 #define SCB_CPACR REG32(0xE000ED88)
+#define NVIC_ISER(n) REG32(0xE000E100 + 4 * (n))
 #define NVIC_ICER(n) REG32(0xE000E180 + 4 * (n))
 #define NVIC_ICPR(n) REG32(0xE000E280 + 4 * (n))
 

@@ -505,6 +505,14 @@ tetra_demod_test = executable('tetra_demod_test',
                                          'tests/unit/tetra_demod.cpp'],
                               kwargs  : unit_test_opts)
 
+sstv_tx_test = executable('sstv_tx_test',
+                          sources : ['openrtx/src/core/sstv_tx.c',
+                                     'openrtx/src/protocols/SSTV/Sstv.c',
+                                     'tests/unit/sstv_tx.cpp'],
+                          kwargs  : unit_test_opts + {
+                              'c_args'   : linux_c_args + ['-DCONFIG_SSTV_TX'],
+                              'cpp_args' : linux_cpp_args})
+
 tetra_calls_test = executable('tetra_calls_test',
                               sources : ['openrtx/src/protocols/TETRA/TetraCalls.c',
                                          'tests/unit/tetra_calls.cpp'],
@@ -1072,6 +1080,7 @@ test('CPS Builtin Image Test', cps_builtin_image_test,
 test('Channel List Places Test', places_test, depends : places_image)
 test('Satellite Pass Test', satpass_test, depends : sats_image)
 test('TETRA Demodulator Test', tetra_demod_test, timeout : 120)
+test('SSTV Send Test',       sstv_tx_test)
 test('TETRA Calls Test',     tetra_calls_test)
 test('TETRA Activity Test',  tetra_activity_test)
 test('TETRA Roam Test',      tetra_roam_test)

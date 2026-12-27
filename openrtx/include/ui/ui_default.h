@@ -135,6 +135,7 @@ enum uiScreen
     REPLAY_LIST,      /* Menu > Replay: the calls kept to hear again */
     PICTURES_SAVED,   /* Pictures > Saved: a list, and one of them */
     PICTURE_VIEW,
+    PICTURE_SEND,     /* Confirming, then sending it (CONFIG_SSTV_TX) */
     FOX_HUNT          /* Menu > Tools > Fox hunt (ui_fox.c) */,
     NEARBY,           /* Menu > Tools > Nearby: channels closest by */
     SATELLITES,       /* Menu > Satellites: their passes, and one of them */
@@ -1218,6 +1219,7 @@ typedef struct ui_state_t
     bool sstv_sound;     /* Their tones heard too */
     uint8_t sstv_save;   /* The picture is to be saved (ui_saveStep()) */
     bool sstv_star;      /* * pressed here: holding it may delete */
+    uint8_t sstv_mode;   /* To send in (enum sstvTxMode) */
     uint32_t data_news;  /* fmData_news() when last looked at */
 #ifdef CONFIG_ACARS
     bool acars_sound;    /* The bursts heard too */
