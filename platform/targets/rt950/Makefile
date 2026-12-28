@@ -23,6 +23,9 @@ TETRA_OLD_RX ?= 0
 # DMR sending, a test build: not for the builds handed out. Needs the radio's
 # extra memory turned on.
 DMR_TX ?= 0
+# How it modulates: reg, through the chip's registers, with live speech from
+# the microphone; dac, from the DAC, silence only
+DMR_TX_PATH ?= reg
 # 1: the speaker's audio taken out of what is received (leak_cancel.h). Off:
 # in simulation it damaged the decoded speech with no leak there at all
 LEAK_CANCEL ?= 0
@@ -53,8 +56,17 @@ SRC += openrtx/src/rtx/OpMode_DMR.cpp \
     DmrStatus.c DmrTrunk.c DmrVoice.c) \
   $(addprefix openrtx/src/core/, aes.c keyring.c)
 ifeq ($(DMR_TX),1)
-SRC += openrtx/src/protocols/DMR/DmrMod.c openrtx/src/protocols/DMR/DmrTx.c \
-    platform/targets/rt950/dmr_txvoice_rt950.c
+SRC += openrtx/src/protocols/DMR/DmrMod.c openrtx/src/protocols/DMR/DmrTx.c
+ifeq ($(DMR_TX_PATH),dac)
+SRC += platform/targets/rt950/dmr_txvoice_rt950.c
+else
+MBE_ENC := $(addprefix lib/mbelib-neo/src/, core/mbe_encoder.c \
+    core/mbe_speech_analysis.c core/mbe_tone_detect.c core/mbe_tone_fit.c \
+    ambe/ambe_encoder.c ambe/ambe_enc_search.c ambe/ambe3600x2450_enc.c \
+    ambe/ambe3600x2400_enc.c)
+SRC += openrtx/src/protocols/DMR/DmrTxVoice.c \
+    platform/targets/rt950/dmr_txenc_rt950.c $(MBE_ENC)
+endif
 endif
 
 # The modes that need the extra memory (extra_ram_rt950.c), and speech.
@@ -127,7 +139,10 @@ endif
 
 CPU := -mcpu=cortex-m4 -mthumb -mfpu=fpv4-sp-d16 -mfloat-abi=hard
 # Short lists, for the RAM: 4 keys, 4 frequencies found, 14 channels looked at in one go, 8 signals passed over, 16 tried first, 16 trunked channels. newlib's own thread types give way to those of our pthread.h
-DEFS := -D_SYS__PTHREADTYPES_H_ -DPLATFORM_RT950 -DFONT_UBUNTU_REGULAR -DCONFIG_CHLIST -DKEYRING_MAX_ENTRIES=4 -DSCAN_FOUND_MAX=4 -DSCAN_LOOK_MAX=14 -DSCAN_SWEEP_SKIPS=8 -DFCSWEEP_LIST_MAX=16 -DDMR_TRUNK_LISTED=16 -DDMR_TRUNK_LEARNT=16 -DMBE_STATIC -DGIT_VERSION='"$(VERSION)"' $(TETRA_DEFS) $(if $(filter 1,$(VOICE)),,-DCONFIG_NO_VOICE) $(if $(filter 1,$(TETRA_OLD_RX)),-DTETRA_OLD_RX) $(if $(filter 1,$(DMR_TX)),-DCONFIG_DMR_TX) $(if $(filter 1,$(LEAK_CANCEL)),-DCONFIG_LEAK_CANCEL)
+DMR_SYNTH_DEFS := -DCONFIG_DMR_TX_SYNTH -DCONFIG_DMR_TX_VOICE \
+    -DCONFIG_DMR_TX_ENCODER_REMADE -DTHREAD_STACK_TXVOICE=19456 \
+    -DCONFIG_DMR_TXSTACK_SECTION='".bss.extra.txstack"'
+DEFS := -D_SYS__PTHREADTYPES_H_ -DPLATFORM_RT950 -DFONT_UBUNTU_REGULAR -DCONFIG_CHLIST -DKEYRING_MAX_ENTRIES=4 -DSCAN_FOUND_MAX=4 -DSCAN_LOOK_MAX=14 -DSCAN_SWEEP_SKIPS=8 -DFCSWEEP_LIST_MAX=16 -DDMR_TRUNK_LISTED=16 -DDMR_TRUNK_LEARNT=16 -DMBE_STATIC -DGIT_VERSION='"$(VERSION)"' $(TETRA_DEFS) $(if $(filter 1,$(VOICE)),,-DCONFIG_NO_VOICE) $(if $(filter 1,$(TETRA_OLD_RX)),-DTETRA_OLD_RX) $(if $(filter 1,$(DMR_TX)),-DCONFIG_DMR_TX $(if $(filter dac,$(DMR_TX_PATH)),,$(DMR_SYNTH_DEFS))) $(if $(filter 1,$(LEAK_CANCEL)),-DCONFIG_LEAK_CANCEL)
 INCS := $(addprefix -I$(ROOT)/, platform/targets/rt950 platform/mcu/AT32F403A \
     openrtx/include platform lib/mbelib-neo/include lib/QRCode/include lib/minmea/include) $(TETRA_INCS)
 FLAGS := $(CPU) -Os -g -ffunction-sections -fdata-sections -fno-common \
@@ -140,6 +155,10 @@ LDFLAGS := $(CPU) -T$(ROOT)/platform/targets/rt950/rt950.ld -nostartfiles \
     --specs=nano.specs --specs=nosys.specs -Wl,--gc-sections \
     -Wl,-Map=$(OUT)/super950.map -Wl,--no-warn-rwx-segments \
     -Wl,--wrap=strstr,--wrap=sin,--wrap=cos
+# The speech encoder's FFT plans in its own memory (dmr_txenc_rt950.c)
+ifeq ($(DMR_TX)-$(DMR_TX_PATH),1-reg)
+LDFLAGS += -Wl,--wrap=mbe_openrtx_malloc
+endif
 
 OBJ := $(addprefix $(OUT)/, $(addsuffix .o, $(SRC))) \
     $(addprefix $(TETRA_DIR)/, $(addsuffix .o, $(TETRA_LIB)))
@@ -150,6 +169,11 @@ $(addprefix $(OUT)/, $(addsuffix .o, $(MBE_FLOAT) $(MBE_DOUBLE))): \
     CFLAGS := $(CFLAGS) $(MBE_FLAGS)
 $(addprefix $(OUT)/, $(addsuffix .o, $(MBE_FLOAT))): \
     CFLAGS += -include $(ROOT)/$(MBE)/openrtx_float.h -fsingle-precision-constant
+
+$(addprefix $(OUT)/, $(addsuffix .o, $(MBE_ENC))): \
+    CFLAGS += $(MBE_FLAGS) -include $(ROOT)/$(MBE)/openrtx_float.h \
+    -fsingle-precision-constant -DRT950_ENCODER_SOURCE \
+    -include $(ROOT)/platform/targets/rt950/rt950_encalloc.h
 
 $(addprefix $(OUT)/, $(addsuffix .o, $(SPEEX_SRC))): \
     CFLAGS := $(CFLAGS) -O2 -w -DHAVE_CONFIG_H

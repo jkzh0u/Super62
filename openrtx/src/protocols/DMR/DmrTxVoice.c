@@ -26,6 +26,11 @@
 #include "protocols/DMR/DmrVoice.h"
 #ifdef __ZEPHYR__
 #include <zephyr/kernel.h>
+#elif defined(CONFIG_STATIC_STACKS)
+#include "kernel.h"
+#endif
+#ifdef CONFIG_DMR_TX_ENCODER_REMADE
+#include "rt950_encalloc.h"
 #endif
 #ifdef CONFIG_TETRA_LOG
 #include "interfaces/delays.h"
@@ -66,7 +71,12 @@
  * most down its deepest calls (clang -fstack-usage, x86-64): as the
  * decoder's thread (DmrSpeech.c), 48 kB, in PSRAM
  */
+#ifdef THREAD_STACK_TXVOICE
+/* A target that has measured its own: 17 kB on a Cortex-M4 */
+#define THREAD_STACK THREAD_STACK_TXVOICE
+#else
 #define THREAD_STACK (48 * 1024)
+#endif
 
 #ifdef CONFIG_DMR_SECTION
 #define LARGE __attribute__((section(CONFIG_DMR_SECTION)))
@@ -101,11 +111,20 @@ static enum codec codec;
 #define imbe (codec == CODEC_IMBE)
 static mbe_parms curMp LARGE, prevMp LARGE, prevMpEnhanced LARGE;
 static float in[FRAME_SAMPLES] LARGE;
+#ifdef CONFIG_DMR_TXSTACK_SECTION
+static stream_sample_t micBuf[2 * MIC_FRAME]
+    __attribute__((section(CONFIG_DMR_TXSTACK_SECTION), aligned(4)));
+#else
 static stream_sample_t micBuf[2 * MIC_FRAME] LARGE __attribute__((aligned(4)));
+#endif
 /* In RAM: the filter runs on every sample (0.64 M multiplies a second); the
  * first half of its symmetric taps */
 static float firTaps[FIR_TAPS / 2];
+#ifdef CONFIG_DMR_TXSTACK_SECTION
+static float firHist[2 * FIR_TAPS] LARGE; /* Each sample twice: no wrapping */
+#else
 static float firHist[2 * FIR_TAPS]; /* Each sample twice: no wrapping */
+#endif
 static unsigned firPos;
 static unsigned firPhase;
 static float hpB0, hpB1, hpB2, hpA1, hpA2; /* High-pass, normalised */
@@ -164,8 +183,14 @@ static volatile float statGain;
 static struct micAgc agc;
 static volatile float micTrim = 1.0f; /* Settings > Transmit > Mic gain */
 
-#ifdef __ZEPHYR__
+#if defined(__ZEPHYR__) || defined(CONFIG_STATIC_STACKS)
+#ifdef CONFIG_DMR_TXSTACK_SECTION
+/* Somewhere of its own, where the rest does not fit */
+static uint8_t threadStack[THREAD_STACK]
+    __attribute__((section(CONFIG_DMR_TXSTACK_SECTION), aligned(8)));
+#else
 static uint8_t threadStack[THREAD_STACK] LARGE __attribute__((aligned(8)));
+#endif
 #endif
 static pthread_t thread;
 static pthread_attr_t attr;
@@ -484,6 +509,9 @@ static void *encodeThread(void *arg)
     if (stream < 0)
         return NULL;
 
+#ifdef CONFIG_DMR_TX_SYNTH
+    unsigned missed = 0;
+#endif
     while (!stopRequest && audioPath_getStatus(micPath) == PATH_OPEN) {
         if (finishRequest) {
             encodeTail();
@@ -491,6 +519,11 @@ static void *encodeThread(void *arg)
             break;
         }
         dataBlock_t audio = inputStream_getData(stream);
+#ifdef CONFIG_DMR_TX_SYNTH
+        /* A block missed (the encoder was late) is not the end of it */
+        if ((audio.data == NULL || audio.len == 0) && missed++ < 50)
+            continue;
+#endif
         if (audio.data == NULL || audio.len == 0)
             break;
         /* Each block is one half of the buffer: 20 ms, one frame */
@@ -539,8 +572,16 @@ static bool start(enum codec want)
     {
         if (want != CODEC_AMBE2)
             return false;
+#ifdef CONFIG_DMR_TX_ENCODER_REMADE
+        /* Its memory is used by others between calls */
+        encoder = NULL;
+        rt950_encoderReset();
+#endif
         if (encoder == NULL)
             encoder = mbe_ambe2450EncoderAlloc();
+#ifdef CONFIG_DMR_TX_ENCODER_REMADE
+        rt950_encoderOpened();
+#endif
         if (encoder == NULL)
             return false;
         mbe_ambe2450EncoderReset(encoder);
@@ -584,6 +625,10 @@ static bool start(enum codec want)
     pthread_attr_init(&attr);
 #ifdef __ZEPHYR__
     pthread_attr_setstack(&attr, threadStack, THREAD_STACK);
+#elif defined(CONFIG_STATIC_STACKS)
+    struct sched_param prio = { .sched_priority = KERNEL_PRIO_DECODER };
+    pthread_attr_setstack(&attr, threadStack, THREAD_STACK);
+    pthread_attr_setschedparam(&attr, &prio);
 #else
     pthread_attr_setstacksize(&attr, THREAD_STACK);
 #endif

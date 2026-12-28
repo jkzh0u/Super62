@@ -17,6 +17,8 @@
  * firmware writes.
  */
 
+#include <errno.h>
+#include "interfaces/audio.h"
 #include <string.h>
 #include "hwconfig.h"
 #include "interfaces/radio.h"
@@ -744,6 +746,22 @@ static void setDeviation(uint16_t value)
  */
 static const uint8_t dataRegs[] = { 0x47, 0x2b, 0x2f, 0x7e, 0x4b, 0x43, 0x40,
                                     0x7d, 0x19 };
+#ifdef CONFIG_DMR_TX_SYNTH
+/*
+ * Live voice: the radio's own microphone is left free for the speech encoder,
+ * and our modulator drives the carrier through the chip's registers instead of
+ * the DAC. The digital sub-tone generator sends a code of all ones, a constant,
+ * and REG_40, its deviation, then sets how far that moves the carrier: at the
+ * exponent used, (256 + m) x 22.567 Hz for a mantissa m. So the synthesiser is
+ * tuned 8666 Hz below the channel and m = 128 is on it. The method is another
+ * firmware's (Hiram, on this radio, for its own voice mode); not tried for DMR
+ * on a radio, and the step is its nominal one, uncalibrated here.
+ */
+#define SYNTH_BELOW 8666 /* Hz */
+#define SYNTH_CENTRE 128
+#define SYNTH_REG40 0x3800
+static void micChip(bool on);
+#endif
 static uint16_t dataWas[sizeof(dataRegs)];
 static bool dataSending;
 
@@ -774,14 +792,63 @@ static void dataEnd(void)
     for (unsigned i = 0; i < sizeof(dataRegs); i++)
         BK4819_writeReg(chip, REG(dataRegs[i]), dataWas[i]);
     dataSending = false;
+#ifdef CONFIG_DMR_TX_SYNTH
+    micChip(false);
+#else
     rt950_dataLine(false);
+#endif
+}
+#endif
+
+#ifdef CONFIG_DMR_TX_SYNTH
+/** The chip that does not transmit takes the microphone to the converter */
+static void micChip(bool on)
+{
+    static const uint8_t regs[] = { 0x47, 0x7d, 0x48, 0x2c, 0x2b };
+    static uint16_t was[sizeof(regs)];
+    static const struct BK4819 *mic;
+    if (!on) {
+        if (mic == nullptr)
+            return;
+        BK4819_writeReg(mic, REG(0x30), POWER_OFF);
+        for (unsigned i = 0; i < sizeof(regs); i++)
+            BK4819_writeReg(mic, REG(regs[i]), was[i]);
+        mic = nullptr;
+        return;
+    }
+    mic = (chip == &rt950_vhf) ? &rt950_uhf : &rt950_vhf;
+    for (unsigned i = 0; i < sizeof(regs); i++)
+        was[i] = BK4819_readReg(mic, (bk4819_reg_t)regs[i]);
+    BK4819_writeReg(mic, REG(0x47), 0x6142);
+    BK4819_writeReg(mic, REG(0x7d), 0xe91f);
+    BK4819_writeReg(mic, REG(0x48), 0xb092);
+    BK4819_writeReg(mic, REG(0x2c), 0x003f);
+    BK4819_writeReg(mic, REG(0x2b), 0);
+    BK4819_writeReg(mic, REG(0x30), 0x0206);
+}
+
+static void synthSet(void)
+{
+    BK4819_writeReg(chip, REG(0x70), 0);
+    BK4819_writeReg(chip, REG(0x07), 0x0ad7);
+    BK4819_writeReg(chip, REG(0x08), 0x0fff);
+    BK4819_writeReg(chip, REG(0x08), 0x87ff);
+    BK4819_writeReg(chip, REG(0x51), 0xa040);
+    BK4819_writeReg(chip, REG(0x40), SYNTH_REG40 | SYNTH_CENTRE);
 }
 #endif
 
 /** Set a frequency's chip to transmit there. @return true if it does */
 static bool keyChip(const struct txCal &cal)
 {
+#ifdef CONFIG_DMR_TX_SYNTH
+    const uint16_t power = dataSending ? POWER_TX_TONES : POWER_TX_MIC;
+    const uint32_t steps = txCal_steps(
+        config->txFrequency - (dataSending ? SYNTH_BELOW : 0), trim);
+#else
+    const uint16_t power = POWER_TX_MIC;
     const uint32_t steps = txCal_steps(config->txFrequency, trim);
+#endif
     const bool wide = config->bandwidth == BW_25;
     uint16_t filter = wide ? 0x3028 : 0x4008;
 
@@ -809,17 +876,21 @@ static bool keyChip(const struct txCal &cal)
 #ifdef CONFIG_DMR_TX
     if (dataSending) {
         bk4819_set_scrambler(chip, 0);
+#ifdef CONFIG_DMR_TX_SYNTH
+        synthSet();
+#else
         dataSet();
         filter = 0x5a20;
+#endif
     }
 #endif
 
     /* Bit 15 going up calibrates the synthesizer */
     BK4819_writeReg(chip, REG(0x30), wide ? POWER_AF : POWER_OFF);
     delayUs(50);
-    BK4819_writeReg(chip, REG(0x30), POWER_TX_MIC);
+    BK4819_writeReg(chip, REG(0x30), power);
 
-    if (BK4819_readReg(chip, 0x30) != POWER_TX_MIC
+    if (BK4819_readReg(chip, 0x30) != power
         || BK4819_readReg(chip, 0x38) != (uint16_t)steps
         || BK4819_readReg(chip, 0x39) != (uint16_t)(steps >> 16)
         || BK4819_readReg(chip, 0x43) != filter)
@@ -836,8 +907,6 @@ static bool keyChip(const struct txCal &cal)
  * stays off it while a chip is selected, and tries again next time.
  */
 #define SSTV_TICK_US 50
-#define TMR3_IRQ 29
-#define CHIP_SELECTS ((1u << 8) | (1u << 15))
 
 static uint32_t sstvTicks;
 static uint16_t sstvWord;
@@ -852,6 +921,12 @@ static void sstvHalt()
 extern "C" void TMR3_Handler(void)
 {
     TMR3->ists = 0;
+#ifdef CONFIG_DMR_TX_SYNTH
+    if (synth.on) {
+        synthTick();
+        return;
+    }
+#endif
     const uint16_t hz = sstvTx_tone(++sstvTicks * SSTV_TICK_US);
     if (hz == 0 || !driven) {
         sstvHalt();
@@ -870,6 +945,153 @@ extern "C" void TMR3_Handler(void)
 }
 #endif
 
+#if defined(CONFIG_DMR_TX_SYNTH) || defined(CONFIG_SSTV_TX)
+#define TMR3_IRQ 29
+#define CHIP_SELECTS ((1u << 8) | (1u << 15))
+#endif
+
+#ifdef CONFIG_DMR_TX_SYNTH
+/*
+ * The modulator's stream: OpMode_DMR's 48 kHz samples, in Hz from the
+ * channel, written to REG_40 14400 times a second (three to a symbol) by
+ * TMR3. The chips' bus is shared: a write is left out while a chip is
+ * selected by someone else.
+ */
+#define SYNTH_RATE 14400
+#define SYNTH_HALF_CYCLES 100 /* 0.42 us at 240 MHz */
+#define SYNTH_STEPS_PER_HZ 2904 /* 65536 / 22.567 */
+
+static struct {
+    struct streamCtx *ctx;
+    uint32_t pos3; /* In thirds of a sample */
+    volatile uint32_t halves;
+    uint32_t seen;
+    volatile bool on;
+} synth;
+
+static inline __attribute__((always_inline)) void synthWait(void)
+{
+    volatile uint32_t *const cycles = (volatile uint32_t *)0xE0001004;
+    const uint32_t from = *cycles;
+    while (*cycles - from < SYNTH_HALF_CYCLES) {
+    }
+}
+
+__attribute__((optimize("O2"), section(".text.fast"))) static void
+synthTick(void)
+{
+    const size_t size = synth.ctx->bufSize, half = size / 2;
+    const size_t at = synth.pos3 / 3;
+    const int frac = (int)(synth.pos3 % 3);
+    const int32_t a = synth.ctx->buffer[at];
+    const int32_t b = synth.ctx->buffer[(at + 1) % size];
+    const int32_t hz = (a * (3 - frac) + b * frac) / 3;
+    synth.pos3 = (synth.pos3 + 48000 * 3 / SYNTH_RATE) % (3 * size);
+    if ((synth.pos3 / 3 < half) != (at < half))
+        synth.halves++;
+
+    if (!driven || (BUS->odt & CHIP_SELECTS) != CHIP_SELECTS)
+        return;
+    int32_t m = SYNTH_CENTRE + ((hz * SYNTH_STEPS_PER_HZ + 32768) >> 16);
+    m = (m < 0) ? 0 : (m > 255) ? 255 : m;
+    const uint32_t word = (0x40u << 16) | SYNTH_REG40 | (uint32_t)m;
+
+    gpioPin_clear(&chip->scn);
+    gpioDev_setMode(&GpioE, SDA_PIN, OUTPUT);
+    for (int bit = 23; bit >= 0; bit--) {
+        BUS->scr = SCK << 16;
+        BUS->scr = (word >> bit & 1) ? SDA : SDA << 16;
+        synthWait();
+        BUS->scr = SCK;
+        synthWait();
+    }
+    gpioPin_set(&chip->scn);
+}
+
+static void synthHalt(void)
+{
+    if (!synth.on)
+        return;
+    TMR3->iden = 0;
+    TMR3->ctrl1 = 0;
+    NVIC_ICER(0) = 1u << TMR3_IRQ;
+    synth.on = false;
+}
+
+static int synthStart(const uint8_t instance, const void *cfg,
+                      struct streamCtx *ctx)
+{
+    (void)instance;
+    (void)cfg;
+    if (ctx->running || ctx->bufMode != BUF_CIRC_DOUBLE
+        || ctx->sampleRate != 48000)
+        return -EINVAL;
+    ctx->running = 1;
+    synth.ctx = ctx;
+    synth.pos3 = 0;
+    synth.halves = 0;
+    synth.seen = 0;
+    synth.on = true;
+    /* The cycle counter, for the clock's half periods */
+    *(volatile uint32_t *)0xE000EDFC |= 1u << 24;
+    *(volatile uint32_t *)0xE0001000 |= 1;
+    CRM_APB1EN |= 1u << 1;
+    TMR3->ctrl1 = 0;
+    TMR3->div = 0;
+    TMR3->pr = TIMER_HZ / SYNTH_RATE - 1;
+    TMR3->swevt = 1;
+    TMR3->ists = 0;
+    TMR3->iden = 1;
+    NVIC_ISER(0) = 1u << TMR3_IRQ;
+    TMR3->ctrl1 = 1;
+    return 0;
+}
+
+static int synthData(struct streamCtx *ctx, stream_sample_t **buf)
+{
+    /* The half not being read */
+    const size_t half = ctx->bufSize / 2;
+    *buf = ctx->buffer + ((synth.pos3 / 3 < half) ? half : 0);
+    return (int)half;
+}
+
+static int synthSync(struct streamCtx *ctx, uint8_t dirty)
+{
+    (void)dirty;
+    if (!ctx->running)
+        return -1;
+    while (synth.halves == synth.seen) {
+        if (!synth.on)
+            return -1;
+        sleepFor(0, 1);
+    }
+    synth.seen = synth.halves;
+    return 0;
+}
+
+static void synthStop(struct streamCtx *ctx)
+{
+    synthHalt();
+    ctx->running = 0;
+}
+
+extern "C" const struct audioDriver synthDriver = {
+    .start = synthStart,
+    .data = synthData,
+    .sync = synthSync,
+    .stop = synthStop,
+    .terminate = synthStop,
+};
+
+#ifndef CONFIG_SSTV_TX
+extern "C" void TMR3_Handler(void)
+{
+    TMR3->ists = 0;
+    synthTick();
+}
+#endif
+#endif
+
 /** From transmitting, or a failed attempt at it, to neither */
 static void unkey()
 {
@@ -880,6 +1102,9 @@ static void unkey()
         drive(0);
         sleepFor(0, 100); /* The amplifier's supply runs down */
     }
+#ifdef CONFIG_DMR_TX_SYNTH
+    synthHalt();
+#endif
     BK4819_writeReg(chip, REG(0x36), 0);
     BK4819_writeReg(chip, REG(0x30), POWER_OFF);
     sendPathsOff();
@@ -939,7 +1164,9 @@ void radio_enableTx()
 #ifdef CONFIG_DMR_TX
     if (data) {
         dataSending = true;
+#ifndef CONFIG_DMR_TX_SYNTH
         rt950_dataLine(true);
+#endif
     }
 #endif
 
@@ -967,6 +1194,11 @@ void radio_enableTx()
         why = "Radio chip fault";
         return;
     }
+
+#ifdef CONFIG_DMR_TX_SYNTH
+    if (data)
+        micChip(true);
+#endif
 
     level = cal.level;
     radioStatus = TX;
