@@ -249,10 +249,11 @@ TETRA's earlier filter and output.
 ## The speaker's audio in what is received
 
 With the speaker playing decoded speech, its DAC shares the line the receiver
-samples, going by other firmware's findings. An adaptive filter
-(`leak_cancel.h`) takes what was played back out, before the digital modes see
-it. In a test on a computer it removed about 10 dB of such a leak; how large the
-leak is, and what this removes of it, is not measured on a radio.
+samples, going by other firmware's findings. `leak_cancel.h` tries to take what
+was played back out with an adaptive filter, but it is off: in a simulated
+TETRA call with no leak at all it cancelled part of the signal itself and
+damaged the decoded speech. `make LEAK_CANCEL=1` builds it in, to work on once
+the leak has been measured on a radio.
 
 ## DMR sending (a test build)
 
