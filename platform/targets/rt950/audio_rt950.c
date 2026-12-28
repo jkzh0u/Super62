@@ -36,11 +36,16 @@ static const struct gpioPin amp1 = { &GpioB, 8 };
 static const struct gpioPin amp2 = { &GpioE, 4 };
 
 extern const struct audioDriver adcDriver, dacDriver, dataDriver;
+#ifdef CONFIG_DMR_TX_SYNTH
+extern const struct audioDriver synthDriver; /* radio_rt950.cpp */
+#endif
 
 /* As many as audio_stream.c goes through */
 const struct audioDevice outputDevices[] = {
     { &dacDriver, 0, 0, SINK_SPK },
-#ifdef CONFIG_DMR_TX
+#if defined(CONFIG_DMR_TX_SYNTH)
+    { &synthDriver, 0, 0, SINK_RTX },
+#elif defined(CONFIG_DMR_TX)
     { &dataDriver, 0, 0, SINK_RTX },
 #else
     { NULL, 0, 0, SINK_RTX },
@@ -49,7 +54,12 @@ const struct audioDevice outputDevices[] = {
 };
 const struct audioDevice inputDevices[] = {
     { &adcDriver, 0, 0, SOURCE_RTX },
+#ifdef CONFIG_DMR_TX_SYNTH
+    /* The same converter: the chip that is not transmitting has it */
+    { &adcDriver, 0, 0, SOURCE_MIC },
+#else
     { NULL, 0, 0, SOURCE_MIC },
+#endif
     { NULL, 0, 0, SOURCE_MCU },
 };
 
@@ -216,6 +226,14 @@ bool audio_checkPathCompatibility(const enum AudioSource p1Source,
     /* What is received, to the speaker and to be decoded */
     if (p1Source == SOURCE_RTX && p2Source == SOURCE_RTX)
         return p1Sink != p2Sink;
+#ifdef CONFIG_DMR_TX_SYNTH
+    /* Sending speech: the microphone in, the modulator out */
+    if ((p1Source == SOURCE_MIC && p1Sink == SINK_MCU && p2Source == SOURCE_MCU
+         && p2Sink == SINK_RTX)
+        || (p2Source == SOURCE_MIC && p2Sink == SINK_MCU
+            && p1Source == SOURCE_MCU && p1Sink == SINK_RTX))
+        return true;
+#endif
     /* Decoding what is received, and playing it */
     return (p1Source != p2Source) && (p1Sink != p2Sink)
         && (p1Source == SOURCE_RTX || p2Source == SOURCE_RTX)

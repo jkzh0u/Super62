@@ -39,6 +39,15 @@ SECTIONS
          * at the end of .text the words of the voice prompts.
          */
         *kernel.c.o(.text .text.* .rodata .rodata.*)
+        /* 14400 times a second while DMR is sent */
+        *(.text.fast)
+        /* Speech encoding, in a DMR_TX build: too slow above this */
+        *mbe_speech_analysis.c.o(.text .text.* .rodata .rodata.*)
+        *ambe*enc*.c.o(.text .text.* .rodata .rodata.*)
+        *mbe_encoder.c.o(.text .text.* .rodata .rodata.*)
+        *mbe_tone_*.c.o(.text .text.* .rodata .rodata.*)
+        *DmrTxVoice.c.o(.text .text.* .rodata .rodata.*)
+        *pffft*.c.o(.text .text.* .rodata .rodata.*)
         *audio_rt950.c.o(.text .text.*)
         /* The call signs' filters: 8000 times a second */
         *Morse.c.o(.text.morse_feed .rodata.coeff)
@@ -138,7 +147,7 @@ SECTIONS
         .extra_tetra { *OpMode_TETRA.cpp.o(.bss.extra) *TetraBurst.c.o(.bss .bss.*) . = ALIGN(8); _extra_tetra_end = .; }
         /* The samples of a DMR call being sent (make DMR_TX=1); the DMR
          * calls kept start after them */
-        .extra_dmrtx { *OpMode_DMR.cpp.o(.bss.extra) . = ALIGN(8); _extra_dmrtx_end = .; }
+        .extra_dmrtx { *OpMode_DMR.cpp.o(.bss.extra) *DmrTxVoice.c.o(.bss.extra.txstack) *(.bss.extra.txstack) . = ALIGN(8); _extra_dmrtx_end = .; }
         .extra_nxdn { *OpMode_NXDN.cpp.o(.bss.extra) *protocols/NXDN/*.o(.bss.extra) }
         .extra_p25 { *OpMode_P25.cpp.o(.bss.extra) }
         .extra_dv { *OpMode_DV.cpp.o(.bss.extra) *OpMode_DPMR.cpp.o(.bss.extra) }
@@ -155,9 +164,13 @@ SECTIONS
     /* The AMBE and IMBE modes' speech; the others have the player of the
      * calls kept at its end, and all before that to keep them in */
     OVERLAY : {
+        /* Sending DMR: the speech encoder, the decoder stopped meanwhile */
+        .extra_txenc { *DmrTxVoice.c.o(.bss.extra) *(.bss.extra.txenc) . = ALIGN(8); _extra_txenc_end = .; }
         .extra_speech { *DmrSpeech.c.o(.bss.extra) }
         .extra_player { . += 48K; _extra_player = .; *(.bss.extra.player) }
     } > EXTRA
+    ASSERT(SIZEOF(.extra_txenc) <= SIZEOF(.extra_speech),
+           "The speech encoder past the speech decoder")
     ASSERT(SIZEOF(.extra_player) <= SIZEOF(.extra_speech),
            "The player past the speech decoder")
     .extra (NOLOAD) : {

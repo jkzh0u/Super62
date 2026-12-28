@@ -259,13 +259,30 @@ the leak has been measured on a radio.
 
     make -C platform/targets/rt950 -j DMR_TX=1
 
-sends a group call, radio to radio, to the talkgroup and from the ID of
-Settings > DMR, with silence for speech: there is no live microphone, and no
-recorded speech yet. It needs the extra memory turned on, keeps every limit of
-FM's transmit, and keys with PTT only. The builds handed out are made without
-it. A second simulated radio decodes the call; nothing has been sent on a real
-one. Before it is: a dummy load and an analyser (n0p's radio had unexplained
-spurs 30 and 65 kHz from the carrier).
+sends a group call with your voice, radio to radio, to the talkgroup and from
+the ID of Settings > DMR. It needs the extra memory turned on, keeps every limit
+of FM's transmit, and keys with PTT only. The builds handed out are made without
+it. Nothing has been sent on a real radio.
+
+The transmitting chip has its microphone off and its frequency is set 14400
+times a second (register 0x40); the other chip, idle, takes the microphone to the
+processor, which encodes it and makes the DMR signal. The encoder runs from the
+full-speed flash. In simulation the processor is close to fully busy while
+sending, speech leaves about a second late, and there is room for fewer DMR
+calls to replay.
+
+`DMR_TX_PATH=dac` builds the earlier way instead: the signal goes out through
+the processor's audio output, with silence for speech.
+
+A radio has to show, in this order, into a dummy load:
+
+1. a few fixed values of register 0x40 move the carrier by 22.57 Hz a step, the
+   way up the code assumes;
+2. the chip takes the fast writes (0.42 us a half bit), and the stepped signal's
+   spectrum is clean (n0p's radio had unexplained spurs 30 and 65 kHz out);
+3. a hotspot, then another radio, decodes a call;
+4. the idle chip records the microphone while sending, none of it gets onto the
+   carrier directly, and the processor keeps up.
 
 ## The extra memory
 
