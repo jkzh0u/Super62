@@ -22,35 +22,43 @@
 #define RST (1u << 2)
 #define DC (1u << 3)
 
-/* Turns of wait()'s loop, about 4 cycles each: about 100 and 170 ns */
-#define SHORT_WAIT (CPU_HZ / 40000000u)
-#define LONG_WAIT (CPU_HZ / 24000000u)
-
 static inline void wait(uint32_t turns)
 {
     while (turns-- > 0)
         __asm__ volatile("nop");
 }
 
-static inline void put(uint32_t byte)
+/*
+ * One byte, a whole bus cycle of its own: D/C, CS low, WR low, the byte, WR
+ * high, CS high, each step read back and waited for, in about a microsecond.
+ * This is the cycle of the only build that has shown a picture on a real
+ * radio (a tester's). Faster ones, CS held over a whole transfer, left the
+ * screen dark: which of the differences did it is not known. The waits are
+ * turns of wait()'s loop at 240 MHz.
+ */
+static void put(uint32_t dc, uint8_t byte)
 {
-    /* The byte, with WR low; the panel reads it as WR goes high */
-    PORT->scr = (byte << 8) | ((~byte & 0xff) << 24) | (WR << 16);
-    /* The panel's sheet allows 66 ns a byte, which has not been tried on
-     * this board; this is about the pace Radtel's firmware writes at */
-    wait(SHORT_WAIT);
-    PORT->scr = WR;
-    wait(LONG_WAIT);
+    PORT->scr = dc ? DC : DC << 16;
+    PORT->scr = CS << 16;
+    (void)PORT->odt;
+    wait(4);
+    PORT->scr = WR << 16;
+    (void)PORT->odt;
+    wait(12);
+    PORT->scr = ((uint32_t)byte << 8) | ((uint32_t)(uint8_t)~byte << 24);
+    (void)PORT->odt;
+    wait(20);
+    PORT->scr = WR; /* The panel reads the byte as WR goes high */
+    (void)PORT->odt;
+    wait(24);
+    PORT->scr = CS;
 }
 
 static void command(uint8_t cmd, const uint8_t *args, size_t n)
 {
-    PORT->scr = (CS | DC) << 16;
-    put(cmd);
-    PORT->scr = DC;
+    put(0, cmd);
     while (n-- > 0)
-        put(*args++);
-    PORT->scr = CS;
+        put(1, *args++);
 }
 
 static void window(uint16_t y, uint16_t rows)
@@ -67,14 +75,11 @@ static void window(uint16_t y, uint16_t rows)
 void display_sendBand(uint16_t y, uint16_t rows, const uint16_t *pixels)
 {
     window(y, rows);
-    PORT->scr = (CS | DC) << 16;
-    put(0x2C);
-    PORT->scr = DC;
+    put(0, 0x2C);
     for (size_t n = (size_t)rows * GFX_SCALED_WIDTH; n > 0; n--) {
-        put(*pixels >> 8);
-        put(*pixels++ & 0xff);
+        put(1, *pixels >> 8);
+        put(1, *pixels++ & 0xff);
     }
-    PORT->scr = CS;
 }
 
 /*
@@ -144,15 +149,17 @@ void display_init()
             delayMs(120); /* Out of sleep */
     }
 
-    window(0, GFX_SCALED_HEIGHT);
-    PORT->scr = (CS | DC) << 16;
-    put(0x2C);
-    PORT->scr = DC;
-    for (size_t n = 2u * GFX_SCALED_WIDTH * GFX_SCALED_HEIGHT; n > 0; n--)
-        put(0);
-    PORT->scr = CS;
     command(0x29, NULL, 0); /* On */
+    delayMs(20);
+
+    window(0, GFX_SCALED_HEIGHT);
+    put(0, 0x2C);
+    for (size_t n = 2u * GFX_SCALED_WIDTH * GFX_SCALED_HEIGHT; n > 0; n--)
+        put(1, 0);
     gfxScaled_invalidate();
+    /* Lit from here: a radio whose screen stays unlit did not get this far,
+     * one that glows black got here and its panel ignored what it was sent */
+    display_setBacklightLevel(50);
 }
 
 void display_terminate()

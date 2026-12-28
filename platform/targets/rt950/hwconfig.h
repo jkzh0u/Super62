@@ -95,10 +95,9 @@
 #define CONFIG_FM_SSTV
 /* And Menu > Aircraft: ACARS messages, received in AM */
 #define CONFIG_ACARS
-/* Its pictures saved in the media area, if the user asks */
-#define CONFIG_SAVED_PICTURES
-/* ... and sent again in FM (core/sstv_tx.h) */
-#define CONFIG_SSTV_TX
+/* No saving of pictures (CONFIG_SAVED_PICTURES, and CONFIG_SSTV_TX to send
+ * them) or of calls (CONFIG_REPLAY_SAVED): there is no room for them in the
+ * SPI flash that Radtel's firmware does not use (rt950_flash.h) */
 
 /* Settings > Custom Keys: A/B/C (P1), the lower side key (P2) and V/M */
 #define CONFIG_PROG_KEYS
@@ -147,7 +146,6 @@
 /* The calls heard played again, with the extra memory */
 #define CONFIG_REPLAY
 #define CONFIG_REPLAY_COMPACT
-#define CONFIG_REPLAY_SAVED
 #define CONFIG_REPLAY_SECTION ".bss.extra"
 #define CONFIG_REPLAY_PLAYER_SECTION ".bss.extra.player"
 /* The board takes the lows off what is received */
@@ -266,6 +264,8 @@ void rt950_tapPoll(bool wanted);
 void rt950_txTick(void);
 uint8_t rt950_micLevel(void);
 void rt950_audioSending(bool on);
+/** A speaker microphone is in the side socket, or not */
+void rt950_speakerMic(bool in);
 /* PTT of what is plugged in at the side is pressed */
 bool platform_plugPtt(void);
 /* A computer is on that socket, not a microphone: no PTT from there any more */

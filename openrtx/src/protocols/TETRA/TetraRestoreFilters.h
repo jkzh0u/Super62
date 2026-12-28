@@ -5,12 +5,23 @@
  */
 
 /*
- * What the BK4829 takes off the highs, undone: ten guesses, from a chip that
- * takes little to one that takes much. 41 taps at 48 kHz.
+ * What the RT-950 Pro takes off the highs, undone. 41 taps at 48 kHz. First
+ * what its board's own parts take (scripts/rt950/mkboardfilter.py), then ten
+ * guesses at the whole, from a BK4829 that takes little to one that takes
+ * much.
  */
 #define FIR_TAPS 41
-#define FILTERS 10
+#define FILTERS 11
 static const float FILTER[FILTERS][FIR_TAPS] = {
+    {
+        0.000946f, 0.001287f, -0.001752f, -0.002413f, 0.003637f, 0.004537f,
+        -0.007338f, -0.007972f, 0.014112f, 0.013005f, -0.026198f, -0.019714f,
+        0.047799f, 0.027488f, -0.087514f, -0.034233f, 0.166881f, 0.039176f,
+        -0.380910f, -0.259907f, 0.525689f, 0.872926f, 0.314812f, -0.217053f,
+        -0.112779f, 0.116990f, 0.047474f, -0.069520f, -0.020301f, 0.041475f,
+        0.008419f, -0.024194f, -0.003259f, 0.013579f, 0.001112f, -0.007232f,
+        -0.000297f, 0.003653f, 0.000035f, -0.001869f, 0.000034f,
+    },
     {
         -0.001029f, 0.003446f, 0.005730f, -0.002298f, -0.009046f, 0.004815f,
         0.020648f, 0.002882f, -0.018615f, 0.012269f, 0.038095f, -0.023637f,

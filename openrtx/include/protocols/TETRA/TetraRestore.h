@@ -24,11 +24,13 @@ extern "C" {
  * The lows are those two high-passes cut (450 and 220 Hz, from the board's
  * parts). The highs differ from chip to chip and are not known: there are
  * TETRA_RESTORE_FILTERS filters for them, tried in turn until one decodes.
+ * Nor is it known which way up the audio is: a signal that decodes nothing
+ * is tried both ways.
  *
  * On the rtx thread only.
  */
 
-#define TETRA_RESTORE_FILTERS 10
+#define TETRA_RESTORE_FILTERS 11
 
 /**
  * Start again after a retune: the resting level is measured first, over 0.2
@@ -65,7 +67,10 @@ void tetraRestore_forBursts(int16_t *samples, size_t n);
  */
 bool tetraRestore_steer(size_t n, bool decoded, uint8_t phaseError);
 
-/** @return the filter in use, 0 to TETRA_RESTORE_FILTERS - 1. */
+/**
+ * @return the filter in use, 0 to TETRA_RESTORE_FILTERS - 1, plus
+ * TETRA_RESTORE_FILTERS when the audio is taken as upside down.
+ */
 uint8_t tetraRestore_filter(void);
 
 /** Start with this filter, one that decoded before. */

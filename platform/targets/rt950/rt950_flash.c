@@ -85,10 +85,8 @@ uint32_t rt950Flash_id(void)
 
 static bool writable(uint32_t address, size_t len)
 {
-    return (address >= RT950_STORE && address <= RT950_STORE_END
-            && len <= RT950_STORE_END - address)
-        || (address >= RT950_MEDIA && address <= RT950_MEDIA_END
-            && len <= RT950_MEDIA_END - address);
+    return address >= RT950_STORE && address <= RT950_STORE_END
+        && len <= RT950_STORE_END - address;
 }
 
 static int flashRead(const struct nvmDevice *dev, uint32_t address, void *data,

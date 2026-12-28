@@ -63,11 +63,34 @@ static const struct {
     { { &GpioC, 9 }, false },  { { &GpioC, 12 }, false },
     { { &GpioE, 1 }, false },  { { &GpioE, 9 }, false },
     { { &GpioA, 3 }, false },  { { &GpioB, 2 }, false },
-    { { &GpioA, 7 }, false },  { { &GpioC, 5 }, false },
+    /* The antenna away from the SI4732, as Radtel's */
+    { { &GpioA, 7 }, true },   { { &GpioC, 5 }, false },
     { { &GpioA, 6 }, false },  /* SI4732 held in reset */
     { { &GpioA, 8 }, true },   /* GPS off */
     { { &GpioB, 9 }, false },  /* Bluetooth off */
+    { { &GpioC, 10 }, true },  /* A speaker microphone's supply, as Radtel's */
 };
+
+/*
+ * The transmit paths and the amplifier's drive off, first thing after a reset
+ * and before the one a fault makes: the pins float through a reset, and a
+ * receiver chip left sending goes on until it is set up again.
+ */
+void platform_safeState(void)
+{
+    CRM_APB2EN |= (1u << 2) | (1u << 3) | (1u << 6); /* Ports A, B, E */
+    DAC_CTRL = 0; /* PA5 is its channel 2: no effect before it has a clock */
+    static const struct gpioPin tx[] = {
+        { &GpioA, 5 },
+        { &GpioB, 1 },
+        { &GpioE, 7 },
+        { &GpioE, 14 },
+    };
+    for (size_t i = 0; i < sizeof(tx) / sizeof(tx[0]); i++) {
+        gpioPin_clear(&tx[i]);
+        gpioPin_setMode(&tx[i], OUTPUT);
+    }
+}
 
 /* What scripts/rt950/mkbtf.py may put after the image, each from a whole KB
  * on: Radtel's sideband patch, then a channel list (core/chlist.h) */
@@ -189,7 +212,11 @@ void platform_terminate()
 uint16_t platform_getVbat()
 {
     ADC1_STS = ~(1u << 2);
+    /* The audio streams write this register too */
+    uint32_t mask;
+    __asm__ volatile("mrs %0, primask\n cpsid i" : "=r"(mask));
     ADC1_CTRL2 |= 1u << 21;
+    __asm__ volatile("msr primask, %0" ::"r"(mask));
     while (!(ADC1_STS & (1u << 2)))
         ;
     /* 16 counts are 48.2 mV of battery */
@@ -245,6 +272,17 @@ static void plugTick(void)
             freeMs = low ? 0 : freeMs + 1;
     }
     plugPressed = low && freeMs >= PLUG_FREE_MS && !plugIsComputer;
+
+    /* A speaker microphone in or out for 40 ms */
+    static bool plugged;
+    static uint8_t changed;
+    if (!gpioPin_read(&micPlugged) == plugged) {
+        changed = 0;
+    } else if (++changed >= 40) {
+        changed = 0;
+        plugged = !plugged;
+        rt950_speakerMic(plugged);
+    }
 }
 
 static void pttTick(void)
