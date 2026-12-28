@@ -67,7 +67,29 @@ static const struct {
     { { &GpioA, 6 }, false },  /* SI4732 held in reset */
     { { &GpioA, 8 }, true },   /* GPS off */
     { { &GpioB, 9 }, false },  /* Bluetooth off */
+    { { &GpioC, 10 }, true },  /* A speaker microphone's supply, as Radtel's */
 };
+
+/*
+ * The transmit paths and the amplifier's drive off, first thing after a reset
+ * and before the one a fault makes: the pins float through a reset, and a
+ * receiver chip left sending goes on until it is set up again.
+ */
+void platform_safeState(void)
+{
+    CRM_APB2EN |= (1u << 2) | (1u << 3) | (1u << 6); /* Ports A, B, E */
+    DAC_CTRL = 0; /* PA5 is its channel 2: no effect before it has a clock */
+    static const struct gpioPin tx[] = {
+        { &GpioA, 5 },
+        { &GpioB, 1 },
+        { &GpioE, 7 },
+        { &GpioE, 14 },
+    };
+    for (size_t i = 0; i < sizeof(tx) / sizeof(tx[0]); i++) {
+        gpioPin_clear(&tx[i]);
+        gpioPin_setMode(&tx[i], OUTPUT);
+    }
+}
 
 /* What scripts/rt950/mkbtf.py may put after the image, each from a whole KB
  * on: Radtel's sideband patch, then a channel list (core/chlist.h) */

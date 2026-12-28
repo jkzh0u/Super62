@@ -5,9 +5,9 @@
  */
 
 /*
- * A few seconds of the TETRA receiver's raw input, to work out from a real
- * signal why it does not decode: recorded into the SPI flash, where the saved
- * pictures are (they are lost), and sent over the programming cable (UART4,
+ * Half a second of the TETRA receiver's raw input, to work out from a real
+ * signal why it does not decode: recorded into the SPI flash's store, the
+ * converter's 12 bits packed two samples to three bytes, and sent over the programming cable (UART4,
  * PC10, 115200) to scripts/rt950/get_tetra_rec.py.
  *
  * The UI asks; everything else happens in the RTX thread, a step at a time.
@@ -19,10 +19,12 @@
 #include "hwconfig.h"
 #include "rt950_flash.h"
 
-#define REC_AT RT950_PICTURES
-#define REC_SIZE 0x50000u
+#define REC_AT RT950_RECORD
+#define REC_SIZE (RT950_STORE_END - RT950_RECORD)
 #define REC_SECTOR 4096u
-#define REC_SAMPLES ((REC_SIZE - REC_SECTOR) / 2)
+#define REC_DATA 256u /* The samples, after the header's page */
+#define REC_SAMPLES ((REC_SIZE - REC_DATA) / 3 * 2)
+#define CHUNK 128u /* Samples packed or sent at a time */
 
 #define TDBE (1u << 7)
 #define APB1_HZ 60000000u
@@ -42,7 +44,7 @@ static volatile uint8_t asked; /* 1 record, 2 send */
 static volatile uint8_t state;
 static volatile uint32_t done; /* Sectors, samples or bytes */
 static struct recHeader head;
-static uint8_t chunk[256];
+static uint8_t chunk[CHUNK * 2];
 
 static bool flashOk(int r)
 {
@@ -84,7 +86,7 @@ enum tetraRecState tetraRec_state(uint8_t *percent)
 {
     const uint32_t of = state == REC_ERASING   ? REC_SIZE / REC_SECTOR
                       : state == REC_RECORDING ? REC_SAMPLES
-                      : state == REC_SENDING   ? head.samples * 2
+                      : state == REC_SENDING   ? head.samples
                                                : 0;
     if (percent != NULL)
         *percent = of != 0 ? (uint8_t)((uint64_t)done * 100 / of) : 0;
@@ -127,13 +129,22 @@ bool tetraRec_step(uint32_t freq, int32_t rssi)
         return true;
     }
     if (state == REC_SENDING) {
-        const uint32_t left = head.samples * 2 - done;
-        const uint32_t n = left < sizeof(chunk) ? left : sizeof(chunk);
-        if (flashOk(rt950Flash_ops.read(NULL, REC_AT + REC_SECTOR + done,
-                                        chunk, n))) {
-            send(chunk, n);
+        const uint32_t left = head.samples - done;
+        const uint32_t n = left < CHUNK ? left : CHUNK;
+        uint8_t packed[CHUNK * 3 / 2];
+        if (flashOk(rt950Flash_ops.read(NULL, REC_AT + REC_DATA + done * 3 / 2,
+                                        packed, n * 3 / 2))) {
+            /* As 16 bit again */
+            for (size_t i = 0; i < n / 2; i++) {
+                const uint8_t *p = &packed[i * 3];
+                chunk[i * 4] = (uint8_t)(p[0] << 4);
+                chunk[i * 4 + 1] = (uint8_t)(p[0] >> 4 | p[1] << 4);
+                chunk[i * 4 + 2] = (uint8_t)(p[1] & 0xf0);
+                chunk[i * 4 + 3] = p[2];
+            }
+            send(chunk, n * 2);
             done += n;
-            if (done == head.samples * 2)
+            if (done == head.samples)
                 state = REC_SENT;
         }
         return true;
@@ -153,12 +164,27 @@ bool tetraRec_add(const int16_t *samples, size_t len)
     }
     if (len > REC_SAMPLES - done)
         len = REC_SAMPLES - done;
-    for (size_t i = 0; i < len; i++)
-        head.sum += (uint8_t)samples[i] + (uint8_t)((uint16_t)samples[i] >> 8);
-    if (!flashOk(rt950Flash_ops.write(NULL, REC_AT + REC_SECTOR + done * 2,
-                                      samples, len * 2)))
-        return true;
-    done += len;
+    len &= ~(size_t)1;
+    while (len > 0) {
+        const size_t n = len < CHUNK ? len : CHUNK;
+        uint8_t packed[CHUNK * 3 / 2];
+        for (size_t i = 0; i < n / 2; i++) {
+            const uint16_t a = (uint16_t)*samples++ >> 4;
+            const uint16_t b = (uint16_t)*samples++ >> 4;
+            packed[i * 3] = (uint8_t)a;
+            packed[i * 3 + 1] = (uint8_t)(a >> 8 | b << 4);
+            packed[i * 3 + 2] = (uint8_t)(b >> 4);
+            /* The sum of what will be sent */
+            const uint16_t x = (uint16_t)(a << 4), y = (uint16_t)(b << 4);
+            head.sum += (x & 0xff) + (x >> 8) + (y & 0xff) + (y >> 8);
+        }
+        if (!flashOk(rt950Flash_ops.write(NULL,
+                                          REC_AT + REC_DATA + done * 3 / 2,
+                                          packed, n * 3 / 2)))
+            return true;
+        done += n;
+        len -= n;
+    }
     if (done == REC_SAMPLES) {
         head.samples = done;
         memcpy(head.magic, "TRC1", 4);

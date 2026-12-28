@@ -16,6 +16,8 @@ extern void (*__init_array_start[])(void), (*__init_array_end[])(void);
 int main(void);
 void PendSV_Handler(void);
 void SysTick_Handler(void);
+/* The board's: everything that sends, off. Touches no variable */
+void platform_safeState(void);
 
 /*
  * Something went wrong for good: start again. A loop here would leave the
@@ -23,6 +25,7 @@ void SysTick_Handler(void);
  */
 static void Fault_Handler(void)
 {
+    platform_safeState();
     SCB_AIRCR = 0x05FA0004;
     for (;;)
         ;
@@ -45,6 +48,7 @@ __attribute__((noreturn, used)) static void start(void)
     SCB_VTOR = (uint32_t)_vectors;
     SCB_CPACR |= 0xFu << 20; /* The FPU */
     __asm__ volatile("dsb\n isb");
+    platform_safeState();
 
     memcpy(_sdata, _sidata, (size_t)((char *)_edata - (char *)_sdata));
     memset(_sbss, 0, (size_t)((char *)_ebss - (char *)_sbss));

@@ -30,10 +30,8 @@ settings code, with drivers for this radio beside those of the C62.
   and receives only where there is a signal
 - TETRA direct mode with the extra memory: calls, repeaters, gateways and text
   messages, found by itself on the frequency. Not transmitting
-- Menu > Replay: * saves a call, hold * deletes it. A call still coming in goes
-  on being saved. 320 KB of the SPI flash: about 76 seconds of FM or TETRA, 9 to
-  13 minutes of the other modes. Power lost leaves a call shorter, or not
-  there. Calls saved by an earlier version are no longer listed
+- Calls are heard again from memory (Menu > Replay), and gone when the radio is
+  turned off: they are not saved
 - Settings > Transmit > Busy lockout: no transmitting while the channel is busy
 - The voice scrambler (the radio chips' own frequency inversion), and a voice
   squelch: the speaker stays off until the received audio sounds like speech
@@ -108,19 +106,7 @@ settings code, with drivers for this radio beside those of the C62.
 - Pictures (SSTV): Martin, Scottie, Robot and PD, drawn as they come in, on the
   main screen's frequency, the space station's (145.800 MHz) or 144.500 MHz.
   With the extra memory; the calls kept to replay make way for them, and a
-  picture is gone once its screen is left, unless saved.
-- Saved pictures: green on a picture saves it, * lists them (five fit), green
-  views one, left and right go through them, hold * deletes. Each with its date
-  and mode. Kept at 10 bits a pixel, so sharp edges of colour blur a little.
-  Saving takes about a second
-- Sending a saved picture: green on one, then green again, in Robot 36 (37 s)
-  or Martin 1 (1 min 55 s), left and right pick. It goes out in FM on the main
-  screen's channel, with its shift, tone and power, as PTT would send: the same
-  refusals, the same time limit (a longer picture than it allows is not
-  started). PTT or red stops it, and PTT sends no voice from that screen. The
-  tones are the radio chip's generator, set by a timer every 50 us. In
-  simulation our own receiver gets the whole picture back from the tones sent;
-  how they sound off a real chip is not known
+  picture is gone once its screen is left: pictures are not saved.
 - Custom keys: what A/B/C, the lower side key and V/M do, pressed and held
 - GPS: position, locator, height, speed, time and satellites
 - Menu > Tools > Nearby: with a position, the 32 channels closest by, with
@@ -184,14 +170,15 @@ Only a radio can show whether these work:
 
 ## Recording TETRA's raw input
 
-To find out why a real signal does not decode. It takes the place of saved SSTV pictures.
+To find out why a real signal does not decode. Builds before Dec 28, 2026 recorded over Radtel's fonts: don't
+press **1** in those.
 
 1. On a computer with Python: `pip install pyserial`.
 2. Plug in the programming cable and close any other program that uses it. Run
    `python scripts/rt950/get_tetra_rec.py COM5` (your cable's port).
 3. On the radio, in TETRA mode on the frequency, while there is a signal: Menu > Tools > TETRA test, press **1**.
-   Wait for "Saved, 2 sends it" (about 10 seconds).
-4. Press **2**. After about 30 seconds the computer has `tetra-recording.bin`: 3.4 seconds of raw samples, and the
+   Wait for "Saved, 2 sends it" (a few seconds).
+4. Press **2**. After about 5 seconds the computer has `tetra-recording.bin`: 0.45 seconds of raw samples, and the
    receiver chip's REG_43, 47, 2B and 48.
 
 The file holds whatever was on the air: keep it private.
@@ -379,10 +366,13 @@ They take about three seconds to start. The knob tunes 100 Hz, up and down 1 kHz
 - `openrtx/src/ui/default/ui_tall.c`: the main screen, menus, pickers, shortcuts
   and spectrum as laid out for this screen, in its own pixels
 
-In the radio's flash, only 0x0C8000 to 0x0DFFFF is written, and, once a call
-or picture is saved, 0x160000 to 0x1FFFFF, where Ferrite keeps its pictures
-(saving writes over them). The calibration
-(0x00F000), the bootloader's fonts and the update area are left alone.
+In the radio's SPI flash, only 0x0C8000 to 0x0DFFFF is written: settings, saved
+channels and the like, and TETRA's recording. The calibration (0x00F000), the
+fonts, Radtel's own data from 0x15C000 up and the update area are left alone.
+
+Builds before Dec 28, 2026 saved calls, pictures and recordings, only when
+asked, to 0x160000 to 0x1FFFFF. Radtel's firmware keeps fonts there, and an
+update does not put them back: only a copy of the flash made before does.
 
 ## Sources and licence
 
