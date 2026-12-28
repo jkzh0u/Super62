@@ -63,7 +63,8 @@ static const struct {
     { { &GpioC, 9 }, false },  { { &GpioC, 12 }, false },
     { { &GpioE, 1 }, false },  { { &GpioE, 9 }, false },
     { { &GpioA, 3 }, false },  { { &GpioB, 2 }, false },
-    { { &GpioA, 7 }, false },  { { &GpioC, 5 }, false },
+    /* The antenna away from the SI4732, as Radtel's */
+    { { &GpioA, 7 }, true },   { { &GpioC, 5 }, false },
     { { &GpioA, 6 }, false },  /* SI4732 held in reset */
     { { &GpioA, 8 }, true },   /* GPS off */
     { { &GpioB, 9 }, false },  /* Bluetooth off */
@@ -211,7 +212,11 @@ void platform_terminate()
 uint16_t platform_getVbat()
 {
     ADC1_STS = ~(1u << 2);
+    /* The audio streams write this register too */
+    uint32_t mask;
+    __asm__ volatile("mrs %0, primask\n cpsid i" : "=r"(mask));
     ADC1_CTRL2 |= 1u << 21;
+    __asm__ volatile("msr primask, %0" ::"r"(mask));
     while (!(ADC1_STS & (1u << 2)))
         ;
     /* 16 counts are 48.2 mV of battery */
@@ -257,6 +262,17 @@ static void plugTick(void)
             freeMs = low ? 0 : freeMs + 1;
     }
     plugPressed = low && freeMs >= PLUG_FREE_MS;
+
+    /* A speaker microphone in or out for 40 ms */
+    static bool plugged;
+    static uint8_t changed;
+    if (!gpioPin_read(&micPlugged) == plugged) {
+        changed = 0;
+    } else if (++changed >= 40) {
+        changed = 0;
+        plugged = !plugged;
+        rt950_speakerMic(plugged);
+    }
 }
 
 static void pttTick(void)

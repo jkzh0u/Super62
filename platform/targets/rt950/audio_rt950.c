@@ -49,16 +49,22 @@ const struct audioDevice inputDevices[] = {
 
 static volatile bool amplifierOn;
 
+static volatile bool speakerMic; /* One is plugged in */
+/* PE1: high for what a speaker microphone needs */
+static const struct gpioPin plugPath = { &GpioE, 1 };
+
 void rt950_amplifier(bool rx, bool beep)
 {
     amplifierOn = rx || beep;
-    if (rx || beep) {
+    /* PB8 stays high with a speaker microphone in, as Radtel's */
+    if (amplifierOn || speakerMic)
         gpioPin_set(&amp1);
-        gpioPin_set(&amp2);
-    } else {
+    else
         gpioPin_clear(&amp1);
+    if (amplifierOn)
+        gpioPin_set(&amp2);
+    else
         gpioPin_clear(&amp2);
-    }
 }
 
 bool rt950_amplifierOn(void)
@@ -76,9 +82,28 @@ static void amplifier(void)
     rt950_amplifier(rxOn && !sending, (beepOn || speechOn) && !sending);
 }
 
+/* While sending, radio_enableTx() has PE1: low for the radio's own PTT */
+static void plugPathSet(void)
+{
+    if (sending)
+        return;
+    if (speakerMic)
+        gpioPin_set(&plugPath);
+    else
+        gpioPin_clear(&plugPath);
+}
+
 void rt950_audioSending(bool on)
 {
     sending = on;
+    plugPathSet();
+    amplifier();
+}
+
+void rt950_speakerMic(bool in)
+{
+    speakerMic = in;
+    plugPathSet();
     amplifier();
 }
 
@@ -284,8 +309,11 @@ static int adcStart(const uint8_t instance, const void *config,
     ADC1_SPT2 = (7u << 3) | (3u << 6);
     ADC1_OSQ1 = 0;
     ADC1_OSQ3 = 2;
+    uint32_t mask;
+    __asm__ volatile("mrs %0, primask\n cpsid i" : "=r"(mask));
     ADC1_CTRL2 = (ADC1_CTRL2 & ~(7u << 17)) | (5u << 17) | (1u << 20)
                | (1u << 8);
+    __asm__ volatile("msr primask, %0" ::"r"(mask));
 
     DMA1_C1CTRL = 0;
     DMA1_CLR = 0xF;
@@ -335,7 +363,10 @@ static void adcStop(struct streamCtx *ctx)
     in.run++;
     TMR4->ctrl1 = 0;
     DMA1_C1CTRL = 0;
+    uint32_t mask;
+    __asm__ volatile("mrs %0, primask\n cpsid i" : "=r"(mask));
     ADC1_CTRL2 &= ~((1u << 20) | (1u << 8));
+    __asm__ volatile("msr primask, %0" ::"r"(mask));
     ctx->running = 0;
 }
 

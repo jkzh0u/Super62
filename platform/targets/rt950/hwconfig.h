@@ -212,6 +212,8 @@ uint32_t rt950_gpsHeard(void);
 void rt950_txTick(void);
 uint8_t rt950_micLevel(void);
 void rt950_audioSending(bool on);
+/** A speaker microphone is in the side socket, or not */
+void rt950_speakerMic(bool in);
 /* PTT of what is plugged in at the side is pressed */
 bool platform_plugPtt(void);
 

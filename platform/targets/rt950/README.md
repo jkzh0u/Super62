@@ -202,6 +202,8 @@ within 25 kHz of 406.0 to 406.1 MHz, the distress beacons.
 - PTT held while switching on does nothing until it is let go.
 - The socket's PTT counts only with a speaker microphone in it, half a second
   after it was let go: the programming cable, in the same socket, could hold it.
+- With a speaker microphone in, PE1 and the amplifier's PB8 stay high, as
+  Radtel's firmware sets them.
 - It stops by itself after 3 minutes (Settings > Transmit > TX timeout), when it
   has sent for long on High ("Cooling down"), and when the battery is below 6.2
   or above 9 V.
@@ -210,6 +212,13 @@ within 25 kHz of 406.0 to 406.1 MHz, the distress beacons.
 
 `platform/drivers/baseband/tx_cal_rt950.c` decides whether and with what,
 `radio_rt950.cpp` does it.
+
+## Digital modes' receive
+
+For a digital mode the chip's noise gate (REG_28 bit 8) and frequency
+correction (REG_73 bit 4) are off. That follows other firmware for these chips
+and has not been tried on a radio. `make TETRA_OLD_RX=1` leaves both on, with
+TETRA's earlier filter and output.
 
 ## The extra memory
 

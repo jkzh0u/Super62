@@ -185,6 +185,10 @@ static enum opmode opmode;
 static enum opstatus radioStatus;
 static const struct BK4819 *chip = &rt950_vhf; /* The one receiving */
 
+#ifdef CONFIG_BCAST_FM
+static void bcastAntenna(bool sending);
+#endif
+
 static void chipInit(const struct BK4819 *dev)
 {
     gpioPin_set(&dev->scn);
@@ -314,6 +318,31 @@ extern "C" bool radio_together(uint32_t a, uint32_t b)
     return a >= 64000000 && b >= 64000000 && chipFor(a) != chipFor(b);
 }
 
+/*
+ * A digital mode wants the discriminator as it is: the noise gate (REG_28
+ * bit 8) off, and the frequency correction (REG_73 bit 4) off, as other
+ * firmware for these chips has it. Not tried on a radio; make TETRA_OLD_RX=1
+ * leaves both as before.
+ */
+static void rawPath(const struct BK4819 *dev, bool raw)
+{
+#ifdef TETRA_OLD_RX
+    raw = false;
+#endif
+    const uint16_t gate = BK4819_readReg(dev, 0x28);
+    const uint16_t afc = BK4819_readReg(dev, 0x73);
+    BK4819_writeReg(dev, REG(0x28), raw ? (gate & ~(1u << 8))
+                                        : (gate | (1u << 8)));
+    BK4819_writeReg(dev, REG(0x73), raw ? (afc | (1u << 4))
+                                        : (afc & ~(1u << 4)));
+}
+
+#ifdef CONFIG_TETRA_RESTORE
+#define GAIN2_USUAL 43
+/* REG_48's second gain, that of the audio out */
+static void setGain2(const struct BK4819 *dev, uint8_t gain);
+#endif
+
 /** After the first is on its frequency. What stays the same goes on without
  * a break */
 static void secondStart()
@@ -332,6 +361,11 @@ static void secondStart()
     second = { chipFor(want.hz), want.hz, tone, want.am, wide, false,
                getTick() };
     setDemodulator(second.chip, want.am);
+    /* The chip may have had a digital mode before */
+    rawPath(second.chip, false);
+#ifdef CONFIG_TETRA_RESTORE
+    setGain2(second.chip, GAIN2_USUAL);
+#endif
     if (!want.am)
         scramble(second.chip);
     setBandwidth(second.chip, wide);
@@ -420,7 +454,6 @@ static inline uint32_t correction()
 #ifdef CONFIG_TETRA_RESTORE
 /* The level of received audio (REG_48, gain 2): the usual one, and TETRA's,
  * which goes down while its input clips */
-#define GAIN2_USUAL 43
 #define GAIN2_LEAST 19 /* 12 dB down */
 static uint8_t tetraGain = GAIN2_USUAL;
 
@@ -511,6 +544,7 @@ void radio_enableRx()
     nowRaw = opmode != OPMODE_FM && opmode != OPMODE_NONE;
     nowAm = config->am && !nowRaw;
     setDemodulator(chip, nowAm);
+    rawPath(chip, nowRaw);
 #ifdef CONFIG_TETRA_RESTORE
     setGain2(chip, opmode == OPMODE_TETRA ? tetraGain : GAIN2_USUAL);
 #endif
@@ -800,6 +834,9 @@ static void unkey()
     BK4819_SetAF(chip, 0);
     gpioPin_clear(&micPlugged);
     rt950_audioSending(false);
+#ifdef CONFIG_BCAST_FM
+    bcastAntenna(false);
+#endif
     cutOff = false;
     radioStatus = OFF;
 }
@@ -827,6 +864,9 @@ void radio_enableTx()
     }
 
     secondOff();
+#ifdef CONFIG_BCAST_FM
+    bcastAntenna(true);
+#endif
     /* The speaker's amplifier takes the microphone's line */
     rt950_audioSending(true);
     gpioPin_set(&micSource);
@@ -1038,6 +1078,7 @@ extern "C" const struct SI4732 rt950_si4732 = { { &GpioB, 6 },
 /* Its antenna input: both low for FM, both high for AM */
 static const struct gpioPin siInput[] = { { &GpioA, 7 }, { &GpioC, 5 } };
 static enum si4732Mode bcastNow, bcastSide;
+static bool bcastOn;
 static bool bcastMuted;
 /* A sideband: where the chip is tuned. The rest is a shift of its own, so
  * that tuning does not break the sound */
@@ -1120,12 +1161,25 @@ static void bcastTune(uint32_t hz, bool start)
     bcastNow = mode;
 }
 
+/* PC5 joins the SI4732's AM input to the antenna: not while transmitting */
+static void bcastAntenna(bool sending)
+{
+    if (!bcastOn || bcastNow == SI4732_FM)
+        return;
+    if (sending)
+        gpioPin_clear(&siInput[1]);
+    else
+        gpioPin_set(&siInput[1]);
+}
+
 void radio_bcastPower(uint32_t hz)
 {
+    bcastOn = hz != 0;
     if (hz == 0) {
         SI4732_stop(&rt950_si4732);
-        for (const auto &pin : siInput)
-            gpioPin_clear(&pin);
+        /* As Radtel's leaves them back on the other receivers */
+        gpioPin_set(&siInput[0]);
+        gpioPin_clear(&siInput[1]);
         return;
     }
     bcastTune(hz, true);
@@ -1232,7 +1286,8 @@ void radio_scanLookStop()
 #endif
 
 #ifdef CONFIG_FAST_COPY
-static uint16_t toneReg51; /* REG_51 before a tone was looked for */
+/* REG_51, 52 and 07 before a tone was looked for */
+static uint16_t toneReg51, toneReg52, toneReg07;
 static const struct BK4819 *toneChip;
 static uint32_t sweepTuned;
 static int8_t sweepWide = -1;
@@ -1241,9 +1296,15 @@ static void clearToneReg()
 {
     if (toneChip != chip) {
         toneReg51 = BK4819_readReg(chip, 0x51);
+        toneReg52 = BK4819_readReg(chip, 0x52);
+        toneReg07 = BK4819_readReg(chip, 0x07);
         toneChip = chip;
     }
-    BK4819_writeReg(chip, REG(0x51), 0);
+    /* The tone detectors set to look for whatever is there, as nicAI950's
+     * firmware sets them */
+    BK4819_writeReg(chip, REG(0x51), 0x1033);
+    BK4819_writeReg(chip, REG(0x52), 0x149a);
+    BK4819_writeReg(chip, REG(0x07), 0x0ad7);
 }
 
 static void countersOff()
@@ -1370,6 +1431,8 @@ void radio_fastCopyStop()
     countersOff();
     if (toneChip != nullptr) {
         BK4819_writeReg(toneChip, REG(0x51), toneReg51);
+        BK4819_writeReg(toneChip, REG(0x52), toneReg52);
+        BK4819_writeReg(toneChip, REG(0x07), toneReg07);
         toneChip = nullptr;
     }
     /* Both chips were receiving: only the channel's goes on */
