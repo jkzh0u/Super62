@@ -95,6 +95,14 @@
  * Large state: static, there is only one DMR mode. The sample buffer is
  * also NXDN's (OpMode_NXDN.cpp): one mode runs at a time, and RAM is short
  */
+/* Buffers that are written in full before each use: a target short of RAM may
+ * keep them elsewhere (CONFIG_DMR_TXBUF_SECTION) */
+#ifdef CONFIG_DMR_TXBUF_SECTION
+#define TXBUF __attribute__((section(CONFIG_DMR_TXBUF_SECTION)))
+#else
+#define TXBUF
+#endif
+
 #ifdef CONFIG_MODE_SECTION
 int16_t dmrBaseband[2 * HALF_SAMPLES] CONFIG_MODE_SECTION("samples");
 #else
@@ -896,8 +904,8 @@ void dmrTxTalkPermit(uint8_t style)
 /** DMR's silence frame as the 49 bits the encoder works on */
 static void txSilentInit(void)
 {
-    static uint8_t speech[216], burst[264];
-    static dmrAmbeFrame frames[DMR_VOICE_FRAMES];
+    static uint8_t speech[216] TXBUF, burst[264] TXBUF;
+    static dmrAmbeFrame frames[DMR_VOICE_FRAMES] TXBUF;
 
     dmrTx_silence(speech);
     memcpy(&burst[0], &speech[0], 108);
@@ -945,7 +953,7 @@ static bool txSpeechDrained(void)
  */
 static void txSpeechBurst(uint8_t *speech, unsigned pos)
 {
-    static uint8_t frames[DMR_TX_BURST_FRAMES][DMR_TX_AMBE_BITS];
+    static uint8_t frames[DMR_TX_BURST_FRAMES][DMR_TX_AMBE_BITS] TXBUF;
     static dmrAmbeFrame coded[DMR_VOICE_FRAMES];
     char bits[DMR_TX_BURST_FRAMES][DMR_TX_AMBE_BITS];
     uint8_t aesStream[DMR_CRYPT_AES_STREAM];
@@ -1259,7 +1267,7 @@ static bool txNext(const rtxStatus_t *rtx)
         else
             dmrTx_lcBurst(bits, txCc, DMR_DT_VOICE_LC_HEADER, &txCall);
     } else if (!txEnding) {
-        static uint8_t speech[216];
+        static uint8_t speech[216] TXBUF;
         unsigned n = (txSeq - TX_HEADERS) % 6;
         /* Each superframe after the first: the next MI */
         if ((txEncrypted || txAes) && n == 0 && txSeq != TX_HEADERS)
