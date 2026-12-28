@@ -735,17 +735,65 @@ static void setDeviation(uint16_t value)
                     (BK4819_readReg(chip, 0x40) & 0xf000) | value);
 }
 
+#ifdef CONFIG_DMR_TX
+/*
+ * Sending DMR: our own modulator's samples, from the DAC into the chip's
+ * microphone input with its audio processing off. The settings are those
+ * another firmware for this radio (n0p's) was decoded with by a hotspot; not
+ * tried on a radio here.
+ */
+static const uint8_t dataRegs[] = { 0x47, 0x2b, 0x2f, 0x7e, 0x4b, 0x43, 0x40,
+                                    0x7d, 0x19 };
+static uint16_t dataWas[sizeof(dataRegs)];
+static bool dataSending;
+
+static void regBits(uint8_t reg, uint16_t clear, uint16_t set)
+{
+    BK4819_writeReg(chip, REG(reg),
+                    (BK4819_readReg(chip, (bk4819_reg_t)reg) & ~clear) | set);
+}
+
+static void dataSet(void)
+{
+    BK4819_writeReg(chip, REG(0x47), 0x6143); /* No transmit filters */
+    regBits(0x2b, 0x0007, 0x0004);
+    regBits(0x2f, 0x00e0, 0);      /* No soft limiter */
+    regBits(0x7e, 0x0038, 0);
+    regBits(0x4b, 0, 1u << 5);
+    BK4819_writeReg(chip, REG(0x43), 0x5a20);
+    regBits(0x40, 0x0fff, 0x05f9); /* Deviation */
+    regBits(0x7d, 0x007f, 0x007f); /* Full gain, no level control */
+    regBits(0x19, 0, 1u << 15);
+    BK4819_writeReg(chip, REG(0x51), 0); /* No sub-tone */
+}
+
+static void dataEnd(void)
+{
+    if (!dataSending)
+        return;
+    for (unsigned i = 0; i < sizeof(dataRegs); i++)
+        BK4819_writeReg(chip, REG(dataRegs[i]), dataWas[i]);
+    dataSending = false;
+    rt950_dataLine(false);
+}
+#endif
+
 /** Set a frequency's chip to transmit there. @return true if it does */
 static bool keyChip(const struct txCal &cal)
 {
     const uint32_t steps = txCal_steps(config->txFrequency, trim);
     const bool wide = config->bandwidth == BW_25;
-    const uint16_t filter = wide ? 0x3028 : 0x4008;
+    uint16_t filter = wide ? 0x3028 : 0x4008;
 
     rxReg51 = BK4819_readReg(chip, 0x51);
     BK4819_writeReg(chip, REG(0x37), 0x9d1f);
     BK4819_writeReg(chip, REG(0x30), POWER_OFF);
     delayUs(50);
+#ifdef CONFIG_DMR_TX
+    if (dataSending)
+        for (unsigned i = 0; i < sizeof(dataRegs); i++)
+            dataWas[i] = BK4819_readReg(chip, (bk4819_reg_t)dataRegs[i]);
+#endif
     BK4819_writeReg(chip, REG(0x36), 0); /* Its own amplifier off */
     BK4819_writeReg(chip, REG(0x70), 0); /* No tones */
     BK4819_writeReg(chip, REG(0x47), 0x6142);
@@ -758,6 +806,13 @@ static bool keyChip(const struct txCal &cal)
     setDeviation(DEVIATION);
     scramble(chip);
     BK4819_writeReg(chip, REG(0x50), 0x3b18);
+#ifdef CONFIG_DMR_TX
+    if (dataSending) {
+        bk4819_set_scrambler(chip, 0);
+        dataSet();
+        filter = 0x5a20;
+    }
+#endif
 
     /* Bit 15 going up calibrates the synthesizer */
     BK4819_writeReg(chip, REG(0x30), wide ? POWER_AF : POWER_OFF);
@@ -832,6 +887,9 @@ static void unkey()
     BK4819_writeReg(chip, REG(0x70), 0);
     BK4819_writeReg(chip, REG(0x51), rxReg51);
     BK4819_SetAF(chip, 0);
+#ifdef CONFIG_DMR_TX
+    dataEnd();
+#endif
     gpioPin_clear(&micPlugged);
     rt950_audioSending(false);
 #ifdef CONFIG_BCAST_FM
@@ -844,7 +902,11 @@ static void unkey()
 void radio_enableTx()
 {
     struct txCal cal;
-    if (opmode != OPMODE_FM || config->am || config->txDisable
+    bool data = false;
+#ifdef CONFIG_DMR_TX
+    data = opmode == OPMODE_DMR;
+#endif
+    if ((!data && (opmode != OPMODE_FM || config->am)) || config->txDisable
         || radio_txMustStop())
         return;
     switch (txCal_get(calRead, config->txFrequency,
@@ -870,10 +932,16 @@ void radio_enableTx()
     /* The speaker's amplifier takes the microphone's line */
     rt950_audioSending(true);
     gpioPin_set(&micSource);
-    if (platform_plugPtt())
+    if (platform_plugPtt() && !data)
         gpioPin_set(&micPlugged);
     else
         gpioPin_clear(&micPlugged);
+#ifdef CONFIG_DMR_TX
+    if (data) {
+        dataSending = true;
+        rt950_dataLine(true);
+    }
+#endif
 
     /* The receiver off, its path too, and the relay at rest before there is
      * any power */

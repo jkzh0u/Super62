@@ -61,6 +61,7 @@ void *platform_replayMemory(uint8_t mode, size_t *size)
 {
     /* rt950.ld */
     extern uint8_t _extra_tetra_end[], _mode_free[], _mode_end[], _extra_ambe[], _extra_player[];
+    extern uint8_t _extra_dmrtx_end[];
     uint8_t *const extra = (uint8_t *)0x20018000;
     uint8_t *from, *to;
 
@@ -76,7 +77,7 @@ void *platform_replayMemory(uint8_t mode, size_t *size)
             to = _extra_player;
             break;
         case OPMODE_DMR:
-            from = extra; /* Its receiver is in the other RAM */
+            from = _extra_dmrtx_end; /* Its receiver is in the other RAM */
             to = _extra_ambe;
             break;
         case OPMODE_NONE:

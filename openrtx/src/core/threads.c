@@ -193,7 +193,12 @@ void *ui_threadFunc(void *arg)
                                 || !txBand_rated(state.channel.tx_frequency)
                                 || rtx_cfg.am;
 #ifdef CONFIG_FM_TX_ONLY
-            if (state.channel.mode != OPMODE_FM)
+            /* A build with DMR sending (make DMR_TX=1) sends that too */
+            if (state.channel.mode != OPMODE_FM
+#ifdef CONFIG_DMR_TX
+                && state.channel.mode != OPMODE_DMR
+#endif
+            )
                 rtx_cfg.txDisable = true;
 #endif
 

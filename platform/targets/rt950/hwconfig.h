@@ -214,6 +214,8 @@ uint8_t rt950_micLevel(void);
 void rt950_audioSending(bool on);
 /** A speaker microphone is in the side socket, or not */
 void rt950_speakerMic(bool in);
+/** DAC channel 1 to the transmitter's modulation, or back */
+void rt950_dataLine(bool on);
 /* PTT of what is plugged in at the side is pressed */
 bool platform_plugPtt(void);
 

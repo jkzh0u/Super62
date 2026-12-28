@@ -220,6 +220,26 @@ correction (REG_73 bit 4) are off. That follows other firmware for these chips
 and has not been tried on a radio. `make TETRA_OLD_RX=1` leaves both on, with
 TETRA's earlier filter and output.
 
+## The speaker's audio in what is received
+
+With the speaker playing decoded speech, its DAC shares the line the receiver
+samples, going by other firmware's findings. An adaptive filter
+(`leak_cancel.h`) takes what was played back out, before the digital modes see
+it. In a test on a computer it removed about 10 dB of such a leak; how large the
+leak is, and what this removes of it, is not measured on a radio.
+
+## DMR sending (a test build)
+
+    make -C platform/targets/rt950 -j DMR_TX=1
+
+sends a group call, radio to radio, to the talkgroup and from the ID of
+Settings > DMR, with silence for speech: there is no live microphone, and no
+recorded speech yet. It needs the extra memory turned on, keeps every limit of
+FM's transmit, and keys with PTT only. The builds handed out are made without
+it. A second simulated radio decodes the call; nothing has been sent on a real
+one. Before it is: a dummy load and an analyser (n0p's radio had unexplained
+spurs 30 and 65 kHz from the carrier).
+
 ## The extra memory
 
 The processor starts with 96 KB of memory and 256 KB of flash at full speed. A

@@ -20,6 +20,9 @@ TETRA ?= 1
 VOICE ?= 0
 # 1: TETRA sets the receiver chip as before (radio_rt950.cpp)
 TETRA_OLD_RX ?= 0
+# DMR sending, a test build: not for the builds handed out. Needs the radio's
+# extra memory turned on.
+DMR_TX ?= 0
 
 SRC := $(addprefix openrtx/src/core/, \
     audio_path.cpp audio_stream.c battery.c bcast.c chlist.c cps.c crc.c datetime.c dtmf.c \
@@ -46,6 +49,10 @@ SRC += openrtx/src/rtx/OpMode_DMR.cpp \
     DmrAlias.c DmrCrypt.c DmrDemod.c DmrFec.c DmrLink.c DmrSpeech.c \
     DmrStatus.c DmrTrunk.c DmrVoice.c) \
   $(addprefix openrtx/src/core/, aes.c keyring.c)
+ifeq ($(DMR_TX),1)
+SRC += openrtx/src/protocols/DMR/DmrMod.c openrtx/src/protocols/DMR/DmrTx.c \
+    platform/targets/rt950/dmr_txvoice_rt950.c
+endif
 
 # The modes that need the extra memory (extra_ram_rt950.c), and speech.
 # NXDN and P25 look for sites with TETRA's TetraRoam.c.
@@ -117,7 +124,7 @@ endif
 
 CPU := -mcpu=cortex-m4 -mthumb -mfpu=fpv4-sp-d16 -mfloat-abi=hard
 # Short lists, for the RAM: 4 keys, 4 frequencies found, 14 channels looked at in one go, 8 signals passed over, 16 tried first, 16 trunked channels. newlib's own thread types give way to those of our pthread.h
-DEFS := -D_SYS__PTHREADTYPES_H_ -DPLATFORM_RT950 -DFONT_UBUNTU_REGULAR -DCONFIG_CHLIST -DKEYRING_MAX_ENTRIES=4 -DSCAN_FOUND_MAX=4 -DSCAN_LOOK_MAX=14 -DSCAN_SWEEP_SKIPS=8 -DFCSWEEP_LIST_MAX=16 -DDMR_TRUNK_LISTED=16 -DDMR_TRUNK_LEARNT=16 -DMBE_STATIC -DGIT_VERSION='"$(VERSION)"' $(TETRA_DEFS) $(if $(filter 1,$(VOICE)),,-DCONFIG_NO_VOICE) $(if $(filter 1,$(TETRA_OLD_RX)),-DTETRA_OLD_RX)
+DEFS := -D_SYS__PTHREADTYPES_H_ -DPLATFORM_RT950 -DFONT_UBUNTU_REGULAR -DCONFIG_CHLIST -DKEYRING_MAX_ENTRIES=4 -DSCAN_FOUND_MAX=4 -DSCAN_LOOK_MAX=14 -DSCAN_SWEEP_SKIPS=8 -DFCSWEEP_LIST_MAX=16 -DDMR_TRUNK_LISTED=16 -DDMR_TRUNK_LEARNT=16 -DMBE_STATIC -DGIT_VERSION='"$(VERSION)"' $(TETRA_DEFS) $(if $(filter 1,$(VOICE)),,-DCONFIG_NO_VOICE) $(if $(filter 1,$(TETRA_OLD_RX)),-DTETRA_OLD_RX) $(if $(filter 1,$(DMR_TX)),-DCONFIG_DMR_TX)
 INCS := $(addprefix -I$(ROOT)/, platform/targets/rt950 platform/mcu/AT32F403A \
     openrtx/include platform lib/mbelib-neo/include lib/QRCode/include lib/minmea/include) $(TETRA_INCS)
 FLAGS := $(CPU) -Os -g -ffunction-sections -fdata-sections -fno-common \

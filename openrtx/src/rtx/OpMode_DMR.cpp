@@ -177,6 +177,11 @@ int16_t dmrTxBuffer[2 * DMR_MOD_PERIOD_SAMPLES];
 static struct dmrMod txMod;
 static struct dmrTxCall txCall;
 static unsigned txSeq;   /* Bursts sent in this call */
+#ifdef PLATFORM_RT950
+#define TX_LEAD 13 /* Periods of bare carrier before the first burst: 780 ms */
+static unsigned txLead;
+static bool txTail;
+#endif
 static unsigned txLeft;  /* Terminators still to send, once ending */
 static bool txEnding;
 static uint8_t txSlots;  /* dmrTx_slot(): 0 simplex, 1 or 2 */
@@ -801,6 +806,11 @@ static bool slotBusy(void)
  */
 static bool txKeyed(const rtxStatus_t *rtx)
 {
+#ifdef PLATFORM_RT950
+    /* The samples are in the extra memory */
+    if (!platform_extraRam())
+        return false;
+#endif
     /* Transmit Off, or the TX timeout run out */
     if (rtx_txBlocked(rtx->opStatus == TX)) {
 #ifdef CONFIG_VOX
@@ -818,7 +828,8 @@ static bool txKeyed(const rtxStatus_t *rtx)
     }
     bool ptt = platform_getPttStatus();
     bool vox = false;
-#ifdef CONFIG_VOX
+/* The RT-950 sends no live voice: nothing for VOX to send */
+#if defined(CONFIG_VOX) && !defined(PLATFORM_RT950)
     vox = voxUpdate(rtx, receiver.locked);
 #endif
     /* Busy lockout: decided as it is keyed, held until let go */
@@ -985,6 +996,10 @@ static bool txBegin(const rtxStatus_t *rtx)
 #if defined(PLATFORM_C62)
     /* The modulator inverts, as for M17 (OpMode_M17.cpp invertTxPhase) */
     outer = -outer;
+#elif defined(PLATFORM_RT950)
+    /* Into the chip's microphone input (audio_rt950.c): inverted, at the
+     * level another firmware for this radio was decoded with */
+    outer = -2490.0f;
 #endif
     dmrMod_init(&txMod, outer);
 #ifdef CONFIG_DMR_TX_PULSED
@@ -1044,6 +1059,10 @@ static bool txBegin(const rtxStatus_t *rtx)
     if (txMi == 0)
         txMi = 1;
     txSeq = 0;
+#ifdef PLATFORM_RT950
+    txLead = TX_LEAD;
+    txTail = false;
+#endif
     txLeft = TX_TERMINATORS;
     txEnding = false;
     txFinishing = false;
@@ -1072,6 +1091,11 @@ static bool txBegin(const rtxStatus_t *rtx)
     /* The amplifier is on from here: the first burst, the headers, starts
      * with RF on, and txNext() switches it off after the burst */
     radio_enableTx();
+#ifdef PLATFORM_RT950
+    /* Refused (calibration, band, a limit): nothing is played */
+    if (radio_getStatus() != TX)
+        return false;
+#endif
 #ifdef CONFIG_DMR_TX_PULSED
     txPulse_open();
 #endif
@@ -1177,6 +1201,25 @@ static void txEnd(void)
  */
 static bool txNext(const rtxStatus_t *rtx)
 {
+#ifdef PLATFORM_RT950
+    /* The limits also while the call's end goes out, nothing keyed */
+    if (radio_txMustStop())
+        return false;
+    /* The carrier swings for a while after it is switched on: unmodulated
+     * first. And a period after the last, which the stream would cut off */
+    if (txLead > 0 || txTail) {
+        memset(txIdle, 0, DMR_MOD_PERIOD_SAMPLES * sizeof(*txIdle));
+        outputStream_sync(txStream, true);
+        txIdle = outputStream_getIdleBuffer(txStream);
+        if (txTail) {
+            txTail = false;
+            return false;
+        }
+        txLead--;
+        /* Still held? */
+        return txKeyed(rtx) || txLead > 0;
+    }
+#endif
     uint8_t bits[DMR_BURST_BITS];
     txCall.slot = txSlots;
 
@@ -1227,7 +1270,12 @@ static bool txNext(const rtxStatus_t *rtx)
         dmrTx_lcBurst(bits, txCc, DMR_DT_TERMINATOR_LC, &txCall);
         txLeft--;
     } else {
+#ifdef PLATFORM_RT950
+        txTail = true;
+        return true;
+#else
         return false;
+#endif
     }
 
     dmrMod_period(&txMod, bits, txIdle);
