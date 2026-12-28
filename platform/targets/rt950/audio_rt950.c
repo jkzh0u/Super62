@@ -430,7 +430,9 @@ static const int16_t upsample[OUT_UP][OUT_TAPS] = {
       5040, -3025, 1980, -1210, 652, -292, 97, -17 },
 };
 /* What was sent to the speaker, to take it back out of what is received */
+#ifdef CONFIG_LEAK_CANCEL
 static struct leakCancel leak;
+#endif
 
 static struct {
     struct streamCtx *ctx;
@@ -472,7 +474,9 @@ __attribute__((optimize("O2"))) static bool dacFill(uint16_t *to)
              : (next < INT16_MIN) ? INT16_MIN : next;
         if (++play.pos == play.ctx->bufSize)
             play.pos = 0;
+#ifdef CONFIG_LEAK_CANCEL
         leak_sent(&leak, (int16_t)next);
+#endif
         play.past[play.at] = play.past[play.at + OUT_TAPS] = (int16_t)next;
         play.at = (play.at + 1) % OUT_TAPS;
         const int16_t *newest = &play.past[play.at + OUT_TAPS - 1];
@@ -494,6 +498,7 @@ __attribute__((optimize("O2"))) static bool dacFill(uint16_t *to)
 static void leakRemove(stream_sample_t *data, size_t n, size_t first,
                        size_t size)
 {
+#ifdef CONFIG_LEAK_CANCEL
     if (!speechOn || play.data)
         return;
     uint32_t mask;
@@ -508,6 +513,12 @@ static void leakRemove(stream_sample_t *data, size_t n, size_t first,
     const uint32_t age = (stored + 2 * size - 1 - first) % size;
     leak_cancel(&leak, upsample, data, n,
                 (int32_t)(written - unread) - 1 - (int32_t)age);
+#else
+    (void)data;
+    (void)n;
+    (void)first;
+    (void)size;
+#endif
 }
 
 static int dacBegin(struct streamCtx *ctx, bool data)
@@ -524,7 +535,9 @@ static int dacBegin(struct streamCtx *ctx, bool data)
     play.data = data;
     play.written = 0;
     play.last = 0;
+#ifdef CONFIG_LEAK_CANCEL
     leak_start(&leak);
+#endif
     play.pos = 0;
     memset(play.past, 0, sizeof(play.past));
     play.at = 0;
