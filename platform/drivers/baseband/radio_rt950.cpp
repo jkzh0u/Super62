@@ -463,10 +463,23 @@ static bool nowAf;  /* Its audio is wanted, whichever chip receives */
 #define RAW_REG43 0x7e28
 #define RAW_REG2B 0x0700
 #define RAW_AF 9
-/* TETRA's, as a working BK4829 TETRA receiver sets them (REG_47 0x6C42): the
- * widest filter above gave no decode on a real radio */
+/*
+ * TETRA's. As Oliver, DL7OLG, sets them in his BK4829 TETRA receiver for this
+ * radio: REG_43 0x5A20, REG_47 0x6C42 (AF mode 12). He undoes polarity, DC
+ * offset and frequency response in software, as TetraRestore.h does.
+ *
+ * The way before, kept to go back to with make TETRA_OLD_RX=1: REG_43 0x7E28,
+ * REG_47 0x6942 (AF mode 9, as the other digital modes), REG_2B 0x0700 as
+ * now, and the same correction filters (TetraRestoreFilters.h: none was tuned
+ * for one way or the other). It locked in simulation only.
+ */
+#ifdef TETRA_OLD_RX
+#define TETRA_REG43 RAW_REG43
+#define TETRA_AF RAW_AF
+#else
 #define TETRA_REG43 0x5a20
 #define TETRA_AF 12
+#endif
 
 static uint8_t rawAf()
 {
