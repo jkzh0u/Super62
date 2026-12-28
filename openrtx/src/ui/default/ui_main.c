@@ -4359,7 +4359,11 @@ void _ui_frameDraw(ui_state_t *ui_state)
                  || last_state.channel.mode == OPMODE_DPMR /* TX not built */
 #endif
 #ifdef CONFIG_FM_TX_ONLY
-                 || last_state.channel.mode != OPMODE_FM || ch->am
+                 || (last_state.channel.mode != OPMODE_FM
+#ifdef CONFIG_DMR_TX
+                     && last_state.channel.mode != OPMODE_DMR
+#endif
+                     ) || ch->am
 #endif
                  || !txBand_rated(ch->tx_frequency)
 #ifdef CONFIG_SCAN

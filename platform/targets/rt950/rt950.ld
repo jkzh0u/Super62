@@ -136,6 +136,9 @@ SECTIONS
     OVERLAY ORIGIN(EXTRA) : {
         /* TETRA's direct mode; after it the calls kept */
         .extra_tetra { *OpMode_TETRA.cpp.o(.bss.extra) *TetraBurst.c.o(.bss .bss.*) . = ALIGN(8); _extra_tetra_end = .; }
+        /* The samples of a DMR call being sent (make DMR_TX=1); the DMR
+         * calls kept start after them */
+        .extra_dmrtx { *OpMode_DMR.cpp.o(.bss.extra) . = ALIGN(8); _extra_dmrtx_end = .; }
         .extra_nxdn { *OpMode_NXDN.cpp.o(.bss.extra) *protocols/NXDN/*.o(.bss.extra) }
         .extra_p25 { *OpMode_P25.cpp.o(.bss.extra) }
         .extra_dv { *OpMode_DV.cpp.o(.bss.extra) *OpMode_DPMR.cpp.o(.bss.extra) }

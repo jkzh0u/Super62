@@ -16,6 +16,7 @@
 #include "at32f403a.h"
 #include "hwconfig.h"
 #include "../c62/pclink_c62.h"
+#include "leak_cancel.h"
 
 /*
  * Received audio goes from the BK4829s to the speaker amplifier by itself:
@@ -34,12 +35,16 @@
 static const struct gpioPin amp1 = { &GpioB, 8 };
 static const struct gpioPin amp2 = { &GpioE, 4 };
 
-extern const struct audioDriver adcDriver, dacDriver;
+extern const struct audioDriver adcDriver, dacDriver, dataDriver;
 
 /* As many as audio_stream.c goes through */
 const struct audioDevice outputDevices[] = {
     { &dacDriver, 0, 0, SINK_SPK },
+#ifdef CONFIG_DMR_TX
+    { &dataDriver, 0, 0, SINK_RTX },
+#else
     { NULL, 0, 0, SINK_RTX },
+#endif
     { NULL, 0, 0, SINK_MCU },
 };
 const struct audioDevice inputDevices[] = {
@@ -51,14 +56,18 @@ const struct audioDevice inputDevices[] = {
 static volatile bool amplifierOn;
 
 static volatile bool speakerMic; /* One is plugged in */
+static volatile bool dataLine;   /* The DAC modulates the transmitter */
+/* PC12 high: DAC channel 1 to the transmitting chip's microphone input */
+static const struct gpioPin dataPath = { &GpioC, 12 };
 /* PE1: high for what a speaker microphone needs */
 static const struct gpioPin plugPath = { &GpioE, 1 };
 
 void rt950_amplifier(bool rx, bool beep)
 {
     amplifierOn = rx || beep;
-    /* PB8 stays high with a speaker microphone in, as Radtel's */
-    if (amplifierOn || speakerMic)
+    /* PB8 stays high with a speaker microphone in, as Radtel's; and while
+     * sending data, to keep the radio's own microphone out */
+    if (amplifierOn || speakerMic || dataLine)
         gpioPin_set(&amp1);
     else
         gpioPin_clear(&amp1);
@@ -100,6 +109,16 @@ void rt950_audioSending(bool on)
 {
     sending = on;
     plugPathSet();
+    amplifier();
+}
+
+void rt950_dataLine(bool on)
+{
+    dataLine = on;
+    if (on)
+        gpioPin_set(&dataPath);
+    else
+        gpioPin_clear(&dataPath);
     amplifier();
 }
 
@@ -366,6 +385,10 @@ static int adcStart(const uint8_t instance, const void *config,
     return 0;
 }
 
+/* The DAC's stream, further down */
+static void leakRemove(stream_sample_t *data, size_t n, size_t first,
+                       size_t size);
+
 static int adcData(struct streamCtx *ctx, stream_sample_t **buf)
 {
     /* The half just stored: the one before the one that ends next */
@@ -377,6 +400,7 @@ static int adcData(struct streamCtx *ctx, stream_sample_t **buf)
     /* 12 bits to 16, about the middle */
     for (size_t i = 0; i < half; i++)
         p[i] = (stream_sample_t)(((int)(uint16_t)p[i] - 2048) * 16);
+    leakRemove(p, half, (size_t)(p - ctx->buffer), ctx->bufSize);
     *buf = p;
     return (int)half;
 }
@@ -491,8 +515,14 @@ static const int16_t upsample[OUT_UP][OUT_TAPS] = {
     { 82, -231, 469, -756, 985, -937, -60, 29991,
       5040, -3025, 1980, -1210, 652, -292, 97, -17 },
 };
+/* What was sent to the speaker, to take it back out of what is received */
+static struct leakCancel leak;
+
 static struct {
     struct streamCtx *ctx;
+    uint32_t written; /* Samples put in dacBuf since the start */
+    bool data;        /* 48 kHz to the transmitter, not speech */
+    int32_t last;     /* The data's sample before this one */
     size_t pos;    /* In the stream's buffer, in samples */
     int16_t past[2 * OUT_TAPS]; /* The last OUT_TAPS samples, twice over */
     unsigned at;   /* The oldest of them */
@@ -504,6 +534,24 @@ __attribute__((optimize("O2"))) static bool dacFill(uint16_t *to)
 {
     const size_t half = play.ctx->bufSize / 2;
     const size_t before = play.pos / half;
+    play.written += OUT_HALF;
+#ifdef CONFIG_DMR_TX
+    if (play.data) {
+        /* As it is, at 48 kHz, but for the roll-off of the chip's microphone
+         * input near 168 Hz, taken out ahead: 8 (v - 0.97825 v'), then 12
+         * bits about the middle */
+        for (size_t i = 0; i < OUT_HALF; i++) {
+            const int32_t v = play.ctx->buffer[play.pos];
+            if (++play.pos == play.ctx->bufSize)
+                play.pos = 0;
+            int32_t y = 8 * v - (8 * 32056 * play.last >> 15);
+            play.last = v;
+            y = (y > INT16_MAX) ? INT16_MAX : (y < INT16_MIN) ? INT16_MIN : y;
+            to[i] = (uint16_t)(2048 + (y >> 4));
+        }
+        return play.pos / half != before;
+    }
+#endif
     for (size_t i = 0; i < OUT_HALF; i += OUT_UP) {
         const int16_t sample = play.ctx->buffer[play.pos];
         pclink_pushSample(sample); /* The console has its own volume */
@@ -512,6 +560,7 @@ __attribute__((optimize("O2"))) static bool dacFill(uint16_t *to)
              : (next < INT16_MIN) ? INT16_MIN : next;
         if (++play.pos == play.ctx->bufSize)
             play.pos = 0;
+        leak_sent(&leak, (int16_t)next);
         play.past[play.at] = play.past[play.at + OUT_TAPS] = (int16_t)next;
         play.at = (play.at + 1) % OUT_TAPS;
         const int16_t *newest = &play.past[play.at + OUT_TAPS - 1];
@@ -526,13 +575,33 @@ __attribute__((optimize("O2"))) static bool dacFill(uint16_t *to)
     return play.pos / half != before;
 }
 
-static int dacStart(const uint8_t instance, const void *config,
-                    struct streamCtx *ctx)
+/*
+ * Take what the speaker played out of a block just received: `size` samples
+ * in the converter's buffer, this block at `first`.
+ */
+static void leakRemove(stream_sample_t *data, size_t n, size_t first,
+                       size_t size)
 {
-    (void)instance;
-    (void)config;
+    if (!speechOn || play.data)
+        return;
+    uint32_t mask;
+    __asm__ volatile("mrs %0, primask\n cpsid i" : "=r"(mask));
+    const uint32_t written = play.written;
+    const uint32_t read = 2 * OUT_HALF - DMA2_C3DTCNT;
+    const uint32_t stored = size - DMA1_C1DTCNT;
+    __asm__ volatile("msr primask, %0" ::"r"(mask));
+    /* The DAC's sample now playing, and how long ago data[0] was stored */
+    const uint32_t unread =
+        (written - read + 2 * OUT_HALF - 1) % (2 * OUT_HALF) + 1;
+    const uint32_t age = (stored + 2 * size - 1 - first) % size;
+    leak_cancel(&leak, upsample, data, n,
+                (int32_t)(written - unread) - 1 - (int32_t)age);
+}
+
+static int dacBegin(struct streamCtx *ctx, bool data)
+{
     if (ctx->running || ctx->bufMode != BUF_CIRC_DOUBLE
-        || ctx->sampleRate * OUT_UP != 48000)
+        || ctx->sampleRate * (data ? 1 : OUT_UP) != 48000)
         return -EINVAL;
     platform_beepStop();
     /* Nor into speech, as into a beep */
@@ -540,6 +609,10 @@ static int dacStart(const uint8_t instance, const void *config,
         radio_disableAfOutput();
     ctx->running = 1;
     play.ctx = ctx;
+    play.data = data;
+    play.written = 0;
+    play.last = 0;
+    leak_start(&leak);
     play.pos = 0;
     memset(play.past, 0, sizeof(play.past));
     play.at = 0;
@@ -551,10 +624,29 @@ static int dacStart(const uint8_t instance, const void *config,
     out.second = false;
     out.lost = false;
     dacRun(dacBuf, 2 * OUT_HALF, TIMER_HZ / 48000);
-    speechOn = true;
+    speechOn = !data;
     amplifier();
     return 0;
 }
+
+static int dacStart(const uint8_t instance, const void *config,
+                    struct streamCtx *ctx)
+{
+    (void)instance;
+    (void)config;
+    return dacBegin(ctx, false);
+}
+
+#ifdef CONFIG_DMR_TX
+/* To the transmitter: rt950_dataLine() has the DAC's way there */
+static int dataStart(const uint8_t instance, const void *config,
+                     struct streamCtx *ctx)
+{
+    (void)instance;
+    (void)config;
+    return dacBegin(ctx, true);
+}
+#endif
 
 static int dacData(struct streamCtx *ctx, stream_sample_t **buf)
 {
@@ -598,3 +690,13 @@ const struct audioDriver dacDriver = {
     .stop = dacStop,
     .terminate = dacStop,
 };
+
+#ifdef CONFIG_DMR_TX
+const struct audioDriver dataDriver = {
+    .start = dataStart,
+    .data = dacData,
+    .sync = dacSync,
+    .stop = dacStop,
+    .terminate = dacStop,
+};
+#endif
