@@ -463,12 +463,21 @@ static bool nowAf;  /* Its audio is wanted, whichever chip receives */
 #define RAW_REG43 0x7e28
 #define RAW_REG2B 0x0700
 #define RAW_AF 9
+/* TETRA's, as a working BK4829 TETRA receiver sets them (REG_47 0x6C42): the
+ * widest filter above gave no decode on a real radio */
+#define TETRA_REG43 0x5a20
+#define TETRA_AF 12
+
+static uint8_t rawAf()
+{
+    return opmode == OPMODE_TETRA ? TETRA_AF : RAW_AF;
+}
 
 void radio_enableAfOutput()
 {
     nowAf = true;
     /* The demodulator's audio, FM or AM, or before the audio filters */
-    BK4819_SetAF(chip, nowRaw ? RAW_AF : 1);
+    BK4819_SetAF(chip, nowRaw ? rawAf() : 1);
 }
 
 void radio_disableAfOutput()
@@ -497,11 +506,11 @@ void radio_enableRx()
     if (nowRaw) {
         BK4819_writeReg(chip, REG(0x2b), RAW_REG2B);
         if (opmode == OPMODE_TETRA)
-            BK4819_writeReg(chip, REG(0x43), RAW_REG43);
+            BK4819_writeReg(chip, REG(0x43), TETRA_REG43);
         else
             setBandwidth(chip, true); /* A 12.5 kHz channel, with room */
         /* This chip may just have been picked, or the output opened first */
-        BK4819_SetAF(chip, RAW_AF);
+        BK4819_SetAF(chip, rawAf());
     } else {
         BK4819_SetAF(chip, nowAf ? 1 : 0);
         setBandwidth(chip, config->bandwidth == BW_25);
