@@ -268,8 +268,8 @@ The transmitting chip has its microphone off and its frequency is set 14400
 times a second (register 0x40); the other chip, idle, takes the microphone to the
 processor, which encodes it and makes the DMR signal. The encoder runs from the
 full-speed flash. In simulation the processor is close to fully busy while
-sending, speech leaves about a second late, and there is room for fewer DMR
-calls to replay.
+sending, speech leaves about a second late, and DMR calls are not kept for
+replay: the send buffers take their room.
 
 `DMR_TX_PATH=dac` builds the earlier way instead: the signal goes out through
 the processor's audio output, with silence for speech.

@@ -161,6 +161,8 @@ SECTIONS
            "IMBE's table over the receivers that use it")
     ASSERT(SIZEOF(.extra_dv) <= 35456 && SIZEOF(.extra_imbe) <= 35456,
            "A receiver over AMBE's tables")
+    ASSERT(SIZEOF(.extra_dmrtx) <= 35456,
+           "DMR's samples over AMBE's tables")
     /* The AMBE and IMBE modes' speech; the others have the player of the
      * calls kept at its end, and all before that to keep them in */
     OVERLAY : {
@@ -190,6 +192,8 @@ SECTIONS
         *protocols/YSF/*.o(.bss .bss.*)
         *protocols/DPMR/*.o(EXCLUDE_FILE(*Status.c.o) .bss EXCLUDE_FILE(*Status.c.o) .bss.*)
         *protocols/conv.c.o(.bss .bss.*)
+        /* Sending DMR: small buffers, filled before each use */
+        *(.bss.extra.txbuf)
         *(.bss.extra .psram_section)
         . = ALIGN(4);
         _eextra = .;
