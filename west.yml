@@ -24,6 +24,9 @@ manifest:
     - name: sp5wwp
       url-base: https://github.com/sp5wwp
 
+    - name: jkzh0u
+      url-base: https://github.com/jkzh0u
+
   projects:
     # Zephyr mainline modules
     - name: zephyr
@@ -106,8 +109,8 @@ manifest:
 
     # TETRA receiver library, for the C62 TETRA mode
     - name: libtetra
-      remote: sp5wwp
-      revision: 34944fd5f10e47710aa4bd347846e28c36464b42
+      remote: jkzh0u
+      revision: d6f77b14d854ffa7bd958f6c60ecf44d5c1898a1
       path: modules/lib/libtetra
       groups:
         - csk6
