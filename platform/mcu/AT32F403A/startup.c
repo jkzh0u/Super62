@@ -31,8 +31,16 @@ static void Fault_Handler(void)
         ;
 }
 
-/* No device interrupt is ever enabled */
+/* Of the device interrupts only the serial ports' are enabled */
 static void Unused_Handler(void)
+{
+}
+
+__attribute__((weak)) void USART1_Handler(void)
+{
+}
+
+__attribute__((weak)) void UART4_Handler(void)
 {
 }
 
@@ -102,7 +110,21 @@ __attribute__((section(".vectors"), used)) void (*const vectors[])(void) = {
     UNUSED16, UNUSED4, UNUSED4, UNUSED4, Unused_Handler,
     TMR3_Handler, /* 29: the tones of a picture sent */
     Unused_Handler, Unused_Handler,
-    UNUSED16, UNUSED16, UNUSED16,
+    UNUSED4,
+    Unused_Handler,
+    USART1_Handler, /* 37 */
+    Unused_Handler,
+    Unused_Handler,
+    UNUSED4,
+    UNUSED4,
+    UNUSED4,
+    UART4_Handler, /* 52 */
+    Unused_Handler,
+    Unused_Handler,
+    Unused_Handler,
+    UNUSED4,
+    UNUSED4,
+    UNUSED16,
 };
 
 /* ---- What newlib asks of a system ---- */

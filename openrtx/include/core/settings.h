@@ -204,7 +204,8 @@ typedef struct
              keyGuideOff   : 1,   // Tall screens: no guide to the keys on
                                   // the main screens, the footer instead
              keyGuideOne   : 1,   // It has one row, not two
-             _topReserved  : 1;
+             bluetooth     : 1;   // The Bluetooth module on (RT-950 Pro);
+                                  // was reserved
     /* NXDN, zero as before they were added */
     uint8_t  nxdnRan;             // NXDN RAN shown: 0 any, else RAN + 1
     uint8_t  nxdnNoFollow  : 1,   // Trunked: stay on the control channel
@@ -573,7 +574,7 @@ static const settings_t default_settings =
     0,                            // No busy lockout
     0,                            // Key guide shown
     0,                            // With two rows
-    0,                            // not used
+    0,                            // Bluetooth off
     0,                            // NXDN any RAN
     0,                            // NXDN trunked calls followed
     0,                            // NXDN encrypted calls shown

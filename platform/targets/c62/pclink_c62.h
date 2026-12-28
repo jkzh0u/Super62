@@ -95,6 +95,7 @@ extern "C" {
 #define PCLINK_SCREEN 5
 /** The screen as drawing calls, a frame in parts (pclink_c62.c) */
 #define PCLINK_DRAW 6
+/* 7: pieces of the RT-950 Pro's screen, platform/targets/rt950/pclink_rt950.c */
 #define PCLINK_VERSION 2
 #define PCLINK_RATE 8000
 #define PCLINK_AUDIO_SAMPLES 160

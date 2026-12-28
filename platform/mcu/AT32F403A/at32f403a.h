@@ -45,6 +45,16 @@ struct gpioPort {
 #define SPI2_STS REG32(0x40003808)
 #define SPI2_DT REG32(0x4000380C)
 
+/* Serial ports */
+struct usart {
+    volatile uint32_t sts;
+    volatile uint32_t dt;
+    volatile uint32_t baudr;
+    volatile uint32_t ctrl1;
+};
+#define USART1 ((struct usart *)0x40013800)
+#define UART4 ((struct usart *)0x40004C00)
+
 /* ADC1 */
 #define UART4_STS REG32(0x40004C00)
 #define UART4_DT REG32(0x40004C04)

@@ -27,6 +27,7 @@
 #define CHUNK 128u /* Samples packed or sent at a time */
 
 #define TDBE (1u << 7)
+#define TDC (1u << 6)
 #define APB1_HZ 60000000u
 
 struct recHeader {
@@ -48,8 +49,11 @@ static uint8_t chunk[CHUNK * 2];
 
 static bool flashOk(int r)
 {
-    if (r != 0)
+    if (r != 0) {
+        if (state == REC_SENDING)
+            rt950_cableLend(false);
         state = REC_FAILED;
+    }
     return r == 0;
 }
 
@@ -78,6 +82,8 @@ void tetraRec_ask(uint8_t what)
 void tetraRec_cancel(void)
 {
     asked = 0;
+    if (state == REC_SENDING)
+        rt950_cableLend(false);
     if (state == REC_ERASING || state == REC_RECORDING || state == REC_SENDING)
         state = REC_IDLE;
 }
@@ -107,6 +113,7 @@ bool tetraRec_step(uint32_t freq, int32_t rssi)
             rt950_tetraRegs(head.regs);
             state = REC_ERASING;
         } else if (stored(&head)) {
+            rt950_cableLend(true);
             CRM_APB1EN |= 1u << 19;
             gpioDev_setMode(&GpioC, 10, ALTERNATE);
             UART4_CTRL1 = 0;
@@ -144,8 +151,12 @@ bool tetraRec_step(uint32_t freq, int32_t rssi)
             }
             send(chunk, n * 2);
             done += n;
-            if (done == head.samples)
+            if (done == head.samples) {
+                while (!(UART4_STS & TDC))
+                    ;
+                rt950_cableLend(false);
                 state = REC_SENT;
+            }
         }
         return true;
     }

@@ -239,6 +239,16 @@ bool platform_pwrButtonStatus()
 #define PTT_STEADY_MS 20
 static volatile bool pttPressed;
 
+/* A computer has been heard on the side's socket: its line may be the plug's
+ * PTT too, and goes low when the cable loses its power. That PTT is dead from
+ * then on, until the radio is turned off and on. */
+static volatile bool plugIsComputer;
+
+void rt950_plugIsComputer(void)
+{
+    plugIsComputer = true;
+}
+
 /* The plug's PTT counts once a speaker microphone has been in for this long
  * with its PTT let go: the programming cable uses the same socket, and could
  * hold the line low, with nobody there */
@@ -261,7 +271,7 @@ static void plugTick(void)
         if (freeMs < PLUG_FREE_MS)
             freeMs = low ? 0 : freeMs + 1;
     }
-    plugPressed = low && freeMs >= PLUG_FREE_MS;
+    plugPressed = low && freeMs >= PLUG_FREE_MS && !plugIsComputer;
 
     /* A speaker microphone in or out for 40 ms */
     static bool plugged;
@@ -328,8 +338,10 @@ int8_t platform_voxLoud(uint8_t level, bool keyed)
 {
     static long long freeAt = VOX_AFTER_START_MS;
     const long long now = getTick();
-    /* Not from what is plugged in: that may be the programming cable */
-    if (!keyed && (rt950_amplifierOn() || platform_micPlugged()))
+    /* Not from what is plugged in: that may be the programming cable. Nor
+     * while a computer is connected, whose keys can turn VOX on */
+    if (!keyed && (rt950_amplifierOn() || platform_micPlugged()
+                   || plugIsComputer || rt950_computerOn()))
         freeAt = now + VOX_AFTER_SPEAKER_MS;
     if (now < freeAt)
         return -1;

@@ -121,6 +121,7 @@ settings code, with drivers for this radio beside those of the C62.
   change between a satellite's two frequencies. That page never transmits
   ([below](#satellites))
 - The self test: the radio's chips, live readings, keys and registers
+- The console on a computer, over the programming cable or Bluetooth: see below
 - The stations heard last, on the main screen (until it is switched off)
 - Spoken menus, only in a build with `VOICE=1` (210 KB of flash): Settings >
   Sound > Voice, 1 to 3. Menus, modes and frequencies are read out, over a call
@@ -136,7 +137,6 @@ Not there yet:
 
 - Transmitting in digital modes and APRS. Settings and
   menus this radio doesn't have yet are greyed out and marked "later".
-- Bluetooth
 - A crossband repeater. The board can feed a receiver's audio to the other
   chip's microphone input, but that needs the input's receive path on while the
   amplifier is driven, which the transmit code never does
@@ -164,6 +164,8 @@ Only a radio can show whether these work:
   reading follows
 - Morse ID: whether a real repeater's tone is read, over its speech too
 - The processor's load and the battery use at 240 MHz
+- The console: whether the cable's and the Bluetooth module's pins, rates and
+  pauses are as described by others, and how FM sounds on it
 - Satellites: whether the squelch opens on a weak signal (the monitor key
   helps), and the retune for Doppler every 500 Hz as heard
 - The broadcast receiver's antenna and audio path, sideband, and the GPS
@@ -212,6 +214,30 @@ within 25 kHz of 406.0 to 406.1 MHz, the distress beacons.
 
 `platform/drivers/baseband/tx_cal_rt950.c` decides whether and with what,
 `radio_rt950.cpp` does it.
+
+## The console
+
+The [Super62 console](https://jkzhou.ca/projects/c62/listen) takes this radio
+too, in Chrome or Edge, and knows it from a C62 by itself. It shows the calls,
+the radio's screen as it is and its settings, and presses its keys. The spectrum's
+waterfall and the pictures received are on the radio only.
+
+- **Cable**: the programming cable, 115200 baud. With sound: FM, and the speech
+  of the digital modes. Not broadcast radio.
+- **Bluetooth**: turn it on in Settings > General > Bluetooth, then "Bluetooth"
+  on the page. No sound: the module only takes 1.6 KB a second.
+
+The console can't make the radio transmit. VOX is not among the settings it can
+change, and VOX sends nothing while a console is connected. Once a console has
+been connected over the cable, VOX and the PTT of what is plugged in at the side
+do nothing until the radio is turned off and on: the cable's data may be on the
+same line as that PTT, and would hold it when the computer goes to sleep. The
+radio's own PTT works.
+
+The radio only sends while a console asks it to, as its cable's socket is the
+speaker microphone's too. `pclink_rt950.c` says what goes over the link; the
+rest is the C62's (`platform/targets/c62/pclink_c62.h`). When the fonts change,
+`scripts/rt950/console_fonts.py` makes the console's copy of them.
 
 ## Digital modes' receive
 

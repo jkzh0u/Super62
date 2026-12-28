@@ -9,6 +9,9 @@
 
 #include "drivers/baseband/BK4819.h"
 #include "drivers/GPIO/gpio_at32.h"
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
 
 /*
  * Radtel RT-950 Pro. The UI is laid out on 160 x 213 and drawn at one and a
@@ -106,6 +109,11 @@
  * start (platform.c) */
 #define CONFIG_RTC
 #define CONFIG_GPS_CLOCK
+
+/* The console on a computer, over the cable or Bluetooth (pclink_rt950.c),
+ * and Settings > General > Bluetooth */
+#define CONFIG_PCLINK_POLL
+#define CONFIG_BLUETOOTH
 
 /* Menu > Satellites: passes and Doppler (core/satpass.h), and Menu > Tools
  * > Nearby: the channels closest by; both with where channels and orbits are
@@ -207,6 +215,50 @@ int rt950_knobTurns(void);
 void rt950_gpsTick(void);
 uint32_t rt950_gpsHeard(void);
 
+/* The serial ports to a computer (serial_rt950.c) */
+enum rt950Serial { SERIAL_CABLE, SERIAL_BLUETOOTH, SERIAL_PORTS };
+
+/* A port on at a rate, or off. The Bluetooth module's power goes with it */
+void rt950_serialStart(enum rt950Serial port, uint32_t baud);
+void rt950_serialStop(enum rt950Serial port);
+
+/* The next character received; 0 for a damaged one, -1 for none */
+int rt950_serialRead(enum rt950Serial port);
+
+/* Send a packet, which stays the caller's again once the port is not busy.
+ * Seven bits at a time with the top bit set, after the link's magic
+ * (pclink_c62.h). Over the cable at once, over Bluetooth in bursts */
+void rt950_serialSend(enum rt950Serial port, const uint8_t *data, size_t len);
+bool rt950_serialBusy(void);
+/* Drop what is being sent */
+void rt950_serialReset(void);
+
+/* Bluetooth: go on sending, at most so many characters */
+void rt950_serialBurst(enum rt950Serial port, size_t max);
+/* @return true once they are all out on the line */
+bool rt950_serialIdle(enum rt950Serial port);
+
+/* The cable: there is sound to send. Its handler asks pclink_rt950.c for
+ * the packets, in between the others */
+void rt950_serialWake(void);
+#define CABLE_BAUD 115200
+/* The cable's port for another sender, polled, at any rate: the console
+ * neither sends nor hears on it until it is back */
+void rt950_cableLend(bool lent);
+const uint8_t *pclink_audioNext(size_t *len);
+void pclink_audioSent(void);
+
+/* Keys pressed from the computer: held together for a time, or the knob
+ * turned (clockwise positive) */
+void rt950_pressKeys(uint32_t keys, uint32_t ms);
+void rt950_turnKnob(int turns);
+/* Keys from the computer are, or just were, down: they must not transmit */
+bool rt950_keysRemote(void);
+
+/* The FM audio received handed to pclink_pushSample() while wanted; call it
+ * every few ms */
+void rt950_tapPoll(bool wanted);
+
 /* Transmitting: the interrupt that stops it if all else hangs, every ms; the
  * microphone's peak, 0 to 255; and the speaker kept off meanwhile */
 void rt950_txTick(void);
@@ -218,6 +270,10 @@ void rt950_speakerMic(bool in);
 void rt950_dataLine(bool on);
 /* PTT of what is plugged in at the side is pressed */
 bool platform_plugPtt(void);
+/* A computer is on that socket, not a microphone: no PTT from there any more */
+void rt950_plugIsComputer(void);
+/* A console is connected, over the cable or Bluetooth */
+bool rt950_computerOn(void);
 
 /* Speaker amplifier on for received audio or for a beep */
 void rt950_amplifier(bool rx, bool beep);

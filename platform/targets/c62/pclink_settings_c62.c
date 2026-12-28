@@ -18,7 +18,11 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef __ZEPHYR__
 #include <zephyr/kernel.h>
+#else
+#include <pthread.h>
+#endif
 #include "core/state.h"
 #include "core/settings.h"
 #include "core/ui.h"
@@ -28,7 +32,9 @@
 #ifdef CONFIG_ROGER_BEEP
 #include "core/roger_beep.h"
 #endif
-#ifdef CONFIG_VOX
+/* Not the RT-950 Pro's: a computer does not make that one transmit */
+#if defined(CONFIG_VOX) && !defined(CONFIG_VOX_TAP)
+#define SET_VOX
 #include "core/vox.h"
 #endif
 #ifdef CONFIG_TETRA_CALLREC
@@ -90,6 +96,9 @@ static const struct item items[] = {
     { "txto", NUMBER, 0, 5, 0 },
     { "alock", NUMBER, 0, 255, 0 },
     { "kbeep", ON, 0, 1, 0 },
+#ifdef CONFIG_BLUETOOTH
+    { "bt", ON, 0, 1, 0 },
+#endif
     { "txoff", ON, 0, 1, 0 },
     { "bcl", ON, 0, 1, 0 },
     { "lowbat", NUMBER, 0, 50, 0 },
@@ -97,7 +106,7 @@ static const struct item items[] = {
     { "tp", NUMBER, 0, TALK_PERMIT_STYLES - 1, 0 },
     { "rog", NUMBER, 0, ROGER_BEEP_STYLES - 1, 0 },
 #endif
-#ifdef CONFIG_VOX
+#ifdef SET_VOX
     { "vox", NUMBER, 0, VOX_LEVELS, 0 },
     { "voxd", NUMBER, 0, VOX_DELAYS - 1, 0 },
 #endif
@@ -237,8 +246,10 @@ static const struct item items[] = {
 #endif
     /* Accessibility */
     { "latch", ON, 0, 1, 0 },
+#ifndef CONFIG_NO_VOICE /* Key beep, above, is what is left without it */
     { "vp", NUMBER, vpNone, vpHigh, 0 },
     { "phon", ON, 0, 1, 0 },
+#endif
 };
 
 #define ITEMS (sizeof(items) / sizeof(items[0]))
@@ -301,6 +312,10 @@ static uint32_t get(const settings_t *s, const struct item *it)
         return s->autoLock;
     if (!strcmp(k, "kbeep"))
         return s->keyBeep;
+#ifdef CONFIG_BLUETOOTH
+    if (!strcmp(k, "bt"))
+        return s->bluetooth;
+#endif
     if (!strcmp(k, "txoff"))
         return s->txOff;
     if (!strcmp(k, "bcl"))
@@ -333,7 +348,7 @@ static uint32_t get(const settings_t *s, const struct item *it)
     if (!strcmp(k, "dwf"))
         return s->dwFreq;
 #endif
-#ifdef CONFIG_VOX
+#ifdef SET_VOX
     if (!strcmp(k, "vox"))
         return s->voxLevel;
     if (!strcmp(k, "voxd"))
@@ -529,6 +544,10 @@ static void set(settings_t *s, const struct item *it, uint32_t v)
         s->autoLock = (v == 0 || v >= 5) ? v : 5;
     else if (!strcmp(k, "kbeep"))
         s->keyBeep = v;
+#ifdef CONFIG_BLUETOOTH
+    else if (!strcmp(k, "bt"))
+        s->bluetooth = v;
+#endif
     else if (!strcmp(k, "txoff"))
         s->txOff = v;
     else if (!strcmp(k, "bcl"))
@@ -561,7 +580,7 @@ static void set(settings_t *s, const struct item *it, uint32_t v)
     else if (!strcmp(k, "dwf"))
         s->dwFreq = v;
 #endif
-#ifdef CONFIG_VOX
+#ifdef SET_VOX
     else if (!strcmp(k, "vox"))
         s->voxLevel = v;
     else if (!strcmp(k, "voxd"))
