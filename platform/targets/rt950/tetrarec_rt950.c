@@ -42,6 +42,7 @@ struct recHeader {
 
 static volatile uint8_t asked; /* 1 record, 2 send */
 static volatile uint8_t state;
+static bool sendIt; /* Once recorded: what 2 asks for */
 static volatile uint32_t done; /* Sectors, samples or bytes */
 static struct recHeader head;
 static uint8_t chunk[CHUNK * 2];
@@ -78,6 +79,7 @@ void tetraRec_ask(uint8_t what)
 void tetraRec_cancel(void)
 {
     asked = 0;
+    sendIt = false;
     if (state == REC_ERASING || state == REC_RECORDING || state == REC_SENDING)
         state = REC_IDLE;
 }
@@ -99,10 +101,18 @@ bool tetraRec_step(uint32_t freq, int32_t rssi)
     if (what != 0) {
         asked = 0;
         done = 0;
-        if (what == 1) {
+        /* 2 records afresh before it sends, so that it never sends an
+         * older try's; 3 is the sending itself */
+        if (what != 3)
+            sendIt = (what == 2);
+        if (what != 3) {
             memset(&head, 0, sizeof(head));
             head.rate = 48000;
-            head.freq = freq;
+            uint8_t number, output;
+            uint16_t filter;
+            int8_t kHz;
+            rt950_tetraTry(&number, &filter, &output, &kHz);
+            head.freq = freq + kHz * 1000; /* As tuned */
             head.rssi = rssi;
             rt950_tetraRegs(head.regs);
             state = REC_ERASING;
@@ -190,6 +200,8 @@ bool tetraRec_add(const int16_t *samples, size_t len)
         memcpy(head.magic, "TRC1", 4);
         if (flashOk(rt950Flash_ops.write(NULL, REC_AT, &head, sizeof(head))))
             state = REC_SAVED;
+        if (state == REC_SAVED && sendIt)
+            asked = 3;
     }
     return true;
 }

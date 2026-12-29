@@ -3271,8 +3271,8 @@ static void _ui_fieldTestFill(const struct tetraStatus *ts, rssi_t rssi,
     fieldTestRows = 0;
 
 #ifdef CONFIG_TETRA_RECORD
-    static const char *const rec[] = { "1 record, 2 send", "Erasing %u%%",
-                                       "Recording %u%%", "Saved, 2 sends it",
+    static const char *const rec[] = { "2 records and sends", "Erasing %u%%",
+                                       "Recording %u%%", "Saved",
                                        "Sending %u%%", "Sent",
                                        "Nothing recorded", "Recording failed" };
     uint8_t percent;

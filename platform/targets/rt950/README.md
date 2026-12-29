@@ -198,10 +198,9 @@ press **1** in those.
 1. On a computer with Python: `pip install pyserial`.
 2. Plug in the programming cable and close any other program that uses it. Run
    `python scripts/rt950/get_tetra_rec.py COM5` (your cable's port).
-3. On the radio, in TETRA mode on the frequency, while there is a signal: Menu > Tools > TETRA test, press **1**.
-   Wait for "Saved, 2 sends it" (a few seconds).
-4. Press **2**. After about 5 seconds the computer has `tetra-1.bin`: 0.45 seconds of raw samples, and the
-   receiver chip's REG_43, 47, 2B and 48.
+3. On the radio, in TETRA mode on the frequency, while there is a signal: Menu > Tools > TETRA test, press **2**.
+   It records for half a second, then sends; in a few seconds the computer has `tetra-1.bin`: 0.45 seconds of raw
+   samples, the frequency as tuned and the receiver chip's REG_43, 47, 2B and 48. **1** records without sending.
 
 The script then waits for the next one (`tetra-2.bin`, and so on) until
 Ctrl+C.
