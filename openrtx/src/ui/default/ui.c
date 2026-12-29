@@ -14850,7 +14850,7 @@ void ui_updateFSM(bool *sync_rtx)
                     ui_state.menu_selected = 0;
                 }
                 else if(msg.keys & KEY_3)
-                    rt950_tetraOtherOutput();
+                    rt950_tetraNextTry();
 #endif
 
                 else if(msg.keys & KEY_ESC)

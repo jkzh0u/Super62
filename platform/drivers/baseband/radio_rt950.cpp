@@ -444,14 +444,85 @@ static int32_t rxOffset;
 
 /** The correction for where the channel is tuned: in TETRA only, whatever
  * was left set */
+#ifdef CONFIG_TETRA_RESTORE
+static int32_t tetraShift(); /* The test screen's try, Hz */
+#endif
+
 static inline uint32_t correction()
 {
+#ifdef CONFIG_TETRA_RESTORE
+    if (opmode == OPMODE_TETRA)
+        return (uint32_t)(tetraShift()
+#ifdef CONFIG_TETRA_AFC
+                          + rxOffset
+#endif
+        );
+#endif
 #ifdef CONFIG_TETRA_AFC
     if (opmode == OPMODE_TETRA)
         return (uint32_t)rxOffset;
 #endif
     return 0;
 }
+
+/* TETRA's 18 kHz of symbol rate needs the widest filter, and none of the
+ * audio filters after the discriminator */
+#define RAW_REG43 0x7e28
+#define RAW_REG2B 0x0700
+#define RAW_AF 9
+/*
+ * TETRA's. As Oliver, DL7OLG, sets them in his BK4829 TETRA receiver for this
+ * radio: REG_43 0x5A20, REG_47 0x6C42 (AF mode 12). He undoes polarity, DC
+ * offset and frequency response in software, as TetraRestore.h does.
+ *
+ * The way before, kept to go back to with make TETRA_OLD_RX=1: REG_43 0x7E28,
+ * REG_47 0x6942 (AF mode 9, as the other digital modes), REG_2B 0x0700 as
+ * now, and the same correction filters (TetraRestoreFilters.h: none was tuned
+ * for one way or the other). It locked in simulation only.
+ */
+#ifdef TETRA_OLD_RX
+#define TETRA_REG43 RAW_REG43
+#define TETRA_AF RAW_AF
+#else
+#define TETRA_REG43 0x5a20
+#define TETRA_AF 12
+#endif
+
+#ifdef CONFIG_TETRA_RESTORE
+/*
+ * What a real radio hands the demodulator is bent in a way no filter of ours
+ * undoes, and which of the chip's settings does it is not known. 3 on the test
+ * screen goes through these: the receive filter (REG_43: as built, stock's
+ * for 25 kHz, the widest), the output, and the tuning a little to each side.
+ */
+#define TETRA_TRIES 6
+static const struct {
+    uint16_t reg43;
+    uint8_t af;
+    int8_t kHz;
+} tetraTries[TETRA_TRIES] = {
+    { TETRA_REG43, TETRA_AF, 0 }, { 0x3028, TETRA_AF, 0 },
+    { RAW_REG43, TETRA_AF, 0 },   { RAW_REG43, TETRA_AF, 4 },
+    { RAW_REG43, TETRA_AF, -4 },  { RAW_REG43, RAW_AF, 0 },
+};
+
+static volatile uint8_t tetraTryNow; /* Of tetraTries, the test screen's */
+
+static uint8_t tetraOutput()
+{
+    return tetraTries[tetraTryNow].af;
+}
+
+static int32_t tetraShift()
+{
+    return tetraTries[tetraTryNow].kHz * 1000;
+}
+#else
+static uint8_t tetraOutput()
+{
+    return TETRA_AF;
+}
+#endif
 
 #ifdef CONFIG_TETRA_RESTORE
 /*
@@ -466,9 +537,7 @@ static inline uint32_t correction()
 static const uint8_t tetraLevels[TETRA_LEVELS] = { 15, 13, 11, 9, 7, 5, 3, 1 };
 static volatile uint8_t tetraStep;
 static volatile bool tetraManual;
-static volatile bool tetraMode9; /* The earlier output and filter */
 static volatile bool tetraChanged; /* The keys': for the radio's thread */
-static uint8_t tetraOutput();
 
 static void setGain(const struct BK4819 *dev, uint8_t gain2, uint8_t dac)
 {
@@ -513,9 +582,9 @@ extern "C" void rt950_tetraSetStep(int move)
     tetraChanged = true;
 }
 
-extern "C" void rt950_tetraOtherOutput(void)
+extern "C" void rt950_tetraNextTry(void)
 {
-    tetraMode9 = !tetraMode9;
+    tetraTryNow = (tetraTryNow + 1) % TETRA_TRIES;
     tetraChanged = true;
 }
 
@@ -594,11 +663,19 @@ extern "C" void rt950_tetraProbe(uint8_t step, uint16_t regs[2])
     }
 }
 
-extern "C" void rt950_tetraLevel(uint8_t *level, bool *manual, uint8_t *output)
+extern "C" void rt950_tetraTry(uint8_t *number, uint16_t *filter,
+                               uint8_t *output, int8_t *kHz)
+{
+    *number = tetraTryNow + 1;
+    *filter = tetraTries[tetraTryNow].reg43;
+    *output = tetraTries[tetraTryNow].af;
+    *kHz = tetraTries[tetraTryNow].kHz;
+}
+
+extern "C" void rt950_tetraLevel(uint8_t *level, bool *manual)
 {
     *level = tetraLevels[tetraStep];
     *manual = tetraManual;
-    *output = tetraOutput();
 }
 
 extern "C" void rt950_tetraRegs(uint16_t regs[4])
@@ -613,38 +690,6 @@ static bool nowAm;  /* What the demodulator is set to */
 static bool nowRaw; /* For a digital mode: the discriminator as it is */
 static bool nowAf;  /* Its audio is wanted, whichever chip receives */
 
-/* TETRA's 18 kHz of symbol rate needs the widest filter, and none of the
- * audio filters after the discriminator */
-#define RAW_REG43 0x7e28
-#define RAW_REG2B 0x0700
-#define RAW_AF 9
-/*
- * TETRA's. As Oliver, DL7OLG, sets them in his BK4829 TETRA receiver for this
- * radio: REG_43 0x5A20, REG_47 0x6C42 (AF mode 12). He undoes polarity, DC
- * offset and frequency response in software, as TetraRestore.h does.
- *
- * The way before, kept to go back to with make TETRA_OLD_RX=1: REG_43 0x7E28,
- * REG_47 0x6942 (AF mode 9, as the other digital modes), REG_2B 0x0700 as
- * now, and the same correction filters (TetraRestoreFilters.h: none was tuned
- * for one way or the other). It locked in simulation only.
- */
-#ifdef TETRA_OLD_RX
-#define TETRA_REG43 RAW_REG43
-#define TETRA_AF RAW_AF
-#else
-#define TETRA_REG43 0x5a20
-#define TETRA_AF 12
-#endif
-
-/** TETRA's output: 12 as built, 9 the earlier one (the test screen) */
-static uint8_t tetraOutput()
-{
-#ifdef CONFIG_TETRA_RESTORE
-    if (tetraMode9)
-        return RAW_AF;
-#endif
-    return TETRA_AF;
-}
 
 static uint8_t rawAf()
 {
@@ -688,8 +733,11 @@ void radio_enableRx()
     if (nowRaw) {
         BK4819_writeReg(chip, REG(0x2b), RAW_REG2B);
         if (opmode == OPMODE_TETRA)
-            BK4819_writeReg(chip, REG(0x43),
-                            tetraOutput() == RAW_AF ? RAW_REG43 : TETRA_REG43);
+#ifdef CONFIG_TETRA_RESTORE
+            BK4819_writeReg(chip, REG(0x43), tetraTries[tetraTryNow].reg43);
+#else
+            BK4819_writeReg(chip, REG(0x43), TETRA_REG43);
+#endif
         else
             setBandwidth(chip, true); /* A 12.5 kHz channel, with room */
         /* This chip may just have been picked, or the output opened first */
