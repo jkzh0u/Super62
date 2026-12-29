@@ -491,6 +491,26 @@ struct tetraDiag {
  */
 void tetra_getDiag(struct tetraDiag *out);
 
+/*
+ * CONFIG_TETRA_RESTORE (the RT-950): the input probe. Each step takes one
+ * thing away for a second and notes what the converter reads.
+ */
+#define TETRA_PROBE_STEPS 8
+
+struct tetraProbe {
+    uint8_t done;    /**< Steps measured, 0: never run */
+    bool running;
+    uint16_t regs[2]; /**< REG_47 and REG_48 as the chip reads them back */
+    struct {
+        uint8_t low, high; /**< % of samples at the bottom and top rail */
+        int8_t mean;       /**< % of full scale from the middle */
+    } step[TETRA_PROBE_STEPS];
+};
+
+/** Run the probe, or clear what it found if it has finished */
+void tetra_probeStart(bool run);
+void tetra_getProbe(struct tetraProbe *out);
+
 /**
  * Restart the receiver from scratch at its next update.
  *

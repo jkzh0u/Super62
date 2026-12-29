@@ -530,6 +530,72 @@ extern "C" bool rt950_tetraApply(void)
     return true;
 }
 
+/*
+ * The test screen's probe: on a real radio the converter clipped whatever
+ * the level was, so each step here takes one thing away (TetraStatus.h has
+ * the names). Step 0 puts it all back. The radio's thread calls it.
+ */
+extern "C" void rt950_tetraProbe(uint8_t step, uint16_t regs[2])
+{
+    static uint16_t was48, was30;
+    static uint8_t done;
+    const struct BK4819 *other = chip == &rt950_uhf ? &rt950_vhf : &rt950_uhf;
+    if (radioStatus != RX || opmode != OPMODE_TETRA)
+        return;
+    switch (done) { /* What the step before took away */
+        case 3:
+        case 4:
+            BK4819_writeReg(chip, REG(0x48), was48);
+            break;
+        case 6:
+            BK4819_writeReg(other, REG(0x30), was30);
+            break;
+        case 7:
+            gpioDev_setMode(&GpioA, 4, ANALOG);
+            break;
+        case 8:
+            rt950_amplifier(false, false);
+            break;
+        default:
+            break;
+    }
+    if (done != 0)
+        radio_enableRx();
+    done = step;
+    switch (step) {
+        case 1:
+            regs[0] = BK4819_readReg(chip, 0x47);
+            regs[1] = BK4819_readReg(chip, 0x48);
+            break;
+        case 2:
+            BK4819_SetAF(chip, 0);
+            break;
+        case 3:
+            was48 = BK4819_readReg(chip, 0x48);
+            BK4819_writeReg(chip, REG(0x48), was48 & ~0x000fu);
+            break;
+        case 4:
+            was48 = BK4819_readReg(chip, 0x48);
+            BK4819_writeReg(chip, REG(0x48), 0);
+            break;
+        case 5:
+            BK4819_writeReg(chip, REG(0x30), POWER_OFF);
+            break;
+        case 6:
+            was30 = BK4819_readReg(other, 0x30);
+            BK4819_writeReg(other, REG(0x30), POWER_OFF);
+            break;
+        case 7:
+            gpioDev_setMode(&GpioA, 4, INPUT);
+            break;
+        case 8:
+            rt950_amplifier(true, false);
+            break;
+        default:
+            break;
+    }
+}
+
 extern "C" void rt950_tetraLevel(uint8_t *db, bool *manual, uint8_t *output)
 {
     *db = (uint8_t)(tetraStep * 6);

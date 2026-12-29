@@ -3280,6 +3280,29 @@ static void _ui_fieldTestFill(const struct tetraStatus *ts, rssi_t rssi,
     _ui_fieldTestRow(r == REC_IDLE ? tetraMuted : tetraWarn, rec[r], percent);
 #endif
 
+#ifdef CONFIG_TETRA_RESTORE
+    /* The probe's table has the screen to itself, for one photo */
+    struct tetraProbe probe;
+    tetra_getProbe(&probe);
+    if (probe.running || probe.done != 0) {
+        static const char *const steps[TETRA_PROBE_STEPS] = {
+            "As is", "Audio off", "AF DAC 0", "REG 48 = 0",
+            "Chip off", "Other chip off", "PA4 free", "Speaker amp on",
+        };
+        _ui_fieldTestRow(tetraWarn, probe.running ? "Probing %u of %u" :
+                                                    "Probe done, 0 clears",
+                         probe.done + 1, TETRA_PROBE_STEPS);
+        _ui_fieldTestRow(tetraMuted, "low%% / high%% / DC%%");
+        for (uint8_t i = 0; i < probe.done; i++)
+            _ui_fieldTestRow(color_white, "%s: %u / %u / %d", steps[i],
+                             probe.step[i].low, probe.step[i].high,
+                             probe.step[i].mean);
+        _ui_fieldTestRow(tetraMuted, "REG 47 %04X, 48 %04X", probe.regs[0],
+                         probe.regs[1]);
+        return;
+    }
+#endif
+
     // Reception
     if (ts->sync)
         _ui_fieldTestRow(ts->phaseErr <= 10   ? tetraGood
@@ -3308,7 +3331,7 @@ static void _ui_fieldTestFill(const struct tetraStatus *ts, rssi_t rssi,
     rt950_tetraLevel(&db, &manual, &output);
     _ui_fieldTestRow(color_white, "Level -%u dB, %s", db,
                      manual ? "set, 0 auto" : "auto");
-    _ui_fieldTestRow(tetraMuted, "Left/Right level, 3 AF %u", output);
+    _ui_fieldTestRow(tetraMuted, "< > 3:AF %u 7:probe", output);
 #endif
     _ui_fieldTestRow(ts->overruns != 0 ? tetraWarn : color_white,
                      "Resyncs %u, lost %u", ts->resyncs,

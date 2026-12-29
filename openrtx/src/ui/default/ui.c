@@ -14840,7 +14840,15 @@ void ui_updateFSM(bool *sync_rtx)
                 else if(msg.keys & KEY_RIGHT)
                     rt950_tetraSetStep(-1);
                 else if(msg.keys & KEY_0)
+                {
                     rt950_tetraSetStep(0);
+                    tetra_probeStart(false);
+                }
+                else if(msg.keys & KEY_7)
+                {
+                    tetra_probeStart(true);
+                    ui_state.menu_selected = 0;
+                }
                 else if(msg.keys & KEY_3)
                     rt950_tetraOtherOutput();
 #endif

@@ -249,6 +249,62 @@ static int32_t secPeak, secSum;
 static uint32_t secClipped, secSamples;
 static uint8_t lastPeak, lastClip;
 static uint8_t quietSeconds;
+
+#ifdef CONFIG_TETRA_RESTORE
+#define PROBE_SETTLE 24000 /* Samples */
+#define PROBE_MEASURE 48000
+static struct tetraProbe probe;
+static volatile uint8_t probeAsked; /* 1: run, 2: clear */
+static uint32_t probeSeen, probeLow, probeHigh;
+static int64_t probeSum;
+
+void tetra_probeStart(bool run)
+{
+    probeAsked = run ? 1 : 2;
+}
+
+void tetra_getProbe(struct tetraProbe *out)
+{
+    *out = probe;
+}
+
+/** @return true while the probe has the samples */
+static bool probeRun(const int16_t *data, size_t len)
+{
+    const uint8_t asked = probeAsked;
+    probeAsked = 0;
+    if (asked != 0 && !probe.running) {
+        memset(&probe, 0, sizeof(probe));
+        if (asked == 1) {
+            probe.running = true;
+            probeSeen = probeLow = probeHigh = 0;
+            probeSum = 0;
+            rt950_tetraProbe(1, probe.regs);
+        }
+    }
+    if (!probe.running)
+        return false;
+    for (size_t i = 0; i < len; i++, probeSeen++) {
+        if (probeSeen < PROBE_SETTLE)
+            continue;
+        probeLow += data[i] <= -CLIP_LEVEL;
+        probeHigh += data[i] >= CLIP_LEVEL;
+        probeSum += data[i];
+    }
+    if (probeSeen < PROBE_SETTLE + PROBE_MEASURE)
+        return true;
+    const uint32_t n = probeSeen - PROBE_SETTLE;
+    probe.step[probe.done].low = (uint8_t)(probeLow * 100u / n);
+    probe.step[probe.done].high = (uint8_t)(probeHigh * 100u / n);
+    probe.step[probe.done].mean = (int8_t)(probeSum / (int32_t)n * 100 / 32768);
+    probe.done++;
+    probeSeen = probeLow = probeHigh = 0;
+    probeSum = 0;
+    probe.running = probe.done < TETRA_PROBE_STEPS;
+    rt950_tetraProbe(probe.running ? probe.done + 1 : 0, probe.regs);
+    return true;
+}
+#endif
 static int8_t lastMean;
 #endif
 static bool cellMoved; // Cell tracking moved: restart the receiver
@@ -1901,6 +1957,15 @@ void OpMode_TETRA::update(rtxStatus_t *const rtx, const bool newCfg)
         return;
     }
     dataErrors = 0;
+
+#ifdef CONFIG_TETRA_RESTORE
+    if (probeRun(block.data, block.len)) {
+        lastDecode = getTick(); /* Not a stuck receiver */
+        if (!probe.running)
+            demodRestart = true;
+        return;
+    }
+#endif
 
     /* The watchdog: a flat input, or nothing decoded on a strong signal */
     {

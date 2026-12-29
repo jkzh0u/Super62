@@ -177,6 +177,15 @@ input is small. On Menu > Tools > TETRA test, Left and Right set it by hand, 0
 gives it back, and 3 switches the chip's output between AF 12 and the earlier
 AF 9. Whether this is enough for a lock has not been tried on a radio.
 
+On a real radio the converter clipped about 27% of the time at every level
+and with both outputs, so what it reads may not follow the chip's level at
+all. **7** on the TETRA test screen runs a probe of about 14 seconds: it takes
+one thing away at a time (the chip's audio, its level, each chip, the DAC's
+pin) and lists how much of the signal sat at the bottom and top of the
+converter's range in each case. **0** clears the list. One photo of it is
+enough.
+
+
 ## Recording TETRA's raw input
 
 To find out why a real signal does not decode. Builds before Dec 28, 2026 recorded over Radtel's fonts: don't
