@@ -3291,8 +3291,10 @@ static void _ui_fieldTestFill(const struct tetraStatus *ts, rssi_t rssi,
     unsigned slevel = rssiToSlevel(rssi);
     _ui_fieldTestRow(_ui_tetraTraffic(slevel, 7, 4), "Signal %ld dBm",
                      (long)rssi);
+#ifdef CONFIG_TETRA_RESTORE
     /* Without a lock it is noise */
     if (ts->sync)
+#endif
         _ui_fieldTestRow(color_white, "Offset %d Hz", ts->carrierHz);
 #ifdef CONFIG_TETRA_RESTORE
     /* The RT-950's: how loud its audio reaches the converter */
