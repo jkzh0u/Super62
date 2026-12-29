@@ -229,7 +229,7 @@ void rt950_tetraSetStep(int move);
 void rt950_tetraOtherOutput(void);
 void rt950_tetraProbe(uint8_t step, uint16_t regs[2]);
 bool rt950_tetraApply(void);
-void rt950_tetraLevel(uint8_t *db, bool *manual, uint8_t *output);
+void rt950_tetraLevel(uint8_t *level, bool *manual, uint8_t *output);
 void rt950_tetraRegs(uint16_t regs[4]);
 
 /* A recording of TETRA's raw input (tetrarec_rt950.c) */

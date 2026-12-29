@@ -3329,7 +3329,7 @@ static void _ui_fieldTestFill(const struct tetraStatus *ts, rssi_t rssi,
     uint8_t db, output;
     bool manual;
     rt950_tetraLevel(&db, &manual, &output);
-    _ui_fieldTestRow(color_white, "Level -%u dB, %s", db,
+    _ui_fieldTestRow(color_white, "Level %u of 15, %s", db,
                      manual ? "set, 0 auto" : "auto");
     _ui_fieldTestRow(tetraMuted, "< > 3:AF %u 7:probe", output);
 #endif

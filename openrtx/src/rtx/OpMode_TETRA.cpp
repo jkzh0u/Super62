@@ -249,6 +249,8 @@ static int32_t secPeak, secSum;
 static uint32_t secClipped, secSamples;
 static uint8_t lastPeak, lastClip;
 static uint8_t quietSeconds;
+#define SMALL_SWING 8000 /* Peak to peak: well under a third of the range */
+static int32_t secLo = INT16_MAX, secHi = INT16_MIN;
 
 #ifdef CONFIG_TETRA_RESTORE
 #define PROBE_SETTLE 24000 /* Samples */
@@ -1975,6 +1977,10 @@ void OpMode_TETRA::update(rtxStatus_t *const rtx, const bool newCfg)
                 lo = block.data[i];
             if (block.data[i] > hi)
                 hi = block.data[i];
+#ifdef CONFIG_TETRA_RESTORE
+            secLo = block.data[i] < secLo ? block.data[i] : secLo;
+            secHi = block.data[i] > secHi ? block.data[i] : secHi;
+#endif
             if (block.data[i] >= CLIP_LEVEL || block.data[i] <= -CLIP_LEVEL) {
                 inClipped++;
 #ifdef CONFIG_TETRA_RESTORE
@@ -2002,12 +2008,18 @@ void OpMode_TETRA::update(rtxStatus_t *const rtx, const bool newCfg)
                     rt950_tetraAdjust(true);
             }
             /* And back up after 5 s of a small one */
-            quietSeconds = (signal && lastPeak < 15) ? quietSeconds + 1 : 0;
+            /* By its swing: the converter rests well off the
+             * middle on a real radio, so the peak never gets small */
+            quietSeconds = (signal && secHi - secLo < SMALL_SWING)
+                               ? quietSeconds + 1
+                               : 0;
             if (quietSeconds >= 5 && rt950_tetraAdjust(false)) {
                 demodRestart = true;
                 quietSeconds = 0;
             }
             secPeak = secSum = 0;
+            secLo = INT16_MAX;
+            secHi = INT16_MIN;
             secClipped = secSamples = 0;
         }
 #endif

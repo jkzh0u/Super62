@@ -455,41 +455,39 @@ static inline uint32_t correction()
 
 #ifdef CONFIG_TETRA_RESTORE
 /*
- * The level of received audio (REG_48): gain 1 in bits 11-10, 6 dB a step,
- * and gain 2 in bits 9-4, half a dB a step. The usual level clipped the
- * converter on a real radio, and 12 dB less still did, so TETRA has a ladder
- * of 6 dB steps down to -36 dB. It climbs it itself unless set on the test
- * screen.
+ * The level of received audio (REG_48). On a real radio, on the raw output
+ * TETRA uses (AF 12 or 9), gain 1 (bits 11-10) and gain 2 (bits 9-4) made no
+ * difference: the converter clipped a quarter of the time even 36 dB down.
+ * The audio DAC's gain (bits 3-0, 15 the usual) does act: at 0 the clipping
+ * went. So TETRA's ladder is of that gain, about 2 dB a count by the chip's
+ * documents, not measured. It climbs it itself unless set on the test screen.
  */
-#define TETRA_LEVELS 7
-static const struct {
-    uint8_t gain1, gain2;
-} tetraLevels[TETRA_LEVELS] = { { 0, 43 }, { 0, 31 }, { 0, 19 }, { 1, 19 },
-                                { 2, 19 }, { 3, 19 }, { 3, 7 } };
+#define TETRA_LEVELS 8
+static const uint8_t tetraLevels[TETRA_LEVELS] = { 15, 13, 11, 9, 7, 5, 3, 1 };
 static volatile uint8_t tetraStep;
 static volatile bool tetraManual;
 static volatile bool tetraMode9; /* The earlier output and filter */
 static volatile bool tetraChanged; /* The keys': for the radio's thread */
 static uint8_t tetraOutput();
 
-static void setGain(const struct BK4819 *dev, uint8_t gain1, uint8_t gain2)
+static void setGain(const struct BK4819 *dev, uint8_t gain2, uint8_t dac)
 {
     const uint16_t value = BK4819_readReg(dev, 0x48);
     BK4819_writeReg(dev, REG(0x48),
-                    (value & ~0x0ff0u) | (gain1 << 10) | (gain2 << 4));
+                    (value & ~0x0fffu) | (gain2 << 4) | dac);
 }
 
 static void setGain2(const struct BK4819 *dev, uint8_t gain2)
 {
-    setGain(dev, 0, gain2);
+    setGain(dev, gain2, 15);
 }
 
 static void tetraSetLevel(const struct BK4819 *dev)
 {
-    setGain(dev, tetraLevels[tetraStep].gain1, tetraLevels[tetraStep].gain2);
+    setGain(dev, GAIN2_USUAL, tetraLevels[tetraStep]);
 }
 
-/** 6 dB less or more audio into the converter, unless set by hand.
+/** A step less or more audio into the converter, unless set by hand.
  *  @return false at the end of the ladder or when set by hand */
 extern "C" bool rt950_tetraAdjust(bool quieter)
 {
@@ -596,9 +594,9 @@ extern "C" void rt950_tetraProbe(uint8_t step, uint16_t regs[2])
     }
 }
 
-extern "C" void rt950_tetraLevel(uint8_t *db, bool *manual, uint8_t *output)
+extern "C" void rt950_tetraLevel(uint8_t *level, bool *manual, uint8_t *output)
 {
-    *db = (uint8_t)(tetraStep * 6);
+    *level = tetraLevels[tetraStep];
     *manual = tetraManual;
     *output = tetraOutput();
 }

@@ -170,21 +170,25 @@ Only a radio can show whether these work:
 
 ## TETRA's audio level
 
-The first test on a radio (Dec 29, 2026) found the converter clipping a quarter
-of the samples on a strong signal, 12 dB below the chip's usual level, and no
-lock. The level now steps itself down by 6 dB, to -36 dB, and back up when the
-input is small. On Menu > Tools > TETRA test, Left and Right set it by hand, 0
-gives it back, and 3 switches the chip's output between AF 12 and the earlier
-AF 9. Whether this is enough for a lock has not been tried on a radio.
+The receiver chip's audio reaches the processor's converter on a pin that, on
+a real radio, rests 39% below the middle of the range, so there is less room
+below than above. The chip's usual level clipped it about a quarter of the
+time and TETRA did not lock.
 
-On a real radio the converter clipped about 27% of the time at every level
-and with both outputs, so what it reads may not follow the chip's level at
-all. **7** on the TETRA test screen runs a probe of about 14 seconds: it takes
-one thing away at a time (the chip's audio, its level, each chip, the DAC's
-pin) and lists how much of the signal sat at the bottom and top of the
-converter's range in each case. **0** clears the list. One photo of it is
-enough.
+A probe on the radio (**7** on the TETRA test screen) showed that the chip's
+two audio gains in REG_48 make no difference to the output TETRA uses, and
+that its audio DAC gain (bits 3-0) does. TETRA therefore steps that down by
+itself, from 15 to as low as 1, while the converter clips on a signal, and
+back up when the swing is small. **Left** and **Right** on the test screen set
+it by hand, **0** returns to automatic. Other modes keep 15.
 
+In simulation, with the resting level as measured, TETRA locks and shows
+calls over an eight-fold range of signal sizes. How large the signal really
+is, and whether it locks on a radio, is still to be seen.
+
+The probe takes one thing away at a time (the chip's audio, its level, each
+chip, the DAC's pin) and lists how much of the signal sat at the bottom and
+top of the converter's range in each case. **0** clears the list.
 
 ## Recording TETRA's raw input
 
