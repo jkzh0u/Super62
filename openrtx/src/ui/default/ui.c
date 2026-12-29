@@ -14833,6 +14833,17 @@ void ui_updateFSM(bool *sync_rtx)
                     ui_state.menu_selected = 0;
                 }
 #endif
+#ifdef CONFIG_TETRA_RESTORE
+                /* The audio level by hand, and the chip's other output */
+                else if(msg.keys & KEY_LEFT)
+                    rt950_tetraSetStep(1);
+                else if(msg.keys & KEY_RIGHT)
+                    rt950_tetraSetStep(-1);
+                else if(msg.keys & KEY_0)
+                    rt950_tetraSetStep(0);
+                else if(msg.keys & KEY_3)
+                    rt950_tetraOtherOutput();
+#endif
 
                 else if(msg.keys & KEY_ESC)
                 {

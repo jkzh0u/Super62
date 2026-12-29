@@ -168,6 +168,15 @@ Only a radio can show whether these work:
   helps), and the retune for Doppler every 500 Hz as heard
 - The broadcast receiver's antenna and audio path, sideband, and the GPS
 
+## TETRA's audio level
+
+The first test on a radio (Dec 29, 2026) found the converter clipping a quarter
+of the samples on a strong signal, 12 dB below the chip's usual level, and no
+lock. The level now steps itself down by 6 dB, to -36 dB, and back up when the
+input is small. On Menu > Tools > TETRA test, Left and Right set it by hand, 0
+gives it back, and 3 switches the chip's output between AF 12 and the earlier
+AF 9. Whether this is enough for a lock has not been tried on a radio.
+
 ## Recording TETRA's raw input
 
 To find out why a real signal does not decode. Builds before Dec 28, 2026 recorded over Radtel's fonts: don't

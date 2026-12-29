@@ -248,6 +248,7 @@ static uint32_t inClipped, inSamples;
 static int32_t secPeak, secSum;
 static uint32_t secClipped, secSamples;
 static uint8_t lastPeak, lastClip;
+static uint8_t quietSeconds;
 static int8_t lastMean;
 #endif
 static bool cellMoved; // Cell tracking moved: restart the receiver
@@ -1929,9 +1930,18 @@ void OpMode_TETRA::update(rtxStatus_t *const rtx, const bool newCfg)
             lastMean = (int8_t)(secSum / (int32_t)secSamples * 100 / 32768);
             /* 1% clipped with a signal there (noise alone is loud too):
              * turn the radio down and start again */
-            if (lastClip >= 1 && radio_getRssi() > -100
-                && rt950_tetraQuieter())
+            const bool signal = radio_getRssi() > -100;
+            if (lastClip >= 1 && signal && rt950_tetraAdjust(true)) {
                 demodRestart = true;
+                if (lastClip >= 10) /* Far too loud: two at once */
+                    rt950_tetraAdjust(true);
+            }
+            /* And back up after 5 s of a small one */
+            quietSeconds = (signal && lastPeak < 15) ? quietSeconds + 1 : 0;
+            if (quietSeconds >= 5 && rt950_tetraAdjust(false)) {
+                demodRestart = true;
+                quietSeconds = 0;
+            }
             secPeak = secSum = 0;
             secClipped = secSamples = 0;
         }
@@ -2148,6 +2158,10 @@ void OpMode_TETRA::update(rtxStatus_t *const rtx, const bool newCfg)
         cellMoved = false;
         resync(false);
     }
+#ifdef CONFIG_TETRA_RESTORE
+    if (rt950_tetraApply()) /* The test screen's keys */
+        demodRestart = true;
+#endif
     if (demodRestart) {
         demodRestart = false;
 #ifdef CONFIG_TETRA_RESTORE

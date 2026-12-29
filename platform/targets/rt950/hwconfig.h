@@ -224,8 +224,11 @@ void rt950_amplifier(bool rx, bool beep);
 bool rt950_amplifierOn(void);
 
 /* TETRA's audio into the converter, turned down when it clips */
-bool rt950_tetraQuieter(void);
-uint8_t rt950_tetraGain(void);
+bool rt950_tetraAdjust(bool quieter);
+void rt950_tetraSetStep(int move);
+void rt950_tetraOtherOutput(void);
+bool rt950_tetraApply(void);
+void rt950_tetraLevel(uint8_t *db, bool *manual, uint8_t *output);
 void rt950_tetraRegs(uint16_t regs[4]);
 
 /* A recording of TETRA's raw input (tetrarec_rt950.c) */

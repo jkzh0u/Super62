@@ -454,26 +454,87 @@ static inline uint32_t correction()
 }
 
 #ifdef CONFIG_TETRA_RESTORE
-/* The level of received audio (REG_48, gain 2): the usual one, and TETRA's,
- * which goes down while its input clips */
-#define GAIN2_LEAST 19 /* 12 dB down */
-static uint8_t tetraGain = GAIN2_USUAL;
+/*
+ * The level of received audio (REG_48): gain 1 in bits 11-10, 6 dB a step,
+ * and gain 2 in bits 9-4, half a dB a step. The usual level clipped the
+ * converter on a real radio, and 12 dB less still did, so TETRA has a ladder
+ * of 6 dB steps down to -36 dB. It climbs it itself unless set on the test
+ * screen.
+ */
+#define TETRA_LEVELS 7
+static const struct {
+    uint8_t gain1, gain2;
+} tetraLevels[TETRA_LEVELS] = { { 0, 43 }, { 0, 31 }, { 0, 19 }, { 1, 19 },
+                                { 2, 19 }, { 3, 19 }, { 3, 7 } };
+static volatile uint8_t tetraStep;
+static volatile bool tetraManual;
+static volatile bool tetraMode9; /* The earlier output and filter */
+static volatile bool tetraChanged; /* The keys': for the radio's thread */
+static uint8_t tetraOutput();
 
-static void setGain2(const struct BK4819 *dev, uint8_t gain)
+static void setGain(const struct BK4819 *dev, uint8_t gain1, uint8_t gain2)
 {
     const uint16_t value = BK4819_readReg(dev, 0x48);
-    BK4819_writeReg(dev, REG(0x48), (value & ~0x03f0u) | (gain << 4));
+    BK4819_writeReg(dev, REG(0x48),
+                    (value & ~0x0ff0u) | (gain1 << 10) | (gain2 << 4));
 }
 
-/** 4 dB less audio into the converter. @return false at the least */
-extern "C" bool rt950_tetraQuieter(void)
+static void setGain2(const struct BK4819 *dev, uint8_t gain2)
 {
-    if (tetraGain < GAIN2_LEAST + 8)
+    setGain(dev, 0, gain2);
+}
+
+static void tetraSetLevel(const struct BK4819 *dev)
+{
+    setGain(dev, tetraLevels[tetraStep].gain1, tetraLevels[tetraStep].gain2);
+}
+
+/** 6 dB less or more audio into the converter, unless set by hand.
+ *  @return false at the end of the ladder or when set by hand */
+extern "C" bool rt950_tetraAdjust(bool quieter)
+{
+    if (tetraManual || (quieter ? tetraStep >= TETRA_LEVELS - 1 : tetraStep == 0))
         return false;
-    tetraGain -= 8;
+    tetraStep = quieter ? tetraStep + 1 : tetraStep - 1;
     if (radioStatus == RX && opmode == OPMODE_TETRA)
-        setGain2(chip, tetraGain);
+        tetraSetLevel(chip);
     return true;
+}
+
+/* The next three are the keys': the radio's thread writes the chip */
+extern "C" void rt950_tetraSetStep(int move)
+{
+    if (move == 0) {
+        tetraManual = false;
+    } else {
+        const int step = tetraStep + move;
+        tetraManual = true;
+        if (step >= 0 && step < TETRA_LEVELS)
+            tetraStep = (uint8_t)step;
+    }
+    tetraChanged = true;
+}
+
+extern "C" void rt950_tetraOtherOutput(void)
+{
+    tetraMode9 = !tetraMode9;
+    tetraChanged = true;
+}
+
+extern "C" bool rt950_tetraApply(void)
+{
+    if (!tetraChanged || radioStatus != RX || opmode != OPMODE_TETRA)
+        return false;
+    tetraChanged = false;
+    radio_enableRx();
+    return true;
+}
+
+extern "C" void rt950_tetraLevel(uint8_t *db, bool *manual, uint8_t *output)
+{
+    *db = (uint8_t)(tetraStep * 6);
+    *manual = tetraManual;
+    *output = tetraOutput();
 }
 
 extern "C" void rt950_tetraRegs(uint16_t regs[4])
@@ -481,11 +542,6 @@ extern "C" void rt950_tetraRegs(uint16_t regs[4])
     static const uint8_t which[4] = { 0x43, 0x47, 0x2B, 0x48 };
     for (int i = 0; i < 4; i++)
         regs[i] = BK4819_readReg(chip, which[i]);
-}
-
-extern "C" uint8_t rt950_tetraGain(void)
-{
-    return tetraGain;
 }
 #endif
 
@@ -516,9 +572,19 @@ static bool nowAf;  /* Its audio is wanted, whichever chip receives */
 #define TETRA_AF 12
 #endif
 
+/** TETRA's output: 12 as built, 9 the earlier one (the test screen) */
+static uint8_t tetraOutput()
+{
+#ifdef CONFIG_TETRA_RESTORE
+    if (tetraMode9)
+        return RAW_AF;
+#endif
+    return TETRA_AF;
+}
+
 static uint8_t rawAf()
 {
-    return opmode == OPMODE_TETRA ? TETRA_AF : RAW_AF;
+    return opmode == OPMODE_TETRA ? tetraOutput() : RAW_AF;
 }
 
 void radio_enableAfOutput()
@@ -548,14 +614,18 @@ void radio_enableRx()
     setDemodulator(chip, nowAm);
     rawPath(chip, nowRaw);
 #ifdef CONFIG_TETRA_RESTORE
-    setGain2(chip, opmode == OPMODE_TETRA ? tetraGain : GAIN2_USUAL);
+    if (opmode == OPMODE_TETRA)
+        tetraSetLevel(chip);
+    else
+        setGain2(chip, GAIN2_USUAL);
 #endif
     if (!nowAm && !nowRaw)
         scramble(chip);
     if (nowRaw) {
         BK4819_writeReg(chip, REG(0x2b), RAW_REG2B);
         if (opmode == OPMODE_TETRA)
-            BK4819_writeReg(chip, REG(0x43), TETRA_REG43);
+            BK4819_writeReg(chip, REG(0x43),
+                            tetraOutput() == RAW_AF ? RAW_REG43 : TETRA_REG43);
         else
             setBandwidth(chip, true); /* A 12.5 kHz channel, with room */
         /* This chip may just have been picked, or the output opened first */
