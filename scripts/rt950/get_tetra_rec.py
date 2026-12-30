@@ -57,7 +57,7 @@ def receive(port, name):
     while seen != b"TRC1":
         seen = (seen + port.read(1))[-4:]
     head = seen + read_exactly(port, HEADER.size - 4)
-    _, samples, rate, freq, rssi, r43, r47, r2b, r48, gaps, total = \
+    _, samples, rate, freq, rssi, r43, r47, r7e, r48, gaps, total = \
         HEADER.unpack(head)
     if samples > 1_000_000:
         sys.exit("That is not a recording. Start again and press 2.")
@@ -66,7 +66,7 @@ def receive(port, name):
         f.write(head + data)
     print(f"Saved {name}: {samples / rate:.1f} s at {freq / 1e6:.5f} MHz, "
           f"{rssi} dBm, {gaps} gaps")
-    print(f"REG_43 {r43:04X}  REG_47 {r47:04X}  REG_2B {r2b:04X}  "
+    print(f"REG_43 {r43:04X}  REG_47 {r47:04X}  REG_7E {r7e:04X}  "
           f"REG_48 {r48:04X}")
     if sum(data) & 0xFFFFFFFF != total:
         print("WARNING: the data was damaged on the way. Press 2 again.")

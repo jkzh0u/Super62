@@ -111,7 +111,8 @@ bool tetraRec_step(uint32_t freq, int32_t rssi)
             uint8_t number, output;
             uint16_t filter;
             int8_t kHz;
-            rt950_tetraTry(&number, &filter, &output, &kHz);
+            uint8_t dc = 0;
+            rt950_tetraTry(&number, &filter, &output, &kHz, &dc);
             head.freq = freq + kHz * 1000; /* As tuned */
             head.rssi = rssi;
             rt950_tetraRegs(head.regs);

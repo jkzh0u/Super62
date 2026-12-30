@@ -20,6 +20,8 @@ TETRA ?= 1
 VOICE ?= 0
 # 1: TETRA sets the receiver chip as before (radio_rt950.cpp)
 TETRA_OLD_RX ?= 0
+# The set of tries 3 on the TETRA test screen goes through: A or B
+TETRA_SET ?= A
 # DMR sending, a test build: not for the builds handed out. Needs the radio's
 # extra memory turned on.
 DMR_TX ?= 0
@@ -142,7 +144,7 @@ CPU := -mcpu=cortex-m4 -mthumb -mfpu=fpv4-sp-d16 -mfloat-abi=hard
 DMR_SYNTH_DEFS := -DCONFIG_DMR_TX_SYNTH -DCONFIG_DMR_TX_VOICE \
     -DCONFIG_DMR_TX_ENCODER_REMADE -DTHREAD_STACK_TXVOICE=19456 \
     -DCONFIG_DMR_TXSTACK_SECTION='".bss.extra.txstack"'
-DEFS := -D_SYS__PTHREADTYPES_H_ -DPLATFORM_RT950 -DFONT_UBUNTU_REGULAR -DCONFIG_CHLIST -DKEYRING_MAX_ENTRIES=4 -DSCAN_FOUND_MAX=4 -DSCAN_LOOK_MAX=14 -DSCAN_SWEEP_SKIPS=8 -DFCSWEEP_LIST_MAX=16 -DDMR_TRUNK_LISTED=16 -DDMR_TRUNK_LEARNT=16 -DMBE_STATIC -DGIT_VERSION='"$(VERSION)"' $(TETRA_DEFS) $(if $(filter 1,$(VOICE)),,-DCONFIG_NO_VOICE) $(if $(filter 1,$(TETRA_OLD_RX)),-DTETRA_OLD_RX) $(if $(filter 1,$(DMR_TX)),-DCONFIG_DMR_TX -DCONFIG_DMR_TXBUF_SECTION='".bss.extra.txbuf"' $(if $(filter dac,$(DMR_TX_PATH)),,$(DMR_SYNTH_DEFS))) $(if $(filter 1,$(LEAK_CANCEL)),-DCONFIG_LEAK_CANCEL)
+DEFS := -D_SYS__PTHREADTYPES_H_ -DPLATFORM_RT950 -DFONT_UBUNTU_REGULAR -DCONFIG_CHLIST -DKEYRING_MAX_ENTRIES=4 -DSCAN_FOUND_MAX=4 -DSCAN_LOOK_MAX=14 -DSCAN_SWEEP_SKIPS=8 -DFCSWEEP_LIST_MAX=16 -DDMR_TRUNK_LISTED=16 -DDMR_TRUNK_LEARNT=16 -DMBE_STATIC -DGIT_VERSION='"$(VERSION)"' $(TETRA_DEFS) $(if $(filter 1,$(VOICE)),,-DCONFIG_NO_VOICE) $(if $(filter 1,$(TETRA_OLD_RX)),-DTETRA_OLD_RX) $(if $(filter B,$(TETRA_SET)),-DTETRA_SET_B) -DTETRA_SET_NAME='"$(TETRA_SET)"' $(if $(filter 1,$(DMR_TX)),-DCONFIG_DMR_TX -DCONFIG_DMR_TXBUF_SECTION='".bss.extra.txbuf"' $(if $(filter dac,$(DMR_TX_PATH)),,$(DMR_SYNTH_DEFS))) $(if $(filter 1,$(LEAK_CANCEL)),-DCONFIG_LEAK_CANCEL)
 INCS := $(addprefix -I$(ROOT)/, platform/targets/rt950 platform/mcu/AT32F403A \
     openrtx/include platform lib/mbelib-neo/include lib/QRCode/include lib/minmea/include) $(TETRA_INCS)
 FLAGS := $(CPU) -Os -g -ffunction-sections -fdata-sections -fno-common \

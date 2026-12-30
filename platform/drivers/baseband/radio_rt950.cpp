@@ -233,6 +233,14 @@ static void scramble(const struct BK4819 *dev)
     bk4819_set_scrambler(dev, scrambler);
 }
 
+/*
+ * REG_7E bits 2:0: the filter that takes the DC out of the chip's IF, 6 as
+ * stock and 0 off by the chip's documents. It may be what bends TETRA, which
+ * has signal at the very centre; only TETRA's tries change it.
+ */
+#define IF_DC_USUAL 6
+static uint8_t ifDc = IF_DC_USUAL;
+
 #ifdef CONFIG_FOX_HUNT
 /*
  * Less gain, for a transmitter close by: the AGC held at the table entry of
@@ -252,7 +260,7 @@ static void setGain(const struct BK4819 *dev, uint8_t step)
     for (const struct BK4819 *chip : chips) {
         const uint8_t of = (chip == dev) ? step : 0;
         BK4819_writeReg(chip, REG(0x13), gains[of]);
-        BK4819_writeReg(chip, REG(0x7e), of ? 0xb03e : 0x303e);
+        BK4819_writeReg(chip, REG(0x7e), (of ? 0xb038 : 0x3038) | ifDc);
     }
 }
 #endif
@@ -491,19 +499,31 @@ static inline uint32_t correction()
 #ifdef CONFIG_TETRA_RESTORE
 /*
  * What a real radio hands the demodulator is bent in a way no filter of ours
- * undoes, and which of the chip's settings does it is not known. 3 on the test
- * screen goes through these: the receive filter (REG_43: as built, stock's
- * for 25 kHz, the widest), the output, and the tuning a little to each side.
+ * undoes, and why is not known. 3 on the test screen goes through these: the
+ * receive filter (REG_43), the output (REG_47), the tuning and the IF's DC
+ * filter (REG_7E). Two sets, made with make TETRA_SET=A or B:
+ * A: the DC filter off or lighter. In a computer model, a notch at the
+ *    centre of the IF bends TETRA about as much as the radio does.
+ * B: the chip's other outputs (4 and 5, by others' accounts the signal
+ *    before the FM discriminator), to record and see what they carry. The
+ *    demodulator can't lock on them.
  */
 #define TETRA_TRIES 6
 static const struct {
     uint16_t reg43;
     uint8_t af;
     int8_t kHz;
+    uint8_t dc;
 } tetraTries[TETRA_TRIES] = {
-    { TETRA_REG43, TETRA_AF, 0 }, { 0x3028, TETRA_AF, 0 },
-    { RAW_REG43, TETRA_AF, 0 },   { RAW_REG43, TETRA_AF, 4 },
-    { RAW_REG43, TETRA_AF, -4 },  { RAW_REG43, RAW_AF, 0 },
+#ifdef TETRA_SET_B
+    { TETRA_REG43, 4, 0, 0 },  { TETRA_REG43, 5, 0, 0 },
+    { RAW_REG43, 4, 12, 0 },   { RAW_REG43, 5, 12, 0 },
+    { RAW_REG43, 4, -12, 0 },  { RAW_REG43, 5, -12, 0 },
+#else
+    { TETRA_REG43, TETRA_AF, 0, 0 }, { TETRA_REG43, TETRA_AF, 0, 2 },
+    { TETRA_REG43, TETRA_AF, 0, 4 }, { 0x3028, TETRA_AF, 0, 0 },
+    { RAW_REG43, TETRA_AF, 0, 0 },   { TETRA_REG43, TETRA_AF, 0, IF_DC_USUAL },
+#endif
 };
 
 static volatile uint8_t tetraTryNow; /* Of tetraTries, the test screen's */
@@ -664,12 +684,13 @@ extern "C" void rt950_tetraProbe(uint8_t step, uint16_t regs[2])
 }
 
 extern "C" void rt950_tetraTry(uint8_t *number, uint16_t *filter,
-                               uint8_t *output, int8_t *kHz)
+                               uint8_t *output, int8_t *kHz, uint8_t *dc)
 {
     *number = tetraTryNow + 1;
     *filter = tetraTries[tetraTryNow].reg43;
     *output = tetraTries[tetraTryNow].af;
     *kHz = tetraTries[tetraTryNow].kHz;
+    *dc = tetraTries[tetraTryNow].dc;
 }
 
 extern "C" void rt950_tetraLevel(uint8_t *level, bool *manual)
@@ -680,7 +701,7 @@ extern "C" void rt950_tetraLevel(uint8_t *level, bool *manual)
 
 extern "C" void rt950_tetraRegs(uint16_t regs[4])
 {
-    static const uint8_t which[4] = { 0x43, 0x47, 0x2B, 0x48 };
+    static const uint8_t which[4] = { 0x43, 0x47, 0x7E, 0x48 };
     for (int i = 0; i < 4; i++)
         regs[i] = BK4819_readReg(chip, which[i]);
 }
@@ -723,6 +744,9 @@ void radio_enableRx()
     setDemodulator(chip, nowAm);
     rawPath(chip, nowRaw);
 #ifdef CONFIG_TETRA_RESTORE
+    ifDc = opmode == OPMODE_TETRA ? tetraTries[tetraTryNow].dc : IF_DC_USUAL;
+    BK4819_writeReg(chip, REG(0x7e),
+                    (BK4819_readReg(chip, 0x7e) & ~7u) | ifDc);
     if (opmode == OPMODE_TETRA)
         tetraSetLevel(chip);
     else

@@ -228,7 +228,7 @@ bool rt950_tetraAdjust(bool quieter);
 void rt950_tetraSetStep(int move);
 void rt950_tetraNextTry(void);
 void rt950_tetraTry(uint8_t *number, uint16_t *filter, uint8_t *output,
-                    int8_t *kHz);
+                    int8_t *kHz, uint8_t *dc);
 void rt950_tetraProbe(uint8_t step, uint16_t regs[2]);
 bool rt950_tetraApply(void);
 void rt950_tetraLevel(uint8_t *level, bool *manual);

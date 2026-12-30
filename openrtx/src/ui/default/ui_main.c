@@ -3329,13 +3329,14 @@ static void _ui_fieldTestFill(const struct tetraStatus *ts, rssi_t rssi,
     uint8_t level, number, output;
     uint16_t filter;
     int8_t kHz;
+    uint8_t dc;
     bool manual;
     rt950_tetraLevel(&level, &manual);
-    rt950_tetraTry(&number, &filter, &output, &kHz);
+    rt950_tetraTry(&number, &filter, &output, &kHz, &dc);
     _ui_fieldTestRow(color_white, "Level %u of 15, %s", level,
                      manual ? "set, 0 auto" : "auto");
-    _ui_fieldTestRow(color_white, "Try %u: %04X AF%u %+dk", number, filter,
-                     output, kHz);
+    _ui_fieldTestRow(color_white, TETRA_SET_NAME "%u %04X AF%u %+dk DC%u",
+                     number, filter, output, kHz, dc);
     _ui_fieldTestRow(tetraMuted, "< > 3:next try 7:probe");
 #endif
     _ui_fieldTestRow(ts->overruns != 0 ? tetraWarn : color_white,

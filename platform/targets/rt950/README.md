@@ -200,15 +200,24 @@ press **1** in those.
    `python scripts/rt950/get_tetra_rec.py COM5` (your cable's port).
 3. On the radio, in TETRA mode on the frequency, while there is a signal: Menu > Tools > TETRA test, press **2**.
    It records for half a second, then sends; in a few seconds the computer has `tetra-1.bin`: 0.45 seconds of raw
-   samples, the frequency as tuned and the receiver chip's REG_43, 47, 2B and 48. **1** records without sending.
+   samples, the frequency as tuned and the receiver chip's REG_43, 47, 7E and 48. **1** records without sending.
 
 The script then waits for the next one (`tetra-2.bin`, and so on) until
 Ctrl+C.
 
-A first real recording showed a sound TETRA signal, bent in a way no filter
-undoes. **3** on the test screen goes through six tries of the receiver's
-settings (receive filter, output, tuning 4 kHz to each side): wait 30 seconds
-on each, and record the ones that do not lock.
+No setting tried so far locks, and no filter of ours undoes what a real radio
+hands the demodulator. **3** on the test screen goes through six tries: wait 30
+seconds on each, and record the ones that do not lock. There are two sets, each
+its own build:
+
+- **A** (`make`, or `TETRA_SET=A`): the IF's DC filter (REG_7E bits 2:0) off or
+  lighter; try 6 is as before. In a computer model, a notch at the centre of
+  the IF damages TETRA about as much as the radio does. That fit is partial, so
+  this is a candidate, not a known cause.
+- **B** (`make TETRA_SET=B`): the chip's outputs 4 and 5, tuned on and 12 kHz to
+  each side, only to record what they carry. TETRA does not lock on them.
+
+The test screen's row starts with the set and try, such as `A1`.
 
 The file holds whatever was on the air: keep it private.
 
