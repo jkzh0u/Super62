@@ -504,9 +504,11 @@ static inline uint32_t correction()
  * filter (REG_7E). Two sets, made with make TETRA_SET=A or B:
  * A: the DC filter off or lighter. In a computer model, a notch at the
  *    centre of the IF bends TETRA about as much as the radio does.
- * B: the chip's other outputs (4 and 5, by others' accounts the signal
- *    before the FM discriminator), to record and see what they carry. The
- *    demodulator can't lock on them.
+ * B: REG_47 output 4, the mixer ahead of the chip's demodulators, tuned
+ *    off so the channel sits at a low IF, to record and demodulate on a
+ *    computer. n0p/ferrite (branch voice-priv) receives M17 on this radio
+ *    that way, with REG_3D 0 and REG_43 0x3028 (facts only, not its code).
+ *    Try 6 is output 5. The demodulator here can't lock on them.
  * C: what f4dvk/Sarsat_RT-950 (GPL-3.0-or-later) writes for the raw
  *    discriminator on this radio and we didn't: REG_3D (the IF) 0x2AAB,
  *    REG_43 0x7E2C, and in try 6 its flat REG_54 and REG_55. Its author
@@ -523,12 +525,13 @@ static const struct {
     bool flat;
 } tetraTries[TETRA_TRIES] = {
 #if defined(TETRA_SET_B)
-    { TETRA_REG43, 4, 0, 0, KEEP, false },
-    { TETRA_REG43, 5, 0, 0, KEEP, false },
-    { RAW_REG43, 4, 12, 0, KEEP, false },
-    { RAW_REG43, 5, 12, 0, KEEP, false },
-    { RAW_REG43, 4, -12, 0, KEEP, false },
-    { RAW_REG43, 5, -12, 0, KEEP, false },
+    /* kHz below the channel is the low IF; flat here: REG_2B 0 */
+    { 0x3028, 4, -12, IF_DC_USUAL, 0x0000, false },
+    { 0x3028, 4, -14, IF_DC_USUAL, 0x0000, false },
+    { 0x3028, 4, -8, IF_DC_USUAL, 0x0000, false },
+    { 0x3028, 4, -12, IF_DC_USUAL, 0x0000, true },
+    { RAW_REG43, 4, -12, IF_DC_USUAL, 0x0000, false },
+    { 0x3028, 5, -12, IF_DC_USUAL, 0x0000, false },
 #elif defined(TETRA_SET_C)
     { 0x7e2c, RAW_AF, 0, IF_DC_USUAL, 0x2aab, false },
     { 0x7e2c, TETRA_AF, 0, IF_DC_USUAL, 0x2aab, false },
@@ -572,7 +575,11 @@ static void tetraIf(const struct BK4819 *dev, bool on)
             was[n][i] = BK4819_readReg(dev, regs[i]);
         saved[n] = true;
     }
+#ifdef TETRA_SET_B
+    const bool flat = false; /* Its flat means REG_2B 0, written below */
+#else
     const bool flat = on && tetraTries[tetraTryNow].flat;
+#endif
     const uint16_t ifNow = tetraTries[tetraTryNow].reg3d;
     BK4819_writeReg(dev, REG(0x3d), on && ifNow != KEEP ? ifNow : was[n][0]);
     BK4819_writeReg(dev, REG(0x54), flat ? 0x9009 : was[n][1]);
@@ -798,6 +805,10 @@ void radio_enableRx()
         scramble(chip);
     if (nowRaw) {
         BK4819_writeReg(chip, REG(0x2b), RAW_REG2B);
+#ifdef TETRA_SET_B
+        if (opmode == OPMODE_TETRA && tetraTries[tetraTryNow].flat)
+            BK4819_writeReg(chip, REG(0x2b), 0);
+#endif
         if (opmode == OPMODE_TETRA)
 #ifdef CONFIG_TETRA_RESTORE
             BK4819_writeReg(chip, REG(0x43), tetraTries[tetraTryNow].reg43);

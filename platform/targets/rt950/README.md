@@ -214,9 +214,14 @@ its own build:
   lighter; try 6 is as before. In a computer model, a notch at the centre of
   the IF damages TETRA about as much as the radio does. That fit is partial, so
   this is a candidate, not a known cause.
-- **B** (`make TETRA_SET=B`): the chip's outputs 4 and 5, tuned on and 12 kHz to
-  each side, only to record what they carry. TETRA does not lock on them.
-
+- **B** (`make TETRA_SET=B`): the chip's output 4, the mixer ahead of its
+  demodulators, tuned 8 to 14 kHz off so the channel sits at a low IF
+  (REG_3D 0), and output 5 once. Only to record: the demodulating would be
+  done in software, and TETRA does not lock with this build.
+  [n0p/ferrite](https://github.com/n0p/ferrite) receives M17 on this radio
+  from that output. On a computer model of TETRA it decodes only if the
+  audio path's fall with frequency can be undone, which depends on the noise
+  of the real radio.
 - **C** (`make TETRA_SET=C`): what
   [f4dvk/Sarsat_RT-950](https://github.com/f4dvk/Sarsat_RT-950) writes for the
   raw discriminator and we didn't (REG_3D, the IF, 0x2AAB; REG_43 0x7E2C; in
