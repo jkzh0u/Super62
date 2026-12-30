@@ -207,7 +207,7 @@ Ctrl+C.
 
 No setting tried so far locks, and no filter of ours undoes what a real radio
 hands the demodulator. **3** on the test screen goes through six tries: wait 30
-seconds on each, and record the ones that do not lock. There are two sets, each
+seconds on each, and record the ones that do not lock. There are three sets, each
 its own build:
 
 - **A** (`make`, or `TETRA_SET=A`): the IF's DC filter (REG_7E bits 2:0) off or
@@ -216,6 +216,12 @@ its own build:
   this is a candidate, not a known cause.
 - **B** (`make TETRA_SET=B`): the chip's outputs 4 and 5, tuned on and 12 kHz to
   each side, only to record what they carry. TETRA does not lock on them.
+
+- **C** (`make TETRA_SET=C`): what
+  [f4dvk/Sarsat_RT-950](https://github.com/f4dvk/Sarsat_RT-950) writes for the
+  raw discriminator and we didn't (REG_3D, the IF, 0x2AAB; REG_43 0x7E2C; in
+  try 6 its REG_54 and 55), with the DC filter and IF also varied. Its author
+  decodes 9600 baud AIS that way; TETRA is wider and untried.
 
 The test screen's row starts with the set and try, such as `A1`.
 

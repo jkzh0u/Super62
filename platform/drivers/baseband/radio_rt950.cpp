@@ -507,22 +507,42 @@ static inline uint32_t correction()
  * B: the chip's other outputs (4 and 5, by others' accounts the signal
  *    before the FM discriminator), to record and see what they carry. The
  *    demodulator can't lock on them.
+ * C: what f4dvk/Sarsat_RT-950 (GPL-3.0-or-later) writes for the raw
+ *    discriminator on this radio and we didn't: REG_3D (the IF) 0x2AAB,
+ *    REG_43 0x7E2C, and in try 6 its flat REG_54 and REG_55. Its author
+ *    decodes 9600 baud AIS that way.
  */
+#define KEEP 0xffff /* REG_3D as the chip had it */
 #define TETRA_TRIES 6
 static const struct {
     uint16_t reg43;
     uint8_t af;
     int8_t kHz;
     uint8_t dc;
+    uint16_t reg3d;
+    bool flat;
 } tetraTries[TETRA_TRIES] = {
-#ifdef TETRA_SET_B
-    { TETRA_REG43, 4, 0, 0 },  { TETRA_REG43, 5, 0, 0 },
-    { RAW_REG43, 4, 12, 0 },   { RAW_REG43, 5, 12, 0 },
-    { RAW_REG43, 4, -12, 0 },  { RAW_REG43, 5, -12, 0 },
+#if defined(TETRA_SET_B)
+    { TETRA_REG43, 4, 0, 0, KEEP, false },
+    { TETRA_REG43, 5, 0, 0, KEEP, false },
+    { RAW_REG43, 4, 12, 0, KEEP, false },
+    { RAW_REG43, 5, 12, 0, KEEP, false },
+    { RAW_REG43, 4, -12, 0, KEEP, false },
+    { RAW_REG43, 5, -12, 0, KEEP, false },
+#elif defined(TETRA_SET_C)
+    { 0x7e2c, RAW_AF, 0, IF_DC_USUAL, 0x2aab, false },
+    { 0x7e2c, TETRA_AF, 0, IF_DC_USUAL, 0x2aab, false },
+    { 0x7e2c, RAW_AF, 0, 0, 0x2aab, false },
+    { 0x7e2c, RAW_AF, 0, IF_DC_USUAL, 0x0000, false },
+    { TETRA_REG43, TETRA_AF, 0, IF_DC_USUAL, 0x2aab, false },
+    { 0x7e2c, RAW_AF, 0, IF_DC_USUAL, 0x2aab, true },
 #else
-    { TETRA_REG43, TETRA_AF, 0, 0 }, { TETRA_REG43, TETRA_AF, 0, 2 },
-    { TETRA_REG43, TETRA_AF, 0, 4 }, { 0x3028, TETRA_AF, 0, 0 },
-    { RAW_REG43, TETRA_AF, 0, 0 },   { TETRA_REG43, TETRA_AF, 0, IF_DC_USUAL },
+    { TETRA_REG43, TETRA_AF, 0, 0, KEEP, false },
+    { TETRA_REG43, TETRA_AF, 0, 2, KEEP, false },
+    { TETRA_REG43, TETRA_AF, 0, 4, KEEP, false },
+    { 0x3028, TETRA_AF, 0, 0, KEEP, false },
+    { RAW_REG43, TETRA_AF, 0, 0, KEEP, false },
+    { TETRA_REG43, TETRA_AF, 0, IF_DC_USUAL, KEEP, false },
 #endif
 };
 
@@ -536,6 +556,27 @@ static uint8_t tetraOutput()
 static int32_t tetraShift()
 {
     return tetraTries[tetraTryNow].kHz * 1000;
+}
+
+/* The try's IF and audio filters, and on leaving TETRA what was there */
+static void tetraIf(const struct BK4819 *dev, bool on)
+{
+    static const uint8_t regs[3] = { 0x3d, 0x54, 0x55 };
+    static uint16_t was[2][3];
+    static bool saved[2];
+    const int n = dev == &rt950_uhf;
+    if (!saved[n]) {
+        if (!on)
+            return;
+        for (int i = 0; i < 3; i++)
+            was[n][i] = BK4819_readReg(dev, regs[i]);
+        saved[n] = true;
+    }
+    const bool flat = on && tetraTries[tetraTryNow].flat;
+    const uint16_t ifNow = tetraTries[tetraTryNow].reg3d;
+    BK4819_writeReg(dev, REG(0x3d), on && ifNow != KEEP ? ifNow : was[n][0]);
+    BK4819_writeReg(dev, REG(0x54), flat ? 0x9009 : was[n][1]);
+    BK4819_writeReg(dev, REG(0x55), flat ? 0x3200 : was[n][2]);
 }
 #else
 static uint8_t tetraOutput()
@@ -747,6 +788,7 @@ void radio_enableRx()
     ifDc = opmode == OPMODE_TETRA ? tetraTries[tetraTryNow].dc : IF_DC_USUAL;
     BK4819_writeReg(chip, REG(0x7e),
                     (BK4819_readReg(chip, 0x7e) & ~7u) | ifDc);
+    tetraIf(chip, opmode == OPMODE_TETRA);
     if (opmode == OPMODE_TETRA)
         tetraSetLevel(chip);
     else
