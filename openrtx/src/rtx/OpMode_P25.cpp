@@ -20,6 +20,7 @@
 #include "protocols/P25/P25Status.h"
 #include "protocols/P25/P25Trunk.h"
 #include "core/state.h"
+#include "core/keyring.h"
 #include "core/replay.h"
 #ifdef CONFIG_CHLIST
 #include "core/chlist.h"
@@ -47,8 +48,8 @@
 #include "protocols/P25/P25Mod.h"
 #include "protocols/P25/P25Tx.h"
 #include "protocols/P25/P25Crypt.h"
+#include "protocols/P25/P25Voice.h"
 #include "core/aes.h"
-#include "core/keyring.h"
 #include "rtx/OpMode_DMR.hpp"
 #ifdef CONFIG_ROGER_BEEP
 #include "core/roger_beep.h"
@@ -368,6 +369,26 @@ static void controlBlock(const struct p25Event *ev)
         followRequest = true;
 }
 
+/**
+ * @return the channel's AES-256 key with a key ID (KEY(P25, AES256, ...)),
+ * NULL if it has none.
+ */
+static const uint8_t *channelAesKey(uint16_t keyId)
+{
+#ifdef CONFIG_CHLIST
+    if (keyId > 0xFF)
+        return NULL;
+    /* The VFO too: a key without a channel is for everything */
+    const struct keyringEntry *e = keyring_find(
+        KEYRING_PROTO_P25, (uint8_t)keyId, state_listChannel(OPMODE_P25));
+    if (e != NULL && e->alg == KEYRING_ALG_AES256)
+        return e->key;
+#else
+    (void)keyId;
+#endif
+    return NULL;
+}
+
 static void onEvent(void *user, const struct p25Event *ev)
 {
     (void)user;
@@ -429,6 +450,17 @@ static void onEvent(void *user, const struct p25Event *ev)
              * calls hidden, neither is speech not yet known to be clear */
             if (ev->u.voice.encrypted
                 || (!ev->u.voice.encKnown && p25Status_hideEncrypted())) {
+                /* Played decrypted with the channel's AES-256 key of the
+                 * call's key ID */
+                const uint8_t *aes = NULL;
+                if (ev->u.voice.encrypted && ev->u.voice.miKnown
+                    && ev->u.voice.algId == P25_ALG_AES256)
+                    aes = channelAesKey(ev->u.voice.keyId);
+                if (aes != NULL) {
+                    dmrSpeech_imbeAes(ev->u.voice.bits, ev->u.voice.soft, aes,
+                                      ev->u.voice.mi, ev->u.voice.index);
+                    break;
+                }
 #ifdef CONFIG_TETRA_LOG
                 if (!encryptedLogged)
                     PLOG("p25 speech encrypted: not played");
@@ -986,12 +1018,12 @@ static bool txNextFrame(const rtxStatus_t *rtx)
                     txMiVoice = p25Crypt_nextMi(txMiVoice);
                 p25Crypt_keystream(txAesKey, txAesKeyBytes, txMiVoice, txKs);
                 for (unsigned j = 0; j < P25_LDU_VOICE; j++)
-                    p25Crypt_applyFrame(txKs, j, txVoice[j]);
+                    p25Voice_crypt(txVoice[j], txKs, j);
             } else {
                 /* LDU2: encrypt frames 9..17, and carry the next
                  * superframe's MI in the ESS for the receiver */
                 for (unsigned j = 0; j < P25_LDU_VOICE; j++)
-                    p25Crypt_applyFrame(txKs, P25_LDU_VOICE + j, txVoice[j]);
+                    p25Voice_crypt(txVoice[j], txKs, P25_LDU_VOICE + j);
                 uint64_t miNext = p25Crypt_nextMi(txMiVoice);
                 for (int i = 0; i < 8; i++)
                     txCrypt.mi[i] = (uint8_t)(miNext >> (56 - 8 * i));

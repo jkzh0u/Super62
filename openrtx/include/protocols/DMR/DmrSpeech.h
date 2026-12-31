@@ -65,6 +65,32 @@ void dmrSpeech_burstCrypt(uint8_t slot, const uint8_t *bits,
                           uint8_t pos);
 
 /**
+ * A voice burst received, encrypted with DMRA AES-256 (DmrCrypt.h):
+ * decrypted before it is played.
+ *
+ * @param slot: timeslot 1 or 2, 0 for a single transmitter.
+ * @param bits: the burst, 264 bits, one bit per byte, polarity applied.
+ * @param soft: each bit's reliability, or NULL (as dmrSpeech_burst()).
+ * @param key: the 32-byte key.
+ * @param mi: the superframe's MI.
+ * @param pos: the burst in the superframe, 0 (A) to 5 (F).
+ */
+void dmrSpeech_burstAes(uint8_t slot, const uint8_t *bits,
+                        const uint8_t *soft, const uint8_t *key, uint32_t mi,
+                        uint8_t pos);
+
+/**
+ * A P25 Phase 1 voice frame encrypted with AES-256 (P25Crypt.h): as
+ * dmrSpeech_imbe(), decrypted after the FEC.
+ *
+ * @param key: the 32-byte key.
+ * @param mi: the superframe's MI.
+ * @param index: the frame in the superframe, 0 to 17.
+ */
+void dmrSpeech_imbeAes(const uint8_t *bits, const uint8_t *soft,
+                       const uint8_t *key, uint64_t mi, uint8_t index);
+
+/**
  * AMBE+2 frames received in one piece each (NXDN's voice frames): played as
  * a single transmitter's (timeslot 0).
  *

@@ -6,6 +6,7 @@
 
 #include <string.h>
 #include "protocols/P25/P25Link.h"
+#include "protocols/P25/P25Crypt.h"
 
 /* An LDU, in data bits (status symbols skipped): sync 0, NID 48, then
  * voice frames and the link control or encryption sync between them, the
@@ -144,6 +145,10 @@ static void voiceEvent(struct p25Link *l, const uint8_t *bits,
     ev.u.voice.index = index;
     ev.u.voice.encrypted = l->call.encKnown && l->call.encrypted;
     ev.u.voice.encKnown = l->call.encKnown;
+    ev.u.voice.algId = l->call.algId;
+    ev.u.voice.keyId = l->call.keyId;
+    ev.u.voice.miKnown = l->miKnown;
+    ev.u.voice.mi = l->mi;
     emit(l, &ev);
 }
 
@@ -180,6 +185,8 @@ static void callFrame(struct p25Link *l, bool header)
     l->call.lateEntry = !header;
     l->active = true;
     l->nHeld = 0;
+    l->miKnown = false;
+    l->ldu1Done = false;
     if (!header)
         callEvent(l, P25_CALL_START);
 }
@@ -248,12 +255,23 @@ static bool lduHexbits(const struct p25Link *l, uint8_t hb[24])
     return true;
 }
 
+/** The first 64 bits of a message indicator, big endian */
+static uint64_t miValue(const uint8_t *bytes)
+{
+    uint64_t mi = 0;
+    for (unsigned i = 0; i < 8; i++)
+        mi = (mi << 8) | bytes[i];
+    return mi;
+}
+
 static void lduEnd(struct p25Link *l)
 {
     uint8_t hb[24];
     lduHexbits(l, hb);
     bool changed = false;
     struct p25Call before = l->call;
+    bool esOk = false;
+    uint64_t esMi = 0;
 
     if (l->duid == P25_DUID_LDU1) {
         if (p25_rsDecode(hb, 24, 12) >= 0) {
@@ -268,6 +286,8 @@ static void lduEnd(struct p25Link *l)
         l->call.keyId = (uint16_t)((es[10] << 8) | es[11]);
         l->call.encKnown = true;
         l->call.encrypted = (es[9] != P25_ALG_CLEAR);
+        esMi = miValue(es);
+        esOk = true;
     }
     changed = memcmp(&before, &l->call, sizeof(before)) != 0;
     if (changed)
@@ -275,6 +295,18 @@ static void lduEnd(struct p25Link *l)
     /* The speech held: now known whether it is encrypted, or never to be
      * from this LDU (played) */
     releaseHeld(l);
+
+    /* LDU2's indicator is the next superframe's; without it, the one
+     * before stepped on */
+    l->ldu1Done = (l->duid == P25_DUID_LDU1);
+    if (l->duid == P25_DUID_LDU2) {
+        if (esOk && l->call.encrypted) {
+            l->mi = esMi;
+            l->miKnown = true;
+        } else if (l->miKnown) {
+            l->mi = p25Crypt_nextMi(l->mi);
+        }
+    }
 }
 
 static void voiceFrame(struct p25Link *l, unsigned j)
@@ -282,6 +314,13 @@ static void voiceFrame(struct p25Link *l, unsigned j)
     uint16_t at = p25_lduVoiceAt[j];
     uint8_t index = (uint8_t)((l->duid == P25_DUID_LDU2 ? 9 : 0) + j);
     uint8_t *bits = l->vBits, *soft = l->vSoft;
+
+    /* A new superframe after an LDU2 that was lost: step its indicator */
+    if (j == 0 && l->duid == P25_DUID_LDU1 && l->ldu1Done) {
+        l->ldu1Done = false;
+        if (l->miKnown)
+            l->mi = p25Crypt_nextMi(l->mi);
+    }
 
     if (!l->call.encKnown && l->nHeld < P25_LDU_VOICE) {
         bits = l->heldBits[l->nHeld];
@@ -318,6 +357,10 @@ static void hduEnd(struct p25Link *l)
     l->call.keyId = (uint16_t)((h[11] << 8) | h[12]);
     l->call.encKnown = true;
     l->call.encrypted = (h[10] != P25_ALG_CLEAR);
+    if (l->call.encrypted) {
+        l->mi = miValue(h);
+        l->miKnown = true;
+    }
     uint16_t tg = (uint16_t)((h[13] << 8) | h[14]);
     if (tg != 0) {
         l->call.group = true;

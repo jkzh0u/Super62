@@ -583,10 +583,59 @@ p25_tx_test =executable('p25_tx_test',
                          sources : ['openrtx/src/protocols/P25/P25Coding.c',
                                     'openrtx/src/protocols/P25/P25Demod.c',
                                     'openrtx/src/protocols/P25/P25Link.c',
+                                    'openrtx/src/protocols/P25/P25Crypt.c',
+                                    'openrtx/src/core/aes.c',
                                     'openrtx/src/protocols/P25/P25Mod.c',
                                     'openrtx/src/protocols/P25/P25Tx.c',
                                     'tests/unit/p25_tx.cpp'],
                          kwargs  : unit_test_opts)
+
+# P25 AES on coded voice frames, with the vocoder library the C62 builds
+mbelib_host = static_library('mbelib_host',
+    sources : [
+        'lib/mbelib-neo/pffft/src/pffft.c',
+        'lib/mbelib-neo/pffft/src/pffft_common.c',
+        'lib/mbelib-neo/src/ambe/ambe3600x2400.c',
+        'lib/mbelib-neo/src/ambe/ambe3600x2400_enc.c',
+        'lib/mbelib-neo/src/ambe/ambe3600x2450.c',
+        'lib/mbelib-neo/src/ambe/ambe3600x2450_enc.c',
+        'lib/mbelib-neo/src/ambe/ambe_common.c',
+        'lib/mbelib-neo/src/ambe/ambe_enc_search.c',
+        'lib/mbelib-neo/src/ambe/ambe_encoder.c',
+        'lib/mbelib-neo/src/core/mbe_adaptive.c',
+        'lib/mbelib-neo/src/core/mbe_cpu.c',
+        'lib/mbelib-neo/src/core/mbe_encoder.c',
+        'lib/mbelib-neo/src/core/mbe_pcm_convert.c',
+        'lib/mbelib-neo/src/core/mbe_speech_analysis.c',
+        'lib/mbelib-neo/src/core/mbe_subframe.c',
+        'lib/mbelib-neo/src/core/mbe_tone_detect.c',
+        'lib/mbelib-neo/src/core/mbe_tone_fit.c',
+        'lib/mbelib-neo/src/core/mbe_unvoiced_fft.c',
+        'lib/mbelib-neo/src/core/mbe_voiced.c',
+        'lib/mbelib-neo/src/core/mbelib.c',
+        'lib/mbelib-neo/src/ecc/ecc.c',
+        'lib/mbelib-neo/src/ecc/ecc_const.c',
+        'lib/mbelib-neo/src/ecc/ecc_soft.c',
+        'lib/mbelib-neo/src/ecc/ecc_soft_search.c',
+        'lib/mbelib-neo/src/imbe/imbe7200x4400.c',
+        'lib/mbelib-neo/src/imbe/imbe7200x4400_enc.c',
+    ],
+    include_directories : include_directories(
+        'lib/mbelib-neo/include', 'lib/mbelib-neo/src',
+        'lib/mbelib-neo/src/internal', 'lib/mbelib-neo',
+        'lib/mbelib-neo/pffft/include/pffft', 'lib/mbelib-neo/pffft/src',
+        'lib/mbelib-neo/pffft/src/simd'),
+    c_args : ['-w'],
+    build_by_default : false)
+p25_voice_crypt_test = executable('p25_voice_crypt_test',
+    sources : ['openrtx/src/protocols/P25/P25Voice.c',
+               'openrtx/src/protocols/P25/P25Crypt.c',
+               'openrtx/src/core/aes.c',
+               'tests/unit/p25_voice_crypt.cpp'],
+    kwargs : unit_test_opts + {
+        'include_directories' : [unit_test_opts['include_directories'],
+            include_directories('lib/mbelib-neo/include')],
+        'link_with' : mbelib_host})
 
 # P25 receiver: coding, C4FM, link layer, trunking, Phase 2, with a
 # simulated transmitter
@@ -594,6 +643,8 @@ p25_rx_test = executable('p25_rx_test',
                          sources : ['openrtx/src/protocols/P25/P25Coding.c',
                                     'openrtx/src/protocols/P25/P25Demod.c',
                                     'openrtx/src/protocols/P25/P25Link.c',
+                                    'openrtx/src/protocols/P25/P25Crypt.c',
+                                    'openrtx/src/core/aes.c',
                                     'openrtx/src/protocols/P25/P25P2.c',
                                     'openrtx/src/protocols/P25/P25Status.c',
                                     'openrtx/src/protocols/P25/P25Trunk.c',
@@ -1125,6 +1176,7 @@ test('Channel List Editor Test', chlist_edit_test,
 test('C62 Channel Store Test', chlist_store_c62_test)
 test('AES Test', aes_test)
 test('Crypt TX Test', crypt_tx_test)
+test('P25 Voice Crypt Test', p25_voice_crypt_test)
 test('Voice Squelch Test', vsc_test)
 test('Codec2 Pool Test', codec2_pool_test)
 test('C62 PA Curve Test', pa_curve_test)

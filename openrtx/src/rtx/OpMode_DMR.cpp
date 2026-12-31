@@ -397,6 +397,24 @@ static void callSeen(const struct dmrEvent *ev)
 }
 
 /**
+ * @return the channel's AES-256 key with a key ID (KEY(DMR, AES256, ...)),
+ * NULL if it has none.
+ */
+static const uint8_t *channelAesKey(uint8_t keyId)
+{
+#ifdef CONFIG_CHLIST
+    int ch = state_listChannel(OPMODE_DMR);
+    /* The VFO too: a key without a channel is for everything */
+    const struct keyringEntry *e = keyring_find(KEYRING_PROTO_DMR, keyId, ch);
+    if (e != NULL && e->alg == KEYRING_ALG_AES256)
+        return e->key;
+#else
+    (void)keyId;
+#endif
+    return NULL;
+}
+
+/**
  * Log an encrypted call's privacy once: what its PI header says, and
  * whether the channel's key decrypts it.
  */
@@ -412,9 +430,13 @@ static void logPrivacy(const struct dmrEvent *ev, bool keyed)
              slot, ev->u.voice.fid);
         return;
     }
+    if (ev->u.voice.alg == DMR_CRYPT_ALG_AES256)
+        keyed = channelAesKey(ev->u.voice.keyId) != NULL;
     DLOG("dmr TS%u privacy: alg %02x, key ID %u, MI %08lx: %s", slot,
          ev->u.voice.alg, ev->u.voice.keyId, (unsigned long)ev->u.voice.mi,
-         ((ev->u.voice.alg & 0x07) != 0x01) ? "not RC4, not decrypted" :
+         ((ev->u.voice.alg & 0x07) != 0x01
+          && ev->u.voice.alg != DMR_CRYPT_ALG_AES256) ?
+             "not RC4 or AES-256, not decrypted" :
          keyed ? "decrypted with the channel's key" :
                  "no key on this channel");
 }
@@ -430,7 +452,9 @@ static bool voicePlayable(const struct dmrEvent *ev)
 
     uint8_t key[DMR_CRYPT_HBP_MAX_BYTES], keyId;
     bool keyed = channelKey(key, &keyId);
-    /* A PI header: Enhanced Privacy, RC4 only */
+    /* A PI header: Enhanced Privacy, AES-256 or RC4 */
+    if (ev->u.voice.miKnown && ev->u.voice.alg == DMR_CRYPT_ALG_AES256)
+        return channelAesKey(ev->u.voice.keyId) != NULL;
     if (ev->u.voice.miKnown)
         return keyed && (ev->u.voice.alg & 0x07) == 0x01;
     /* Joined late, its PI header may still come */
@@ -552,7 +576,18 @@ static void onEvent(void *user, const struct dmrEvent *ev)
             /* Privacy scrambles the speech: played only decrypted, with
              * the channel's key, for Enhanced Privacy (RC4) from its PI
              * header. A call flagged private with no PI header and no
-             * channel BP key stays silent (unknown scrambler). */
+             * channel BP key stays silent (unknown scrambler). AES-256
+             * likewise, with the key of the header's key ID. */
+            if (ev->u.voice.miKnown
+                && ev->u.voice.alg == DMR_CRYPT_ALG_AES256) {
+                const uint8_t *aes = channelAesKey(ev->u.voice.keyId);
+                logPrivacy(ev, aes != NULL);
+                if (aes != NULL)
+                    dmrSpeech_burstAes(ev->u.voice.slot, ev->u.voice.bits,
+                                       ev->u.voice.soft, aes, ev->u.voice.mi,
+                                       ev->u.voice.pos);
+                break;
+            }
             uint8_t key[DMR_CRYPT_KEY_BYTES], keyId;
             bool keyed = channelKey(key, &keyId);
             logPrivacy(ev, keyed);

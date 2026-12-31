@@ -23,6 +23,9 @@
 #include "protocols/DMR/DmrCrypt.h"
 #include "protocols/NXDN/NxdnCrypt.h"
 #include "protocols/DMR/DmrVoice.h"
+#ifdef CONFIG_P25_RX
+#include "protocols/P25/P25Crypt.h"
+#endif
 #ifdef CONFIG_TETRA_CALLREC
 #include "protocols/TETRA/TetraCallRec.h"
 #endif
@@ -76,6 +79,8 @@ static pthread_mutex_t queueMutex = PTHREAD_MUTEX_INITIALIZER;
 #define FRAME_ALG_SCRAMBLER 2 /* NXDN scrambler */
 #define FRAME_ALG_BP 3        /* Motorola Basic Privacy */
 #define FRAME_ALG_HBP 4       /* Hytera Basic Privacy (idx: frame 0-17) */
+#define FRAME_ALG_AES 5       /* DMRA AES-256 (idx: frame 0-17) */
+#define FRAME_ALG_P25_AES 6   /* P25 AES-256 (isImbe; idx: frame 0-17) */
 
 /* A frame, and how to descramble it */
 struct frame {
@@ -89,7 +94,7 @@ struct frame {
     bool isAmbe49; /* YSF: d49, its FEC already done */
     uint8_t algo;      /* FRAME_ALG_x */
     uint8_t idx;       /* In the superframe: DMR 0-17, NXDN position 0-15 */
-    uint32_t mi;
+    uint64_t mi;
     uint32_t queuedAt; /* Tick it was queued, ms */
 };
 static struct frame queue[QUEUE_FRAMES] LARGE;
@@ -97,6 +102,7 @@ _Static_assert(sizeof(dmrSoftBit) == sizeof(mbe_soft_bit),
                "dmrSoftBit is laid out as mbe_soft_bit");
 static uint8_t key[DMR_CRYPT_KEY_BYTES]; /* Enhanced Privacy key, queued calls */
 static uint16_t nxdnKey; /* NXDN scrambler key of the queued frames */
+static uint8_t aesKey[DMR_CRYPT_AES_KEY_BYTES]; /* AES-256, queued calls */
 static uint8_t bpIndex;  /* Basic Privacy key index of the queued frames */
 static uint8_t hbpKey[DMR_CRYPT_HBP_MAX_BYTES]; /* Hytera BP key, queued */
 static uint8_t hbpLen;   /* and its length in bytes */
@@ -230,6 +236,38 @@ static void toPcm(struct gainState *g, float *a, stream_sample_t *out)
     }
 }
 
+/* The playback thread's AES keystream, of one superframe */
+static struct {
+    uint8_t key[DMR_CRYPT_AES_KEY_BYTES];
+    uint64_t mi;
+    uint8_t algo; /* FRAME_ALG_x it was made for, 0 for none */
+    union {
+        uint8_t dmr[DMR_CRYPT_AES_STREAM];
+#ifdef CONFIG_P25_RX
+        uint8_t p25[P25_CRYPT_OCTETS];
+#endif
+    } stream;
+} aesKs;
+
+/** Make the keystream of a frame's superframe, unless it is there */
+static void aesKeystream(const struct frame *fr)
+{
+    if (aesKs.algo == fr->algo && aesKs.mi == fr->mi
+        && memcmp(aesKs.key, aesKey, sizeof(aesKey)) == 0)
+        return;
+    memcpy(aesKs.key, aesKey, sizeof(aesKey));
+    aesKs.mi = fr->mi;
+    aesKs.algo = fr->algo;
+#ifdef CONFIG_P25_RX
+    if (fr->algo == FRAME_ALG_P25_AES) {
+        p25Crypt_keystream(aesKs.key, sizeof(aesKs.key), fr->mi,
+                           aesKs.stream.p25);
+        return;
+    }
+#endif
+    dmrCrypt_aesKeystream(aesKs.key, (uint32_t)fr->mi, aesKs.stream.dmr);
+}
+
 /** Decode one frame into 160 samples */
 static void decode(struct frame *fr, stream_sample_t *out)
 {
@@ -258,6 +296,16 @@ static void decode(struct frame *fr, stream_sample_t *out)
     } else if (fr->isImbe) {
         /* P25 (IMBE, full rate): no call saving for it yet */
         char imbeD[88];
+#ifdef CONFIG_P25_RX
+        if (fr->algo == FRAME_ALG_P25_AES) {
+            /* The FEC first, then the 88 bits decrypted */
+            mbe_decodeImbe7200x4400SoftFrame(fr->p25, imbeD, &result);
+            aesKeystream(fr);
+            p25Crypt_applyFrame(aesKs.stream.p25, fr->idx, (uint8_t *)imbeD);
+            errs = mbe_processImbe4400Dataf(aout, &result, imbeD, &curMp,
+                                            &prevMp, &prevMpEnhanced);
+        } else
+#endif
         errs = mbe_processImbe7200x4400SoftFramef(
             aout, &result, fr->p25, imbeD, &curMp, &prevMp, &prevMpEnhanced);
     } else if (fr->algo != FRAME_ALG_NONE) {
@@ -266,7 +314,11 @@ static void decode(struct frame *fr, stream_sample_t *out)
         mbe_decodeAmbe3600x2450SoftFrame(soft, ambeD, &result);
         switch (fr->algo) {
             case FRAME_ALG_EP:
-                dmrCrypt_frame(key, fr->mi, fr->idx, ambeD);
+                dmrCrypt_frame(key, (uint32_t)fr->mi, fr->idx, ambeD);
+                break;
+            case FRAME_ALG_AES:
+                aesKeystream(fr);
+                dmrCrypt_aesFrame(aesKs.stream.dmr, fr->idx, ambeD);
                 break;
             case FRAME_ALG_SCRAMBLER:
                 nxdnCrypt_frame(nxdnKey, fr->idx, ambeD);
@@ -656,7 +708,7 @@ static bool follow(uint8_t slot)
 
 /** Queue a frame; on overflow the oldest goes. Queue mutex held. */
 static void push(const dmrAmbeSoftFrame f, uint8_t algo, uint8_t idx,
-                 uint32_t mi)
+                 uint64_t mi)
 {
     if (queueCount == QUEUE_FRAMES) {
         queueHead = (queueHead + 1) % QUEUE_FRAMES;
@@ -716,7 +768,9 @@ void dmrSpeech_setMode(uint8_t mode)
     recMode = mode;
 }
 
-void dmrSpeech_imbe(const uint8_t *bits, const uint8_t *soft)
+/** Queue an IMBE frame; aes: its key if encrypted, else NULL */
+static void imbePush(const uint8_t *bits, const uint8_t *soft,
+                     const uint8_t *aes, uint64_t mi, uint8_t index)
 {
     if (!running || !follow(0))
         return;
@@ -745,12 +799,43 @@ void dmrSpeech_imbe(const uint8_t *bits, const uint8_t *soft)
     q->isImbe = true;
     q->isDstar = false;
     q->isAmbe49 = false;
-    q->algo = FRAME_ALG_NONE;
-    q->idx = 0;
-    q->mi = 0;
+    if (aes != NULL)
+        memcpy(aesKey, aes, sizeof(aesKey));
+    q->algo = (aes != NULL) ? FRAME_ALG_P25_AES : FRAME_ALG_NONE;
+    q->idx = index;
+    q->mi = mi;
     q->queuedAt = (uint32_t)getTick();
     queueCount++;
     statFrames++;
+    pthread_mutex_unlock(&queueMutex);
+}
+
+void dmrSpeech_imbe(const uint8_t *bits, const uint8_t *soft)
+{
+    imbePush(bits, soft, NULL, 0, 0);
+}
+
+void dmrSpeech_imbeAes(const uint8_t *bits, const uint8_t *soft,
+                       const uint8_t *cryptKey, uint64_t mi, uint8_t index)
+{
+    imbePush(bits, soft, cryptKey, mi, index);
+}
+
+void dmrSpeech_burstAes(uint8_t slot, const uint8_t *bits,
+                        const uint8_t *soft, const uint8_t *cryptKey,
+                        uint32_t mi, uint8_t pos)
+{
+    if (!running || !follow(slot))
+        return;
+
+    dmrAmbeSoftFrame frames[DMR_VOICE_FRAMES];
+    dmrVoice_softFrames(bits, soft, frames);
+
+    pthread_mutex_lock(&queueMutex);
+    memcpy(aesKey, cryptKey, sizeof(aesKey));
+    for (int i = 0; i < DMR_VOICE_FRAMES; i++)
+        push(frames[i], FRAME_ALG_AES, (uint8_t)(pos * DMR_VOICE_FRAMES + i),
+             mi);
     pthread_mutex_unlock(&queueMutex);
 }
 
@@ -993,6 +1078,28 @@ void dmrSpeech_burstCrypt(uint8_t slot, const uint8_t *bits,
     (void)cryptKey;
     (void)mi;
     (void)pos;
+}
+
+void dmrSpeech_burstAes(uint8_t slot, const uint8_t *bits,
+                        const uint8_t *soft, const uint8_t *cryptKey,
+                        uint32_t mi, uint8_t pos)
+{
+    (void)slot;
+    (void)bits;
+    (void)soft;
+    (void)cryptKey;
+    (void)mi;
+    (void)pos;
+}
+
+void dmrSpeech_imbeAes(const uint8_t *bits, const uint8_t *soft,
+                       const uint8_t *cryptKey, uint64_t mi, uint8_t index)
+{
+    (void)bits;
+    (void)soft;
+    (void)cryptKey;
+    (void)mi;
+    (void)index;
 }
 
 void dmrSpeech_frames(const uint8_t *bits, const uint8_t *soft, unsigned n)

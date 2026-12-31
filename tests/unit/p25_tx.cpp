@@ -14,6 +14,7 @@
 #include <cstring>
 #include <random>
 #include <vector>
+#include "protocols/P25/P25Crypt.h"
 #include "protocols/P25/P25Link.h"
 #include "protocols/P25/P25Mod.h"
 #include "protocols/P25/P25Tx.h"
@@ -345,4 +346,82 @@ TEST_CASE("P25 transmitter: inverted, as the C62's modulator input",
     REQUIRE(seen.voice.size() == voice.size());
     REQUIRE(l.demod.inverted);
     REQUIRE(seen.calls.back().u.call.call.src == 1234567);
+}
+
+namespace
+{
+
+struct Mi {
+    bool known;
+    uint64_t mi;
+    uint8_t index, algId;
+    uint16_t keyId;
+};
+
+void onMi(void *user, const p25Event *ev)
+{
+    if (ev->type == P25_EV_VOICE)
+        static_cast<std::vector<Mi> *>(user)->push_back(
+            { ev->u.voice.miKnown, ev->u.voice.mi, ev->u.voice.index,
+              ev->u.voice.algId, ev->u.voice.keyId });
+}
+
+}
+
+TEST_CASE("P25 AES-256: the receiver follows the MI", "[p25][tx][crypt]")
+{
+    static p25Link l;
+    std::vector<Mi> seen;
+    p25Link_init(&l, onMi, &seen);
+
+    const uint64_t mi0 = 0x0123456789abcdefULL;
+    p25TxCrypt crypt;
+    memset(&crypt, 0, sizeof(crypt));
+    crypt.algId = P25_ALG_AES256;
+    crypt.keyId = 7;
+    auto setMi = [&crypt](uint64_t mi) {
+        for (int i = 0; i < 8; i++)
+            crypt.mi[i] = (uint8_t)(mi >> (56 - 8 * i));
+    };
+
+    /* As OpMode_P25.cpp: the HDU has the first superframe's MI, each LDU2
+     * the next one's */
+    std::vector<uint8_t> out;
+    uint8_t buf[P25_FRAME_MAX], lc[9];
+    uint8_t v[P25_LDU_VOICE][P25_IMBE_BITS];
+    for (auto &f : v)
+        p25Tx_silence(f);
+    p25Tx_lcGroup(100, 200, 0, lc);
+    auto add = [&out, &buf](unsigned n) {
+        out.insert(out.end(), buf, buf + n);
+    };
+    add(p25Tx_preamble(P25_TX_PREAMBLE_SYMBOLS, buf));
+    setMi(mi0);
+    add(p25Tx_hdu(0x293, 100, 0, &crypt, buf));
+    uint64_t mi = mi0;
+    for (int super = 0; super < 3; super++) {
+        add(p25Tx_ldu1(0x293, lc, v, buf));
+        mi = p25Crypt_nextMi(mi);
+        setMi(mi);
+        add(p25Tx_ldu2(0x293, &crypt, v, buf));
+    }
+    add(p25Tx_tdulc(0x293, lc, buf));
+    add(p25Tx_tdu(0x293, buf));
+
+    std::vector<int16_t> x = modulate(out, 2500.0f);
+    for (size_t i = 0; i < x.size(); i += 1440)
+        p25Link_process(&l, &x[i],
+                        (unsigned)std::min<size_t>(1440, x.size() - i));
+
+    REQUIRE(seen.size() == 3 * 2 * P25_LDU_VOICE);
+    uint64_t want = mi0;
+    for (size_t i = 0; i < seen.size(); i++) {
+        REQUIRE(seen[i].known);
+        REQUIRE(seen[i].mi == want);
+        REQUIRE(seen[i].algId == P25_ALG_AES256);
+        REQUIRE(seen[i].keyId == 7);
+        REQUIRE(seen[i].index == i % (2 * P25_LDU_VOICE));
+        if (i % (2 * P25_LDU_VOICE) == 2 * P25_LDU_VOICE - 1)
+            want = p25Crypt_nextMi(want);
+    }
 }

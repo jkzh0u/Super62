@@ -89,7 +89,8 @@ static void nextSuperframe(struct dmrLink *l, struct dmrLinkSlot *s)
     }
     for (uint32_t k = (gone + SUPERFRAME_SAMPLES / 2) / SUPERFRAME_SAMPLES;
          k > 0; k--)
-        s->mi = dmrCrypt_nextMi(s->mi);
+        s->mi = (s->alg == DMR_CRYPT_ALG_AES256) ? dmrCrypt_aesNextMi(s->mi) :
+                                                   dmrCrypt_nextMi(s->mi);
 }
 
 static void endAll(struct dmrLink *l)

@@ -490,6 +490,7 @@ if(C62_DMR)
       ${OPENRTX_ROOT}/openrtx/src/protocols/P25/P25Coding.c
       ${OPENRTX_ROOT}/openrtx/src/protocols/P25/P25Demod.c
       ${OPENRTX_ROOT}/openrtx/src/protocols/P25/P25Link.c
+      ${OPENRTX_ROOT}/openrtx/src/protocols/P25/P25Crypt.c
       ${OPENRTX_ROOT}/openrtx/src/protocols/P25/P25P2.c
       ${OPENRTX_ROOT}/openrtx/src/protocols/P25/P25Status.c
       ${OPENRTX_ROOT}/openrtx/src/protocols/P25/P25Trunk.c
@@ -569,7 +570,7 @@ if(C62_DMR)
     if(C62_P25 AND C62_P25_TX)
       target_sources(app PRIVATE
         ${OPENRTX_ROOT}/openrtx/src/protocols/P25/P25Mod.c
-        ${OPENRTX_ROOT}/openrtx/src/protocols/P25/P25Crypt.c
+        ${OPENRTX_ROOT}/openrtx/src/protocols/P25/P25Voice.c
         ${OPENRTX_ROOT}/openrtx/src/protocols/P25/P25Tx.c)
       target_compile_definitions(app PRIVATE CONFIG_P25_TX
         C62_P25_TX_TG=${C62_P25_TX_TG} C62_P25_TX_SRC=${C62_P25_TX_SRC}

@@ -1576,6 +1576,74 @@ TEST_CASE("DMR Enhanced Privacy: the receiver follows the MI",
     REQUIRE(voice == 18);
 }
 
+TEST_CASE("DMR AES-256: the receiver follows the MI",
+          "[dmr][tx][crypt]")
+{
+    /* A call as the C62 sends it encrypted: two LC headers, the PI header,
+     * three superframes, the terminators */
+    const uint32_t mi0 = 0x1234abcd;
+    struct dmrTxCall call = { true, 37270, 37271, true };
+    struct dmrMod mod;
+    dmrMod_init(&mod, 6000.0f);
+
+    std::vector<std::vector<uint8_t>> bursts;
+    uint8_t b[DMR_BURST_BITS], speech[216];
+    dmrTx_silence(speech);
+    for (int i = 0; i < 2; i++) {
+        dmrTx_lcBurst(b, 1, DMR_DT_VOICE_LC_HEADER, &call);
+        bursts.emplace_back(b, b + DMR_BURST_BITS);
+    }
+    dmrTx_piBurst(b, 1, DMR_CRYPT_ALG_AES256, 1, mi0, 37270, 0);
+    bursts.emplace_back(b, b + DMR_BURST_BITS);
+    for (int sf = 0; sf < 3; sf++) {
+        for (unsigned n = 0; n < 6; n++) {
+            dmrTx_voiceBurst(b, 1, n, &call, speech);
+            bursts.emplace_back(b, b + DMR_BURST_BITS);
+        }
+    }
+    for (int i = 0; i < 2; i++) {
+        dmrTx_lcBurst(b, 1, DMR_DT_TERMINATOR_LC, &call);
+        bursts.emplace_back(b, b + DMR_BURST_BITS);
+    }
+
+    std::vector<int16_t> samples;
+    int16_t period[DMR_MOD_PERIOD_SAMPLES];
+    for (const auto &burst : bursts) {
+        dmrMod_period(&mod, burst.data(), period);
+        samples.insert(samples.end(), period, period + DMR_MOD_PERIOD_SAMPLES);
+    }
+    std::vector<uint8_t> none(DMR_BURST_BITS, 0);
+    for (int i = 0; i < 4; i++) {
+        dmrMod_period(&mod, none.data(), period);
+        samples.insert(samples.end(), period, period + DMR_MOD_PERIOD_SAMPLES);
+    }
+
+    Rx rx;
+    rx.run(samples);
+
+    dmrCall e = rx.ended();
+    REQUIRE(e.encrypted);
+    REQUIRE((e.options & DMR_OPT_PRIVACY) != 0);
+    REQUIRE(e.dst == 37270);
+
+    /* Each voice burst with its place and the superframe's MI */
+    int voice = 0;
+    uint32_t mi = mi0;
+    for (const auto &ev : rx.events) {
+        if (ev.type != DMR_EV_VOICE)
+            continue;
+        REQUIRE(ev.u.voice.miKnown);
+        REQUIRE(ev.u.voice.alg == DMR_CRYPT_ALG_AES256);
+        REQUIRE(ev.u.voice.keyId == 1);
+        REQUIRE(ev.u.voice.pos == voice % 6);
+        REQUIRE(ev.u.voice.mi == mi);
+        voice++;
+        if (voice % 6 == 0)
+            mi = dmrCrypt_aesNextMi(mi);
+    }
+    REQUIRE(voice == 18);
+}
+
 TEST_CASE("DMR status: a Tier III control channel's broadcasts show a trunked system",
           "[dmr][status]")
 {

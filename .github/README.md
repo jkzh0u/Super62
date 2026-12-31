@@ -2100,8 +2100,8 @@ KEY(NXDN, SCRAMBLER, 2, 4321, "GO1 Barrie") /* this one, key ID 2 too */
 KEY(DPMR, SCRAMBLER, 0, 1234, "dPMR 1")     /* dPMR sends no key ID: 0 */
 KEY(TETRA, TEA1, 0, 00112233445566778899)   /* TETRA TEA1, 80-bit key */
 KEY(TETRA, TEA1, 0, short:a1b2c3d4)         /* TEA1 short key, 32 bits */
-KEY(DMR, AES256, 2, 0123...def)             /* DMR AES-256 transmit, 64 hex */
-KEY(P25, AES256, 1, 0123...def, "Home P25") /* P25 AES-256 transmit */
+KEY(DMR, AES256, 2, 0123...def)             /* DMR AES-256, 64 hex */
+KEY(P25, AES256, 1, 0123...def, "Home P25") /* P25 AES-256 */
 ```
 
 The fields are the mode, the scheme, the key ID and the key:
@@ -2138,8 +2138,8 @@ own (format in `scripts/c62/channels/keys_example.txt`), used last.
 These schemes hide speech from a casual listener; they are not
 encryption, and the radio does not guess keys. Use keys you are entitled
 to, for your own radios and systems. DMR Enhanced Privacy keys stay in
-`DMR_CHANNEL` (above); the radio does not decode other people's DMR AES,
-P25 AES or NXDN DES/AES calls.
+`DMR_CHANNEL` (above). DMR and P25 AES-256 calls are decrypted with a key
+you hold (below); NXDN DES/AES calls are not decoded.
 
 #### Hytera Basic Privacy (DMR)
 
@@ -2153,18 +2153,26 @@ are. Known key only: the radio does not guess keys. Written from the
 published DSD-FME and DSD-neo decoders; confirm it against a Hytera
 radio before relying on it.
 
-#### AES-256 transmit (DMR and P25)
+#### AES-256 (DMR and P25)
 
-`KEY(DMR, AES256, ...)` and `KEY(P25, AES256, ...)` encrypt **your own
-transmissions** with a 256-bit AES key, so a radio that holds the same key
-and key ID (a MOTOTRBO or a P25 radio, or another Super62) decodes you.
-DMR sends it as DMRA AES-256 (algorithm 0x25) with the key ID and message
-indicator in the PI header; P25 as AES-256 (ALGID 0x84) with the key ID
-and MI in the header and LDU2. The radio does not decode AES it receives,
-only sends it. Give the same 64-hex key and key ID to both ends. This is
-for your own radios on a ham band; staying within your licence is up to
-you. Verify on air before relying on it: it is unit-tested, not yet
-confirmed against every radio.
+`KEY(DMR, AES256, ...)` and `KEY(P25, AES256, ...)` encrypt your own
+transmissions with a 256-bit AES key, and decrypt calls received that send
+the same key ID. DMR uses DMRA AES-256 (algorithm 0x25) with the key ID and
+message indicator in the PI header; P25 Phase 1 uses AES-256 (ALGID 0x84)
+with them in the header and LDU2. Give the same 64-hex key and key ID to
+both ends.
+
+- A DMR call joined after its PI header stays silent until the next
+  transmission.
+- A P25 call joined late is heard from the next superframe (under half a
+  second).
+- P25 Phase 2 encrypted calls are not decrypted.
+- With Settings > P25 set to hide encrypted calls, they stay hidden.
+- P25 AES transmit in 0.10.0 and earlier was wrong: other radios could not
+  decode it.
+
+Use keys you are entitled to; staying within your licence is up to you.
+This is unit-tested, not yet confirmed against other radios.
 
 #### TETRA air encryption (TEA1, TEA2, TEA3)
 

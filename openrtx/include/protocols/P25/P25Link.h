@@ -110,6 +110,10 @@ struct p25Event {
                                       17 LDU2 */
             bool encrypted;
             bool encKnown;       /**< Whether it is encrypted is known */
+            uint8_t algId;       /**< P25_ALG_CLEAR if clear or not known */
+            uint16_t keyId;
+            bool miKnown;        /**< mi is this superframe's */
+            uint64_t mi;         /**< Message indicator, its first 64 bits */
         } voice;
         struct {
             const uint8_t *block; /**< P25_TSBK_BYTES, the CRC last */
@@ -148,6 +152,11 @@ struct p25Link {
     uint8_t badFrames;  /**< In a row, NID not decoded */
     bool control;       /**< The last frame was a control channel's */
     uint32_t unlocked;  /**< Samples since the demodulator lost the sync */
+
+    /* The encrypted call's message indicator, of the superframe on */
+    uint64_t mi;
+    bool miKnown;
+    bool ldu1Done; /**< An LDU1 ended, its LDU2 not yet */
 
     /* Voice frames held until the call says if it is encrypted */
     uint8_t heldBits[P25_LDU_VOICE][P25_IMBE_BITS];
