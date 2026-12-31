@@ -817,7 +817,8 @@ struct gen {
     uint32_t nStr;
     uint32_t strLen;
     /* Size and CRC of what each section after its header came to, from the
-     * first pass: OCHL, DMRC, KEYS, ZONE, SCNL (TGFM is carried over) */
+     * first pass: OCHL, DMRC, KEYS, ZONE, SCNL (TGFM and MNCN are carried
+     * over) */
     uint32_t size[5];
     uint32_t sum[5];
 };
@@ -1196,6 +1197,16 @@ static void genScan(struct gen *g, size_t n)
     g->size[S_SCAN] += SCAN_HEADER_SIZE;
 }
 
+/** The TETRA network names, carried over unchanged: not editable here */
+static void genMnc(struct gen *g)
+{
+    const uint8_t *ext;
+    size_t len;
+
+    if (chlist_extension(2, &ext, &len))
+        emit(g, ext, len);
+}
+
 static void genAll(struct gen *g)
 {
     g->pos = 0;
@@ -1205,8 +1216,12 @@ static void genAll(struct gen *g)
     const uint8_t *ext;
     size_t len;
     size_t scans = scanEntries();
-    /* The scan lists follow the zones, which are then there if only empty */
-    bool zoneExt = live > 0 || scans > 0;
+    bool mncExt = chlist_extension(2, &ext, &len)
+               && (ext[6] | (ext[7] << 8)) > 0;
+    /* The scan lists follow the zones, which are then there if only empty;
+     * the network names follow the scan lists the same way */
+    bool scanExt = scans > 0 || mncExt;
+    bool zoneExt = live > 0 || scanExt;
     bool keysExt = nKeys > 0 || zoneExt;
     bool dmrExt = nContacts > 0 || nDmrKeys > 0 || keysExt;
     bool tgfExt = chlist_extension(1, &ext, &len)
@@ -1229,10 +1244,14 @@ static void genAll(struct gen *g)
         return;
     pad4(g);
     genZones(g, live);
-    if (scans == 0)
+    if (!scanExt)
         return;
     pad4(g);
     genScan(g, scans);
+    if (!mncExt)
+        return;
+    pad4(g);
+    genMnc(g);
 }
 
 int che_write(cheSink sink, void *ctx)

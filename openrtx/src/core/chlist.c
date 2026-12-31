@@ -35,6 +35,9 @@
 #define SCAN_HEADER_SIZE 16
 #define SCAN_VERSION 1
 #define SCAN_SIZE 4
+#define MNC_HEADER_SIZE 16
+#define MNC_VERSION 1
+#define MNC_SIZE 8
 
 /* The image in use, NULL if none */
 static const uint8_t *img;
@@ -52,6 +55,8 @@ static const uint8_t *zoneImg; /* The zones, NULL if none */
 static uint16_t nZones, nZoneIdx;
 static const uint8_t *scanImg; /* The scan lists, NULL if none */
 static uint16_t nScan;
+static const uint8_t *mncImg; /* The TETRA network names, NULL if none */
+static uint16_t nMnc;
 
 static uint16_t rd16(const uint8_t *p)
 {
@@ -278,6 +283,36 @@ static void openScan(const uint8_t *ext, size_t room)
     nScan = n;
 }
 
+/**
+ * Use the TETRA network names after the scan lists, if valid ones are
+ * there.
+ *
+ * @param ext: where they would start.
+ * @param room: bytes readable from ext.
+ */
+static void openMnc(const uint8_t *ext, size_t room)
+{
+    mncImg = NULL;
+    nMnc = 0;
+    if (room < MNC_HEADER_SIZE || memcmp(ext, "MNCN", 4) != 0
+        || rd16(ext + 4) != MNC_VERSION)
+        return;
+    uint16_t n = rd16(ext + 6);
+    uint32_t size = rd32(ext + 8);
+    uint32_t strAt = MNC_HEADER_SIZE + (uint32_t)n * MNC_SIZE;
+    if (size > room || strAt >= size || ext[size - 1] != '\0')
+        return;
+    if (chlist_crc32(ext + MNC_HEADER_SIZE, size - MNC_HEADER_SIZE)
+        != rd32(ext + 12))
+        return;
+    for (unsigned i = 0; i < n; i++) {
+        if (!strOk(strAt, size, rd32(ext + MNC_HEADER_SIZE + i * MNC_SIZE + 4)))
+            return;
+    }
+    mncImg = ext;
+    nMnc = n;
+}
+
 int chlist_open(const void *image, size_t maxSize)
 {
     const uint8_t *p = image;
@@ -370,6 +405,13 @@ int chlist_open(const void *image, size_t maxSize)
                         zoneAt + ((rd32(zoneImg + 8) + 3u) & ~3u);
                     if (scanAt < maxSize)
                         openScan(p + scanAt, maxSize - scanAt);
+                    if (scanImg != NULL) {
+                        /* The network names follow the scan lists */
+                        uint32_t mncAt =
+                            scanAt + ((rd32(scanImg + 8) + 3u) & ~3u);
+                        if (mncAt < maxSize)
+                            openMnc(p + mncAt, maxSize - mncAt);
+                    }
                 }
             }
         }
@@ -392,6 +434,8 @@ void chlist_close(void)
     nZones = nZoneIdx = 0;
     scanImg = NULL;
     nScan = 0;
+    mncImg = NULL;
+    nMnc = 0;
 }
 
 bool chlist_valid(void)
@@ -517,6 +561,24 @@ bool chlist_la(size_t i, struct chlistLa *out)
     const uint8_t *r = img + lasAt + i * LA_SIZE;
     out->la = rd16(r);
     out->name = str(rd32(r + 4));
+    return true;
+}
+
+size_t chlist_mncCount(void)
+{
+    return nMnc;
+}
+
+bool chlist_mnc(size_t i, struct chlistMnc *out)
+{
+    if (i >= nMnc)
+        return false;
+
+    const uint8_t *r = mncImg + MNC_HEADER_SIZE + i * MNC_SIZE;
+    out->mcc = rd16(r);
+    out->mnc = rd16(r + 2);
+    out->name = (const char *)mncImg
+              + (MNC_HEADER_SIZE + (uint32_t)nMnc * MNC_SIZE) + rd32(r + 4);
     return true;
 }
 
@@ -747,7 +809,10 @@ uint8_t chlist_keyLen(size_t channel, uint8_t proto, uint8_t keyId)
 
 bool chlist_extension(unsigned which, const uint8_t **p, size_t *len)
 {
-    const uint8_t *ext = (which == 0) ? dmrImg : (which == 1) ? tgfImg : NULL;
+    const uint8_t *ext = (which == 0)   ? dmrImg
+                       : (which == 1)   ? tgfImg
+                       : (which == 2)   ? mncImg
+                                        : NULL;
 
     if (img == NULL || ext == NULL)
         return false;

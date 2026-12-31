@@ -113,6 +113,18 @@ extern "C" {
  *     first), u8 scan list (0 none, 1 to 15), u8 flags (bit 0: skipped by
  *     the scan)
  *
+ * TETRA network names (TETRA_MNC in a list) follow the scan lists, at their
+ * end rounded up to 4; a list with them has a scan lists extension before
+ * them, empty if need be:
+ *
+ *   network names header, 16 bytes:
+ *     0  magic "MNCN"
+ *     4  u16 version (1), u16 entries
+ *     8  u32 size, header included
+ *    12  u32 CRC-32 (IEEE) of the bytes after the header
+ *   then the entries, 8 bytes each: u16 MCC, u16 MNC, u32 name
+ *   then their strings, each ending with a NUL; names are offsets into them.
+ *
  * Filter masks: bit n for filter n, bit 0 for an alarm talkgroup, bit 31
  * unused. Priorities: 0 none, 1 (lowest) to 15. A range's
  * name format has exactly one %u (with optional flags and width), given
@@ -543,6 +555,18 @@ uint8_t chlist_scanList(size_t i);
 /** \brief Whether the list has the scan pass over a channel (SKIP). */
 bool chlist_skip(size_t i);
 
+struct chlistMnc {
+    uint16_t mcc;
+    uint16_t mnc;
+    const char *name;
+};
+
+/** \brief Number of named TETRA networks in the list (0 without any). */
+size_t chlist_mncCount(void);
+
+/** \brief A named network by index, 0 onwards. False past the end. */
+bool chlist_mnc(size_t i, struct chlistMnc *out);
+
 /*
  * Raw access for the channel list editor (core/chlist_edit.h): what it
  * carries over unchanged, or rewrites, when it saves a list.
@@ -552,7 +576,7 @@ bool chlist_skip(size_t i);
  * A raw extension of the open image, as stored.
  *
  * @param which: 0 the DMR contacts ("DMRC"), 1 the talkgroup filters
- * ("TGFM").
+ * ("TGFM"), 2 the TETRA network names ("MNCN").
  * @param p: destination, start of the extension (header included).
  * @param len: destination, its size.
  * @return false if the image has none.

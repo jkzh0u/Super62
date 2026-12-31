@@ -18,6 +18,8 @@ openrtx/include/protocols/TETRA/TetraIds.h:
                                                    # | TF_ALARM, TF_SAVE,
                                                    # TF_PRIORITY(n), TF_ISSI
     TETRA_LA(la, "Name")
+    TETRA_MNC(mcc, mnc, "Name")                    # a network's provider
+                                                   # name, by its MCC and MNC
     TETRA_ID_RANGE(first, last, "Run %u", base, TF(ID))
     DMR_ID(id, "Name")                             # a DMR contact
     DMR_CHANNEL("Name", frequency_hz, "key")       # "" for no key; then
@@ -213,7 +215,7 @@ TF_ISSI = 16 << 32  # A radio, not a talkgroup: bit 28 of the SSI word
 SSI_MASK = 0xFFFFFF  # SSIs are 24-bit: priority in bits 24-31
 TF_EVERY = 0x7FFFFFFE
 MACROS = ("CPS_CHANNEL", "FM_CHANNEL", "TETRA_FILTER", "TETRA_ID",
-          "TETRA_LA", "TETRA_ID_RANGE", "DMR_ID", "DMR_CHANNEL",
+          "TETRA_LA", "TETRA_MNC", "TETRA_ID_RANGE", "DMR_ID", "DMR_CHANNEL",
           "NXDN_CHANNEL", "NXDN_ID", "P25_CHANNEL", "P25_TG", "KEY",
           "DSTAR_CHANNEL", "YSF_CHANNEL", "M17_CHANNEL", "DPMR_CHANNEL",
           "ZONE")
@@ -252,6 +254,10 @@ ZONE_MAGIC = b"ZONE"
 ZONE_VERSION = 1
 ZONE_HEADER_SIZE = 16
 MAX_ZONES = 64
+# TETRA network names: an extension after the scan lists (core/chlist.h)
+MNC_MAGIC = b"MNCN"
+MNC_VERSION = 1
+MNC_HEADER_SIZE = 16
 # enum keyringProto and enum keyringAlg (core/keyring.h)
 KEY_PROTOS = {"DMR": 0, "NXDN": 1, "P25": 2, "TETRA": 3, "DPMR": 4}
 KEY_PROTO_MODES = {"DMR": OPMODES["OPMODE_DMR"],
@@ -566,6 +572,7 @@ def scan_words(line, args):
 
 def parse(text):
     channels, filters, ids, las, ranges, dmr = [], {}, [], [], [], {}
+    networks = []  # (mcc, mnc, name)
     keys = []  # (channel index, key ID, key bytes)
     tgf = {}  # NXDN and P25 talkgroup filter masks, by key
     scan = []  # (channel index, scan list, flags)
@@ -590,7 +597,8 @@ def parse(text):
         if name in ("KEY", "ZONE"):
             continue
         want = {"CPS_CHANNEL": 3, "FM_CHANNEL": 6, "TETRA_FILTER": 2,
-                "TETRA_ID": 3, "TETRA_LA": 2, "TETRA_ID_RANGE": 5,
+                "TETRA_ID": 3, "TETRA_LA": 2, "TETRA_MNC": 3,
+                "TETRA_ID_RANGE": 5,
                 "DMR_ID": 2, "DMR_CHANNEL": 3, "NXDN_CHANNEL": 2,
                 "NXDN_ID": 2, "P25_CHANNEL": 2, "P25_TG": 2,
                 "DSTAR_CHANNEL": 2, "YSF_CHANNEL": 2, "M17_CHANNEL": 2,
@@ -796,6 +804,10 @@ def parse(text):
         elif name == "TETRA_LA":
             las.append((number(args[0], line) & 0xFFFF,
                         string(args[1], line)))
+        elif name == "TETRA_MNC":
+            networks.append((number(args[0], line) & 0xFFFF,
+                             number(args[1], line) & 0xFFFF,
+                             string(args[2], line)))
         elif name == "TETRA_ID_RANGE":
             fmt = string(args[2], line)
             conv = FORMAT_RE.findall(fmt.decode())
@@ -926,7 +938,7 @@ def parse(text):
     pkeys = privacy_keys([i for i in items if i[1] == "KEY"], channels)
     zones = parse_zones(items, len(channels))
     return (channels, filter_names, ids, las, ranges,
-            (dmr, keys, tgf, pkeys, zones, scan))
+            (dmr, keys, tgf, pkeys, zones, scan, networks))
 
 
 def parse_zones(items, count):
@@ -1131,14 +1143,33 @@ def build_keys(pkeys, force=False):
                        zlib.crc32(body) & 0xFFFFFFFF) + body
 
 
-def build_scan(scan):
-    """The scan lists extension; empty without any."""
-    if not scan:
+def build_scan(scan, force=False):
+    """The scan lists extension; empty without any, unless forced (network
+    names follow it)."""
+    if not scan and not force:
         return b""
     body = b"".join(struct.pack("<HBB", *e) for e in scan)
     return struct.pack("<4sHHII", SCAN_MAGIC, SCAN_VERSION, len(scan),
                        SCAN_HEADER_SIZE + len(body),
                        zlib.crc32(body) & 0xFFFFFFFF) + body
+
+
+def build_mnc(networks):
+    """The TETRA network names extension; empty without any."""
+    if not networks:
+        return b""
+    strings, offsets, body = bytearray(), {}, bytearray()
+    for mcc, mnc, name in networks:
+        if name not in offsets:
+            offsets[name] = len(strings)
+            strings.extend(name + b"\0")
+        body += struct.pack("<HHI", mcc, mnc, offsets[name])
+    if not strings:
+        strings += b"\0"
+    rest = bytes(body) + bytes(strings)
+    return struct.pack("<4sHHII", MNC_MAGIC, MNC_VERSION, len(networks),
+                       MNC_HEADER_SIZE + len(rest),
+                       zlib.crc32(rest) & 0xFFFFFFFF) + rest
 
 
 def build_zones(zones, force=False):
@@ -1159,7 +1190,7 @@ def build_zones(zones, force=False):
 
 def build(lists):
     channels, filter_names, ids, las, ranges, \
-        (dmr, keys, tgf, pkeys, zones, scan) = lists
+        (dmr, keys, tgf, pkeys, zones, scan, networks) = lists
     strings, offsets = bytearray(), {}
 
     def ref(s):
@@ -1192,7 +1223,8 @@ def build(lists):
                          len(filter_names), len(ids), len(las), len(ranges),
                          0, str_at)
     image = header + rest
-    scan_ext = build_scan(scan)
+    mnc_ext = build_mnc(networks)
+    scan_ext = build_scan(scan, force=bool(mnc_ext))
     zone_ext = build_zones(zones, force=bool(scan_ext))
     keys_ext = build_keys(pkeys, force=bool(zone_ext))
     # The zones follow the keys, which follow the talkgroup filters, which
@@ -1212,6 +1244,8 @@ def build(lists):
                     image += b"\0" * (-len(image) % 4) + zone_ext
                     if scan_ext:
                         image += b"\0" * (-len(image) % 4) + scan_ext
+                        if mnc_ext:
+                            image += b"\0" * (-len(image) % 4) + mnc_ext
     return image
 
 
@@ -1435,6 +1469,24 @@ def show_scan(data, at, channel_names):
         what = ([f"SL({scan_list})"] if scan_list else []) + \
             (["SKIP"] if flags & SCAN_SKIP else [])
         print(f"    {c + 1} {channel_names.get(c, '?')}: {' '.join(what)}")
+    size = struct.unpack_from("<I", data, at + 8)[0]
+    mat = at + size + (-size % 4)
+    if data[mat:mat + 4] == MNC_MAGIC:
+        show_mnc(data, mat)
+
+
+def show_mnc(data, at):
+    _, ver, n, size, crc = struct.unpack_from("<4sHHII", data, at)
+    body = data[at + MNC_HEADER_SIZE:at + size]
+    if ver != MNC_VERSION or zlib.crc32(body) & 0xFFFFFFFF != crc:
+        print("  network names: damaged, not used")
+        return
+    names = at + MNC_HEADER_SIZE + 8 * n
+    print(f"  network names: {n}")
+    for i in range(n):
+        mcc, mnc, ref = struct.unpack_from("<HHI", body, 8 * i)
+        end = data.index(b"\0", names + ref)
+        print(f"    {mcc}-{mnc}: {data[names + ref:end].decode()}")
 
 
 def show_zones(data, at, channel_names):

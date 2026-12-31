@@ -30,9 +30,11 @@ enum {
 #define TETRA_FILTER(id, name) TF_##id,
 #define TETRA_ID(...)
 #define TETRA_LA(...)
+#define TETRA_MNC(...)
 #define TETRA_ID_RANGE(...)
 #include TETRA_ID_LIST
 #undef TETRA_ID_RANGE
+#undef TETRA_MNC
 #undef TETRA_LA
 #undef TETRA_ID
 #undef TETRA_FILTER
@@ -65,9 +67,11 @@ static const char *const filterNames[] = {
 #define TETRA_FILTER(id, name) (name),
 #define TETRA_ID(...)
 #define TETRA_LA(...)
+#define TETRA_MNC(...)
 #define TETRA_ID_RANGE(...)
 #include TETRA_ID_LIST
 #undef TETRA_ID_RANGE
+#undef TETRA_MNC
 #undef TETRA_LA
 #undef TETRA_ID
 #undef TETRA_FILTER
@@ -90,9 +94,11 @@ static const struct tetraId ids[] = {
 #define TETRA_ID(ssi, name, filters) \
     { (ssi), (name), (uint32_t)(filters), PRIORITY_OF(filters) },
 #define TETRA_LA(...)
+#define TETRA_MNC(...)
 #define TETRA_ID_RANGE(...)
 #include TETRA_ID_LIST
 #undef TETRA_ID_RANGE
+#undef TETRA_MNC
 #undef TETRA_LA
 #undef TETRA_ID
 #undef TETRA_FILTER
@@ -112,14 +118,41 @@ static const struct tetraLa las[] = {
 #define TETRA_FILTER(...)
 #define TETRA_ID(...)
 #define TETRA_LA(la, name) { (la), (name) },
+#define TETRA_MNC(...)
 #define TETRA_ID_RANGE(...)
 #include TETRA_ID_LIST
 #undef TETRA_ID_RANGE
+#undef TETRA_MNC
 #undef TETRA_LA
 #undef TETRA_ID
 #undef TETRA_FILTER
 #endif
     { 0, NULL },
+};
+#endif
+
+struct tetraMnc {
+    uint16_t mcc;
+    uint16_t mnc;
+    const char *name;
+};
+
+#ifndef CONFIG_CHLIST
+static const struct tetraMnc mncs[] = {
+#ifdef TETRA_ID_LIST
+#define TETRA_FILTER(...)
+#define TETRA_ID(...)
+#define TETRA_LA(...)
+#define TETRA_MNC(mcc, mnc, name) { (mcc), (mnc), (name) },
+#define TETRA_ID_RANGE(...)
+#include TETRA_ID_LIST
+#undef TETRA_ID_RANGE
+#undef TETRA_MNC
+#undef TETRA_LA
+#undef TETRA_ID
+#undef TETRA_FILTER
+#endif
+    { 0, 0, NULL },
 };
 #endif
 
@@ -138,6 +171,7 @@ static const struct tetraIdRange ranges[] = {
 #define TETRA_FILTER(...)
 #define TETRA_ID(...)
 #define TETRA_LA(...)
+#define TETRA_MNC(...)
 #define TETRA_ID_RANGE(first, last, format, base, filters) \
     { (first),                                             \
       (last),                                              \
@@ -147,6 +181,7 @@ static const struct tetraIdRange ranges[] = {
       PRIORITY_OF(filters) },
 #include TETRA_ID_LIST
 #undef TETRA_ID_RANGE
+#undef TETRA_MNC
 #undef TETRA_LA
 #undef TETRA_ID
 #undef TETRA_FILTER
@@ -219,6 +254,26 @@ static struct tetraLa laAt(size_t i)
     return (struct tetraLa){ c.la, c.name };
 #else
     return las[i];
+#endif
+}
+
+static size_t numMncs(void)
+{
+#ifdef CONFIG_CHLIST
+    return chlist_mncCount();
+#else
+    return sizeof(mncs) / sizeof(mncs[0]) - 1;
+#endif
+}
+
+static struct tetraMnc mncAt(size_t i)
+{
+#ifdef CONFIG_CHLIST
+    struct chlistMnc c = { 0, 0, NULL };
+    chlist_mnc(i, &c);
+    return (struct tetraMnc){ c.mcc, c.mnc, c.name };
+#else
+    return mncs[i];
 #endif
 }
 
@@ -425,6 +480,17 @@ const char *tetraIds_laName(uint16_t la)
         struct tetraLa l = laAt(i);
         if (l.la == la)
             return l.name;
+    }
+
+    return NULL;
+}
+
+const char *tetraIds_mncName(uint16_t mcc, uint16_t mnc)
+{
+    for (size_t i = 0; i < numMncs(); i++) {
+        struct tetraMnc m = mncAt(i);
+        if (m.mcc == mcc && m.mnc == mnc)
+            return m.name;
     }
 
     return NULL;

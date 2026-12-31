@@ -20,7 +20,8 @@
  *   tx  1 while transmitting
  *   ad  audio samples dropped since boot (buffer full)
  *   bc  1 while broadcast FM plays: its sound is not sent, silence is
- * T mode: sync, mcc, mnc, la, lan (its name), call, g (group call), enc,
+ * T mode: sync, mcc, mnc, netn (the network's name), la, lan (its name),
+ *   call, g (group call), enc,
  *   alarm, voice, cid (call id), dst, dstn, src, srcn, prio (of dst).
  * D mode: lock, cc, call, slot, g, enc, dst, dstn, src, srcn.
  * N mode: lock, ran, call, g, enc, emg, dst, src. N and P mode: srch
@@ -413,10 +414,11 @@ static void listName(char *at, size_t len, const char *name)
 
 /**
  * Name of a cell, as the screen names it: its location area's, else the
- * list's one channel on its carrier without the carrier number, else
- * "LA n".
+ * list's one channel on its carrier without the carrier number, else the
+ * network's name and "LA n", else "LA n".
  */
-static void cellName(uint16_t la, uint32_t dlFreq, char *buf, size_t len)
+static void cellName(uint16_t mcc, uint16_t mnc, uint16_t la,
+                      uint32_t dlFreq, char *buf, size_t len)
 {
     const char *laName = tetraIds_laName(la);
     if (laName != NULL) {
@@ -438,7 +440,11 @@ static void cellName(uint16_t la, uint32_t dlFreq, char *buf, size_t len)
             buf[n - 2] = '\0';
         return;
     }
-    snprintf(buf, len, "LA %u", la);
+    const char *network = tetraIds_mncName(mcc, mnc);
+    if (network != NULL)
+        snprintf(buf, len, "%s LA %u", network, la);
+    else
+        snprintf(buf, len, "LA %u", la);
 }
 #endif
 
@@ -480,7 +486,8 @@ static void infoPacket(long long now)
             tetra_getStatus(&tetra);
             if (tetra.sysinfo) {
                 field("dl", "%lu", (unsigned long)tetra.dlFreq);
-                cellName(tetra.la, tetra.dlFreq, cell, sizeof(cell));
+                cellName(tetra.cell ? tetra.mcc : 0, tetra.cell ? tetra.mnc : 0,
+                         tetra.la, tetra.dlFreq, cell, sizeof(cell));
                 field("dln", "%s", cell);
                 field("la", "%u", tetra.la);
             }
@@ -506,7 +513,7 @@ static void infoPacket(long long now)
                 field("mv", "%lu", (unsigned long)(now - tetra.cellChanged));
                 if (tetra.prevDlFreq != 0) {
                     field("pdl", "%lu", (unsigned long)tetra.prevDlFreq);
-                    cellName(tetra.prevLa, tetra.prevDlFreq, cell,
+                    cellName(0, 0, tetra.prevLa, tetra.prevDlFreq, cell,
                              sizeof(cell));
                     field("pdln", "%s", cell);
                 }
@@ -792,6 +799,7 @@ static bool statusPacket(long long now)
             if (tetra.cell) {
                 field("mcc", "%u", tetra.mcc);
                 field("mnc", "%u", tetra.mnc);
+                name("netn", tetraIds_mncName(tetra.mcc, tetra.mnc));
             }
 #ifdef CONFIG_TETRA_AFC
             /* The frequency correction in use, and whether it is

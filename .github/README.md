@@ -1121,6 +1121,14 @@ Location areas can be named too, once you know them (the cell screen shows
 TETRA_LA(1, "Downtown")
 ```
 
+A network can be named too, by its MCC and MNC, wherever those would
+otherwise show as numbers (the network line before a cell is known, and the
+cell line when its location area has none of its own):
+
+```c
+TETRA_MNC(302, 2013, "Transit TETRA")
+```
+
 ### Example: Toronto Transit Commission
 
 [`channels/ttc_tetra.h`](../scripts/c62/channels/ttc_tetra.h) is a full list for the TTC's

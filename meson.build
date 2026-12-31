@@ -443,6 +443,29 @@ tetra_ids_image_test = executable('tetra_ids_image_test',
                                       'c_args'   : chlist_c_args,
                                       'cpp_args' : ids_image_args})
 
+# TETRA network names (TETRA_MNC), with their own list: a list with one
+# would make chlist_test's hand-built extensions, appended right after this
+# fixture's own image, land past a chain of (then forced) empty extensions
+tetra_mnc_list = meson.current_source_dir() / 'tests/unit/tetra_mnc_list.h'
+tetra_mnc_test = executable('tetra_mnc_test',
+                            sources : ['openrtx/src/protocols/TETRA/TetraIds.c',
+                                       'tests/unit/tetra_mnc.cpp'],
+                            kwargs  : unit_test_opts + {
+                                'c_args' : linux_c_args +
+                                    ['-DTETRA_ID_LIST="' + tetra_mnc_list + '"']})
+tetra_mnc_image = custom_target('tetra_mnc_image',
+                                input   : tetra_mnc_list,
+                                output  : 'tetra_mnc_list.bin',
+                                command : [chlist_py, '@INPUT@', '-o', '@OUTPUT@'])
+tetra_mnc_image_test = executable('tetra_mnc_image_test',
+                                  sources : ['openrtx/src/protocols/TETRA/TetraIds.c',
+                                             'openrtx/src/core/chlist.c',
+                                             'tests/unit/tetra_mnc.cpp'],
+                                  kwargs  : unit_test_opts + {
+                                      'c_args'   : chlist_c_args,
+                                      'cpp_args' : linux_cpp_args + ['-DCONFIG_CHLIST',
+                                          '-DCHLIST_IMAGE="' + tetra_mnc_image.full_path() + '"']})
+
 tetra_filter_image_test = executable('tetra_filter_image_test',
                                      sources : ['openrtx/src/protocols/TETRA/TetraFilter.c',
                                                 'openrtx/src/protocols/TETRA/TetraIds.c',
@@ -1038,6 +1061,9 @@ test('TETRA IDs Modes Test', tetra_ids_modes_test)
 test('TETRA Filter Test',    tetra_filter_test)
 test('Channel List Test',    chlist_test, depends : tetra_ids_image)
 test('TETRA IDs Image Test', tetra_ids_image_test, depends : tetra_ids_image)
+test('TETRA Network Names Test', tetra_mnc_test)
+test('TETRA Network Names Image Test', tetra_mnc_image_test,
+     depends : tetra_mnc_image)
 test('TETRA Filter Image Test', tetra_filter_image_test,
      depends : tetra_ids_image)
 test('CPS Builtin Image Test', cps_builtin_image_test,

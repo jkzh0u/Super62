@@ -442,17 +442,34 @@ static void _ui_tetraSsiName(char *buf, size_t len, uint32_t ssi, bool group)
 static void _ui_tetraLaText(uint16_t mcc, uint16_t mnc, uint16_t laNum,
                             char *buf, size_t len)
 {
-    tetraHunt_cellText(mcc, mnc, laNum, last_state.settings.tetraCellHide,
-                       buf, len);
+    uint8_t hide = last_state.settings.tetraCellHide;
+    const char *network = tetraIds_mncName(mcc, mnc);
+
+    if (network != NULL && !(hide & TETRA_CELL_HIDE_NET)) {
+        if (hide & TETRA_CELL_HIDE_LA)
+            snprintf(buf, len, "%s", network);
+        else
+            snprintf(buf, len, "%s LA %u", network, laNum);
+        return;
+    }
+    tetraHunt_cellText(mcc, mnc, laNum, hide, buf, len);
 }
 
-/** The network: its country (short when long) and network code, else the
- * two codes: "Canada 2013", "302-2013"; the network code alone when the
- * cell line is set to that ("2013") */
+/** The network: its name from the built-in list, else its country (short
+ * when long) and network code, else the two codes: "Transit TETRA",
+ * "Canada 2013", "302-2013"; the network code alone when the cell line is
+ * set to that ("2013") */
 static void _ui_tetraNetText(uint16_t mcc, uint16_t mnc, char *buf, size_t len)
 {
-    const char *country = tetraHunt_countryShort(mcc);
+    const char *network = tetraIds_mncName(mcc, mnc);
+    const char *country;
 
+    if (network != NULL) {
+        snprintf(buf, len, "%s", network);
+        return;
+    }
+
+    country = tetraHunt_countryShort(mcc);
     if (last_state.settings.tetraCellHide & TETRA_CELL_NET_MNC)
         snprintf(buf, len, "%u", mnc);
     else if (country != NULL)

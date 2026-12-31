@@ -44,7 +44,13 @@ extern "C" {
  *
  *     TETRA_LA(39, "Line 5 east")
  *
- * names a location area, shown as the radio's location, and
+ * names a location area, shown as the radio's location,
+ *
+ *     TETRA_MNC(302, 2013, "Transit TETRA")
+ *
+ * names a network, by its MCC and MNC, shown instead of the raw codes
+ * wherever they would be (the network line before a cell is known, and the
+ * cell line when its location area has no name of its own), and
  *
  *     TETRA_ID_RANGE(100201, 100299, "Run %u", 100000, TF(LINE2))
  *
@@ -129,6 +135,13 @@ uint8_t tetraIds_priority(uint32_t ssi);
  * @return its name, or NULL if it is not in the list.
  */
 const char *tetraIds_laName(uint16_t la);
+
+/**
+ * @param mcc: mobile country code.
+ * @param mnc: mobile network code.
+ * @return the network's name, or NULL if it is not in the list.
+ */
+const char *tetraIds_mncName(uint16_t mcc, uint16_t mnc);
 
 /**
  * Select the next or previous filter, wrapping around, passing over those
