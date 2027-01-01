@@ -22,6 +22,10 @@
 #include <errno.h>
 #ifdef PLATFORM_RT950
 #include "kernel.h"
+#ifndef CONFIG_M17_RX_ONLY
+#include "dmr_rosa_mic.h"
+#include "interfaces/delays.h"
+#endif
 #endif
 #include "core/dsp.h"
 #include "hwconfig.h"
@@ -349,6 +353,69 @@ static void micLevel(struct micAgc *agc, int16_t *pcm, size_t n)
 #endif
 }
 
+/** An encoded frame onto the queue */
+static void queueFrame(uint64_t frame)
+{
+    pthread_mutex_lock(&data_mutex);
+
+    // If buffer is full erase the oldest frame
+    if (numElements >= BUF_SIZE) {
+        readPos = (readPos + 1) % BUF_SIZE;
+    }
+
+    dataBuffer[writePos] = frame;
+    writePos = (writePos + 1) % BUF_SIZE;
+
+    if (numElements == 0)
+        pthread_cond_signal(&wakeup_cond);
+
+    if (numElements < BUF_SIZE)
+        numElements += 1;
+
+    pthread_mutex_unlock(&data_mutex);
+}
+
+#if defined(PLATFORM_RT950) && !defined(CONFIG_M17_RX_ONLY)
+/*
+ * The RT-950 Pro, as Rosa: frames of speech the audio driver reads with the
+ * modulator's stream, already filtered, gated and levelled, their peaks below
+ * 3800 (targets/rt950/dmr_rosa_mic.c).
+ */
+static void *encodeFunc(void *arg)
+{
+    pathId iPath = *((pathId *)arg);
+    struct CODEC2 *codec2 = createCodec(true);
+
+    while (codec2 != NULL && reqStop == false) {
+        if (audioPath_getStatus(iPath) != PATH_OPEN)
+            break;
+
+        static int16_t pcm[ROSA_MIC_FRAME]
+            __attribute__((section(CONFIG_CODEC2_STACK_SECTION)));
+        if (!rt950_rosaMicRead(pcm)) {
+            sleepFor(0, 2);
+            continue;
+        }
+        for (unsigned i = 0; i < ROSA_MIC_FRAME; i++) {
+            int32_t v = 4 * (int32_t)pcm[i];
+            pcm[i] = (v > 32767) ? 32767 : (v < -32768) ? -32768 : (int16_t)v;
+        }
+        uint64_t frame = 0;
+#ifdef CONFIG_ROGER_BEEP
+        toneFrame(pcm, ROSA_MIC_FRAME);
+#endif
+        codec2_encode(codec2, (uint8_t *)&frame, pcm);
+        queueFrame(frame);
+    }
+
+    if (codec2 != NULL)
+        destroyCodec(codec2);
+    if (reqStop == false)
+        pthread_detach(pthread_self());
+    codecStopped();
+    return NULL;
+}
+#else
 static void *encodeFunc(void *arg)
 {
     streamId iStream;
@@ -443,23 +510,7 @@ static void *encodeFunc(void *arg)
         codec2_encode(codec2, ((uint8_t *)&frame), audio.data);
         countFrame(startUs);
 
-        pthread_mutex_lock(&data_mutex);
-
-        // If buffer is full erase the oldest frame
-        if (numElements >= BUF_SIZE) {
-            readPos = (readPos + 1) % BUF_SIZE;
-        }
-
-        dataBuffer[writePos] = frame;
-        writePos = (writePos + 1) % BUF_SIZE;
-
-        if (numElements == 0)
-            pthread_cond_signal(&wakeup_cond);
-
-        if (numElements < BUF_SIZE)
-            numElements += 1;
-
-        pthread_mutex_unlock(&data_mutex);
+        queueFrame(frame);
     }
 
     audioStream_terminate(iStream);
@@ -478,6 +529,7 @@ exit:
     codecStopped();
     return NULL;
 }
+#endif
 
 static void *decodeFunc(void *arg)
 {

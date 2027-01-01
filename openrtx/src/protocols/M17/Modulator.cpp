@@ -155,6 +155,25 @@ void Modulator::invertPhase(const bool status)
 }
 
 
+#if defined(PLATFORM_RT950) && !defined(CONFIG_M17_RX_ONLY)
+/*
+ * The level audio_rt950.c expects, Rosa's: DMR's sustained +3 (1944 Hz) is
+ * 6345, M17's is 2400 Hz. Not measured for M17.
+ */
+static float rt950Scale()
+{
+    static float scale = 0.0f;
+    if(scale == 0.0f)
+    {
+        float dc = 0.0f;
+        for(size_t i = 0; i < M17::rrc_taps_48k.size(); i += 10)
+            dc += M17::rrc_taps_48k[i];
+        scale = (6345.0f * 2400.0f / 1944.0f) / (3.0f * 23000.0f * dc);
+    }
+    return scale;
+}
+#endif
+
 void Modulator::symbolsToBaseband()
 {
     memset(idleBuffer, 0x00, FRAME_SAMPLES * sizeof(stream_sample_t));
@@ -170,6 +189,9 @@ void Modulator::symbolsToBaseband()
         elem          = M17::rrc_48k(elem * RRC_GAIN) - RRC_OFFSET;
         #if defined(PLATFORM_MD3x0) || defined(PLATFORM_MDUV3x0)
         elem          = pwmComp(elem);
+        #endif
+        #if defined(PLATFORM_RT950) && !defined(CONFIG_M17_RX_ONLY)
+        elem *= rt950Scale();
         #endif
         if(invPhase) elem = 0.0f - elem;    // Invert signal phase
         idleBuffer[i] = static_cast< int16_t >(elem);

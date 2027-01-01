@@ -90,8 +90,13 @@ C2_SRC := $(addprefix src/, codebook.c codebookd.c codebooknewamp1.c \
     codebooknewamp1_energy.c codec2.c codec2_fft.c dump.c interp.c kiss_fft.c \
     kiss_fftr.c lpc.c lsp.c newamp1.c nlp.c pack.c phase.c postfilter.c \
     quantise.c sine.c)
-M17_DEFS := -DCONFIG_M17 -DCONFIG_M17_RX_ONLY -DCODEC2_MODE_EN_DEFAULT=0 \
+M17_DEFS := -DCONFIG_M17 -DCODEC2_MODE_EN_DEFAULT=0 \
     -DCODEC2_MODE_3200_EN=1 -DFREEDV_MODE_EN_DEFAULT=0
+# It sends only with DMR's sending, Rosa's way (DMR_TX=1): the same
+# microphone and the same way to the transmitter
+ifeq ($(filter 1-rosa,$(DMR_TX)-$(DMR_TX_PATH)),)
+M17_DEFS += -DCONFIG_M17_RX_ONLY
+endif
 M17_INCS := -isystem $(C2_DIR) -isystem $(C2_DIR)/src
 endif
 

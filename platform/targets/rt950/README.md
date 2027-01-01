@@ -290,7 +290,9 @@ the leak has been measured on a radio.
 
     make -C platform/targets/rt950 -j M17=1
 
-adds the M17 mode, receive only: PTT does nothing in it. It needs the extra
+adds the M17 mode, receive only. With `DMR_TX=1 TETRA=0` as well it also
+sends (TETRA left out: no room in RAM for both), with the microphone taken as
+for DMR below. It needs the extra
 memory turned on (Codec2 alone takes 40 KB). Codec2 (LGPL-2.1) is fetched from
 GitHub the first time. Seen working in simulation only, on a signal made with
 this firmware's own encoder; the signal's polarity on a real radio is not

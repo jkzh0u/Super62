@@ -523,6 +523,18 @@ void OpMode_M17::txState(rtxStatus_t *const status)
         txAudioPath = audioPath_request(SOURCE_MIC, SINK_MCU, PRIO_TX);
         codec_startEncode(txAudioPath);
         radio_enableTx();
+#ifdef PLATFORM_RT950
+        /* Refused (calibration, band, a limit): nothing is played */
+        if(radio_getStatus() != TX)
+        {
+            codec_stop(txAudioPath);
+            audioPath_release(txAudioPath);
+            startRx          = true;
+            status->opStatus = OFF;
+            sleepFor(0, 100);
+            return;
+        }
+#endif
 
         modulator.invertPhase(invertTxPhase);
         modulator.start();
@@ -535,9 +547,16 @@ void OpMode_M17::txState(rtxStatus_t *const status)
     // Wait until there are 16 bytes of compressed speech, then send them.
     // No encoder (Codec2 could not start: out of memory, or it stopped):
     // silence, not what the stack held
-    if(codec_popFrame(dataFrame.data(), true) < 0)
+#ifdef PLATFORM_RT950
+    // No waiting: the DAC is refilled only while this thread waits on the
+    // modulator's stream, and would play old samples again meanwhile
+    const bool wait = false;
+#else
+    const bool wait = true;
+#endif
+    if(codec_popFrame(dataFrame.data(), wait) < 0)
         memcpy(dataFrame.data(), M17_C2_SILENCE, 8);
-    if(codec_popFrame(dataFrame.data() + 8, true) < 0)
+    if(codec_popFrame(dataFrame.data() + 8, wait) < 0)
         memcpy(dataFrame.data() + 8, M17_C2_SILENCE, 8);
 
     // Let go (or VOX quiet): the roger beep goes out, then the call ends

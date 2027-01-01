@@ -253,6 +253,14 @@ bool audio_checkPathCompatibility(const enum AudioSource p1Source,
             && p1Source == SOURCE_MCU && p1Sink == SINK_RTX))
         return true;
 #endif
+#if defined(CONFIG_M17) && !defined(CONFIG_M17_RX_ONLY)
+    /* Sending M17: Codec2's microphone path and the modulator's */
+    if ((p1Source == SOURCE_MIC && p1Sink == SINK_MCU && p2Source == SOURCE_MCU
+         && p2Sink == SINK_RTX)
+        || (p2Source == SOURCE_MIC && p2Sink == SINK_MCU
+            && p1Source == SOURCE_MCU && p1Sink == SINK_RTX))
+        return true;
+#endif
     /* Decoding what is received, and playing it */
     return (p1Source != p2Source) && (p1Sink != p2Sink)
         && (p1Source == SOURCE_RTX || p2Source == SOURCE_RTX)
@@ -320,6 +328,17 @@ void platform_beepStop()
  * encoder, what was sent beside the modulator's samples (rt950.ld) */
 static uint16_t micRing[MIC_RING] __attribute__((section(".bss.extra.txenc")));
 static int16_t refRing[REF_RING] __attribute__((section(".bss.extra.txstack")));
+#if defined(CONFIG_M17) && !defined(CONFIG_M17_RX_ONLY)
+/* M17's memory lies over DMR's: its own rings, and whose turn it is */
+bool rt950_radioIsM17(void);
+static uint16_t micRingM17[MIC_RING] __attribute__((section(".bss.extra.m17")));
+static int16_t refRingM17[REF_RING] __attribute__((section(".bss.extra.m17")));
+static uint16_t *micBuf = micRing;
+static int16_t *refBuf = refRing;
+#else
+#define micBuf micRing
+#define refBuf refRing
+#endif
 static struct rosaMic rosaState;
 static volatile uint32_t micStored; /* Samples read since the call began */
 static uint32_t micLast;            /* The ring's place at the last count */
@@ -363,9 +382,9 @@ bool rt950_rosaMicRead(int16_t *pcm)
     for (unsigned i = 0; i < ROSA_MIC_REF; i++)
         refFrame[i] = (3 * micTaken + i < ROSA_MIC_PAST)
                           ? 0
-                          : refRing[(from + i) % REF_RING];
+                          : refBuf[(from + i) % REF_RING];
     for (unsigned i = 0; i < ROSA_MIC_FRAME; i++)
-        adc[i] = micRing[(micTaken + i) % MIC_RING];
+        adc[i] = micBuf[(micTaken + i) % MIC_RING];
     rosaMic_frame(&rosaState, refFrame, adc, pcm);
     micTaken += ROSA_MIC_FRAME;
     return true;
@@ -512,7 +531,11 @@ static void micArm(void)
 {
     rosaMic_start(&rosaState);
     micStored = micLast = micTaken = 0;
-    adcArm(micRing, MIC_RING, 8000);
+#if defined(CONFIG_M17) && !defined(CONFIG_M17_RX_ONLY)
+    micBuf = rt950_radioIsM17() ? micRingM17 : micRing;
+    refBuf = rt950_radioIsM17() ? refRingM17 : refRing;
+#endif
+    adcArm(micBuf, MIC_RING, 8000);
     micOn = true;
 }
 
@@ -605,7 +628,7 @@ __attribute__((optimize("O2"))) static bool dacFill(uint16_t *to)
             int32_t y = 2048 - (high + 9 * low / 4) * 45 / 5000;
             y = (y < 0) ? 0 : (y > 4095) ? 4095 : y;
             to[i] = (uint16_t)y;
-            refRing[(first + i) % REF_RING] = (int16_t)(y - 2048);
+            refBuf[(first + i) % REF_RING] = (int16_t)(y - 2048);
         }
         micCount();
         return play.pos / half != before;

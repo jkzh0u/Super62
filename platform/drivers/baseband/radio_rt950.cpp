@@ -1471,12 +1471,22 @@ static void unkey()
     radioStatus = OFF;
 }
 
+#if defined(CONFIG_M17) && !defined(CONFIG_M17_RX_ONLY)
+extern "C" bool rt950_radioIsM17(void)
+{
+    return opmode == OPMODE_M17;
+}
+#endif
+
 void radio_enableTx()
 {
     struct txCal cal;
     bool data = false;
 #ifdef CONFIG_DMR_TX
     data = opmode == OPMODE_DMR;
+#if defined(CONFIG_M17) && !defined(CONFIG_M17_RX_ONLY)
+    data = data || opmode == OPMODE_M17;
+#endif
 #endif
     if ((!data && (opmode != OPMODE_FM || config->am)) || config->txDisable
         || radio_txMustStop())

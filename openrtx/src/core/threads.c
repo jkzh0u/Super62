@@ -198,6 +198,9 @@ void *ui_threadFunc(void *arg)
 #ifdef CONFIG_DMR_TX
                 && state.channel.mode != OPMODE_DMR
 #endif
+#if defined(CONFIG_M17) && !defined(CONFIG_M17_RX_ONLY)
+                && state.channel.mode != OPMODE_M17
+#endif
             )
                 rtx_cfg.txDisable = true;
 #endif
