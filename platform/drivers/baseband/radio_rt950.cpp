@@ -1015,7 +1015,7 @@ static void setDeviation(uint16_t value)
  * tried on a radio here.
  */
 static const uint8_t dataRegs[] = { 0x47, 0x2b, 0x2f, 0x7e, 0x4b, 0x43, 0x40,
-                                    0x7d, 0x19 };
+                                    0x7d, 0x19, 0x48 };
 #ifdef CONFIG_DMR_TX_SYNTH
 /*
  * Live voice: the radio's own microphone is left free for the speech encoder,
@@ -1041,6 +1041,54 @@ static void regBits(uint8_t reg, uint16_t clear, uint16_t set)
                     (BK4819_readReg(chip, (bk4819_reg_t)reg) & ~clear) | set);
 }
 
+#ifdef CONFIG_DMR_TX_ROSA
+/* The sending chip, and the other as the microphone's converter, as Rosa
+ * 1.48d sets them (its src/drivers/m17_rf_hw.c, GPL-3.0-or-later) */
+static void dataSet(void)
+{
+    BK4819_writeReg(chip, REG(0x43), 0x4008);
+    BK4819_writeReg(chip, REG(0x47), 0x6043);
+    BK4819_writeReg(chip, REG(0x48), 0xb2bf);
+    regBits(0x19, 0, 1u << 15);
+    regBits(0x2b, 0, 0x0007);
+    regBits(0x2f, 0x00e0, 0);
+    regBits(0x40, 0x0fff, 0x04d2); /* Deviation */
+    regBits(0x7d, 0x807f, 0x007f);
+    BK4819_writeReg(chip, REG(0x51), 0);
+    BK4819_writeReg(chip, REG(0x59), 0);
+}
+
+static const uint8_t micRegs[] = { 0x47, 0x48, 0x7d, 0x50, 0x2b, 0x19, 0x37,
+                                   0x70 };
+static uint16_t micWas[sizeof(micRegs)];
+static const struct BK4819 *micOpen;
+
+/** Its receiver, synthesizer and amplifier stay off: audio to PA2 alone */
+static void micChip(bool on)
+{
+    if (!on) {
+        if (micOpen == nullptr)
+            return;
+        BK4819_writeReg(micOpen, REG(0x30), POWER_OFF);
+        for (unsigned i = 0; i < sizeof(micRegs); i++)
+            BK4819_writeReg(micOpen, REG(micRegs[i]), micWas[i]);
+        micOpen = nullptr;
+        return;
+    }
+    micOpen = (chip == &rt950_vhf) ? &rt950_uhf : &rt950_vhf;
+    for (unsigned i = 0; i < sizeof(micRegs); i++)
+        micWas[i] = BK4819_readReg(micOpen, (bk4819_reg_t)micRegs[i]);
+    BK4819_writeReg(micOpen, REG(0x37), 0x9f1f);
+    BK4819_writeReg(micOpen, REG(0x47), 0x6142);
+    BK4819_writeReg(micOpen, REG(0x48), 0xb1a8);
+    BK4819_writeReg(micOpen, REG(0x7d), (micWas[2] & ~63u) | 44);
+    BK4819_writeReg(micOpen, REG(0x50), 0x3b18);
+    BK4819_writeReg(micOpen, REG(0x2b), micWas[4] | 7u);
+    BK4819_writeReg(micOpen, REG(0x19), micWas[5] | 0x8000u);
+    BK4819_writeReg(micOpen, REG(0x70), 0);
+    BK4819_writeReg(micOpen, REG(0x30), 0x0306);
+}
+#else
 static void dataSet(void)
 {
     BK4819_writeReg(chip, REG(0x47), 0x6143); /* No transmit filters */
@@ -1054,6 +1102,7 @@ static void dataSet(void)
     regBits(0x19, 0, 1u << 15);
     BK4819_writeReg(chip, REG(0x51), 0); /* No sub-tone */
 }
+#endif
 
 static void dataEnd(void)
 {
@@ -1065,6 +1114,9 @@ static void dataEnd(void)
 #ifdef CONFIG_DMR_TX_SYNTH
     micChip(false);
 #else
+#ifdef CONFIG_DMR_TX_ROSA
+    micChip(false);
+#endif
     rt950_dataLine(false);
 #endif
 }
@@ -1150,7 +1202,11 @@ static bool keyChip(const struct txCal &cal)
         synthSet();
 #else
         dataSet();
+#ifdef CONFIG_DMR_TX_ROSA
+        filter = 0x4008;
+#else
         filter = 0x5a20;
+#endif
 #endif
     }
 #endif
@@ -1468,6 +1524,12 @@ void radio_enableTx()
 #ifdef CONFIG_DMR_TX_SYNTH
     if (data)
         micChip(true);
+#endif
+#ifdef CONFIG_DMR_TX_ROSA
+    if (data) {
+        micChip(true);
+        sleepFor(0, 42); /* It settles, as Rosa waits */
+    }
 #endif
 
     level = cal.level;

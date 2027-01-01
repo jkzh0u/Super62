@@ -32,6 +32,10 @@
 #ifdef CONFIG_DMR_TX_ENCODER_REMADE
 #include "rt950_encalloc.h"
 #endif
+#ifdef CONFIG_DMR_TX_ROSA
+#include "dmr_rosa_mic.h"
+#include "interfaces/delays.h"
+#endif
 #ifdef CONFIG_TETRA_LOG
 #include "interfaces/delays.h"
 #include "protocols/TETRA/TetraLog.h"
@@ -480,6 +484,38 @@ static void encodeRemote(void)
 }
 #endif
 
+#ifdef CONFIG_DMR_TX_ROSA
+/**
+ * The RT-950 Pro, as Rosa: frames of 8 kHz speech that the audio driver reads
+ * with the modulator's stream, already filtered, gated and levelled
+ * (dmr_rosa_mic.c). Their peaks are below 3800: four times that is the level
+ * the other microphones reach the encoder at.
+ */
+static void encodeRosa(void)
+{
+    static int16_t pcm[FRAME_SAMPLES];
+
+    while (!stopRequest) {
+        if (finishRequest) {
+            encodeTail();
+            finished = true;
+            return;
+        }
+        if (!rt950_rosaMicRead(pcm)) {
+            sleepFor(0, 2);
+            continue;
+        }
+        for (unsigned i = 0; i < FRAME_SAMPLES; i++) {
+            float v = (float)pcm[i] * micTrim * 4.0f / 32768.0f;
+            in[i] = (v > 0.98f) ? 0.98f : (v < -0.98f) ? -0.98f : v;
+        }
+        encodeRaw(false);
+        statMicSamples += FRAME_SAMPLES;
+    }
+    finished = true;
+}
+#endif
+
 static void *encodeThread(void *arg)
 {
     (void)arg;
@@ -495,6 +531,10 @@ static void *encodeThread(void *arg)
     k_thread_priority_set(k_current_get(), DMR_SPEECH_PRIORITY);
 #endif
     silentInit();
+#ifdef CONFIG_DMR_TX_ROSA
+    encodeRosa(); /* Filtered already: none of what follows */
+    return NULL;
+#endif
     firInit();
 #ifdef CONFIG_REMOTE_AUDIO
     if (remote) {
@@ -612,6 +652,10 @@ static bool start(enum codec want)
         micPath = -1;
     else
 #endif
+#ifdef CONFIG_DMR_TX_ROSA
+    /* Read by the audio driver with the modulator's stream: no path */
+    micPath = -1;
+#else
         micPath = audioPath_request(SOURCE_MIC, SINK_MCU, PRIO_TX);
 #ifdef CONFIG_REMOTE_AUDIO
     if (micPath < 0 && !remote)
@@ -619,6 +663,7 @@ static bool start(enum codec want)
 #else
     if (micPath < 0)
         return false;
+#endif
 #endif
 
     stopRequest = false;

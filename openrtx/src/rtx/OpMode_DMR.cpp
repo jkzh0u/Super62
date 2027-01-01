@@ -1007,7 +1007,11 @@ static bool txBegin(const rtxStatus_t *rtx)
 #elif defined(PLATFORM_RT950)
     /* Into the chip's microphone input (audio_rt950.c): inverted, at the
      * level another firmware for this radio was decoded with */
-    #ifdef CONFIG_DMR_TX_SYNTH
+    #ifdef CONFIG_DMR_TX_ROSA
+    /* Rosa's sustained +3: 3 x 5000 x its filter's 0.423; the driver inverts
+     * and scales as it does */
+    outer = 6345.0f;
+#elif defined(CONFIG_DMR_TX_SYNTH)
     outer = 1944.0f; /* The samples are Hz from the channel */
 #else
     outer = -2490.0f;
@@ -1095,7 +1099,7 @@ static bool txBegin(const rtxStatus_t *rtx)
 #endif
 
     memset(txBuffer, 0, sizeof(txBuffer));
-#ifdef CONFIG_DMR_TX_SYNTH
+#ifdef CONFIG_DMR_TX_ENCODER_REMADE
     /* The encoder works where the received speech is decoded */
     dmrSpeech_stop();
 #endif
@@ -1185,7 +1189,7 @@ static void txEnd(void)
 #endif
     radio_disableRtx();
     dmrTxVoice_stop();
-#ifdef CONFIG_DMR_TX_SYNTH
+#ifdef CONFIG_DMR_TX_ENCODER_REMADE
     dmrSpeech_start();
 #endif
 #ifdef __ZEPHYR__

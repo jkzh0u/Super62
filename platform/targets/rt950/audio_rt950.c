@@ -35,6 +35,9 @@ static const struct gpioPin amp1 = { &GpioB, 8 };
 static const struct gpioPin amp2 = { &GpioE, 4 };
 
 extern const struct audioDriver adcDriver, dacDriver, dataDriver;
+#ifdef CONFIG_DMR_TX_ROSA
+#include "dmr_rosa_mic.h"
+#endif
 #ifdef CONFIG_DMR_TX_SYNTH
 extern const struct audioDriver synthDriver; /* radio_rt950.cpp */
 #endif
@@ -76,7 +79,12 @@ void rt950_amplifier(bool rx, bool beep)
     amplifierOn = rx || beep;
     /* PB8 stays high with a speaker microphone in, as Radtel's; and while
      * sending data, to keep the radio's own microphone out */
+#ifdef CONFIG_DMR_TX_ROSA
+    /* Rosa's way sends the radio's own microphone: PB8 low while sending */
+    if (amplifierOn || (speakerMic && !dataLine))
+#else
     if (amplifierOn || speakerMic || dataLine)
+#endif
         gpioPin_set(&amp1);
     else
         gpioPin_clear(&amp1);
@@ -142,9 +150,14 @@ void rt950_speakerMic(bool in)
 #define DAC_ON (3u | (1u << 16))
 #define DAC_PACED (DAC_ON | (1u << 2) | (1u << 12))
 
+#ifdef CONFIG_DMR_TX_ROSA
+static bool micArmed; /* dacRun() is to start the microphone's capture */
+#endif
+
 /** Play a buffer of 12 bit samples round and round, TMR6 at `reload` */
 static void dacRun(const uint16_t *samples, uint32_t n, uint32_t reload)
 {
+    uint32_t paced = DAC_PACED;
     DMA2_C3CTRL = 0;
     DMA2_CLR = 0xFu << 8;
     DMA2_C3PADDR = (uint32_t)&DAC_D1DTH12R;
@@ -153,12 +166,22 @@ static void dacRun(const uint16_t *samples, uint32_t n, uint32_t reload)
     /* From memory, round and round, 16 bits each side */
     DMA2_C3CTRL = (1u << 4) | (1u << 5) | (1u << 7) | (1u << 8) | (1u << 10)
                 | 1u;
-    DAC_CTRL = DAC_PACED;
+#ifdef CONFIG_DMR_TX_ROSA
+    const bool mic = micArmed;
+    micArmed = false;
+    if (mic)
+        paced &= ~2u; /* The DAC's buffer on, as the echo was measured */
+#endif
+    DAC_CTRL = paced;
     TMR6->ctrl1 = 0;
     TMR6->div = 0;
     TMR6->pr = reload - 1;
     TMR6->ctrl2 = 2u << 4; /* Its overflow triggers the DAC */
     TMR6->swevt = 1;
+#ifdef CONFIG_DMR_TX_ROSA
+    if (mic)
+        TMR4->ctrl1 = 1; /* The microphone's clock, started with the DAC's */
+#endif
     TMR6->ctrl1 = 1;
 }
 
@@ -284,6 +307,71 @@ void platform_beepStop()
         radio_enableAfOutput();
 }
 
+#ifdef CONFIG_DMR_TX_ROSA
+/*
+ * A DMR call as Rosa sends it: the DAC modulates at 24 kHz while the chip
+ * that does not transmit brings the microphone to PA2, read at 8 kHz on a
+ * clock started with the DAC's. Both run in rings here; what was sent is kept
+ * to be taken out of what was read (dmr_rosa_mic.c).
+ */
+#define MIC_RING 640  /* 80 ms at 8 kHz */
+#define REF_RING 2048 /* 85 ms at 24 kHz */
+/* The extra memory is full: the microphone's ring has room beside the speech
+ * encoder, what was sent beside the modulator's samples (rt950.ld) */
+static uint16_t micRing[MIC_RING] __attribute__((section(".bss.extra.txenc")));
+static int16_t refRing[REF_RING] __attribute__((section(".bss.extra.txstack")));
+static struct rosaMic rosaState;
+static volatile uint32_t micStored; /* Samples read since the call began */
+static uint32_t micLast;            /* The ring's place at the last count */
+static uint32_t micTaken;
+static volatile bool micOn;
+
+/* What the DMA has stored so far: counted at least every ring's length, as
+ * the DAC's halves do */
+static void micCount(void)
+{
+    uint32_t mask;
+    __asm__ volatile("mrs %0, primask\n cpsid i" : "=r"(mask));
+    if (micOn) {
+        const uint32_t at = (MIC_RING - DMA1_C1DTCNT) % MIC_RING;
+        micStored += (at + MIC_RING - micLast) % MIC_RING;
+        micLast = at;
+    }
+    __asm__ volatile("msr primask, %0" ::"r"(mask));
+}
+
+static void micArm(void);
+static void micDisarm(void);
+
+bool rt950_rosaMicRead(int16_t *pcm)
+{
+    if (!micOn)
+        return false;
+    micCount();
+    if (micStored - micTaken < ROSA_MIC_FRAME)
+        return false;
+    /* Too far behind, and what was sent then is gone: on to the newest */
+    if (micStored - micTaken > MIC_RING - 2 * ROSA_MIC_FRAME) {
+        micTaken = micStored - micStored % ROSA_MIC_FRAME - ROSA_MIC_FRAME;
+        rosaState.echoValid = false;
+    }
+    /* On the caller's stack: the speech encoder's, which is far deeper in
+     * its own calls, made after this returns */
+    int16_t refFrame[ROSA_MIC_REF];
+    uint16_t adc[ROSA_MIC_FRAME];
+    const uint32_t from = 3 * micTaken - ROSA_MIC_PAST;
+    for (unsigned i = 0; i < ROSA_MIC_REF; i++)
+        refFrame[i] = (3 * micTaken + i < ROSA_MIC_PAST)
+                          ? 0
+                          : refRing[(from + i) % REF_RING];
+    for (unsigned i = 0; i < ROSA_MIC_FRAME; i++)
+        adc[i] = micRing[(micTaken + i) % MIC_RING];
+    rosaMic_frame(&rosaState, refFrame, adc, pcm);
+    micTaken += ROSA_MIC_FRAME;
+    return true;
+}
+#endif
+
 /* ---- Streams ---- */
 
 /*
@@ -332,6 +420,37 @@ static bool ringSync(struct ring *r)
 static struct ring in = { &DMA1_STS, &DMA1_CLR, 0, false, false, 0 };
 static struct ring out = { &DMA2_STS, &DMA2_CLR, 8, false, false, 0 };
 
+/** The converter, its DMA and TMR4 ready to read PA2 round `buffer`; the
+ * timer is not started */
+static void adcArm(const void *buffer, uint32_t size, uint32_t rate)
+{
+    ADC1_SPT2 = (7u << 3) | (3u << 6);
+    ADC1_OSQ1 = 0;
+    ADC1_OSQ3 = 2;
+    uint32_t mask;
+    __asm__ volatile("mrs %0, primask\n cpsid i" : "=r"(mask));
+    ADC1_CTRL2 = (ADC1_CTRL2 & ~(7u << 17)) | (5u << 17) | (1u << 20)
+               | (1u << 8);
+    __asm__ volatile("msr primask, %0" ::"r"(mask));
+
+    TMR4->ctrl1 = 0;
+    DMA1_C1CTRL = 0;
+    DMA1_CLR = 0xF;
+    DMA1_C1PADDR = (uint32_t)&ADC1_ODT;
+    DMA1_C1MADDR = (uint32_t)buffer;
+    DMA1_C1DTCNT = size;
+    /* To memory, round and round, 16 bits each side, high priority */
+    DMA1_C1CTRL = (1u << 5) | (1u << 7) | (1u << 8) | (1u << 10) | (2u << 12)
+                | 1u;
+
+    TMR4->div = 0;
+    TMR4->pr = TIMER_HZ / rate - 1;
+    TMR4->c4dt = TIMER_HZ / rate / 2;
+    TMR4->cm2 = 6u << 12; /* PWM */
+    TMR4->cctrl = 1u << 12;
+    TMR4->swevt = 1;
+}
+
 static int adcStart(const uint8_t instance, const void *config,
                     struct streamCtx *ctx)
 {
@@ -343,34 +462,10 @@ static int adcStart(const uint8_t instance, const void *config,
 
     /* Channel 2 sampled for 28.5 cycles, at each edge of TMR4's channel 4;
      * channel 1, the battery, as it was */
-    ADC1_SPT2 = (7u << 3) | (3u << 6);
-    ADC1_OSQ1 = 0;
-    ADC1_OSQ3 = 2;
-    uint32_t mask;
-    __asm__ volatile("mrs %0, primask\n cpsid i" : "=r"(mask));
-    ADC1_CTRL2 = (ADC1_CTRL2 & ~(7u << 17)) | (5u << 17) | (1u << 20)
-               | (1u << 8);
-    __asm__ volatile("msr primask, %0" ::"r"(mask));
-
-    DMA1_C1CTRL = 0;
-    DMA1_CLR = 0xF;
-    DMA1_C1PADDR = (uint32_t)&ADC1_ODT;
-    DMA1_C1MADDR = (uint32_t)ctx->buffer;
-    DMA1_C1DTCNT = ctx->bufSize;
-    /* To memory, round and round, 16 bits each side, high priority */
-    DMA1_C1CTRL = (1u << 5) | (1u << 7) | (1u << 8) | (1u << 10) | (2u << 12)
-                | 1u;
+    adcArm(ctx->buffer, ctx->bufSize, ctx->sampleRate);
     in.run++;
     in.second = false;
     in.lost = false;
-
-    TMR4->ctrl1 = 0;
-    TMR4->div = 0;
-    TMR4->pr = TIMER_HZ / ctx->sampleRate - 1;
-    TMR4->c4dt = TIMER_HZ / ctx->sampleRate / 2;
-    TMR4->cm2 = 6u << 12; /* PWM */
-    TMR4->cctrl = 1u << 12;
-    TMR4->swevt = 1;
     TMR4->ctrl1 = 1;
     return 0;
 }
@@ -411,6 +506,27 @@ static void adcStop(struct streamCtx *ctx)
     __asm__ volatile("msr primask, %0" ::"r"(mask));
     ctx->running = 0;
 }
+
+#ifdef CONFIG_DMR_TX_ROSA
+static void micArm(void)
+{
+    rosaMic_start(&rosaState);
+    micStored = micLast = micTaken = 0;
+    adcArm(micRing, MIC_RING, 8000);
+    micOn = true;
+}
+
+static void micDisarm(void)
+{
+    micOn = false;
+    TMR4->ctrl1 = 0;
+    DMA1_C1CTRL = 0;
+    uint32_t mask;
+    __asm__ volatile("mrs %0, primask\n cpsid i" : "=r"(mask));
+    ADC1_CTRL2 &= ~((1u << 20) | (1u << 8));
+    __asm__ volatile("msr primask, %0" ::"r"(mask));
+}
+#endif
 
 const struct audioDriver adcDriver = {
     .start = adcStart,
@@ -469,7 +585,32 @@ __attribute__((optimize("O2"))) static bool dacFill(uint16_t *to)
     const size_t half = play.ctx->bufSize / 2;
     const size_t before = play.pos / half;
     play.written += OUT_HALF;
-#ifdef CONFIG_DMR_TX
+#ifdef CONFIG_DMR_TX_ROSA
+    if (play.data) {
+        /*
+         * Rosa's levels, at 24 kHz: every other sample of the stream, the
+         * chip's roll-off near 168 Hz taken out ahead, inverted, and its
+         * calibrated gain (45 of 5000, the DAC's buffer on)
+         */
+        static int32_t low;
+        const uint32_t first = play.written - OUT_HALF;
+        if (first == 0)
+            low = 0;
+        for (size_t i = 0; i < OUT_HALF; i++) {
+            const int32_t v = play.ctx->buffer[play.pos];
+            play.pos = (play.pos + 2) % play.ctx->bufSize;
+            const int32_t high = v + 22 * (v - play.last);
+            play.last = v;
+            low += (high - low) / 256;
+            int32_t y = 2048 - (high + 9 * low / 4) * 45 / 5000;
+            y = (y < 0) ? 0 : (y > 4095) ? 4095 : y;
+            to[i] = (uint16_t)y;
+            refRing[(first + i) % REF_RING] = (int16_t)(y - 2048);
+        }
+        micCount();
+        return play.pos / half != before;
+    }
+#elif defined(CONFIG_DMR_TX)
     if (play.data) {
         /* As it is, at 48 kHz, but for the roll-off of the chip's microphone
          * input near 168 Hz, taken out ahead: 8 (v - 0.97825 v'), then 12
@@ -560,13 +701,23 @@ static int dacBegin(struct streamCtx *ctx, bool data)
     memset(play.past, 0, sizeof(play.past));
     play.at = 0;
     play.gain = 2 + (state.settings.spkBoost % 3);
+#ifdef CONFIG_DMR_TX_ROSA
+    if (data) {
+        micArm();
+        micArmed = true;
+    }
+#endif
     dacFill(dacBuf);
     dacFill(dacBuf + OUT_HALF);
 
     out.run++;
     out.second = false;
     out.lost = false;
+#ifdef CONFIG_DMR_TX_ROSA
+    dacRun(dacBuf, 2 * OUT_HALF, TIMER_HZ / (data ? 24000 : 48000));
+#else
     dacRun(dacBuf, 2 * OUT_HALF, TIMER_HZ / 48000);
+#endif
     speechOn = !data;
     amplifier();
     return 0;
@@ -619,6 +770,10 @@ static void dacStop(struct streamCtx *ctx)
 {
     out.run++;
     dacHalt();
+#ifdef CONFIG_DMR_TX_ROSA
+    if (play.data)
+        micDisarm();
+#endif
     ctx->running = 0;
     speechOn = false;
     amplifier();

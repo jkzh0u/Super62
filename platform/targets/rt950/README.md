@@ -293,25 +293,37 @@ the ID of Settings > DMR. It needs the extra memory turned on, keeps every limit
 of FM's transmit, and keys with PTT only. The builds handed out are made without
 it. Nothing has been sent on a real radio.
 
-The transmitting chip has its microphone off and its frequency is set 14400
-times a second (register 0x40); the other chip, idle, takes the microphone to the
-processor, which encodes it and makes the DMR signal. The encoder runs from the
-full-speed flash. In simulation the processor is close to fully busy while
-sending, speech leaves about a second late, and DMR calls are not kept for
-replay: the send buffers take their room.
+The live microphone is done as in Rosa 1.48d, a third-party firmware for this
+radio (GPL-3.0-or-later,
+https://github.com/donttellmeimcute/dm32-web-cps-flasher). The processor's audio
+output feeds the transmitting chip's microphone input with the DMR signal, and
+the other chip, idle, takes the microphone to the processor. The two share a
+line on the board, so what was sent is predicted with Rosa's measured response
+and subtracted, then the speech is filtered, gated, levelled, encoded by our own
+AMBE encoder and sent. `dmr_rosa_mic.c` is Rosa's code, cut down to DMR.
 
-`DMR_TX_PATH=dac` builds the earlier way instead: the signal goes out through
-the processor's audio output, with silence for speech.
+What differs from Rosa: the carrier stays on with filler between our slots
+(Rosa keys the amplifier for each), the encoder is not OP25's, and Rosa's
+receiver is not used. Its response was measured at 145.000 MHz only, and its
+authors report shutdowns at high power: **use Low power**.
+
+In simulation the ported mic code gives the same samples as Rosa's, and a call
+on 430.000 MHz sends DMR sync patterns and takes a modelled echo back out. The
+model uses Rosa's own measured response, so it shows the code lines up, not that
+the echo cancels on a radio. The processor's load and how late speech leaves
+have not been measured for this path.
+
+`DMR_TX_PATH=reg` builds an earlier way instead, with the transmitting chip's
+microphone off and its frequency set 14400 times a second (register 0x40);
+`DMR_TX_PATH=dac` sends through the audio output with silence for speech. DMR
+calls are not kept for replay in these builds: the send buffers take the room.
 
 A radio has to show, in this order, into a dummy load:
 
-1. a few fixed values of register 0x40 move the carrier by 22.57 Hz a step, the
-   way up the code assumes;
-2. the chip takes the fast writes (0.42 us a half bit), and the stepped signal's
-   spectrum is clean (n0p's radio had unexplained spurs 30 and 65 kHz out);
-3. a hotspot, then another radio, decodes a call;
-4. the idle chip records the microphone while sending, none of it gets onto the
-   carrier directly, and the processor keeps up.
+1. the carrier and its spectrum look right, on VHF and on UHF;
+2. a hotspot, then another radio, decodes a call;
+3. the speech is clear, with none of the DMR signal left in it;
+4. nothing shuts down or resets over a long call.
 
 ## The extra memory
 
