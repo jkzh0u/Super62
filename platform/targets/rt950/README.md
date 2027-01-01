@@ -215,11 +215,14 @@ its own build:
   the IF damages TETRA about as much as the radio does. That fit is partial, so
   this is a candidate, not a known cause.
 - **B** (`make TETRA_SET=B`): the chip's output 4, the mixer ahead of its
-  demodulators, tuned 8 to 14 kHz off so the channel sits at a low IF
-  (REG_3D 0), and output 5 once. Only to record: the demodulating would be
+  demodulators, tuned 12 to 14 kHz off so the channel sits at a low IF
+  (REG_3D 0), with three widths of filter. Only to record: the demodulating would be
   done in software, and TETRA does not lock with this build.
   [n0p/ferrite](https://github.com/n0p/ferrite) receives M17 on this radio
-  from that output. On a computer model of TETRA it decodes only if the
+  from that output.
+  [PocketFox](https://github.com/lycanananas/PocketFox-RT950Pro) measured it
+  at 28 MHz: it needs AFC off (as here), passes both sidebands, and its
+  0x3028 filter is well down at 7 kHz, hence the wider ones. On a computer model of TETRA it decodes only if the
   audio path's fall with frequency can be undone, which depends on the noise
   of the real radio.
 - **C** (`make TETRA_SET=C`): what

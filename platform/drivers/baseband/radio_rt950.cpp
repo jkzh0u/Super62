@@ -508,7 +508,7 @@ static inline uint32_t correction()
  *    off so the channel sits at a low IF, to record and demodulate on a
  *    computer. n0p/ferrite (branch voice-priv) receives M17 on this radio
  *    that way, with REG_3D 0 and REG_43 0x3028 (facts only, not its code).
- *    Try 6 is output 5. The demodulator here can't lock on them.
+ *    The demodulator here can't lock on them.
  * C: what f4dvk/Sarsat_RT-950 (GPL-3.0-or-later) writes for the raw
  *    discriminator on this radio and we didn't: REG_3D (the IF) 0x2AAB,
  *    REG_43 0x7E2C, and in try 6 its flat REG_54 and REG_55. Its author
@@ -525,13 +525,15 @@ static const struct {
     bool flat;
 } tetraTries[TETRA_TRIES] = {
 #if defined(TETRA_SET_B)
-    /* kHz below the channel is the low IF; flat here: REG_2B 0 */
+    /* kHz below the channel is the low IF; flat here: REG_2B 0. Three
+     * filters: another firmware's measurements of output 4 have REG_43
+     * 0x3028 well down 7 kHz off the oscillator */
     { 0x3028, 4, -12, IF_DC_USUAL, 0x0000, false },
     { 0x3028, 4, -14, IF_DC_USUAL, 0x0000, false },
-    { 0x3028, 4, -8, IF_DC_USUAL, 0x0000, false },
-    { 0x3028, 4, -12, IF_DC_USUAL, 0x0000, true },
-    { RAW_REG43, 4, -12, IF_DC_USUAL, 0x0000, false },
-    { 0x3028, 5, -12, IF_DC_USUAL, 0x0000, false },
+    { 0x5a20, 4, -12, IF_DC_USUAL, 0x0000, false },
+    { 0x7e28, 4, -14, IF_DC_USUAL, 0x0000, false },
+    { 0x7e28, 4, -12, IF_DC_USUAL, 0x0000, false },
+    { 0x7e28, 4, -12, IF_DC_USUAL, 0x0000, true },
 #elif defined(TETRA_SET_C)
     { 0x7e2c, RAW_AF, 0, IF_DC_USUAL, 0x2aab, false },
     { 0x7e2c, TETRA_AF, 0, IF_DC_USUAL, 0x2aab, false },
