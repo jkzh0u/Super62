@@ -140,6 +140,18 @@ SECTIONS
         .scratch_sstvtx { *(.bss.scratch.sstvtx) }
     } > RAM
 
+    /* What the other digital modes send with (the Makefile's DV_SEND): one
+     * at a time, each set up as it is keyed. In the main RAM: the extra
+     * memory is full */
+    OVERLAY : {
+        .send_p25 { *OpMode_P25.cpp.o(.bss._ZL*tx*) }
+        .send_nxdn { *OpMode_NXDN.cpp.o(.bss._ZL*tx*) }
+        .send_dv { *OpMode_DV.cpp.o(.bss._ZL*tx*) }
+        .send_dpmr { *OpMode_DPMR.cpp.o(.bss._ZL*tx*) }
+    } > RAM
+    /* And what no longer fits the extra memory with them */
+    .send_rest (NOLOAD) : { *DstarRx.c.o(.bss.order) } > RAM
+
     /* The extra memory. Its modes too run one at a time, each clearing its
      * own at the start; so do the two speech decoders with their tables. */
     OVERLAY ORIGIN(EXTRA) : {
@@ -152,7 +164,7 @@ SECTIONS
         .extra_p25 { *OpMode_P25.cpp.o(.bss.extra) }
         .extra_dv { *OpMode_DV.cpp.o(.bss.extra) *OpMode_DPMR.cpp.o(.bss.extra) }
         /* IMBE's table, for P25 and NXDN: after the longer of the two */
-        .extra_imbe { . += 24K; *imbe7200x4400.c.o(.bss.extra) }
+        .extra_imbe { . += 29K; *imbe7200x4400.c.o(.bss.extra) }
         /* M17 (make M17=1): Codec2's thread and the receiver; its state is
          * with the speech decoders below */
         .extra_m17 { *(.bss.extra.m17) }

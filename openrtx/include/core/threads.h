@@ -37,7 +37,9 @@
 #elif defined(PLATFORM_RT950) && defined(CONFIG_TETRA)
 #define RTX_THREAD_STKSIZE    6144
 #elif defined(PLATFORM_RT950)
-#define RTX_THREAD_STKSIZE    2048
+/* Without TETRA, whose 6 kB it has no room for. Receiving a DMR call takes
+ * 2.5 kB: at 2 kB it wrote over the UI thread's stack and restarted the radio */
+#define RTX_THREAD_STKSIZE    3072
 #else
 #define RTX_THREAD_STKSIZE    512
 #endif

@@ -308,7 +308,11 @@ struct dvTx {
     uint8_t dstarVoice[9];
 };
 #ifdef CONFIG_DMR_SECTION
+#ifdef PLATFORM_RT950
+static struct dvTx tx; /* The sending buffers are where the receivers are */
+#else
 static struct dvTx tx __attribute__((section(CONFIG_DMR_SECTION)));
+#endif
 #else
 static struct dvTx tx;
 #endif
@@ -337,7 +341,12 @@ static bool txKeyed(const rtxStatus_t *rtx)
     bool ptt = platform_getPttStatus();
     bool vox = false;
 #ifdef CONFIG_VOX
+#ifdef PLATFORM_RT950
+    /* While sending, the receiver's memory is the sender's */
+    vox = dmrTxVox(rtx, rtx->opStatus != TX && (st.locked || st.call.active));
+#else
     vox = dmrTxVox(rtx, st.locked || st.call.active);
+#endif
 #endif
     /* Busy lockout: decided as it is keyed, held until let go */
     if (rtx_busyLockout((ptt || vox) && !rtx->txDisable, rtx->opStatus == TX,
@@ -376,6 +385,9 @@ static bool txBegin(const rtxStatus_t *rtx)
 #if defined(PLATFORM_C62)
     /* The modulator inverts, as for M17 and DMR */
     perHz = -perHz;
+#elif defined(PLATFORM_RT950)
+    /* As DMR's (OpMode_DMR.cpp): 6345 is 1944 Hz into audio_rt950.c */
+    perHz = 6345.0f / 1944.0f;
 #endif
 
     memset(&tx, 0, sizeof(tx)); /* PSRAM: not zeroed at boot */
@@ -413,6 +425,11 @@ static bool txBegin(const rtxStatus_t *rtx)
 
     memset(dmrTxBuffer, 0, sizeof(dmrTxBuffer));
     radio_enableTx();
+#ifdef PLATFORM_RT950
+    /* Refused (a low battery, a band not allowed): no stream */
+    if (radio_getStatus() != TX)
+        return false;
+#endif
     txPath = audioPath_request(SOURCE_MCU, SINK_RTX, PRIO_TX);
     if (txPath < 0)
         return false;
@@ -734,12 +751,20 @@ void OpMode_DV::update(rtxStatus_t *const rtx, const bool newCfg)
                     dmrTxTalkPermit(state.settings.talkPermit);
 #endif
                 platform_ledOn(RED);
+#ifdef PLATFORM_RT950
+                /* The speech encoder takes the decoder's memory */
+                dmrSpeech_stop();
+#endif
                 if (!txBegin(rtx)) {
                     DLOG("%s tx: no output stream", modeName());
                     txEnd();
                     platform_ledOff(RED);
                     rtx->opStatus = OFF;
                     startRx = true;
+#ifdef PLATFORM_RT950
+                    enable();
+                    sleepFor(0, 100);
+#endif
                     return;
                 }
             }
@@ -750,6 +775,10 @@ void OpMode_DV::update(rtxStatus_t *const rtx, const bool newCfg)
                 startRx = true;
                 /* The receiver starts over after the transmission */
                 freq = 0;
+#ifdef PLATFORM_RT950
+                /* Sending used the receiver's memory: from the start */
+                enable();
+#endif
             }
             return;
 #endif

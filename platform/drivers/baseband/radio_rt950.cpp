@@ -1487,6 +1487,11 @@ void radio_enableTx()
 #if defined(CONFIG_M17) && !defined(CONFIG_M17_RX_ONLY)
     data = data || opmode == OPMODE_M17;
 #endif
+#ifdef CONFIG_P25_TX /* The Makefile's DV_SEND */
+    data = data || opmode == OPMODE_P25 || opmode == OPMODE_NXDN
+        || opmode == OPMODE_YSF || opmode == OPMODE_DSTAR
+        || opmode == OPMODE_DPMR;
+#endif
 #endif
     if ((!data && (opmode != OPMODE_FM || config->am)) || config->txDisable
         || radio_txMustStop())

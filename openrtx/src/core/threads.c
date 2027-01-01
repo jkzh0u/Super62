@@ -201,6 +201,13 @@ void *ui_threadFunc(void *arg)
 #if defined(CONFIG_M17) && !defined(CONFIG_M17_RX_ONLY)
                 && state.channel.mode != OPMODE_M17
 #endif
+#ifdef CONFIG_P25_TX /* The RT-950's DV_SEND */
+                && state.channel.mode != OPMODE_P25
+                && state.channel.mode != OPMODE_NXDN
+                && state.channel.mode != OPMODE_YSF
+                && state.channel.mode != OPMODE_DSTAR
+                && state.channel.mode != OPMODE_DPMR
+#endif
             )
                 rtx_cfg.txDisable = true;
 #endif

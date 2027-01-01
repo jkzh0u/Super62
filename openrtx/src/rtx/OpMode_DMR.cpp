@@ -175,7 +175,10 @@ static struct dmrPulseTimes txPulseTimes;
 #define DMR_OVER_M17 (1944.0f / 2400.0f)
 
 /* Shared with NXDN's transmitter (OpMode_NXDN.cpp): one mode at a time */
-#ifdef CONFIG_DMR_SECTION
+/* (The RT-950 sending P25 and the others keeps it in the main RAM: the
+ * speech encoder's stack needs the room) */
+#if defined(CONFIG_DMR_SECTION) \
+    && !(defined(PLATFORM_RT950) && defined(CONFIG_P25_TX))
 int16_t dmrTxBuffer[2 * DMR_MOD_PERIOD_SAMPLES]
     __attribute__((section(CONFIG_DMR_SECTION), aligned(4)));
 #else

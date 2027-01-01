@@ -298,6 +298,18 @@ GitHub the first time. Seen working in simulation only, on a signal made with
 this firmware's own encoder; the signal's polarity on a real radio is not
 known.
 
+## Sending the other digital modes (a test build)
+
+    make -C platform/targets/rt950 -j M17=1 DMR_TX=1 TETRA=0
+
+`DMR_TX=1` with `TETRA=0` also sends P25 Phase 1, NXDN, System Fusion, D-STAR
+and dPMR (and M17 with `M17=1`), with the microphone and the way to the
+transmitter that DMR below uses, and DMR's deviation setting. It needs the extra
+memory. TETRA is left out for its RAM. In simulation each mode's signal decodes
+with this firmware's own receiver, run on a computer for P25 (the emulator does
+not receive P25) and in the emulator or on a computer for the rest. No level or
+deviation has been measured on a radio: Low power into a dummy load.
+
 ## DMR sending (a test build)
 
     make -C platform/targets/rt950 -j DMR_TX=1

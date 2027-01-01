@@ -794,7 +794,12 @@ static bool txKeyed(const rtxStatus_t *rtx)
     bool ptt = platform_getPttStatus();
     bool vox = false;
 #ifdef CONFIG_VOX
+#ifdef PLATFORM_RT950
+    /* While sending, the receiver's memory is the sender's */
+    vox = dmrTxVox(rtx, rtx->opStatus != TX && (rxLocked() || trunk.ccSeen));
+#else
     vox = dmrTxVox(rtx, rxLocked() || trunk.ccSeen);
+#endif
 #else
     (void)rtx;
 #endif
@@ -828,6 +833,9 @@ static bool txBegin(const rtxStatus_t *rtx)
 #if defined(PLATFORM_C62)
     /* The modulator inverts, as for M17 and DMR */
     outer = -outer;
+#elif defined(PLATFORM_RT950)
+    /* As DMR's (OpMode_DMR.cpp): 6345 is 1944 Hz into audio_rt950.c */
+    outer = 6345.0f * 1800.0f / 1944.0f;
 #endif
     p25Mod_init(&txMod, outer);
 
@@ -897,6 +905,11 @@ static bool txBegin(const rtxStatus_t *rtx)
     memset(dmrTxBuffer, 0, sizeof(dmrTxBuffer));
     bool voice = dmrTxVoice_startImbe();
     radio_enableTx();
+#ifdef PLATFORM_RT950
+    /* Refused (a low battery, a band not allowed): no stream */
+    if (radio_getStatus() != TX)
+        return false;
+#endif
     txPath = audioPath_request(SOURCE_MCU, SINK_RTX, PRIO_TX);
     if (txPath < 0)
         return false;
@@ -1487,6 +1500,10 @@ void OpMode_P25::update(rtxStatus_t *const rtx, const bool newCfg)
                     dmrTxTalkPermit(state.settings.talkPermit);
 #endif
                 platform_ledOn(RED);
+#ifdef PLATFORM_RT950
+                /* The speech encoder takes the decoder's memory */
+                dmrSpeech_stop();
+#endif
                 if (!txBegin(rtx)) {
                     PLOG("p25 tx: no output stream");
                     txEnd();
@@ -1494,6 +1511,10 @@ void OpMode_P25::update(rtxStatus_t *const rtx, const bool newCfg)
                     rtx->opStatus = OFF;
                     startRx = true;
                     settle = SETTLE_SAMPLES;
+#ifdef PLATFORM_RT950
+                    enable();
+                    sleepFor(0, 100);
+#endif
                     return;
                 }
             }
@@ -1503,6 +1524,10 @@ void OpMode_P25::update(rtxStatus_t *const rtx, const bool newCfg)
                 rtx->opStatus = OFF;
                 startRx = true;
                 settle = SETTLE_SAMPLES;
+#ifdef PLATFORM_RT950
+                /* Sending used the receiver's memory: from the start */
+                enable();
+#endif
             }
             return;
 #endif

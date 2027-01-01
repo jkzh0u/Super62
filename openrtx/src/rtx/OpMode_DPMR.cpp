@@ -275,7 +275,12 @@ static bool txKeyed(const rtxStatus_t *rtx)
     bool ptt = platform_getPttStatus();
     bool vox = false;
 #ifdef CONFIG_VOX
+#ifdef PLATFORM_RT950
+    /* While sending, the receiver's memory is the sender's */
+    vox = dmrTxVox(rtx, rtx->opStatus != TX && (receiver.locked));
+#else
     vox = dmrTxVox(rtx, receiver.locked);
+#endif
 #endif
     /* Busy lockout: decided as it is keyed, held until let go */
     if (rtx_busyLockout((ptt || vox) && !rtx->txDisable, rtx->opStatus == TX,
@@ -307,6 +312,9 @@ static bool txBegin(const rtxStatus_t *rtx)
 #if defined(PLATFORM_C62)
     /* The modulator inverts, as for M17, DMR and NXDN */
     outer = -outer;
+#elif defined(PLATFORM_RT950)
+    /* As DMR's (OpMode_DMR.cpp): 6345 is 1944 Hz into audio_rt950.c */
+    outer = 6345.0f * NXDN_MOD_OUTER_48 / 1944.0f;
 #endif
     nxdnMod_init(&txMod, outer, false);
 
@@ -329,6 +337,11 @@ static bool txBegin(const rtxStatus_t *rtx)
     bool speech = dmrTxVoice_start();
     (void)speech;
     radio_enableTx();
+#ifdef PLATFORM_RT950
+    /* Refused (a low battery, a band not allowed): no stream */
+    if (radio_getStatus() != TX)
+        return false;
+#endif
     txPath = audioPath_request(SOURCE_MCU, SINK_RTX, PRIO_TX);
     if (txPath < 0)
         return false;
@@ -605,12 +618,20 @@ void OpMode_DPMR::update(rtxStatus_t *const rtx, const bool newCfg)
                     dmrTxTalkPermit(state.settings.talkPermit);
 #endif
                 platform_ledOn(RED);
+#ifdef PLATFORM_RT950
+                /* The speech encoder takes the decoder's memory */
+                dmrSpeech_stop();
+#endif
                 if (!txBegin(rtx)) {
                     RLOG("dpmr tx: no output stream");
                     txEnd();
                     platform_ledOff(RED);
                     rtx->opStatus = OFF;
                     startRx = true;
+#ifdef PLATFORM_RT950
+                    enable();
+                    sleepFor(0, 100);
+#endif
                     return;
                 }
             }
@@ -619,6 +640,10 @@ void OpMode_DPMR::update(rtxStatus_t *const rtx, const bool newCfg)
                 platform_ledOff(RED);
                 rtx->opStatus = OFF;
                 startRx = true;
+#ifdef PLATFORM_RT950
+                /* Sending used the receiver's memory: from the start */
+                enable();
+#endif
             }
             return;
 #endif

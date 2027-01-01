@@ -79,6 +79,21 @@ SRC += openrtx/src/protocols/DMR/DmrTxVoice.c \
 endif
 endif
 
+# Sending P25, NXDN, System Fusion, D-STAR and dPMR, Rosa's way as DMR: without
+# TETRA, whose RAM DMR's sample buffer then takes, out of the extra memory: the
+# speech encoder's stack there is larger, for IMBE's
+DV_SEND := $(filter 1-rosa-0,$(DMR_TX)-$(DMR_TX_PATH)-$(TETRA))
+ifneq ($(DV_SEND),)
+SRC += openrtx/src/protocols/P25/P25Mod.c openrtx/src/protocols/P25/P25Crypt.c \
+    openrtx/src/protocols/P25/P25Tx.c openrtx/src/protocols/NXDN/NxdnTx.c \
+    openrtx/src/protocols/DV/DvTx.c openrtx/src/protocols/DPMR/DpmrTx.c
+MBE_ENC += lib/mbelib-neo/src/imbe/imbe7200x4400_enc.c
+SRC += lib/mbelib-neo/src/imbe/imbe7200x4400_enc.c
+DV_SEND_DEFS := -DCONFIG_P25_TX -DCONFIG_NXDN_TX -DCONFIG_DV_TX \
+    -DCONFIG_DPMR_TX -DC62_P25_TX_TG=1 -DC62_P25_TX_SRC=1 \
+    -UTHREAD_STACK_TXVOICE -DTHREAD_STACK_TXVOICE=24576
+endif
+
 ifeq ($(M17),1)
 C2_DIR := $(OUT)/codec2
 SRC += openrtx/src/rtx/OpMode_M17.cpp \
@@ -176,7 +191,7 @@ DMR_SYNTH_DEFS := -DCONFIG_DMR_TX_SYNTH -DCONFIG_DMR_TX_VOICE \
 DMR_ROSA_DEFS := -DCONFIG_DMR_TX_ROSA -DCONFIG_DMR_TX_VOICE \
     -DCONFIG_DMR_TX_ENCODER_REMADE -DTHREAD_STACK_TXVOICE=19456 \
     -DCONFIG_DMR_TXSTACK_SECTION='".bss.extra.txstack"'
-DEFS := -D_SYS__PTHREADTYPES_H_ -DPLATFORM_RT950 -DFONT_UBUNTU_REGULAR -DCONFIG_CHLIST -DKEYRING_MAX_ENTRIES=4 -DSCAN_FOUND_MAX=4 -DSCAN_LOOK_MAX=14 -DSCAN_SWEEP_SKIPS=8 -DFCSWEEP_LIST_MAX=16 -DDMR_TRUNK_LISTED=16 -DDMR_TRUNK_LEARNT=16 -DMBE_STATIC -DGIT_VERSION='"$(VERSION)"' $(TETRA_DEFS) $(if $(filter 1,$(VOICE)),,-DCONFIG_NO_VOICE) $(if $(filter 1,$(TETRA_OLD_RX)),-DTETRA_OLD_RX) $(if $(filter B C D,$(TETRA_SET)),-DTETRA_SET_$(TETRA_SET)) -DTETRA_SET_NAME='"$(TETRA_SET)"' $(if $(filter 1,$(DMR_TX)),-DCONFIG_DMR_TX -DCONFIG_DMR_TXBUF_SECTION='".bss.extra.txbuf"' $(if $(filter reg,$(DMR_TX_PATH)),$(DMR_SYNTH_DEFS)) $(if $(filter rosa,$(DMR_TX_PATH)),$(DMR_ROSA_DEFS))) $(if $(filter 1,$(LEAK_CANCEL)),-DCONFIG_LEAK_CANCEL) $(if $(filter 1,$(DMR_RX_LOW)),-DCONFIG_DMR_RX_LOW) $(M17_DEFS)
+DEFS := -D_SYS__PTHREADTYPES_H_ -DPLATFORM_RT950 -DFONT_UBUNTU_REGULAR -DCONFIG_CHLIST -DKEYRING_MAX_ENTRIES=4 -DSCAN_FOUND_MAX=4 -DSCAN_LOOK_MAX=14 -DSCAN_SWEEP_SKIPS=8 -DFCSWEEP_LIST_MAX=16 -DDMR_TRUNK_LISTED=16 -DDMR_TRUNK_LEARNT=16 -DMBE_STATIC -DGIT_VERSION='"$(VERSION)"' $(TETRA_DEFS) $(if $(filter 1,$(VOICE)),,-DCONFIG_NO_VOICE) $(if $(filter 1,$(TETRA_OLD_RX)),-DTETRA_OLD_RX) $(if $(filter B C D,$(TETRA_SET)),-DTETRA_SET_$(TETRA_SET)) -DTETRA_SET_NAME='"$(TETRA_SET)"' $(if $(filter 1,$(DMR_TX)),-DCONFIG_DMR_TX -DCONFIG_DMR_TXBUF_SECTION='".bss.extra.txbuf"' $(if $(filter reg,$(DMR_TX_PATH)),$(DMR_SYNTH_DEFS)) $(if $(filter rosa,$(DMR_TX_PATH)),$(DMR_ROSA_DEFS))) $(if $(filter 1,$(LEAK_CANCEL)),-DCONFIG_LEAK_CANCEL) $(if $(filter 1,$(DMR_RX_LOW)),-DCONFIG_DMR_RX_LOW) $(M17_DEFS) $(DV_SEND_DEFS)
 INCS := $(addprefix -I$(ROOT)/, platform/targets/rt950 platform/mcu/AT32F403A \
     openrtx/include platform lib/mbelib-neo/include lib/QRCode/include lib/minmea/include) $(TETRA_INCS) $(M17_INCS)
 FLAGS := $(CPU) -Os -g -ffunction-sections -fdata-sections -fno-common \

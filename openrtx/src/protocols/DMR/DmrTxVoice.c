@@ -530,6 +530,10 @@ static void *encodeThread(void *arg)
      */
     k_thread_priority_set(k_current_get(), DMR_SPEECH_PRIORITY);
 #endif
+#ifdef PLATFORM_RT950
+    /* Here: its 2.6 kB of stack is more than the rtx thread's 2 kB */
+    mbe_initMbeParms(&curMp, &prevMp, &prevMpEnhanced);
+#endif
     silentInit();
 #ifdef CONFIG_DMR_TX_ROSA
     encodeRosa(); /* Filtered already: none of what follows */
@@ -593,8 +597,15 @@ static bool start(enum codec want)
 
 #ifdef CONFIG_DV_TX
     if (want == CODEC_DSTAR) {
+#ifdef CONFIG_DMR_TX_ENCODER_REMADE
+        dstarEncoder = NULL; /* As DMR's encoder */
+        rt950_encoderReset();
+#endif
         if (dstarEncoder == NULL)
             dstarEncoder = mbe_ambe2400EncoderAlloc();
+#ifdef CONFIG_DMR_TX_ENCODER_REMADE
+        rt950_encoderOpened();
+#endif
         if (dstarEncoder == NULL)
             return false;
         mbe_ambe2400EncoderReset(dstarEncoder);
@@ -602,8 +613,15 @@ static bool start(enum codec want)
 #endif
 #ifdef CONFIG_P25_TX
     if (want == CODEC_IMBE) {
+#ifdef CONFIG_DMR_TX_ENCODER_REMADE
+        imbeEncoder = NULL; /* Its memory is used by others between calls */
+        rt950_encoderReset();
+#endif
         if (imbeEncoder == NULL)
             imbeEncoder = mbe_imbe4400EncoderAlloc();
+#ifdef CONFIG_DMR_TX_ENCODER_REMADE
+        rt950_encoderOpened();
+#endif
         if (imbeEncoder == NULL)
             return false;
         mbe_imbe4400EncoderReset(imbeEncoder);
@@ -627,7 +645,9 @@ static bool start(enum codec want)
         mbe_ambe2450EncoderReset(encoder);
     }
     codec = want;
+#ifndef PLATFORM_RT950
     mbe_initMbeParms(&curMp, &prevMp, &prevMpEnhanced);
+#endif
 
     pthread_mutex_lock(&queueMutex);
     queueHead = queueCount = 0;
