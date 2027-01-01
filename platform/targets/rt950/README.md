@@ -261,7 +261,9 @@ within 25 kHz of 406.0 to 406.1 MHz, the distress beacons.
   Radtel's firmware sets them.
 - It stops by itself after 3 minutes (Settings > Transmit > TX timeout), when it
   has sent for long on High ("Cooling down"), and when the battery is below 6.2
-  or above 9 V.
+  (Mid: 6.46, High: 6.75) or above 9 V. The higher limits for Mid and High are
+  those of Rosa, a third-party firmware for this radio whose users reported it
+  shutting down on High.
 - If the part of the firmware that transmits hangs, an interrupt switches the
   amplifier off within 2 seconds.
 

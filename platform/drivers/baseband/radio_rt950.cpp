@@ -885,7 +885,13 @@ static void sendPathsOff()
  * until half of it is gone.
  */
 #define HEAT_MAX_MS 300000
+/* The least battery to key up or go on with, by power: High and Mid stop
+ * sooner, as Rosa does (GPL-3.0-or-later, src/drivers/tx_supply.inc,
+ * POWER_VERY_LOW_END_RAW and POWER_CRITICAL_RAW), whose users reported the
+ * radio shutting down on High */
 #define BATTERY_MIN_MV 6200
+#define BATTERY_MIN_MID_MV 6460
+#define BATTERY_MIN_HIGH_MV 6750
 #define BATTERY_MAX_MV 9010
 #define BATTERY_LOW_MS 500
 /* The rtx thread has to be heard from while the amplifier is driven; the
@@ -933,7 +939,13 @@ bool radio_txMustStop()
 
     /* It sags while transmitting: for a moment is no reason to stop */
     const uint16_t mV = platform_getVbat();
-    if (mV >= BATTERY_MIN_MV && mV <= BATTERY_MAX_MV)
+    /* Before keying up, the power that is asked for */
+    const enum txLevel asked =
+        (radioStatus == TX) ? level : txCal_level(config->txPower);
+    const uint16_t least = (asked == TX_HIGH) ? BATTERY_MIN_HIGH_MV
+                         : (asked == TX_MID)  ? BATTERY_MIN_MID_MV
+                                              : BATTERY_MIN_MV;
+    if (mV >= least && mV <= BATTERY_MAX_MV)
         lowSince = 0;
     else if (lowSince == 0)
         lowSince = now;
