@@ -830,6 +830,15 @@ void radio_enableRx()
             setBandwidth(chip, true); /* A 12.5 kHz channel, with room */
         /* This chip may just have been picked, or the output opened first */
         BK4819_SetAF(chip, rawAf());
+#ifdef CONFIG_DMR_RX_LOW
+        /* DMR as Rosa 1.48d sets it: the narrow IF filter, and less audio
+         * into the converter (REG_48 bits 3-0 at 8, not 15: on the tester's
+         * radio TETRA clipped there). A test build, make DMR_RX_LOW=1 */
+        if (opmode == OPMODE_DMR) {
+            BK4819_writeReg(chip, REG(0x43), 0x4008);
+            BK4819_writeReg(chip, REG(0x48), 0xb1a8);
+        }
+#endif
     } else {
         BK4819_SetAF(chip, nowAf ? 1 : 0);
         setBandwidth(chip, config->bandwidth == BW_25);

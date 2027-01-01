@@ -325,6 +325,10 @@ A radio has to show, in this order, into a dummy load:
 3. the speech is clear, with none of the DMR signal left in it;
 4. nothing shuts down or resets over a long call.
 
+`make DMR_RX_LOW=1` is a receive test build: DMR with Rosa's narrow IF filter
+(REG_43 0x4008) and audio level (REG_48 0xB1A8) instead of 0x3028 and 0xB2BF.
+Neither setting has been tried on a radio here.
+
 ## The extra memory
 
 The processor starts with 96 KB of memory and 256 KB of flash at full speed. A
