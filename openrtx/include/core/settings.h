@@ -319,6 +319,10 @@ typedef struct
 #ifdef CONFIG_MORSE_ID
     uint8_t  morseIdOff;          // 1: no call signs read from Morse
 #endif
+#ifdef CONFIG_EXTRA_RAM
+    uint8_t  extraRamAsked;       // 1: its page was opened by itself at a
+                                  // start (ui_init()), once
+#endif
 }
 __attribute__((packed)) settings_t;
 

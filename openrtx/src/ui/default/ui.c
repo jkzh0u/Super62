@@ -12744,6 +12744,23 @@ void ui_init()
             state.settings.memChannel = 0;
         }
     }
+
+#ifdef CONFIG_EXTRA_RAM
+    /*
+     * Once, at the first start without the extra memory: open its page at the
+     * warning. Only the number typed there changes anything. Noted as asked
+     * at once, so that a start never asks again; not with a low battery,
+     * which is asked later.
+     */
+    if(!state.settings.extraRamAsked && !platform_extraRam()
+       && (platform_extraRamBlock() == EXTRA_RAM_FREE))
+    {
+        state.settings.extraRamAsked = 1;
+        nvm_writeSettings(&state.settings);
+        state.ui_screen = SETTINGS_EXTRA_RAM;
+        ui_state.edit_mode = true;
+    }
+#endif
 }
 
 

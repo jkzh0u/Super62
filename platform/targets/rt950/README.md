@@ -333,7 +333,8 @@ setting inside it, which stays when the radio is off, makes that 224 KB and
 128 KB; everything else works without, in the same firmware.
 
 Only **Settings > Extra memory** changes it: it says what it does and wants 950
-typed. Neither flashing nor starting this firmware does. The radio restarts, and
+typed. The first start without it opens that page by itself, once; Back leaves
+everything as it was. Neither flashing nor starting this firmware changes it. The radio restarts, and
 the same page turns it off again.
 
 **Not yet tried on a radio.** What can go wrong:
