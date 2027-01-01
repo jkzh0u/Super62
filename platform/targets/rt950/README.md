@@ -225,6 +225,9 @@ its own build:
   0x3028 filter is well down at 7 kHz, hence the wider ones. On a computer model of TETRA it decodes only if the
   audio path's fall with frequency can be undone, which depends on the noise
   of the real radio.
+- **D** (`make TETRA_SET=D`): the chip's output 11 with three filter widths,
+  from the settings Rosa (another RT-950 firmware with TETRA receive) cycles
+  through. Not tried on a radio.
 - **C** (`make TETRA_SET=C`): what
   [f4dvk/Sarsat_RT-950](https://github.com/f4dvk/Sarsat_RT-950) writes for the
   raw discriminator and we didn't (REG_3D, the IF, 0x2AAB; REG_43 0x7E2C; in

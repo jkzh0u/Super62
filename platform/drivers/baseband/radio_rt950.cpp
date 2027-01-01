@@ -541,6 +541,15 @@ static const struct {
     { 0x7e2c, RAW_AF, 0, IF_DC_USUAL, 0x0000, false },
     { TETRA_REG43, TETRA_AF, 0, IF_DC_USUAL, 0x2aab, false },
     { 0x7e2c, RAW_AF, 0, IF_DC_USUAL, 0x2aab, true },
+#elif defined(TETRA_SET_D)
+    /* REG_47 output 11, which Rosa's TETRA receiver cycles through with
+     * the widest filter (facts only) and A to C never tried */
+    { RAW_REG43, 11, 0, IF_DC_USUAL, KEEP, false },
+    { TETRA_REG43, 11, 0, IF_DC_USUAL, KEEP, false },
+    { 0x3028, 11, 0, IF_DC_USUAL, KEEP, false },
+    { RAW_REG43, 11, 0, 0, KEEP, false },
+    { RAW_REG43, 11, 0, IF_DC_USUAL, 0x2aab, false },
+    { RAW_REG43, 11, 0, IF_DC_USUAL, KEEP, true },
 #else
     { TETRA_REG43, TETRA_AF, 0, 0, KEEP, false },
     { TETRA_REG43, TETRA_AF, 0, 2, KEEP, false },
