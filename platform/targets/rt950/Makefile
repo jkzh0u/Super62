@@ -25,6 +25,9 @@ TETRA_SET ?= A
 # DMR sending, a test build: not for the builds handed out. Needs the radio's
 # extra memory turned on.
 DMR_TX ?= 0
+# 1: M17, a test build (receive only). Needs the radio's extra memory turned
+# on. Codec2 is fetched from GitHub the first time (scripts/rt950/fetch_codec2.sh)
+M17 ?= 0
 DMR_RX_LOW ?= 0
 # How it modulates, with live speech from the microphone: rosa, from the DAC,
 # its signal taken out of the microphone's, as Rosa does (dmr_rosa_mic.c);
@@ -74,6 +77,22 @@ MBE_ENC := $(addprefix lib/mbelib-neo/src/, core/mbe_encoder.c \
 SRC += openrtx/src/protocols/DMR/DmrTxVoice.c \
     platform/targets/rt950/dmr_txenc_rt950.c $(MBE_ENC)
 endif
+endif
+
+ifeq ($(M17),1)
+C2_DIR := $(OUT)/codec2
+SRC += openrtx/src/rtx/OpMode_M17.cpp \
+  $(addprefix openrtx/src/protocols/M17/, \
+    Callsign.cpp DSP.cpp Demodulator.cpp FrameDecoder.cpp FrameEncoder.cpp \
+    Golay.cpp LinkSetupFrame.cpp MetaText.cpp Modulator.cpp) \
+  $(addprefix openrtx/src/core/, audio_codec.c codec2_pool.c dsp.cpp)
+C2_SRC := $(addprefix src/, codebook.c codebookd.c codebooknewamp1.c \
+    codebooknewamp1_energy.c codec2.c codec2_fft.c dump.c interp.c kiss_fft.c \
+    kiss_fftr.c lpc.c lsp.c newamp1.c nlp.c pack.c phase.c postfilter.c \
+    quantise.c sine.c)
+M17_DEFS := -DCONFIG_M17 -DCONFIG_M17_RX_ONLY -DCODEC2_MODE_EN_DEFAULT=0 \
+    -DCODEC2_MODE_3200_EN=1 -DFREEDV_MODE_EN_DEFAULT=0
+M17_INCS := -isystem $(C2_DIR) -isystem $(C2_DIR)/src
 endif
 
 # The modes that need the extra memory (extra_ram_rt950.c), and speech.
@@ -152,9 +171,9 @@ DMR_SYNTH_DEFS := -DCONFIG_DMR_TX_SYNTH -DCONFIG_DMR_TX_VOICE \
 DMR_ROSA_DEFS := -DCONFIG_DMR_TX_ROSA -DCONFIG_DMR_TX_VOICE \
     -DCONFIG_DMR_TX_ENCODER_REMADE -DTHREAD_STACK_TXVOICE=19456 \
     -DCONFIG_DMR_TXSTACK_SECTION='".bss.extra.txstack"'
-DEFS := -D_SYS__PTHREADTYPES_H_ -DPLATFORM_RT950 -DFONT_UBUNTU_REGULAR -DCONFIG_CHLIST -DKEYRING_MAX_ENTRIES=4 -DSCAN_FOUND_MAX=4 -DSCAN_LOOK_MAX=14 -DSCAN_SWEEP_SKIPS=8 -DFCSWEEP_LIST_MAX=16 -DDMR_TRUNK_LISTED=16 -DDMR_TRUNK_LEARNT=16 -DMBE_STATIC -DGIT_VERSION='"$(VERSION)"' $(TETRA_DEFS) $(if $(filter 1,$(VOICE)),,-DCONFIG_NO_VOICE) $(if $(filter 1,$(TETRA_OLD_RX)),-DTETRA_OLD_RX) $(if $(filter B C D,$(TETRA_SET)),-DTETRA_SET_$(TETRA_SET)) -DTETRA_SET_NAME='"$(TETRA_SET)"' $(if $(filter 1,$(DMR_TX)),-DCONFIG_DMR_TX -DCONFIG_DMR_TXBUF_SECTION='".bss.extra.txbuf"' $(if $(filter reg,$(DMR_TX_PATH)),$(DMR_SYNTH_DEFS)) $(if $(filter rosa,$(DMR_TX_PATH)),$(DMR_ROSA_DEFS))) $(if $(filter 1,$(LEAK_CANCEL)),-DCONFIG_LEAK_CANCEL) $(if $(filter 1,$(DMR_RX_LOW)),-DCONFIG_DMR_RX_LOW)
+DEFS := -D_SYS__PTHREADTYPES_H_ -DPLATFORM_RT950 -DFONT_UBUNTU_REGULAR -DCONFIG_CHLIST -DKEYRING_MAX_ENTRIES=4 -DSCAN_FOUND_MAX=4 -DSCAN_LOOK_MAX=14 -DSCAN_SWEEP_SKIPS=8 -DFCSWEEP_LIST_MAX=16 -DDMR_TRUNK_LISTED=16 -DDMR_TRUNK_LEARNT=16 -DMBE_STATIC -DGIT_VERSION='"$(VERSION)"' $(TETRA_DEFS) $(if $(filter 1,$(VOICE)),,-DCONFIG_NO_VOICE) $(if $(filter 1,$(TETRA_OLD_RX)),-DTETRA_OLD_RX) $(if $(filter B C D,$(TETRA_SET)),-DTETRA_SET_$(TETRA_SET)) -DTETRA_SET_NAME='"$(TETRA_SET)"' $(if $(filter 1,$(DMR_TX)),-DCONFIG_DMR_TX -DCONFIG_DMR_TXBUF_SECTION='".bss.extra.txbuf"' $(if $(filter reg,$(DMR_TX_PATH)),$(DMR_SYNTH_DEFS)) $(if $(filter rosa,$(DMR_TX_PATH)),$(DMR_ROSA_DEFS))) $(if $(filter 1,$(LEAK_CANCEL)),-DCONFIG_LEAK_CANCEL) $(if $(filter 1,$(DMR_RX_LOW)),-DCONFIG_DMR_RX_LOW) $(M17_DEFS)
 INCS := $(addprefix -I$(ROOT)/, platform/targets/rt950 platform/mcu/AT32F403A \
-    openrtx/include platform lib/mbelib-neo/include lib/QRCode/include lib/minmea/include) $(TETRA_INCS)
+    openrtx/include platform lib/mbelib-neo/include lib/QRCode/include lib/minmea/include) $(TETRA_INCS) $(M17_INCS)
 FLAGS := $(CPU) -Os -g -ffunction-sections -fdata-sections -fno-common \
     -Wall -Wno-format-truncation $(DEFS) $(INCS) -MMD -MP
 CFLAGS := $(FLAGS) -std=gnu17
@@ -171,7 +190,8 @@ LDFLAGS += -Wl,--wrap=mbe_openrtx_malloc
 endif
 
 OBJ := $(addprefix $(OUT)/, $(addsuffix .o, $(SRC))) \
-    $(addprefix $(TETRA_DIR)/, $(addsuffix .o, $(TETRA_LIB)))
+    $(addprefix $(TETRA_DIR)/, $(addsuffix .o, $(TETRA_LIB))) \
+    $(addprefix $(C2_DIR)/, $(addsuffix .o, $(C2_SRC)))
 
 all: $(OUT)/super950.BTF
 
@@ -196,6 +216,20 @@ $(OBJ): | $(TETRA_DIR)/fetched
 
 $(TETRA_DIR)/%.c.o: $(OUT)/flags $(TETRA_DIR)/fetched
 	$(CROSS)gcc $(CFLAGS) -w -I$(TETRA_DIR)/libtetra/src -c $(TETRA_DIR)/$*.c -o $@
+endif
+
+ifeq ($(M17),1)
+$(C2_DIR)/fetched: $(ROOT)/scripts/rt950/fetch_codec2.sh
+	sh $< $(C2_DIR)
+
+$(OBJ): | $(C2_DIR)/fetched
+
+# Codec2's allocations from its own pool, and for speed: a frame is due every
+# 40 ms
+$(C2_DIR)/%.c.o: $(OUT)/flags $(C2_DIR)/fetched
+	$(CROSS)gcc $(CFLAGS) -O2 -w -fsingle-precision-constant \
+	    -include $(ROOT)/openrtx/include/core/codec2_pool_alloc.h \
+	    -c $(C2_DIR)/$*.c -o $@
 endif
 
 # What runs on every sample of TETRA: for speed, not size

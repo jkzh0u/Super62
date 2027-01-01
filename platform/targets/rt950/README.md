@@ -286,6 +286,16 @@ TETRA call with no leak at all it cancelled part of the signal itself and
 damaged the decoded speech. `make LEAK_CANCEL=1` builds it in, to work on once
 the leak has been measured on a radio.
 
+## M17 receive (a test build)
+
+    make -C platform/targets/rt950 -j M17=1
+
+adds the M17 mode, receive only: PTT does nothing in it. It needs the extra
+memory turned on (Codec2 alone takes 40 KB). Codec2 (LGPL-2.1) is fetched from
+GitHub the first time. Seen working in simulation only, on a signal made with
+this firmware's own encoder; the signal's polarity on a real radio is not
+known.
+
 ## DMR sending (a test build)
 
     make -C platform/targets/rt950 -j DMR_TX=1

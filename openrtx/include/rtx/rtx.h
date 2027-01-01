@@ -114,6 +114,10 @@ enum opstatus
  * is one (CONFIG_EXTRA_RAM, platform_extraRam()) */
 static inline bool rtx_needsExtraRam(uint8_t mode)
 {
+#if defined(CONFIG_M17) && defined(PLATFORM_RT950)
+    if (mode == OPMODE_M17)
+        return true; /* Codec2 alone is 40 kB */
+#endif
     return mode == OPMODE_NXDN || mode == OPMODE_P25 || mode == OPMODE_DSTAR
         || mode == OPMODE_YSF || mode == OPMODE_DPMR;
 }

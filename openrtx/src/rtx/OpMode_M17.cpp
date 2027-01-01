@@ -93,6 +93,12 @@ static void m17LogCodec(void)
 /** @return true while PTT or VOX keys the transmitter */
 static bool m17Keyed(const rtxStatus_t *status, bool busy, bool transmitting)
 {
+#ifdef CONFIG_M17_RX_ONLY
+    (void)status;
+    (void)busy;
+    (void)transmitting;
+    return false;
+#endif
     bool ptt = platform_getPttStatus();
     bool voice = false;
 #ifdef CONFIG_VOX

@@ -153,6 +153,9 @@ SECTIONS
         .extra_dv { *OpMode_DV.cpp.o(.bss.extra) *OpMode_DPMR.cpp.o(.bss.extra) }
         /* IMBE's table, for P25 and NXDN: after the longer of the two */
         .extra_imbe { . += 24K; *imbe7200x4400.c.o(.bss.extra) }
+        /* M17 (make M17=1): Codec2's thread and the receiver; its state is
+         * with the speech decoders below */
+        .extra_m17 { *(.bss.extra.m17) }
         /* AMBE's tables, after all of these */
         .extra_ambe { . += 35456; _extra_ambe = .; *ambe3600x2450.c.o(.bss.extra) }
         .extra_dstar { . += 35456; *ambe3600x2400.c.o(.bss.extra) }
@@ -169,10 +172,13 @@ SECTIONS
         /* Sending DMR: the speech encoder, the decoder stopped meanwhile */
         .extra_txenc { *DmrTxVoice.c.o(.bss.extra) *(.bss.extra.txenc) . = ALIGN(8); _extra_txenc_end = .; }
         .extra_speech { *DmrSpeech.c.o(.bss.extra) }
+        .extra_m17pool { *(.bss.extra.m17pool) }
         .extra_player { . += 48K; _extra_player = .; *(.bss.extra.player) }
     } > EXTRA
     ASSERT(SIZEOF(.extra_txenc) <= SIZEOF(.extra_speech),
            "The speech encoder past the speech decoder")
+    ASSERT(SIZEOF(.extra_m17pool) <= SIZEOF(.extra_speech),
+           "Codec2 past the speech decoder")
     ASSERT(SIZEOF(.extra_player) <= SIZEOF(.extra_speech),
            "The player past the speech decoder")
     .extra (NOLOAD) : {

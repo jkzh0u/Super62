@@ -20,6 +20,9 @@
 #include <string.h>
 #include <stdio.h>
 #include <errno.h>
+#ifdef PLATFORM_RT950
+#include "kernel.h"
+#endif
 #include "core/dsp.h"
 #include "hwconfig.h"
 #ifdef CONFIG_ROGER_BEEP
@@ -631,6 +634,14 @@ static bool startThread(const pathId path, void *(*func)(void *))
         __attribute__((section(CONFIG_CODEC2_STACK_SECTION), aligned(8)));
     pthread_attr_setstack(&codecAttr, codec_thread_stack,
                           CODEC2_THREAD_STKSIZE);
+#elif defined(PLATFORM_RT950)
+    // A fixed stack in the extra memory, ahead of the screen as DMR's speech
+    static uint8_t codec_thread_stack[CODEC2_THREAD_STKSIZE]
+        __attribute__((section(CONFIG_CODEC2_STACK_SECTION), aligned(8)));
+    pthread_attr_setstack(&codecAttr, codec_thread_stack,
+                          CODEC2_THREAD_STKSIZE);
+    struct sched_param param = { .sched_priority = KERNEL_PRIO_DECODER };
+    pthread_attr_setschedparam(&codecAttr, &param);
 #elif defined(__ZEPHYR__)
     // Allocate and set the stack for CODEC2 thread
     void *codec_thread_stack = malloc(CODEC2_THREAD_STKSIZE * sizeof(uint8_t));

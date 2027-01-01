@@ -168,6 +168,16 @@
 #define CONFIG_TETRA_AFC
 #endif
 
+/* M17 (make M17=1): Codec2's 40 kB and the receiver's buffers in the extra
+ * memory, where no other mode is while M17 is on (rt950.ld) */
+#ifdef CONFIG_M17
+#define CONFIG_M17_SECTION ".bss.extra.m17"
+#define CONFIG_CODEC2_POOL_SECTION ".bss.extra.m17pool"
+#define CONFIG_CODEC2_STACK_SECTION ".bss.extra.m17"
+/* The board takes the lows off what is received */
+#define CONFIG_M17_RESTORE
+#endif
+
 /* Settings and channels saved on the radio */
 #define CONFIG_MEMCH
 #define CONFIG_MEMCH_MENU

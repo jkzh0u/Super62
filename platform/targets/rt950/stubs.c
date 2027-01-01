@@ -15,7 +15,9 @@
 #include "interfaces/radio.h"
 #include "kernel.h"
 
-/* Codec2 is not built: TETRA's decoder speaks the voice prompts */
+/* Codec2 is not built (but with M17): TETRA's decoder speaks the voice
+ * prompts */
+#ifndef CONFIG_M17
 
 void codec_init()
 {
@@ -43,6 +45,8 @@ int codec_pushFrame(const uint8_t *frame, const bool blocking)
     (void)blocking;
     return -1;
 }
+
+#endif
 
 /* The microphone is not used yet */
 void audio_setMicMonitor(bool on)

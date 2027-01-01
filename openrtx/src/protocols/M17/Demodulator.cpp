@@ -6,6 +6,9 @@
 
 #include "hwconfig.h"
 #include "protocols/M17/Demodulator.hpp"
+#ifdef CONFIG_M17_RESTORE
+#include "core/lows_restore.h"
+#endif
 #include "protocols/M17/DSP.hpp"
 #include "protocols/M17/Utils.hpp"
 #include "core/audio_stream.h"
@@ -195,8 +198,16 @@ void Demodulator::terminate()
     #endif
 }
 
+#ifdef CONFIG_M17_RESTORE
+/* One demodulator in the firmware */
+static struct lowsRestore lows;
+#endif
+
 void Demodulator::startBasebandSampling()
 {
+#ifdef CONFIG_M17_RESTORE
+    lows = {};
+#endif
     basebandPath = audioPath_request(SOURCE_RTX, SINK_MCU, PRIO_RX);
     basebandId = audioStream_start(basebandPath, baseband_buffer,
                                    2 * SAMPLE_BUF_SIZE, RX_SAMPLE_RATE,
@@ -304,6 +315,16 @@ bool Demodulator::update(const bool invertPhase)
     if(baseband.data == NULL)
         return false;
     noSamples = false;
+
+#ifdef CONFIG_M17_RESTORE
+    // The resting level first: nothing to decode until it is known
+    if(lowsRestore_measure(&lows, baseband.data, baseband.len))
+        return false;
+    for(size_t i = 0; i < baseband.len; i++)
+        baseband.data[i] =
+            lowsRestore_clip(lowsRestore_sample24(&lows, baseband.data[i])
+                             * 0.5f);
+#endif
 
     // Process samples
     for(size_t i = 0; i < baseband.len; i++)

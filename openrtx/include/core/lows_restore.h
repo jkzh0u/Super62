@@ -67,6 +67,24 @@ static inline int16_t lowsRestore_clip(float v)
     return (int16_t)(v > 32767 ? 32767 : v < -32768 ? -32768 : v);
 }
 
+/** The same at 24 kHz, for M17's samples */
+static inline float lowsRestore_sample24(struct lowsRestore *l, int16_t sample)
+{
+    const float P = 0.9960807f;
+    const float A0 = 1.0568298f, A1 = -0.9392509f;
+    const float B0 = 1.0267819f, B1 = -0.9692988f;
+
+    l->dc += ((float)sample - l->dc) * (1.0f / 4096);
+    const float x = (float)sample - l->dc;
+    const float y = A0 * x + A1 * l->x1 + P * l->y1;
+    l->x1 = x;
+    l->y1 = y;
+    const float z = B0 * y + B1 * l->x2 + P * l->y2;
+    l->x2 = y;
+    l->y2 = z;
+    return z;
+}
+
 /**
  * Correct a block of samples, once the resting level is known. Halved: room
  * for the noise while there is no signal.

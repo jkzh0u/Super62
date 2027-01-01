@@ -6844,12 +6844,16 @@ void _ui_drawExtraRam(ui_state_t *ui_state)
     tall_title(color_white, "Extra memory");
     gfxFull_text(TALL_LEFT, 70, FULL_18PT, TEXT_ALIGN_LEFT, color_white,
                  on ? "On" : "Off");
+#ifdef CONFIG_M17
+#define EXTRA_MODES "M17, NXDN, P25, D-STAR, YSF, dPMR and DMR speech"
+#else
+#define EXTRA_MODES "NXDN, P25, D-STAR, YSF, dPMR and DMR speech"
+#endif
     if (on)
-        text = "NXDN, P25, D-STAR, YSF, dPMR and DMR speech are there. Some "
-               "of the rest runs a little slower.";
+        text = EXTRA_MODES " are there. Some of the rest runs a little slower.";
     else
-        text = "Needed for NXDN, P25, D-STAR, YSF, dPMR and DMR speech. "
-               "Everything else works without.";
+        text = "Needed for " EXTRA_MODES ". Everything else works without.";
+#undef EXTRA_MODES
     tall_wrap(100, FULL_9PT, 20, tallMuted, text);
     if (ui_state->extra_failed)
         text = "The processor refused. Nothing was changed.";
