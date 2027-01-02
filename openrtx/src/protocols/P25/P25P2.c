@@ -758,3 +758,25 @@ void p25p2_process(struct p25p2Rx *r, const int16_t *samples, unsigned n)
         readSymbols(r, cur);
     }
 }
+
+bool p25p2_holdPut(struct p25p2Hold *h, const uint8_t *bits,
+                   const uint8_t *soft)
+{
+    if (h->n >= P25P2_HOLD_FRAMES)
+        return false;
+    memset(h->bits[h->n], 0, sizeof(h->bits[0]));
+    for (unsigned i = 0; i < P25P2_FRAME_BITS; i++)
+        h->bits[h->n][i / 8] |= (uint8_t)((bits[i] & 1) << (i % 8));
+    memcpy(h->soft[h->n], soft, P25P2_FRAME_BITS);
+    h->n++;
+    return true;
+}
+
+void p25p2_holdGet(const struct p25p2Hold *h, unsigned i,
+                   uint8_t bits[P25P2_FRAME_BITS],
+                   uint8_t soft[P25P2_FRAME_BITS])
+{
+    for (unsigned k = 0; k < P25P2_FRAME_BITS; k++)
+        bits[k] = (h->bits[i][k / 8] >> (k % 8)) & 1;
+    memcpy(soft, h->soft[i], P25P2_FRAME_BITS);
+}

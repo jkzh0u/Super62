@@ -257,6 +257,14 @@ bool p25Status_onEvent(const struct p25Event *ev, long long now)
         filtered = !p25Status_wanted(&ev->u.call.call);
         if (filtered)
             s->active = false;
+        /* Nor, with encrypted calls hidden, is one shown before it is known
+         * to be clear */
+        if (!filtered && hideEncrypted && ev->u.call.what != P25_CALL_END
+            && !ev->u.call.call.encKnown) {
+            s->active = false;
+            pthread_mutex_unlock(&statusMutex);
+            return false;
+        }
     }
     if (filtered && (isCall || ev->type == P25_EV_VOICE)) {
         pthread_mutex_unlock(&statusMutex);

@@ -88,7 +88,11 @@ extern int16_t dmrBaseband[2 * HALF_SAMPLES];
  */
 union p25Receivers {
     struct p25Link p1;
-    struct p25p2Rx p2;
+    struct {
+        struct p25p2Rx rx;
+        /* With encrypted calls hidden, speech waiting to be known clear */
+        struct p25p2Hold hold;
+    } p2;
 };
 #ifdef CONFIG_DMR_SECTION
 static union p25Receivers rx __attribute__((section(CONFIG_DMR_SECTION)));
@@ -99,9 +103,9 @@ static struct p25Trunk trunk;
 #endif
 static bool phase2;         /* rx holds the Phase 2 receiver */
 static bool p2Encrypted;    /* The Phase 2 call followed is encrypted */
-/* Phase 2 speech frames held back, encryption not yet known */
-static uint8_t p2Unknown;
-#define P2_ENC_WAIT 25 /* About half a second */
+/* With encrypted calls hidden, nothing said of it in a superframe: taken as
+ * clear */
+static bool p2Assumed;
 static bool p2EncKnown;     /* ... as its voice channel said (MAC) */
 static uint8_t p2AlgId;     /* Its algorithm, P25_ALG_CLEAR if clear */
 static uint32_t p2Talker;   /* Who talks there now, 0 if not known */
@@ -493,11 +497,29 @@ static void p2CallUpdate(void)
     c->src = (p2Talker != 0) ? p2Talker : trunk.call.src;
     c->nac = trunk.nac;
     c->emergency = (trunk.call.opts & 0x80) != 0;
-    c->encKnown = true;
+    c->encKnown = p2EncKnown || p2Assumed || !p25Status_hideEncrypted();
     c->encrypted = p2Encrypted;
     c->algId = p2Encrypted ? p2AlgId : P25_ALG_CLEAR;
     if (p25Status_onEvent(&e, getTick()))
         callSeen(&e);
+}
+
+/** The speech held, now that the call can be played: or dropped */
+static void p2Release(void)
+{
+    struct p25Event e;
+    memset(&e, 0, sizeof(e));
+    e.type = P25_EV_VOICE;
+    e.nac = trunk.nac;
+    e.u.voice.encrypted = p2Encrypted;
+    if (!p2Encrypted && p25Status_onEvent(&e, getTick())) {
+        uint8_t bits[P25P2_FRAME_BITS], soft[P25P2_FRAME_BITS];
+        for (unsigned i = 0; i < rx.p2.hold.n; i++) {
+            p25p2_holdGet(&rx.p2.hold, i, bits, soft);
+            dmrSpeech_frames(bits, soft, 1);
+        }
+    }
+    rx.p2.hold.n = 0;
 }
 
 /** Who talks, as the voice channel says: @return true if it changed */
@@ -518,17 +540,19 @@ static bool p2SetEncryption(bool encrypted, uint8_t algId)
     if (p2EncKnown && encrypted == p2Encrypted)
         return false;
     bool was = p2Encrypted;
+    /* Hidden: the call is not shown until this is first said */
+    bool first = !p2EncKnown && p25Status_hideEncrypted();
     p2EncKnown = true;
     p2Encrypted = encrypted;
     p2AlgId = algId;
     if (trunk.call.group)
-        p25Trunk_noteEncryption(&trunk, trunk.call.dst, encrypted);
+        p25Trunk_noteEncryption(&trunk, encrypted, getTick());
     if (encrypted != was)
         PLOG("p25 Phase 2 %s is %s", tgText(trunk.call.group, trunk.call.dst),
              encrypted ? "encrypted: not played" : "clear");
     if (encrypted && p25Status_hideEncrypted())
         leaveRequest = true;
-    return encrypted != was;
+    return first || encrypted != was;
 }
 
 /** A MAC message of the Phase 2 channel followed */
@@ -593,6 +617,8 @@ static void p2Mac(const struct p25p2Event *ev)
     }
     if (changed)
         p2CallUpdate();
+    if (p2EncKnown && rx.p2.hold.n != 0)
+        p2Release();
 }
 
 /** Phase 2 receiver events, on the TDMA voice channel followed */
@@ -639,13 +665,17 @@ static void onP2Event(void *user, const struct p25p2Event *ev)
                      p2Encrypted ? ", encrypted: not played" : "");
             p2Logged = true;
 #endif
-            /* With encrypted calls hidden, the first speech waits for the
-             * MAC to say whether it is encrypted (it comes first on most
-             * systems); a call it never names plays after P2_ENC_WAIT */
-            if (!p2EncKnown && p25Status_hideEncrypted()
-                && p2Unknown < P2_ENC_WAIT) {
-                p2Unknown++;
-                break;
+            /* With encrypted calls hidden, speech waits for the MAC to
+             * say whether it is clear, and is then played: at the start of
+             * a transmission it says so first; joined later, within a
+             * superframe (360 ms). Nothing said by then: played */
+            if (!p2EncKnown && !p2Assumed && p25Status_hideEncrypted()) {
+                if (p25p2_holdPut(&rx.p2.hold, ev->u.voice.bits,
+                                  ev->u.voice.soft))
+                    break;
+                p2Assumed = true;
+                p2CallUpdate();
+                p2Release();
             }
             if (!p2Encrypted)
                 dmrSpeech_frames(ev->u.voice.bits, ev->u.voice.soft, 1);
@@ -658,22 +688,23 @@ static void useReceiver(bool tdma)
 {
     if (tdma) {
         if (phase2)
-            p25p2_reset(&rx.p2);
+            p25p2_reset(&rx.p2.rx);
         else {
             p25Link_reset(&rx.p1); /* A call on it ends */
-            p25p2_init(&rx.p2, onP2Event, NULL);
+            p25p2_init(&rx.p2.rx, onP2Event, NULL);
         }
-        p25p2_setSystem(&rx.p2, trunk.wacn, trunk.sysid, trunk.nac);
+        p25p2_setSystem(&rx.p2.rx, trunk.wacn, trunk.sysid, trunk.nac);
         phase2 = true;
         p2Encrypted = (trunk.call.opts & 0x40) != 0;
         p2EncKnown = false;
-        p2Unknown = 0;
+        p2Assumed = false;
+        rx.p2.hold.n = 0;
         p2AlgId = p2Encrypted ? 0 : P25_ALG_CLEAR;
         p2Talker = 0;
         p2HadVoice = false;
         p2Logged = false;
     } else if (phase2) {
-        p25p2_reset(&rx.p2);
+        p25p2_reset(&rx.p2.rx);
         p25Link_init(&rx.p1, onEvent, NULL);
         phase2 = false;
     } else {
@@ -684,7 +715,7 @@ static void useReceiver(bool tdma)
 /** Whether the receiver listening has the signal */
 static bool rxLocked()
 {
-    return phase2 ? rx.p2.locked : rx.p1.locked;
+    return phase2 ? rx.p2.rx.locked : rx.p1.locked;
 }
 
 #if defined(CONFIG_CHLIST) && defined(CONFIG_TETRA)
@@ -1264,11 +1295,14 @@ void OpMode_P25::retune()
         c->dst = trunk.call.dst;
         c->nac = trunk.nac;
         c->emergency = (trunk.call.opts & 0x80) != 0;
-        c->encKnown = true;
+        /* Hidden encrypted calls: the voice channel says which this is,
+         * until then it is not shown */
+        c->encKnown = !p25Status_hideEncrypted();
         c->encrypted = (trunk.call.opts & 0x40) != 0;
         c->algId = P25_ALG_CLEAR;
         p25Status_onEvent(&ev, getTick());
-        callSeen(&ev);
+        if (c->encKnown)
+            callSeen(&ev);
     } else if (!trunk.away && st.current.active) {
         struct p25Event ev;
         memset(&ev, 0, sizeof(ev));
@@ -1354,6 +1388,7 @@ void OpMode_P25::follow()
     if (trunk.away && !p25Status_follow())
         leaveRequest = true;
     if (stops != stopsSeen || leaveRequest) {
+        bool encrypted = stops == stopsSeen && p25Status_follow();
         stopsSeen = stops;
         if (leaveRequest && p25Status_follow())
             PLOG("p25 TG %lu is encrypted: not followed",
@@ -1361,7 +1396,10 @@ void OpMode_P25::follow()
         else if (leaveRequest)
             PLOG("p25 following turned off");
         leaveRequest = false;
-        if (p25Trunk_leave(&trunk, now) == P25_TRUNK_RETURN) {
+        enum p25TrunkAction a = encrypted ?
+                                    p25Trunk_leaveEncrypted(&trunk, now) :
+                                    p25Trunk_leave(&trunk, now);
+        if (a == P25_TRUNK_RETURN) {
             retune();
             return;
         }
@@ -1578,7 +1616,7 @@ void OpMode_P25::update(rtxStatus_t *const rtx, const bool newCfg)
     uint32_t start = k_cycle_get_32();
 #endif
     if (phase2)
-        p25p2_process(&rx.p2, block.data, (unsigned)block.len);
+        p25p2_process(&rx.p2.rx, block.data, (unsigned)block.len);
     else
         p25Link_process(&rx.p1, block.data, (unsigned)block.len);
 #if defined(__ZEPHYR__) && defined(CONFIG_TETRA_LOG)
@@ -1606,10 +1644,10 @@ void OpMode_P25::update(rtxStatus_t *const rtx, const bool newCfg)
         if (phase2)
             PLOG("p25 Phase 2 signal %d dBm, %s, %lu syncs, %lu timeslots, "
                  "ISCH %lu bad, %lu voice frames, cpu %u%%",
-                 radio_getRssi(), rx.p2.locked ? "locked" : "no lock",
-                 (unsigned long)rx.p2.syncs, (unsigned long)rx.p2.slots,
-                 (unsigned long)rx.p2.ischBad, (unsigned long)rx.p2.voiceFrames,
-                 load);
+                 radio_getRssi(), rx.p2.rx.locked ? "locked" : "no lock",
+                 (unsigned long)rx.p2.rx.syncs, (unsigned long)rx.p2.rx.slots,
+                 (unsigned long)rx.p2.rx.ischBad,
+                 (unsigned long)rx.p2.rx.voiceFrames, load);
         else
             PLOG("p25 signal %d dBm, %s, symbol error %u%%, frames %lu ok %lu "
                  "bad, TSBK %lu ok %lu bad%s%s, cpu %u%%",

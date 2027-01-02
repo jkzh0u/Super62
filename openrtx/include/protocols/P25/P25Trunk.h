@@ -59,6 +59,11 @@ extern "C" {
 #define P25_TRUNK_SKIP_MS 4000
 /** Encrypted talkgroups remembered (struct p25Trunk) */
 #define P25_TRUNK_ENC_TGS 16
+/** With encrypted calls hidden, one is looked at again (encryption is per
+ *  call) when its grants stop this long, ... */
+#define P25_TRUNK_ENC_QUIET_MS 4000
+/** ... or this long after it was last seen to be encrypted */
+#define P25_TRUNK_ENC_RECHECK_MS 10000
 /** Other sites and control channels remembered */
 #define P25_TRUNK_SITES 12
 
@@ -104,6 +109,17 @@ struct p25Grant {
     uint16_t channel;
     uint32_t dst;   /**< Talkgroup or unit */
     uint32_t src;   /**< 0 if the message has none (updates) */
+};
+
+/** A call seen to be encrypted lately. Times are ticks, ms, cut to 32 bits */
+struct p25EncCall {
+    uint32_t dst;
+    uint32_t heard;     /**< Its last grant or update */
+    uint32_t confirmed; /**< Last seen to be encrypted */
+    uint16_t channel;
+    bool group;
+    bool distrust; /**< Its grant said clear and the voice channel not: a
+                        clear grant to the same channel is not believed */
 };
 
 /** A trunking block, read */
@@ -187,9 +203,9 @@ struct p25Trunk {
     long long skipLast;
     /* The last Phase 2 call granted */
     struct p25TdmaCall tdma;
-    /* Talkgroups granted encrypted lately, the newest first: their updates
+    /* Calls seen to be encrypted lately, the newest first: their updates
      * are taken as encrypted too */
-    uint32_t encTg[P25_TRUNK_ENC_TGS];
+    struct p25EncCall encTg[P25_TRUNK_ENC_TGS];
     uint8_t nEncTg;
     /* Neighbours and the site's other control channels */
     struct p25Site sites[P25_TRUNK_SITES];
@@ -233,10 +249,20 @@ enum p25TrunkAction p25Trunk_voiceChannel(struct p25Trunk *t,
                                           bool hideEncrypted, long long now);
 
 /**
- * Whether a talkgroup is encrypted, as a voice channel says (Phase 2
- * MAC): remembered for its grant updates.
+ * Whether the call followed is encrypted, as its voice channel says:
+ * remembered for its grant updates.
  */
-void p25Trunk_noteEncryption(struct p25Trunk *t, uint32_t tg, bool encrypted);
+void p25Trunk_noteEncryption(struct p25Trunk *t, bool encrypted,
+                             long long now);
+
+/**
+ * Leave the call followed as it is encrypted and those are hidden: as
+ * p25Trunk_leave(), but it is remembered with the other encrypted calls, not
+ * as the one call skipped.
+ *
+ * @return P25_TRUNK_RETURN if it was following one.
+ */
+enum p25TrunkAction p25Trunk_leaveEncrypted(struct p25Trunk *t, long long now);
 
 /**
  * The frequency of a channel ID, if its band is known.
@@ -277,7 +303,7 @@ void p25Trunk_traffic(struct p25Trunk *t, bool locked, bool voice, bool ended,
 enum p25TrunkAction p25Trunk_tick(struct p25Trunk *t, long long now);
 
 /**
- * Leave the call followed (red, or it is encrypted): back to the control
+ * Leave the call followed (red, or following turned off): back to the control
  * channel, and the call not followed again while it goes on.
  *
  * @return P25_TRUNK_RETURN if it was following one.

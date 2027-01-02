@@ -2363,6 +2363,23 @@ channel's own messages:
 `Encrypted` calls are named but not played, and each talkgroup's state is
 remembered. **Red** leaves a call and skips its talkgroup until it stops.
 
+With Settings > P25 > Encrypted set to **Hide**, every clear call is still
+followed and encrypted ones are not shown:
+
+- A call granted as encrypted, or to a talkgroup marked `P25_ENC`, is not
+  followed.
+- Many grants, updates above all, do not say. The radio goes to the voice
+  channel and shows nothing until that channel says the call is clear. An
+  encrypted one is left at once and remembered (up to 16 talkgroups).
+- Encryption is per call, so a remembered talkgroup is looked at again once
+  its grants stop for 4 s, after 10 s on the control channel, or when
+  granted as clear.
+- On a Phase 2 channel speech is held until the channel says, and then
+  played, not cut. At the start of a transmission it says first; on a call
+  joined later this takes up to 360 ms, and that transmission is heard that
+  much late. If nothing is said by then the call is played.
+- Looking at a call takes the radio off the control channel for a moment.
+
 When the control channel fades or is lost, the radio measures the
 neighbour sites the system announces, then the list's other
 `P25_CHANNEL`s, and moves to the strongest that decodes. It only roams
@@ -2379,7 +2396,7 @@ out of its reach: use an RTL-SDR for those.
 | Setting | Values |
 |---|---|
 | Follow calls | On (at first), or Off to stay on the control channel |
-| Encrypted | Show (at first) or Hide: encrypted calls are not shown or played |
+| Encrypted | Show (at first) or Hide: encrypted calls are not shown, played or stayed on; every clear call still is |
 | Talkgroups | All (at first), or Listed: only the talkgroups in your list (and not `P25_SKIP`) are followed |
 | Talkgroup | The talkgroup transmit calls, 1 to 65535. The first start with this firmware copies the DMR Talkgroup (Settings > DMR) here if it is set and fits; separate from then on. Not set: `C62_P25_TX_TG` (1) |
 | Radio ID | The ID transmit sends, 1 to 16777215. Copied from the DMR Radio ID the same way, then separate. Not set: `C62_P25_TX_SRC` (1) |

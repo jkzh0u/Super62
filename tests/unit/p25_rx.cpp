@@ -1000,6 +1000,7 @@ TEST_CASE("P25 status: calls shown, stopped and remembered", "[p25][status]")
     ev.u.call.call.group = true;
     ev.u.call.call.dst = 100;
     ev.u.call.call.src = 5000;
+    ev.u.call.call.encKnown = true;
     REQUIRE(p25Status_onEvent(&ev, 1000));
 
     p25Status s;
@@ -1029,6 +1030,229 @@ TEST_CASE("P25 status: calls shown, stopped and remembered", "[p25][status]")
     p25_getStatus(&s);
     REQUIRE_FALSE(s.current.active);
     p25Status_setFilter(false, true);
+}
+
+namespace
+{
+uint8_t tgTable[1024];
+uint8_t tgTableFlags(uint32_t tg)
+{
+    return tg < 1024 ? tgTable[tg] : 0;
+}
+} // namespace
+
+/* ------------------------------------------------------------------------
+ * Encrypted calls hidden
+ */
+namespace
+{
+
+/** A grant update (no service options) of one talkgroup on a channel */
+p25Tsbk update(uint16_t ch, uint16_t tg)
+{
+    uint8_t b[12];
+    p25Tsbk m;
+    tsbkStart(b, P25_TSBK_GRP_V_CH_GRANT_UPDT);
+    putField(b, 64, 16, ch);
+    putField(b, 48, 16, tg);
+    REQUIRE(p25Trunk_parseTsbk(b, &m));
+    return m;
+}
+
+p25Tsbk explicitGrant(uint16_t ch, uint16_t tg, uint8_t opts)
+{
+    uint8_t b[12];
+    p25Tsbk m;
+    grant(b, ch, tg, 5000, opts);
+    REQUIRE(p25Trunk_parseTsbk(b, &m));
+    return m;
+}
+
+/** A trunk on 851.0125 MHz knowing its FDMA and TDMA bands and network */
+void hideSetup(p25Trunk &t, long long now)
+{
+    memset(&t, 0, sizeof(t));
+    p25Trunk_init(&t, 851012500);
+    t.tdmaOk = true;
+    uint8_t b[12];
+    p25Tsbk m;
+    for (auto *make : { idenVu, idenTdma, netSts }) {
+        make(b);
+        REQUIRE(p25Trunk_parseTsbk(b, &m));
+        p25Trunk_control(&t, &m, 0x293, true, true, now);
+    }
+}
+
+bool follows(p25Trunk &t, const p25Tsbk &m, long long now)
+{
+    return p25Trunk_control(&t, &m, 0x293, true, true, now)
+        == P25_TRUNK_FOLLOW;
+}
+
+} // namespace
+
+TEST_CASE("P25 hidden: a call is not shown until known clear", "[p25][enc]")
+{
+    p25Status_reset(851012500);
+    p25Status_setFilter(true, true);
+    p25Event ev;
+    memset(&ev, 0, sizeof(ev));
+    ev.type = P25_EV_CALL;
+    ev.u.call.what = P25_CALL_START;
+    ev.u.call.call.ids = true;
+    ev.u.call.call.group = true;
+    ev.u.call.call.dst = 300;
+
+    p25Status s;
+    REQUIRE_FALSE(p25Status_onEvent(&ev, 1000));
+    p25_getStatus(&s);
+    REQUIRE_FALSE(s.current.active);
+
+    /* Known clear: shown from then */
+    ev.u.call.what = P25_CALL_UPDATE;
+    ev.u.call.call.encKnown = true;
+    REQUIRE(p25Status_onEvent(&ev, 1200));
+    p25_getStatus(&s);
+    REQUIRE(s.current.active);
+    REQUIRE(s.current.start == 1200);
+
+    /* Setting off: shown at once, as before */
+    p25Status_reset(851012500);
+    p25Status_setFilter(false, true);
+    ev.u.call.what = P25_CALL_START;
+    ev.u.call.call.encKnown = false;
+    REQUIRE(p25Status_onEvent(&ev, 2000));
+    p25_getStatus(&s);
+    REQUIRE(s.current.active);
+    p25Status_reset(851012500);
+}
+
+TEST_CASE("P25 hidden: encrypted grants leave a skipped call skipped",
+          "[p25][enc]")
+{
+    static p25Trunk t;
+    hideSetup(t, 1000);
+    REQUIRE(follows(t, update(0x1005, 100), 1000));
+    p25Trunk_leave(&t, 1100); /* Red */
+    REQUIRE_FALSE(follows(t, explicitGrant(0x1006, 303, 0x40), 1200));
+    REQUIRE_FALSE(follows(t, update(0x1005, 100), 1300));
+}
+
+TEST_CASE("P25 hidden: a talkgroup is not banned for good", "[p25][enc]")
+{
+    static p25Trunk t;
+    hideSetup(t, 1000);
+    REQUIRE(follows(t, update(0x2007, 303), 1000));
+    p25Trunk_noteEncryption(&t, true, 1200); /* The voice channel says */
+    REQUIRE(p25Trunk_leaveEncrypted(&t, 1300) == P25_TRUNK_RETURN);
+    REQUIRE_FALSE(follows(t, update(0x2007, 303), 1400));
+    /* Quiet, then another call of it, by updates only: looked at again */
+    REQUIRE(follows(t, update(0x2007, 303), 20000));
+}
+
+TEST_CASE("P25 hidden: a grant without the flag on an encrypted call",
+          "[p25][enc]")
+{
+    static p25Trunk t;
+    hideSetup(t, 1000);
+    REQUIRE(follows(t, explicitGrant(0x2007, 303, 0), 1000));
+    p25Trunk_leaveEncrypted(&t, 1300);
+    REQUIRE_FALSE(follows(t, explicitGrant(0x2007, 303, 0), 1400));
+    REQUIRE_FALSE(follows(t, update(0x2007, 303), 1500));
+    /* Granted clear on another channel: a new call */
+    REQUIRE(follows(t, explicitGrant(0x2009, 303, 0), 1600));
+}
+
+TEST_CASE("P25 hidden: several encrypted calls, Phase 1", "[p25][enc]")
+{
+    static p25Trunk t;
+    hideSetup(t, 1000);
+    long long now = 1000;
+    /* Each looked at once, left as the mode leaves a Phase 1 call */
+    for (uint16_t tg : { 301, 302, 303 }) {
+        REQUIRE(follows(t, update((uint16_t)(0x1001 + tg - 300), tg), now));
+        p25Trunk_leaveEncrypted(&t, now + 200);
+        now += 300;
+    }
+    for (int i = 0; i < 10; i++, now += 100)
+        for (uint16_t tg : { 301, 302, 303 })
+            REQUIRE_FALSE(
+                follows(t, update((uint16_t)(0x1001 + tg - 300), tg), now));
+    REQUIRE(follows(t, update(0x1009, 100), now));
+}
+
+TEST_CASE("P25 hidden: Phase 2 grants not known clear are not shown",
+          "[p25][enc]")
+{
+    static p25Trunk t;
+    hideSetup(t, 1000);
+    p25Status_reset(851012500);
+    p25Status_setFilter(true, true);
+    p25Status s;
+    for (const p25Tsbk &m :
+         { explicitGrant(0x2007, 303, 0x40), update(0x2009, 304) }) {
+        p25Trunk_control(&t, &m, 0x293, false, true, 1100);
+        p25Status_setTrunk(&t, 851012500);
+        p25_getStatus(&s);
+        REQUIRE(p25_shownTdma(&s, 1100) == nullptr);
+    }
+    p25Tsbk clear = explicitGrant(0x200B, 305, 0);
+    p25Trunk_control(&t, &clear, 0x293, false, true, 1200);
+    p25Status_setTrunk(&t, 851012500);
+    p25_getStatus(&s);
+    REQUIRE(p25_shownTdma(&s, 1200) != nullptr);
+    p25Status_setFilter(false, true);
+}
+
+TEST_CASE("P25 hidden: a busy encrypted talkgroup turning clear",
+          "[p25][enc]")
+{
+    static p25Trunk t;
+    hideSetup(t, 1000);
+    REQUIRE(follows(t, update(0x2007, 303), 1000));
+    p25Trunk_leaveEncrypted(&t, 1300);
+    /* Updates without a pause: looked at again all the same */
+    long long now = 1300;
+    while (now + 500 - 1300 <= P25_TRUNK_ENC_RECHECK_MS) {
+        now += 500;
+        REQUIRE_FALSE(follows(t, update(0x2007, 303), now));
+    }
+    REQUIRE(follows(t, update(0x2007, 303), now + 500));
+    REQUIRE_FALSE((t.call.opts & 0x40));
+}
+
+TEST_CASE("P25 hidden: time on a clear call does not forget the others",
+          "[p25][enc]")
+{
+    static p25Trunk t;
+    hideSetup(t, 1000);
+    REQUIRE(follows(t, update(0x2007, 303), 1000));
+    p25Trunk_leaveEncrypted(&t, 1300);
+    REQUIRE(follows(t, update(0x1009, 100), 1400));
+    p25Trunk_traffic(&t, true, true, false, 1500);
+    p25Trunk_traffic(&t, true, true, false, 30000);
+    p25Trunk_traffic(&t, true, false, true, 30000);
+    REQUIRE(p25Trunk_tick(&t, 30500) == P25_TRUNK_RETURN);
+    REQUIRE_FALSE(follows(t, update(0x2007, 303), 30600));
+}
+
+TEST_CASE("P25 hidden: a priority call does not take a clear one",
+          "[p25][enc]")
+{
+    static p25Trunk t;
+    hideSetup(t, 1000);
+    memset(tgTable, 0, sizeof(tgTable));
+    tgTable[303] = P25_TG_LISTED | 5;
+    t.tgFlags = tgTableFlags;
+    REQUIRE(follows(t, update(0x2007, 303), 1000));
+    p25Trunk_leaveEncrypted(&t, 1300);
+    REQUIRE(follows(t, update(0x1009, 100), 1400));
+    p25Tsbk upd = update(0x2007, 303);
+    /* However far apart they come there */
+    for (long long now = 1500; now < 60000; now += 7000)
+        REQUIRE(p25Trunk_voiceChannel(&t, &upd,
+                                      true, now)
+                == P25_TRUNK_STAY);
 }
 
 /* ------------------------------------------------------------------------
@@ -1319,15 +1543,6 @@ TEST_CASE("P25 Phase 2 receiver: MAC messages through H-DQPSK", "[p25][p2]")
     REQUIRE(r.macBad == 0);
 }
 
-namespace
-{
-uint8_t tgTable[1024];
-uint8_t tgTableFlags(uint32_t tg)
-{
-    return tg < 1024 ? tgTable[tg] : 0;
-}
-} // namespace
-
 TEST_CASE("P25 trunking: priority calls, talkgroup flags, sites",
           "[p25][trunk]")
 {
@@ -1448,4 +1663,26 @@ TEST_CASE("P25 receive filter table is the designed filter", "[p25][demod]")
     for (int i = 0; i < n; i++)
         REQUIRE(std::fabs(taps[i] - h[i] / sum)
                 <= 1e-7 + 1e-6 * std::fabs(h[i] / sum));
+}
+
+TEST_CASE("P25 Phase 2 speech held and given back", "[p25][p2]")
+{
+    static p25p2Hold h;
+    h.n = 0;
+    uint8_t bits[P25P2_FRAME_BITS], soft[P25P2_FRAME_BITS];
+    uint8_t b2[P25P2_FRAME_BITS], s2[P25P2_FRAME_BITS];
+    for (unsigned f = 0; f <= P25P2_HOLD_FRAMES; f++) {
+        for (unsigned i = 0; i < P25P2_FRAME_BITS; i++) {
+            bits[i] = ((i + f) % 3) == 0;
+            soft[i] = (uint8_t)(i + f);
+        }
+        REQUIRE(p25p2_holdPut(&h, bits, soft) == (f < P25P2_HOLD_FRAMES));
+    }
+    for (unsigned f = 0; f < P25P2_HOLD_FRAMES; f++) {
+        p25p2_holdGet(&h, f, b2, s2);
+        for (unsigned i = 0; i < P25P2_FRAME_BITS; i++) {
+            REQUIRE(b2[i] == (((i + f) % 3) == 0));
+            REQUIRE(s2[i] == (uint8_t)(i + f));
+        }
+    }
 }

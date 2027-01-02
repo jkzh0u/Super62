@@ -204,7 +204,7 @@ void p25Trunk_init(struct p25Trunk *t, uint32_t hz)
 void p25Trunk_moveCc(struct p25Trunk *t, uint32_t hz)
 {
     struct p25Band band[P25_TRUNK_BANDS];
-    uint32_t encTg[P25_TRUNK_ENC_TGS];
+    struct p25EncCall encTg[P25_TRUNK_ENC_TGS];
     struct p25Site sites[P25_TRUNK_SITES];
     uint8_t nEncTg = (t->nEncTg <= P25_TRUNK_ENC_TGS) ? t->nEncTg : 0;
     uint8_t nSites = (t->nSites <= P25_TRUNK_SITES) ? t->nSites : 0;
@@ -266,47 +266,88 @@ static bool skipped(struct p25Trunk *t, uint32_t dst, long long now)
     return true;
 }
 
-/**
- * A talkgroup's grants with service options say whether it is encrypted;
- * an update (none) takes what the last one said
- */
-static void encryption(struct p25Trunk *t, struct p25Grant *g)
+/** @return where a call is in the encrypted ones, nEncTg if not there */
+static unsigned encFind(const struct p25Trunk *t, const struct p25Grant *g)
 {
-    if (!g->group)
-        return;
     unsigned i = 0;
-    while (i < t->nEncTg && t->encTg[i] != g->dst)
+    while (i < t->nEncTg
+           && (t->encTg[i].dst != g->dst || t->encTg[i].group != g->group))
         i++;
-    bool listed = (i < t->nEncTg);
+    return i;
+}
 
-    if (!g->optsKnown) {
-        if (listed)
-            g->opts |= 0x40;
+static void encForget(struct p25Trunk *t, unsigned i)
+{
+    if (i >= t->nEncTg)
         return;
-    }
-    if (listed) { /* Out of the list, back in front if still encrypted */
-        memmove(&t->encTg[i], &t->encTg[i + 1],
-                (t->nEncTg - i - 1) * sizeof(t->encTg[0]));
-        t->nEncTg--;
-    }
-    if (!(g->opts & 0x40))
-        return;
+    memmove(&t->encTg[i], &t->encTg[i + 1],
+            (t->nEncTg - i - 1) * sizeof(t->encTg[0]));
+    t->nEncTg--;
+}
+
+/** Put a call in front of the encrypted ones */
+static void encRemember(struct p25Trunk *t, const struct p25Grant *g,
+                        bool distrust, long long now)
+{
+    encForget(t, encFind(t, g));
     if (t->nEncTg == P25_TRUNK_ENC_TGS)
         t->nEncTg--; /* The oldest goes */
     memmove(&t->encTg[1], &t->encTg[0], t->nEncTg * sizeof(t->encTg[0]));
-    t->encTg[0] = g->dst;
+    struct p25EncCall *e = &t->encTg[0];
+    e->dst = g->dst;
+    e->group = g->group;
+    e->channel = g->channel;
+    e->distrust = distrust;
+    e->heard = (uint32_t)now;
+    e->confirmed = (uint32_t)now;
     t->nEncTg++;
 }
 
-void p25Trunk_noteEncryption(struct p25Trunk *t, uint32_t tg, bool encrypted)
+/**
+ * A grant's service options say whether its call is encrypted; an update
+ * (none) takes what was seen last. With encrypted calls hidden, what was
+ * seen is forgotten once old, to look at the talkgroup again.
+ *
+ * @param onControl: heard on the control channel. Only there is anything
+ * old: looking again from a call followed would leave it.
+ */
+static void encryption(struct p25Trunk *t, struct p25Grant *g, bool hide,
+                       bool onControl, long long now)
 {
-    struct p25Grant g;
-    memset(&g, 0, sizeof(g));
-    g.group = true;
-    g.optsKnown = true;
-    g.opts = encrypted ? 0x40 : 0;
-    g.dst = tg;
-    encryption(t, &g);
+    if (g->optsKnown && (g->opts & 0x40)) {
+        encRemember(t, g, false, now);
+        return;
+    }
+    unsigned i = encFind(t, g);
+    if (i == t->nEncTg)
+        return;
+    struct p25EncCall *e = &t->encTg[i];
+    bool old = hide && onControl
+            && ((uint32_t)now - e->heard > P25_TRUNK_ENC_QUIET_MS
+                || (uint32_t)now - e->confirmed > P25_TRUNK_ENC_RECHECK_MS);
+    /* A grant saying clear is believed, unless this call's did before and
+     * was wrong */
+    if (g->optsKnown
+        && !(hide && !old && e->distrust && e->channel == g->channel)) {
+        encForget(t, i);
+        return;
+    }
+    if (old) {
+        encForget(t, i);
+        return;
+    }
+    e->heard = (uint32_t)now;
+    g->opts |= 0x40;
+}
+
+void p25Trunk_noteEncryption(struct p25Trunk *t, bool encrypted,
+                             long long now)
+{
+    const struct p25Grant *g = &t->call;
+    if (encrypted)
+        encRemember(t, g, g->optsKnown && !(g->opts & 0x40), now);
+    else
+        encForget(t, encFind(t, g));
 }
 
 /** Remember another site's control channel, or another of this site's */
@@ -424,13 +465,8 @@ static bool wanted(struct p25Trunk *t, const struct p25Grant *g,
         return false;
     if (skipped(t, g->dst, now))
         return false;
-    if (hideEncrypted && (g->opts & 0x40)) {
-        t->skipOn = true;
-        t->skipDst = g->dst;
-        t->skipLast = now;
-        return false;
-    }
-    return true;
+    /* Not the skip: that holds one call only, and stays with it */
+    return !(hideEncrypted && (g->opts & 0x40));
 }
 
 /** Start following a grant */
@@ -463,7 +499,7 @@ enum p25TrunkAction p25Trunk_voiceChannel(struct p25Trunk *t,
         struct p25Grant *g = &grant;
         if (!g->group || g->dst == t->call.dst)
             continue;
-        encryption(t, g);
+        encryption(t, g, hideEncrypted, false, now);
         if (flagsOf(t, g) & P25_TG_ENC)
             g->opts |= 0x40;
         unsigned prio = flagsOf(t, g) & P25_TG_PRIORITY;
@@ -496,7 +532,7 @@ enum p25TrunkAction p25Trunk_control(struct p25Trunk *t,
     for (uint8_t i = 0; i < m->nGrants; i++) {
         struct p25Grant grant = m->grant[i];
         struct p25Grant *g = &grant;
-        encryption(t, g);
+        encryption(t, g, hideEncrypted, true, now);
         if (flagsOf(t, g) & P25_TG_ENC)
             g->opts |= 0x40;
         uint8_t slot;
@@ -505,10 +541,21 @@ enum p25TrunkAction p25Trunk_control(struct p25Trunk *t,
             continue;
         if (slot != 0xFF) {
             /* Phase 2: named; followed when the receiver can */
-            t->tdma.grant = *g;
-            t->tdma.hz = hz;
-            t->tdma.slot = slot;
-            t->tdma.at = now;
+            /* With encrypted calls hidden, only one granted as clear is
+             * named; an update of the one named keeps it on */
+            bool same = g->dst == t->tdma.grant.dst
+                     && g->group == t->tdma.grant.group;
+            if (!hideEncrypted || (g->optsKnown && !(g->opts & 0x40))) {
+                t->tdma.grant = *g;
+                t->tdma.hz = hz;
+                t->tdma.slot = slot;
+                t->tdma.at = now;
+            } else if (same) {
+                if (g->opts & 0x40)
+                    t->tdma.at = 0;
+                else if (t->tdma.at != 0)
+                    t->tdma.at = now;
+            }
             if (!t->tdmaOk || !t->netKnown)
                 continue;
         }
@@ -541,8 +588,18 @@ void p25Trunk_traffic(struct p25Trunk *t, bool locked, bool voice, bool ended,
         t->endedAt = now;
 }
 
-static enum p25TrunkAction goBack(struct p25Trunk *t, const char *why)
+static enum p25TrunkAction goBack(struct p25Trunk *t, const char *why,
+                                  long long now)
 {
+    /* The grants of the encrypted calls were not heard from there: their
+     * ages stand still meanwhile */
+    for (unsigned i = 0; i < t->nEncTg; i++) {
+        struct p25EncCall *e = &t->encTg[i];
+        if ((uint32_t)t->tunedAt - e->heard <= P25_TRUNK_ENC_QUIET_MS) {
+            e->heard = (uint32_t)now;
+            e->confirmed += (uint32_t)(now - t->tunedAt);
+        }
+    }
     t->away = false;
     t->why = why;
     return P25_TRUNK_RETURN;
@@ -554,20 +611,20 @@ enum p25TrunkAction p25Trunk_tick(struct p25Trunk *t, long long now)
         return P25_TRUNK_STAY;
     if (!t->everLocked) {
         if (now - t->tunedAt > P25_TRUNK_ACQUIRE_MS)
-            return goBack(t, "no signal on the voice channel");
+            return goBack(t, "no signal on the voice channel", now);
         return P25_TRUNK_STAY;
     }
     long long lostMs = t->trafficTdma ? P25_TRUNK_LOST_TDMA_MS :
                                         P25_TRUNK_LOST_MS;
     if (!t->locked && now - t->lastLock > lostMs)
-        return goBack(t, "signal lost");
+        return goBack(t, "signal lost", now);
     if (t->endedAt != 0 && now - t->endedAt > P25_TRUNK_END_MS)
-        return goBack(t, "call ended");
+        return goBack(t, "call ended", now);
     long long since = (t->lastVoice != 0) ? t->lastVoice : t->tunedAt;
     if (now - since > P25_TRUNK_HANG_MS)
-        return goBack(t, "no voice");
+        return goBack(t, "no voice", now);
     if (now - t->tunedAt > P25_TRUNK_MAX_MS)
-        return goBack(t, "too long");
+        return goBack(t, "too long", now);
     return P25_TRUNK_STAY;
 }
 
@@ -578,7 +635,18 @@ enum p25TrunkAction p25Trunk_leave(struct p25Trunk *t, long long now)
     t->skipOn = true;
     t->skipDst = t->call.dst;
     t->skipLast = now;
-    return goBack(t, "call left");
+    return goBack(t, "call left", now);
+}
+
+enum p25TrunkAction p25Trunk_leaveEncrypted(struct p25Trunk *t, long long now)
+{
+    if (!t->away)
+        return P25_TRUNK_STAY;
+    p25Trunk_noteEncryption(t, true, now);
+    if (t->tdma.grant.dst == t->call.dst
+        && t->tdma.grant.group == t->call.group)
+        t->tdma.at = 0;
+    return goBack(t, "call encrypted", now);
 }
 
 uint32_t p25Trunk_target(const struct p25Trunk *t)

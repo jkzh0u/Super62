@@ -188,6 +188,25 @@ void p25p2_setSystem(struct p25p2Rx *r, uint32_t wacn, uint16_t sysid,
  */
 void p25p2_process(struct p25p2Rx *r, const int16_t *samples, unsigned n);
 
+/** Voice frames a channel has in a superframe, between two of its SACCHs */
+#define P25P2_HOLD_FRAMES 18
+
+/** Voice frames held back, packed */
+struct p25p2Hold {
+    uint8_t n;
+    uint8_t bits[P25P2_HOLD_FRAMES][P25P2_FRAME_BITS / 8];
+    uint8_t soft[P25P2_HOLD_FRAMES][P25P2_FRAME_BITS];
+};
+
+/** Hold a voice frame (P25P2_EV_VOICE) @return false if full */
+bool p25p2_holdPut(struct p25p2Hold *h, const uint8_t *bits,
+                   const uint8_t *soft);
+
+/** Frame i of those held, a bit a byte */
+void p25p2_holdGet(const struct p25p2Hold *h, unsigned i,
+                   uint8_t bits[P25P2_FRAME_BITS],
+                   uint8_t soft[P25P2_FRAME_BITS]);
+
 /** Up to this many trunking messages read from one MAC message */
 #define P25P2_MAC_TSBKS 3
 
